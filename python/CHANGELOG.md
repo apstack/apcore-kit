@@ -1,9 +1,10 @@
 # Python SDK changelog
 
-## [Unreleased]
+## [0.2.1] - 2026-12-07
 
 - Fix the Prometheus listener on Windows so a second listener on the same address and port fails at bind time.
 - Verify the Python SDK on Windows with Python 3.11 and 3.12, including wheel installation and the MCP, A2A, and CLI entry points.
+- Expand the README and update the A2A quickstart to use an explicit registry, valid message metadata, and structured inputs.
 
 ## [0.2.0] - 2026-12-07
 

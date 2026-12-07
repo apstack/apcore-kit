@@ -1,5 +1,11 @@
 # Rust SDK changelog
 
+## [0.2.1] - 2026-12-07
+
+- Move sandbox output buffers to the heap to prevent CLI stack overflows, even on dispatch paths that do not use the sandbox.
+- Verify Rust tests and crate packaging on Windows; share a portable `math.add` fixture between the CLI end-to-end and ACL tests.
+- Expand the README and update the A2A quickstart examples to interoperate with Python and TypeScript agents.
+
 ## [0.2.0] - 2026-12-07
 
 - Rename the crate from `apcore-surfaces` to `apcore-kit`. Module paths, features, and the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` binaries keep their names.

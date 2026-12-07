@@ -1,6 +1,6 @@
 {
   "name": "apcore-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI for TypeScript and JavaScript",
   "type": "module",
   "packageManager": "pnpm@10.30.1",

@@ -6,6 +6,12 @@
 - [Rust](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md)
 - [TypeScript](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md)
 
+## 0.2.1
+
+- Fix Windows address reuse in the Python Prometheus listener and reduce Rust CLI stack usage.
+- Add Windows CI coverage for all three SDKs, including package verification.
+- Expand SDK READMEs, refresh the documentation homepage, and fix the [A2A quickstart](a2a/getting-started.md) for Python, Rust, and TypeScript, including streaming examples.
+
 ## 0.2.0
 
 - Rename the package from `apcore-surfaces` to `apcore-kit` in all three registries; the Python module becomes `apcore_kit`.

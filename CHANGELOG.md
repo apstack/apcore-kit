@@ -6,6 +6,13 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
+## [0.2.1] - 2026-12-07
+
+- Fix Windows address reuse in the Python Prometheus listener so a second listener on the same address and port fails at bind time.
+- Reduce Rust CLI stack usage by allocating sandbox output buffers on the heap.
+- Add Windows CI coverage for all three SDKs, including package verification.
+- Expand SDK READMEs, refresh the documentation homepage and links, and fix the A2A quickstart for Python, Rust, and TypeScript, including streaming examples.
+
 ## [0.2.0] - 2026-12-07
 
 - Rename the package from `apcore-surfaces` to `apcore-kit` in all three registries; the Python module becomes `apcore_kit`.

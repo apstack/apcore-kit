@@ -27,6 +27,8 @@ use apcore_kit::cli::acl_loader::{
 use apcore_kit::cli::{AuditLogger, ConfigResolver};
 use serde_json::{json, Value};
 
+use crate::cli_script_module::math_add_extensions;
+
 // ---------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------
@@ -933,12 +935,6 @@ fn status_renders_the_nine_observations_over_the_binary() {
 // T-ACL-22 / T-ACL-23 -- the previously inert enforcement paths go live
 // ---------------------------------------------------------------------------
 
-/// Absolute path to the repo's example extensions, so the scratch project can
-/// borrow a real module without copying one.
-fn example_extensions() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/cli/extensions")
-}
-
 const DENY_MATH_ADD: &str = "\
 default_effect: allow
 rules:
@@ -952,10 +948,10 @@ rules:
 fn t_acl_22_and_33_exec_denied_by_acl_exits_77() {
     let project = Project::new();
     project.write("acl/global_acl.yaml", DENY_MATH_ADD);
-    let ext = example_extensions();
+    let ext = math_add_extensions();
     let out = project.run(&[
         "--extensions-dir",
-        ext.to_str().expect("utf8 path"),
+        ext.path().to_str().expect("utf8 path"),
         "math.add",
         "--a",
         "3",
@@ -986,10 +982,10 @@ fn exec_allowed_by_acl_still_runs() {
         "acl/global_acl.yaml",
         "default_effect: deny\nrules:\n  - callers: ['*']\n    targets: ['*']\n    effect: allow\n",
     );
-    let ext = example_extensions();
+    let ext = math_add_extensions();
     let out = project.run(&[
         "--extensions-dir",
-        ext.to_str().expect("utf8 path"),
+        ext.path().to_str().expect("utf8 path"),
         "math.add",
         "--a",
         "3",
@@ -1003,6 +999,8 @@ fn exec_allowed_by_acl_still_runs() {
         stdout(&out),
         stderr(&out)
     );
+    let result: Value = serde_json::from_slice(&out.stdout).expect("module result JSON");
+    assert_eq!(result, json!({"sum": 7}));
 }
 
 #[tokio::test]
@@ -1485,10 +1483,10 @@ fn t_acl_25_testing_strategy_warns_that_a_configured_acl_is_not_enforced() {
         "acl/global_acl.yaml",
         "default_effect: deny\nrules:\n  - callers: ['*']\n    targets: ['*']\n    effect: allow\n",
     );
-    let ext = example_extensions();
+    let ext = math_add_extensions();
     let out = project.run(&[
         "--extensions-dir",
-        ext.to_str().expect("utf8 path"),
+        ext.path().to_str().expect("utf8 path"),
         "math.add",
         "--strategy",
         "testing",
@@ -1509,10 +1507,10 @@ fn no_bypass_warning_without_an_attached_acl() {
     // The warning is about bypassing a *real* rule set; with none attached it
     // must stay silent, or it becomes noise on every testing run.
     let project = Project::new();
-    let ext = example_extensions();
+    let ext = math_add_extensions();
     let out = project.run(&[
         "--extensions-dir",
-        ext.to_str().expect("utf8 path"),
+        ext.path().to_str().expect("utf8 path"),
         "math.add",
         "--strategy",
         "testing",

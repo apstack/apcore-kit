@@ -43,7 +43,7 @@ To serve native modules, start with an existing APCore project and at least one 
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.1", features = ["a2a"] }
+    apcore-kit = { version = "0.2", features = ["a2a"] }
     tokio = { version = "1", features = ["full"] }
     ```
 
@@ -203,18 +203,27 @@ If you don't have existing modules, here's the fastest way to create one:
 === "Python"
 
     ```python
-    import apcore
+    from apcore import Registry, module
     from apcore_kit.a2a import serve
 
-    @apcore.module(id="greeting.hello", description="Say hello to someone")
+    registry = Registry(extensions_dir="./extensions")
+
+    @module(
+        id="greeting.hello",
+        description="Say hello to someone",
+        tags=["greeting"],
+        registry=registry,
+    )
     def hello(name: str) -> str:
         return f"Hello, {name}! Welcome to the A2A world."
 
-    # apcore auto-registers the module in the global registry
-    serve(apcore.registry, name="Greeter Agent", port=8000)
+    serve(registry, name="Greeter Agent", port=8000)
     ```
 
 === "TypeScript"
+
+    Install the packages this example imports directly:
+    `npm install apcore-js@^0.34.1 @sinclair/typebox@^0.34`.
 
     ```typescript
     import { Type } from "@sinclair/typebox";
@@ -237,11 +246,11 @@ If you don't have existing modules, here's the fastest way to create one:
 
 === "Rust"
 
+    Add `async-trait` and `serde_json` to your dependencies for this example.
+
     ```rust
-    use apcore::context::Context;
-    use apcore::errors::ModuleError;
-    use apcore::module::Module;
-    use apcore::registry::registry::Registry;
+    use apcore_kit::core::{context::Context, errors::ModuleError, module::Module};
+    use apcore_kit::core::registry::registry::Registry;
     use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
     use async_trait::async_trait;
     use serde_json::{json, Value};
@@ -289,26 +298,38 @@ If you don't have existing modules, here's the fastest way to create one:
 
 ## Step 3: Call a Remote A2A Agent
 
-Use `A2AClient` to discover and invoke any A2A-compliant agent.
+With the Greeter Agent from Step 2 running, use `A2AClient` to discover the agent
+and invoke `greeting.hello`. Put `skillId` in `message.metadata`, not in the
+client's separate request-level metadata argument, and pass the module arguments
+in a `data` part. Expect `Result: completed` followed by the greeting from the
+returned artifact.
 
 === "Python"
 
     ```python
     import asyncio
+    from uuid import uuid4
+
     from apcore_kit.a2a import A2AClient
 
     async def main():
         async with A2AClient("http://localhost:8000") as client:
-            # Discover the agent
             card = await client.discover()
             print(f"Agent: {card['name']}, Skills: {len(card['skills'])}")
 
-            # Send a message
             task = await client.send_message(
-                {"role": "user", "parts": [{"text": "Hello from Python!"}]},
-                metadata={"skillId": "greeting.hello"},
+                {
+                    "messageId": str(uuid4()),
+                    "role": "user",
+                    "metadata": {"skillId": "greeting.hello"},
+                    "parts": [{"kind": "data", "data": {"name": "Python"}}],
+                }
             )
-            print(f"Result: {task['status']['state']}")
+            state = task["status"]["state"].removeprefix("TASK_STATE_").lower()
+            print(f"Result: {state}")
+            if state == "completed":
+                output = task["artifacts"][0]["parts"][0]["data"]
+                print(output["result"])
 
     asyncio.run(main())
     ```
@@ -316,6 +337,7 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
 === "TypeScript"
 
     ```typescript
+    import { randomUUID } from "node:crypto";
     import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("http://localhost:8000");
@@ -325,22 +347,31 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
     const skills = card["skills"] as unknown[];
     console.log(`Agent: ${card["name"]}, Skills: ${skills.length}`);
 
-    // Send a message
-    const task = await client.sendMessage(
-      { role: "user", parts: [{ text: "Hello from TypeScript!" }] },
-      { metadata: { skillId: "greeting.hello" } },
-    );
-    const status = task["status"] as Record<string, unknown>;
-    console.log(`Result: ${status["state"]}`);
+    const task = await client.sendMessage({
+      messageId: randomUUID(),
+      role: "user",
+      metadata: { skillId: "greeting.hello" },
+      parts: [{ kind: "data", data: { name: "TypeScript" } }],
+    });
+    const status = task["status"] as { state: string };
+    const state = status.state.replace(/^TASK_STATE_/, "").toLowerCase();
+    console.log(`Result: ${state}`);
+    if (state === "completed") {
+      const artifacts = task["artifacts"] as { parts: { data: { result: string } }[] }[];
+      console.log(artifacts[0].parts[0].data.result);
+    }
 
     client.close();
     ```
 
 === "Rust"
 
+    Add `uuid` with `cargo add uuid --features v4`.
+
     ```rust
     use apcore_kit::a2a::A2AClient;
     use serde_json::json;
+    use uuid::Uuid;
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -351,20 +382,25 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
         let skills = card["skills"].as_array().map_or(0, |s| s.len());
         println!("Agent: {}, Skills: {}", card["name"], skills);
 
-        // Send a message — structured inputs go in a `data` part;
-        // `metadata.skillId` selects the module.
         let task = client
             .send_message(
                 json!({
-                    "messageId": "m1",
-                    "role": "ROLE_USER",
-                    "parts": [{ "data": { "name": "Rust" } }]
+                    "messageId": Uuid::new_v4().to_string(),
+                    "role": "user",
+                    "metadata": { "skillId": "greeting.hello" },
+                    "parts": [{ "kind": "data", "data": { "name": "Rust" } }]
                 }),
-                Some(json!({ "skillId": "greeting.hello" })),
-                None, // optional contextId
+                None, // request-level metadata
+                None, // context ID
             )
             .await?;
-        println!("Result: {}", task["status"]["state"]);
+        let state = task["status"]["state"].as_str().unwrap_or("unknown");
+        let state = state.strip_prefix("TASK_STATE_").unwrap_or(state).to_ascii_lowercase();
+        println!("Result: {state}");
+        if state == "completed" {
+            let greeting = &task["artifacts"][0]["parts"][0]["data"]["result"];
+            println!("{}", greeting.as_str().ok_or("missing greeting artifact")?);
+        }
         Ok(())
     }
     ```
@@ -373,76 +409,91 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
 
 ## Step 4: Streaming Responses
 
-For long-running tasks, use SSE streaming to receive real-time updates.
+Use SSE to receive task status and artifacts as they arrive. The snippets stream
+from the same Greeter Agent and handle both flat and wrapped update events.
 
 === "Python"
 
     ```python
+    import asyncio
+    from uuid import uuid4
+
     from apcore_kit.a2a import A2AClient
 
-    async with A2AClient("http://localhost:8000") as client:
-        async for event in client.stream_message(
-            {"role": "user", "parts": [{"text": "Process this data"}]},
-            metadata={"skillId": "data.process"},
-        ):
-            # A2A 1.0 events are oneof-wrapped: statusUpdate / artifactUpdate
-            if "statusUpdate" in event:
-                print(f"Status: {event['statusUpdate']['status']['state']}")
-            if "artifactUpdate" in event:
-                print(f"Artifact: {event['artifactUpdate']['artifact']}")
+    async def main():
+        async with A2AClient("http://localhost:8000") as client:
+            async for event in client.stream_message({
+                "messageId": str(uuid4()),
+                "role": "user",
+                "metadata": {"skillId": "greeting.hello"},
+                "parts": [{"kind": "data", "data": {"name": "Python"}}],
+            }):
+                status = event.get("statusUpdate", event).get("status")
+                artifact = event.get("artifactUpdate", event).get("artifact")
+                if status:
+                    print(f"Status: {status['state']}")
+                if artifact:
+                    print(f"Artifact: {artifact}")
+
+    asyncio.run(main())
     ```
 
 === "TypeScript"
 
     ```typescript
+    import { randomUUID } from "node:crypto";
     import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("http://localhost:8000");
 
-    for await (const event of client.streamMessage(
-      { role: "user", parts: [{ text: "Process this data" }] },
-      { metadata: { skillId: "data.process" } },
-    )) {
-      // A2A 1.0 events are oneof-wrapped: statusUpdate / artifactUpdate
-      if (event.statusUpdate) {
-        console.log(`Status: ${event.statusUpdate.status.state}`);
-      }
-      if (event.artifactUpdate) {
-        console.log(`Artifact:`, event.artifactUpdate.artifact);
-      }
+    for await (const event of client.streamMessage({
+      messageId: randomUUID(),
+      role: "user",
+      metadata: { skillId: "greeting.hello" },
+      parts: [{ kind: "data", data: { name: "TypeScript" } }],
+    })) {
+      const status = ((event.statusUpdate ?? event) as { status?: { state: string } }).status;
+      const artifact = ((event.artifactUpdate ?? event) as { artifact?: unknown }).artifact;
+      if (status) console.log(`Status: ${status.state}`);
+      if (artifact) console.log("Artifact:", JSON.stringify(artifact));
     }
     ```
 
 === "Rust"
 
+    Add `futures-util` with `cargo add futures-util`.
+
     ```rust
     use apcore_kit::a2a::A2AClient;
-    use futures_util::StreamExt; // brings `.next()` to the event stream
+    use futures_util::{pin_mut, StreamExt};
     use serde_json::json;
+    use uuid::Uuid;
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let client = A2AClient::new("http://localhost:8000");
 
-        let mut stream = client.stream_message(
+        let stream = client.stream_message(
             json!({
-                "messageId": "m1",
-                "role": "ROLE_USER",
-                "parts": [{ "text": "Process this data" }]
+                "messageId": Uuid::new_v4().to_string(),
+                "role": "user",
+                "metadata": { "skillId": "greeting.hello" },
+                "parts": [{ "kind": "data", "data": { "name": "Rust" } }]
             }),
-            Some(json!({ "skillId": "data.process" })),
+            None,
             None,
         );
+        pin_mut!(stream);
 
-        // A2A 1.0 events are oneof-wrapped: statusUpdate / artifactUpdate.
-        // The stream ends on a terminal TASK_STATE_* status.
         while let Some(event) = stream.next().await {
             let event = event?;
-            if let Some(s) = event.get("statusUpdate") {
-                println!("Status: {}", s["status"]["state"]);
+            let status_event = event.get("statusUpdate").unwrap_or(&event);
+            if let Some(state) = status_event["status"]["state"].as_str() {
+                println!("Status: {state}");
             }
-            if let Some(a) = event.get("artifactUpdate") {
-                println!("Artifact: {}", a["artifact"]);
+            let artifact_event = event.get("artifactUpdate").unwrap_or(&event);
+            if let Some(artifact) = artifact_event.get("artifact") {
+                println!("Artifact: {artifact}");
             }
         }
         Ok(())
