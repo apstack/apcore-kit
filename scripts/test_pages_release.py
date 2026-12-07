@@ -132,7 +132,7 @@ class PagesReleaseTest(unittest.TestCase):
 
     def test_ignores_receipts_from_other_workflows_before_downloading(self):
         run = {
-            "path": ".github/workflows/downstream.yml",
+            "path": ".github/workflows/python.yml",
             "event": "workflow_dispatch",
             "conclusion": "success",
             "head_repository": {"full_name": REPO},
