@@ -3,23 +3,30 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "apcore-surfaces"
-version = "0.1.0"
-description = "Toolkit and MCP, A2A, and CLI adapters for APCore"
+name = "apcore-kit"
+version = "0.2.0"
+description = "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI adapters"
 requires-python = ">=3.11"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "apstack", email = "team@apstack.org" }]
 dependencies = [
-    "apcore==0.34.1",
+    "apcore>=0.34.1,<0.35",
     "pydantic>=2.0",
     "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
+# Passthroughs for Core capabilities. A project that depends on apcore-kit
+# alone cannot otherwise enable Core's optional extras.
+core-config = ["apcore[config]>=0.34.1,<0.35"]
+core-discovery = ["apcore[discovery]>=0.34.1,<0.35"]
+core-events = ["apcore[events]>=0.34.1,<0.35"]
+core-observability = ["apcore[observability]>=0.34.1,<0.35"]
+core-full = ["apcore[all]>=0.34.1,<0.35"]
 mcp = [
-    "apcore[config,discovery]==0.34.1",
+    "apcore[config,discovery]>=0.34.1,<0.35",
     "mcp==2.3.0",
     "jsonschema>=4.20,<5",
     "referencing>=0.30,<1",
@@ -29,7 +36,7 @@ mcp = [
     "uvicorn>=0.30.0",
 ]
 a2a = [
-    "apcore[config,discovery]==0.34.1",
+    "apcore[config,discovery]>=0.34.1,<0.35",
     "a2a-sdk[http-server]==1.4.0",
     "starlette>=0.40.0",
     "uvicorn>=0.30.0",
@@ -37,7 +44,7 @@ a2a = [
     "PyJWT>=2.0",
 ]
 cli = [
-    "apcore[config,discovery]==0.34.1",
+    "apcore[config,discovery]>=0.34.1,<0.35",
     "click>=8.1",
     "cryptography>=41.0",
     "httpx>=0.24",
@@ -49,18 +56,18 @@ openapi = ["httpx>=0.24"]
 http-proxy = ["httpx>=0.24"]
 auth = ["httpx>=0.24"]
 json-schema = ["jsonschema>=4.0"]
-all = ["apcore-surfaces[mcp,a2a,cli,openapi,http-proxy,auth,json-schema]"]
+all = ["apcore-kit[core-full,mcp,a2a,cli,openapi,http-proxy,auth,json-schema]"]
 
 [project.scripts]
-apcore-mcp = "apcore_surfaces._commands:mcp"
-apcore-a2a = "apcore_surfaces._commands:a2a"
-apcore-cli = "apcore_surfaces._commands:cli"
+apcore-mcp = "apcore_kit._commands:mcp"
+apcore-a2a = "apcore_kit._commands:a2a"
+apcore-cli = "apcore_kit._commands:cli"
 
 [project.urls]
 Homepage = "https://apstack.org"
-Repository = "https://github.com/apstack/apcore-surfaces"
-Documentation = "https://surfaces.apstack.org/"
-Issues = "https://github.com/apstack/apcore-surfaces/issues"
+Repository = "https://github.com/apstack/apcore-kit"
+Documentation = "https://kit.apstack.org/"
+Issues = "https://github.com/apstack/apcore-kit/issues"
 
 [dependency-groups]
 dev = [
@@ -75,7 +82,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/apcore_surfaces"]
+packages = ["src/apcore_kit"]
 
 [tool.hatch.build.hooks.custom]
 
@@ -102,5 +109,5 @@ strict = true
 mypy_path = "src"
 
 [tool.apdev]
-base_package = "apcore_surfaces"
+base_package = "apcore_kit"
 src_dir = "src"

@@ -1,23 +1,23 @@
-# Migrate to APCore Surfaces
+# Migrate to APCore Kit
 
-The first unified Python, Rust, and TypeScript SDKs use `apcore-surfaces` version `0.1.0` and Core `0.34.1`. Toolkit, MCP, A2A, and CLI share the same SDK package in each language. Each language SDK has its own release version.
+The first unified Python, Rust, and TypeScript SDKs shipped as `apcore-surfaces` `0.1.0` with Core `0.34.1`. The package was renamed to `apcore-kit` in `0.2.0`; see [Rename to APCore Kit](rename-to-apcore-kit.md) for the package and import changes. Toolkit, MCP, A2A, and CLI still share one package per language, and each language package keeps its own release version.
 
-See [Install and use APCore Surfaces](../getting-started.md) for Core dependencies, imports, and command usage in each language.
+See [Install and use APCore Kit](../getting-started.md) for Core dependencies, imports, and command usage in each language.
 
 | Component | Python import | Rust import | TypeScript import |
 | --- | --- | --- | --- |
-| Toolkit | `apcore_surfaces.toolkit` | `apcore_surfaces::toolkit` | `apcore-surfaces/toolkit` |
-| Toolkit for browsers and workers | | | `apcore-surfaces/toolkit/browser` |
-| MCP | `apcore_surfaces.mcp` | `apcore_surfaces::mcp` | `apcore-surfaces/mcp` |
-| A2A | `apcore_surfaces.a2a` | `apcore_surfaces::a2a` | `apcore-surfaces/a2a` |
-| CLI | `apcore_surfaces.cli` | `apcore_surfaces::cli` | `apcore-surfaces/cli` |
+| Toolkit | `apcore_kit.toolkit` | `apcore_kit::toolkit` | `apcore-kit/toolkit` |
+| Toolkit for browsers and workers | | | `apcore-kit/toolkit/browser` |
+| MCP | `apcore_kit.mcp` | `apcore_kit::mcp` | `apcore-kit/mcp` |
+| A2A | `apcore_kit.a2a` | `apcore_kit::a2a` | `apcore-kit/a2a` |
+| CLI | `apcore_kit.cli` | `apcore_kit::cli` | `apcore-kit/cli` |
 
 Replace dependencies on the individual `apcore-toolkit`, `apcore-mcp`, `apcore-a2a`, and `apcore-cli` distributions with a dependency on the unified package. Select extras or features to match the components the application uses and update its lockfile.
 
 ```sh
-pip install 'apcore-surfaces[mcp,openapi]==0.1.0'
-cargo add apcore-surfaces@0.1.0 --features a2a,openapi
-npm install apcore-surfaces@0.1.0
+pip install 'apcore-kit[mcp,openapi]'
+cargo add apcore-kit --features a2a,openapi
+npm install apcore-kit
 ```
 
 Python installs Toolkit in the base environment. Use the `mcp`, `a2a`, and `cli` extras for the adapters. Add `openapi` for OpenAPI proxy support where an adapter exposes it, or use `all` to enable all bundled capabilities. Rust uses features to enable the relevant adapters and executable targets. The Node package installs the JavaScript runtime dependencies, while the browser Toolkit export provides the runtime-neutral API for bundlers.
@@ -27,15 +27,15 @@ To preserve the old Rust Toolkit defaults, enable `http-proxy` and `device-auth`
 The command names `apcore-mcp`, `apcore-a2a`, and `apcore-cli` carry over. Install each replacement in a fresh virtual environment or command prefix to prevent the old and new packages from competing for the same executable. For example:
 
 ```sh
-cargo install apcore-surfaces --version 0.1.0 --locked --features mcp --bin apcore-mcp
-npm exec --package apcore-surfaces@0.1.0 -- apcore-mcp --help
+cargo install apcore-kit --locked --features mcp --bin apcore-mcp
+npm exec --package apcore-kit -- apcore-mcp --help
 ```
 
 The Node CLI can use `keytar` as an optional peer. If an installation uses the system keyring, install `keytar` in that Node environment. File-based credential storage requires an explicit configuration choice.
 
 The A2A Explorer asks for the bearer token again after a reload. Copied curl commands use `YOUR_TOKEN` as a placeholder. To roll back an application, restore its prior dependency declarations and lockfile, then reinstall the historical packages into its previous environment.
 
-## Protocol SDKs in 0.1.0
+## Protocol SDK versions
 
 | Language | MCP | A2A |
 | --- | --- | --- |

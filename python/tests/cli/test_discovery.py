@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import click
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.discovery import register_discovery_commands
+from apcore_kit.cli.discovery import register_discovery_commands
 
 
 def _make_mock_module(module_id, description="A module.", tags=None):
@@ -150,7 +150,7 @@ class TestDescribeCommand:
 
 class TestFormatGroupedModuleList:
     def test_grouped_output_shows_group_tables(self, capsys):
-        from apcore_surfaces.cli.output import format_grouped_module_list
+        from apcore_kit.cli.output import format_grouped_module_list
 
         grouped = {
             "product": [("list", "List products", ["shop"]), ("get", "Get product", [])],
@@ -163,7 +163,7 @@ class TestFormatGroupedModuleList:
         assert "standalone" in out
 
     def test_grouped_output_empty(self, capsys):
-        from apcore_surfaces.cli.output import format_grouped_module_list
+        from apcore_kit.cli.output import format_grouped_module_list
 
         format_grouped_module_list({})
         out = capsys.readouterr().out
@@ -317,7 +317,7 @@ class TestExposureListFilter:
         return cli
 
     def test_list_exposure_exposed_default(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         modules = [
             _make_mock_module("admin.users", "Manage users"),
@@ -333,7 +333,7 @@ class TestExposureListFilter:
         assert "webhooks.stripe" not in ids
 
     def test_list_exposure_hidden(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         modules = [
             _make_mock_module("admin.users", "Manage users"),
@@ -349,7 +349,7 @@ class TestExposureListFilter:
         assert "admin.users" not in ids
 
     def test_list_exposure_all_json_format(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         modules = [
             _make_mock_module("admin.users", "Manage users"),
@@ -366,7 +366,7 @@ class TestExposureListFilter:
         assert exposed_map["webhooks.stripe"] is False
 
     def test_list_exposure_all_shows_column(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         modules = [
             _make_mock_module("admin.users", "Manage users"),
@@ -382,8 +382,8 @@ class TestExposureListFilter:
 class TestValidateErrBranchAuditsExecution:
     def test_validate_err_branch_audits_execution(self):
         """D11-009: Validate command Err branch must call audit log_execution."""
-        from apcore_surfaces.cli.discovery import register_validate_command
-        from apcore_surfaces.cli.security import audit as audit_module
+        from apcore_kit.cli.discovery import register_validate_command
+        from apcore_kit.cli.security import audit as audit_module
 
         mock_audit = MagicMock()
         original_audit = audit_module._audit_logger
@@ -416,8 +416,8 @@ class TestApcliExecAppliesSandboxFlag:
         """D11-005: apcli exec with --sandbox flag must use sandbox execution path."""
         from unittest.mock import patch
 
-        from apcore_surfaces.cli.discovery import register_exec_command
-        from apcore_surfaces.cli.security.sandbox import Sandbox
+        from apcore_kit.cli.discovery import register_exec_command
+        from apcore_kit.cli.security.sandbox import Sandbox
 
         @click.group()
         def apcli():
@@ -452,8 +452,8 @@ class TestExecAndValidateExitCodeMapping:
     """
 
     def test_validate_maps_authentication_error_to_77(self):
-        from apcore_surfaces.cli.discovery import register_validate_command
-        from apcore_surfaces.cli.security.auth import AuthenticationError
+        from apcore_kit.cli.discovery import register_validate_command
+        from apcore_kit.cli.security.auth import AuthenticationError
 
         @click.group()
         def apcli():
@@ -473,8 +473,8 @@ class TestExecAndValidateExitCodeMapping:
         assert result.exit_code == 77, result.output
 
     def test_exec_maps_authentication_error_to_77(self):
-        from apcore_surfaces.cli.discovery import register_exec_command
-        from apcore_surfaces.cli.security.auth import AuthenticationError
+        from apcore_kit.cli.discovery import register_exec_command
+        from apcore_kit.cli.security.auth import AuthenticationError
 
         @click.group()
         def apcli():
@@ -495,8 +495,8 @@ class TestExecAndValidateExitCodeMapping:
         assert result.exit_code == 77, result.output
 
     def test_validate_maps_config_decryption_error_to_47(self):
-        from apcore_surfaces.cli.discovery import register_validate_command
-        from apcore_surfaces.cli.security.config_encryptor import ConfigDecryptionError
+        from apcore_kit.cli.discovery import register_validate_command
+        from apcore_kit.cli.security.config_encryptor import ConfigDecryptionError
 
         @click.group()
         def apcli():

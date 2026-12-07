@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-import apcore_surfaces.mcp
-from apcore_surfaces.mcp import serve, to_openai_tools
-from apcore_surfaces.mcp._utils import resolve_executor, resolve_registry
+import apcore_kit.mcp
+from apcore_kit.mcp import serve, to_openai_tools
+from apcore_kit.mcp._utils import resolve_executor, resolve_registry
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------
@@ -213,9 +213,9 @@ class TestServe:
     def test_serve_stdio_wires_components(self, registry):
         """serve() with stdio transport wires factory, router, transport correctly."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter"),
         ):
             # Set up factory mock
             mock_factory = mock_factory_cls.return_value
@@ -238,9 +238,9 @@ class TestServe:
     def test_serve_streamable_http(self, registry):
         """serve() with streamable-http transport passes host and port."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter"),
         ):
             mock_factory = mock_factory_cls.return_value
             mock_factory.create_server.return_value = MagicMock()
@@ -260,9 +260,9 @@ class TestServe:
     def test_serve_sse(self, registry):
         """serve() with sse transport passes host and port."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter"),
         ):
             mock_factory = mock_factory_cls.return_value
             mock_factory.create_server.return_value = MagicMock()
@@ -282,9 +282,9 @@ class TestServe:
     def test_serve_unknown_transport(self, registry):
         """serve() with unknown transport raises ValueError."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager"),
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager"),
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter"),
         ):
             mock_factory = mock_factory_cls.return_value
             mock_factory.create_server.return_value = MagicMock()
@@ -297,9 +297,9 @@ class TestServe:
     def test_serve_default_version(self, registry):
         """serve() uses __version__ when version is not specified."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter"),
         ):
             mock_factory = mock_factory_cls.return_value
             mock_factory.create_server.return_value = MagicMock()
@@ -312,14 +312,14 @@ class TestServe:
             serve(registry)
 
             call_kwargs = mock_factory.create_server.call_args
-            assert call_kwargs.kwargs["version"] == apcore_surfaces.mcp.__version__
+            assert call_kwargs.kwargs["version"] == apcore_kit.mcp.__version__
 
     def test_serve_with_executor(self, executor):
         """serve() accepts an Executor and extracts its registry."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter") as mock_router_cls,
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter") as mock_router_cls,
         ):
             mock_factory = mock_factory_cls.return_value
             mock_factory.create_server.return_value = MagicMock()

@@ -17,7 +17,7 @@ from urllib.request import urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "apcore-surfaces"
+NAME = "apcore-kit"
 STABLE_VERSION_PATTERN = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 VERSION_PATTERN = rf"{STABLE_VERSION_PATTERN}(?:-rc\.[1-9][0-9]*)?"
 COMMIT_PATTERN = r"[0-9a-f]{40}"
@@ -35,7 +35,7 @@ def artifact_names(version: str) -> dict[str, tuple[str, ...]]:
         raise ValueError(f"Unsupported Surfaces version: {version}")
     python_version = version.replace("-rc.", "rc")
     return {
-        "pypi": (f"apcore_surfaces-{python_version}-py3-none-any.whl", f"apcore_surfaces-{python_version}.tar.gz"),
+        "pypi": (f"apcore_kit-{python_version}-py3-none-any.whl", f"apcore_kit-{python_version}.tar.gz"),
         "npm": (f"{NAME}-{version}.tgz",),
         "crates.io": (f"{NAME}-{version}.crate",),
     }
@@ -48,7 +48,7 @@ def parse_tags(tags: object) -> dict[str, str]:
     for sdk in SDK_REGISTRIES:
         if sdk not in tags:
             continue
-        prefix = f"surfaces/{sdk}/v"
+        prefix = f"kit/{sdk}/v"
         tag = tags[sdk]
         if not isinstance(tag, str) or not re.fullmatch(rf"{prefix}{VERSION_PATTERN}", tag):
             raise ValueError(f"Expected a {sdk} tag of the form {prefix}X.Y.Z or {prefix}X.Y.Z-rc.N")
@@ -138,11 +138,11 @@ def allow_prerelease(manifest: Path, version: str) -> None:
     data = manifest.read_text()
     if manifest.name == "pyproject.toml":
         # Keep extras and environment markers on each dependency occurrence.
-        pattern = r'''(["']apcore-surfaces(?:\[[^"'\]]+\])?)[ \t]*[<>=!~][^"';\n]*'''
+        pattern = r'''(["']apcore-kit(?:\[[^"'\]]+\])?)[ \t]*[<>=!~][^"';\n]*'''
         value = version.replace("-rc.", "rc")
         data, count = re.subn(pattern, lambda match: match[1] + "==" + value, data)
     elif manifest.name == "Cargo.toml":
-        pattern = r'(?m)^(apcore-surfaces\s*=\s*\{[^\n}]*?\bversion\s*=\s*")[^"]+("[^\n]*\})'
+        pattern = r'(?m)^(apcore-kit\s*=\s*\{[^\n}]*?\bversion\s*=\s*")[^"]+("[^\n]*\})'
         data, count = re.subn(pattern, lambda match: match[1] + "=" + version + match[2], data)
     else:
         raise ValueError(f"Unsupported consumer manifest: {manifest.name}")
@@ -158,7 +158,7 @@ def check_release_assets(directory: Path, versions: dict[str, str]) -> None:
     if "pypi" in artifacts:
         wheel, sdist = artifacts["pypi"]
         with zipfile.ZipFile(directory / wheel) as archive:
-            if archive.read("apcore_surfaces/a2a/explorer/index.html") != explorer.read_bytes():
+            if archive.read("apcore_kit/a2a/explorer/index.html") != explorer.read_bytes():
                 raise ValueError(f"Explorer asset in {wheel} differs from source")
         members[sdist] = {f"{sdist.removesuffix('.tar.gz')}/{EXPLORER}": explorer}
     if "crates.io" in artifacts:

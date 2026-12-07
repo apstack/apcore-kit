@@ -35,7 +35,7 @@ description: "Project manifest for apcore-cli: the FE-01 through FE-15 feature t
 
 ## Requirement Traceability
 
-Maps high-level requirements (from the original CLI idea draft, archived with the pre-unification repositories — see [`migration/sources.tsv`](https://github.com/apstack/apcore-surfaces/blob/main/migration/sources.tsv)) to feature-level requirements.
+Maps high-level requirements (from the original CLI idea draft, archived with the pre-unification repositories — see [`migration/sources.tsv`](https://github.com/apstack/apcore-kit/blob/main/migration/sources.tsv)) to feature-level requirements.
 
 | Idea Req | Description | Feature Specs |
 |----------|-------------|---------------|

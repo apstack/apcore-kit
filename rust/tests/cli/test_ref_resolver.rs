@@ -1,7 +1,7 @@
 // apcore-cli — Integration tests for JSON Schema $ref inliner.
 // Protocol spec: FE-08
 
-use apcore_surfaces::cli::ref_resolver::{resolve_refs, RefResolverError};
+use apcore_kit::cli::ref_resolver::{resolve_refs, RefResolverError};
 use serde_json::json;
 
 #[test]

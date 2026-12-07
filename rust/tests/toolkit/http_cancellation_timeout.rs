@@ -5,7 +5,7 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use apcore::{cancel::CancelToken, errors::ErrorCode, Context, Registry};
-use apcore_surfaces::toolkit::{
+use apcore_kit::toolkit::{
     output::http_proxy_writer::HTTPProxyRegistryWriter, types::ScannedModule,
 };
 use serde_json::json;
@@ -210,7 +210,7 @@ async fn test_dropping_proxy_execution_closes_owned_http_work() {
 
 #[tokio::test]
 async fn test_openapi_timeout_covers_headers_and_slow_response_bodies() {
-    use apcore_surfaces::toolkit::openapi_scanner::{
+    use apcore_kit::toolkit::openapi_scanner::{
         load_spec_with_options, LoadSpecError, LoadSpecOptions,
     };
     for (drip, delay_headers) in [(false, true), (false, false), (true, false)] {

@@ -14,5 +14,5 @@ class ExplorerBuildHook(BuildHookInterface):
         source = project / asset
         if not source.is_file():
             source = project.parent / asset
-        target = asset if self.target_name == "sdist" else Path("apcore_surfaces/a2a/explorer/index.html")
+        target = asset if self.target_name == "sdist" else Path("apcore_kit/a2a/explorer/index.html")
         build_data["force_include"][str(source)] = target.as_posix()

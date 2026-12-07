@@ -160,7 +160,7 @@ static DOCS_URL: Mutex<Option<String>> = Mutex::new(None);
 ///
 /// # Example
 /// ```
-/// apcore_surfaces::cli::cli::set_docs_url(Some("https://docs.apcore.dev/cli".into()));
+/// apcore_kit::cli::cli::set_docs_url(Some("https://docs.apcore.dev/cli".into()));
 /// ```
 pub fn set_docs_url(url: Option<String>) {
     if let Ok(mut guard) = DOCS_URL.lock() {

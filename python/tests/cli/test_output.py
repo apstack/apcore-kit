@@ -3,7 +3,7 @@
 import json
 from unittest.mock import MagicMock
 
-from apcore_surfaces.cli.output import (
+from apcore_kit.cli.output import (
     _truncate,
     format_exec_result,
     format_module_detail,
@@ -182,7 +182,7 @@ class TestFormatModuleList:
 class TestAnnotationsToDictErrors:
     def test_annotations_to_dict_attribute_error_returns_none(self):
         """Narrowed except must return None cleanly without crash."""
-        from apcore_surfaces.cli.output import _annotations_to_dict
+        from apcore_kit.cli.output import _annotations_to_dict
 
         class Bad:
             @property

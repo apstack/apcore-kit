@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.cli.validate (FE-11 — D9-005).
+"""Tests for apcore_kit.cli.validate (FE-11 — D9-005).
 
 Covers the pure helpers extracted from cli.py during the cross-SDK leanness
 pass to mirror apcore-cli-rust/src/validate.rs:
@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 import pytest
 
-from apcore_surfaces.cli.validate import first_failed_exit_code, format_preflight_result
+from apcore_kit.cli.validate import first_failed_exit_code, format_preflight_result
 
 
 @dataclass
@@ -110,7 +110,7 @@ class TestFormatPreflightResultJson:
 
     def _capture_json(self, result: _Result, fmt: str | None = "json") -> dict[str, Any]:
         buf = StringIO()
-        with patch("sys.stdout", buf), patch("apcore_surfaces.cli.output.resolve_format", return_value=fmt or "json"):
+        with patch("sys.stdout", buf), patch("apcore_kit.cli.output.resolve_format", return_value=fmt or "json"):
             format_preflight_result(result, fmt)
         # click.echo writes to sys.stdout patched above
         return json.loads(buf.getvalue())
@@ -156,7 +156,7 @@ class TestFormatPreflightResultJson:
         """Pipelines (non-TTY) should always receive JSON regardless of fmt."""
         result = _Result(valid=True, requires_approval=False, checks=[_Check("module_id", passed=True)])
         buf = StringIO()  # StringIO is not a TTY — isatty() returns False
-        with patch("sys.stdout", buf), patch("apcore_surfaces.cli.output.resolve_format", return_value="table"):
+        with patch("sys.stdout", buf), patch("apcore_kit.cli.output.resolve_format", return_value="table"):
             format_preflight_result(result, fmt=None)
         # Output must still be valid JSON since stdout.isatty() is False.
         parsed = json.loads(buf.getvalue())
@@ -171,7 +171,7 @@ class TestFormatPreflightResultTty:
         # Force a TTY-like stdout so the TTY branch is taken.
         with (
             patch("sys.stdout") as mock_stdout,
-            patch("apcore_surfaces.cli.output.resolve_format", return_value=fmt or "table"),
+            patch("apcore_kit.cli.output.resolve_format", return_value=fmt or "table"),
             patch("click.echo", side_effect=lambda *args, **kwargs: buf.write((args[0] if args else "") + "\n")),
         ):
             mock_stdout.isatty.return_value = True

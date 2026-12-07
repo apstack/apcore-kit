@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from apcore_surfaces import toolkit
-from apcore_surfaces.toolkit.formatting import markdown
+from apcore_kit import toolkit
+from apcore_kit.toolkit.formatting import markdown
 
 
-@pytest.mark.parametrize("package", ["apcore_toolkit", "apcore_surfaces.toolkit"])
+@pytest.mark.parametrize("package", ["apcore_toolkit", "apcore_kit.toolkit"])
 def test_formatters_resolve_through_both_package_names(package):
     assert toolkit.resolve_formatter_target(f"{package}.to_markdown") is toolkit.to_markdown
     assert toolkit.resolve_formatter_target(f"{package}.formatting.markdown.to_markdown") is markdown.to_markdown

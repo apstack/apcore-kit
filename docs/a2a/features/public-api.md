@@ -24,8 +24,8 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 
     ```python
     # Top-level public exports:
-    from apcore_surfaces.a2a._serve import serve, async_serve
-    from apcore_surfaces.a2a.client import A2AClient
+    from apcore_kit.a2a._serve import serve, async_serve
+    from apcore_kit.a2a.client import A2AClient
 
     __all__ = [
         "serve",
@@ -81,7 +81,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
     // and by `apcore-a2a --version`.
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-    pub use apcore_surfaces::a2a::{
+    pub use apcore_kit::a2a::{
         serve, async_serve, async_serve_with_auth, build_app, build_app_with_auth,
         APCoreA2A, APCoreA2ABuilder, APCoreA2AConfig, APCoreA2AError, BackendSource,
     };
@@ -385,7 +385,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
     ```rust
     // build_app() returns an axum Router you can drive with tower's
     // oneshot test harness (no network needed).
-    use apcore_surfaces::a2a::{build_app, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
     use tower::ServiceExt; // for `oneshot`
     use std::path::PathBuf;
 
@@ -413,7 +413,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 
     ```typescript
     import express from "express";
-    import { asyncServe } from "apcore-surfaces/a2a";
+    import { asyncServe } from "apcore-kit/a2a";
     const outer = express();
     const a2aApp = await asyncServe(registry, { url: "https://example.com/a2a" });
     outer.use("/a2a", a2aApp);
@@ -423,7 +423,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{build_app, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
     use axum::Router;
     use std::path::PathBuf;
 
@@ -442,8 +442,8 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 === "Python"
 
     ```python
-    # In python/src/apcore_surfaces/a2a/__init__.py:
-    from apcore_surfaces.a2a.client import A2AClient
+    # In python/src/apcore_kit/a2a/__init__.py:
+    from apcore_kit.a2a.client import A2AClient
     ```
 
 === "TypeScript"
@@ -465,7 +465,7 @@ Available at package level for convenience:
 === "Python"
 
     ```python
-    from apcore_surfaces.a2a import A2AClient
+    from apcore_kit.a2a import A2AClient
 
     async with A2AClient("https://agent.example.com") as client:
         card = await client.discover()
@@ -474,7 +474,7 @@ Available at package level for convenience:
 === "TypeScript"
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("https://agent.example.com");
     const card = await client.discover();
@@ -484,7 +484,7 @@ Available at package level for convenience:
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
 
     let client = A2AClient::new("https://agent.example.com");
     let card = client.discover().await?;
@@ -500,7 +500,7 @@ Available at package level for convenience:
 === "Python"
 
     ```python
-    import apcore_surfaces.a2a
+    import apcore_kit.a2a
     from my_modules import registry
 
     apcore_a2a.serve(registry)
@@ -509,14 +509,14 @@ Available at package level for convenience:
 === "TypeScript"
 
     ```typescript
-    import { serve } from "apcore-surfaces/a2a";
+    import { serve } from "apcore-kit/a2a";
     serve(registry, { name: "My Agent", port: 8000 });
     ```
 
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{serve, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
     use std::path::PathBuf;
 
     #[tokio::main]
@@ -533,8 +533,8 @@ Available at package level for convenience:
 === "Python"
 
     ```python
-    from apcore_surfaces.a2a import serve
-    from apcore_surfaces.a2a.auth import JWTAuthenticator
+    from apcore_kit.a2a import serve
+    from apcore_kit.a2a.auth import JWTAuthenticator
 
     auth = JWTAuthenticator(key=os.environ["APCORE_JWT_SECRET"])
     serve(registry, auth=auth, push_notifications=True, port=8080)
@@ -543,7 +543,7 @@ Available at package level for convenience:
 === "TypeScript"
 
     ```typescript
-    import { serve, JWTAuthenticator } from "apcore-surfaces/a2a";
+    import { serve, JWTAuthenticator } from "apcore-kit/a2a";
 
     const auth = new JWTAuthenticator(process.env.APCORE_JWT_SECRET!);
     serve(registry, { auth, pushNotifications: true, port: 8080 });
@@ -554,7 +554,7 @@ Available at package level for convenience:
     ```rust
     // Rust passes auth via async_serve_with_auth (no auth config field);
     // push-notification routes are always served.
-    use apcore_surfaces::a2a::{async_serve_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
+    use apcore_kit::a2a::{async_serve_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
     use std::{path::PathBuf, sync::Arc};
 
     let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
@@ -568,7 +568,7 @@ Available at package level for convenience:
 === "Python"
 
     ```python
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     app = await async_serve(registry, url="https://myagent.example.com")
     # app is a Starlette instance — pass to uvicorn, gunicorn, etc.
@@ -577,7 +577,7 @@ Available at package level for convenience:
 === "TypeScript"
 
     ```typescript
-    import { asyncServe } from "apcore-surfaces/a2a";
+    import { asyncServe } from "apcore-kit/a2a";
 
     const app = await asyncServe(registry, { url: "https://myagent.example.com" });
     // app is an Express instance — mount it or pass to http.createServer().
@@ -586,7 +586,7 @@ Available at package level for convenience:
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{build_app, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
     use std::path::PathBuf;
 
     let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
@@ -602,7 +602,7 @@ Available at package level for convenience:
 === "Python"
 
     ```
-    python/src/apcore_surfaces/a2a
+    python/src/apcore_kit/a2a
         __init__.py      # exports: serve, async_serve, A2AClient, __version__,
                          #          + re-exports from auth, adapters, server submodules
         _serve.py        # serve(), async_serve() implementations

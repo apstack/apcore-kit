@@ -4,8 +4,8 @@ use crate::mcp_common as common;
 
 use apcore::module::ModuleAnnotations;
 use apcore::registry::ModuleDescriptor;
-use apcore_surfaces::mcp::server::factory::MCPServerFactory;
-use apcore_surfaces::mcp::{AnthropicConverter, ConvertOptions, OpenAIConverter, SchemaConverter};
+use apcore_kit::mcp::server::factory::MCPServerFactory;
+use apcore_kit::mcp::{AnthropicConverter, ConvertOptions, OpenAIConverter, SchemaConverter};
 use serde_json::{json, Value};
 
 #[test]

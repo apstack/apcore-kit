@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from apcore_surfaces import _commands
+from apcore_kit import _commands
 
 
 @pytest.mark.parametrize("component", ["mcp", "a2a", "cli"])
@@ -12,7 +12,7 @@ def test_missing_extra_preserves_command_help_and_version(monkeypatch, capsys, c
 
     monkeypatch.setattr(sys, "argv", [f"apcore-{component}", "--help"])
     assert command() == 0
-    assert f"apcore-surfaces[{component}]" in capsys.readouterr().out
+    assert f"apcore-kit[{component}]" in capsys.readouterr().out
 
     monkeypatch.setattr(sys, "argv", [f"apcore-{component}", "--version"])
     assert command() == 0
@@ -20,7 +20,7 @@ def test_missing_extra_preserves_command_help_and_version(monkeypatch, capsys, c
 
     monkeypatch.setattr(sys, "argv", [f"apcore-{component}", "--extensions-dir", "extensions"])
     assert command() == 2
-    assert f"apcore-surfaces[{component}]" in capsys.readouterr().err
+    assert f"apcore-kit[{component}]" in capsys.readouterr().err
 
 
 def test_present_extra_does_not_hide_unexpected_module_error(monkeypatch):
@@ -36,12 +36,12 @@ def test_present_extra_does_not_hide_unexpected_module_error(monkeypatch):
 
 
 def test_missing_optional_http_client_names_the_matching_extra(monkeypatch):
-    from apcore_surfaces.toolkit import load_spec
-    from apcore_surfaces.toolkit.auth.transport import HttpxTransport, PreparedRequest
+    from apcore_kit.toolkit import load_spec
+    from apcore_kit.toolkit.auth.transport import HttpxTransport, PreparedRequest
 
     monkeypatch.setitem(sys.modules, "httpx", None)
-    with pytest.raises(ModuleNotFoundError, match=r"apcore-surfaces\[openapi\]"):
+    with pytest.raises(ModuleNotFoundError, match=r"apcore-kit\[openapi\]"):
         load_spec("https://example.invalid/spec.json")
     request = PreparedRequest(kind="device", url="https://example.invalid")
-    with pytest.raises(ModuleNotFoundError, match=r"apcore-surfaces\[auth\]"):
+    with pytest.raises(ModuleNotFoundError, match=r"apcore-kit\[auth\]"):
         HttpxTransport().send(request)

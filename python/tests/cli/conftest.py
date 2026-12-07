@@ -30,7 +30,7 @@ def _redirect_default_audit_log(tmp_path_factory):
     for the session is transparent — a test that passes an explicit ``path=``
     is unaffected — and leaves the file where it belongs in production.
     """
-    from apcore_surfaces.cli.security.audit import AuditLogger
+    from apcore_kit.cli.security.audit import AuditLogger
 
     original = AuditLogger.DEFAULT_PATH
     AuditLogger.DEFAULT_PATH = tmp_path_factory.mktemp("apcore-cli-audit") / "audit.jsonl"
@@ -41,7 +41,7 @@ def _redirect_default_audit_log(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def _clean_audit_logger():
     """Ensure global _audit_logger is reset after every test (LOW-2 fix)."""
-    from apcore_surfaces.cli.cli import set_audit_logger
+    from apcore_kit.cli.cli import set_audit_logger
 
     yield
     set_audit_logger(None)
@@ -55,7 +55,7 @@ def _clean_acl_globals():
     ``set_cli_acl`` (the §6.2 warning and the §4.10 sandbox gate) are module-level
     like ``set_audit_logger``, so they leak across tests unless cleared.
     """
-    from apcore_surfaces.cli.acl_loader import set_cli_acl, set_cli_identity
+    from apcore_kit.cli.acl_loader import set_cli_acl, set_cli_identity
 
     set_cli_identity(None)
     set_cli_acl(None)

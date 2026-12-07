@@ -157,17 +157,20 @@ version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e099a72c7c2b25aa36b41352594b7df3c15e53bfcb87aaf574e4d85cd343e582"
 dependencies = [
+ "apcore-macros",
  "async-stream",
  "async-trait",
  "chrono",
  "dashmap",
  "futures-core",
  "futures-util",
+ "h2",
  "jsonschema 0.28.3",
  "notify",
  "parking_lot",
  "referencing 0.28.3",
  "regex",
+ "reqwest",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -176,18 +179,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
 [[package]]
-name = "apcore-surfaces"
-version = "0.1.1"
+name = "apcore-kit"
+version = "0.2.0"
 dependencies = [
  "a2a-lf",
  "aes-gcm",
  "anyhow",
  "apcore",
- "apcore-surfaces",
+ "apcore-kit",
  "async-stream",
  "async-trait",
  "axum",
@@ -241,6 +245,17 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "apcore-macros"
+version = "0.34.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f79688fe33046be41ba97a19f34a932ccf8ce9cdd45a5c88036fdef8fba51390"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

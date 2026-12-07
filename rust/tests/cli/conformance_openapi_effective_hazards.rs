@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use apcore_surfaces::cli::detect_effective_proxy_hazards;
-use apcore_surfaces::toolkit::{OpenAPIScanner, ScanOptions, ScannedModule};
+use apcore_kit::cli::detect_effective_proxy_hazards;
+use apcore_kit::toolkit::{OpenAPIScanner, ScanOptions, ScannedModule};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,7 +29,7 @@ struct FixtureModule {
 fn fixture_path(filename: &str) -> PathBuf {
     let root = std::env::var_os("APCORE_CLI_SPEC_REPO")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")));
+        .unwrap_or_else(|| PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")));
     root.join("conformance/cli/fixtures").join(filename)
 }
 

@@ -1,4 +1,4 @@
-name: Deploy Surfaces documentation
+name: Deploy Kit documentation
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       release_run_id:
-        description: Optional successful Surfaces release verification run ID (omit to deploy current main docs)
+        description: Optional successful Kit release verification run ID (omit to deploy current main docs)
         required: false
         type: string
       previous_release_run_ids:
@@ -19,7 +19,7 @@ on:
         required: false
         type: string
   workflow_run:
-    workflows: [Verify Surfaces release]
+    workflows: [Verify Kit release]
     branches: [main]
     types: [completed]
 
@@ -35,7 +35,7 @@ permissions:
 jobs:
   request:
     if: >-
-      github.repository == 'apstack/apcore-surfaces' &&
+      github.repository == 'apstack/apcore-kit' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'workflow_dispatch' &&
@@ -56,8 +56,8 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
             [[ "$COMPLETED_RELEASE" =~ ^[1-9][0-9]*$ ]]
-            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COMPLETED_RELEASE/artifacts?name=surfaces-pages-request" \
-              --jq '[.artifacts[] | select(.name == "surfaces-pages-request" and (.expired | not))] | length')
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COMPLETED_RELEASE/artifacts?name=kit-pages-request" \
+              --jq '[.artifacts[] | select(.name == "kit-pages-request" and (.expired | not))] | length')
             if [[ "$count" != 1 ]]; then exit 0; fi
             printf 'release_run=%s\n' "$COMPLETED_RELEASE" >> "$GITHUB_OUTPUT"
           else
@@ -100,7 +100,7 @@ jobs:
       - name: Build documentation
         shell: bash
         env:
-          SURFACES_PAGES_RELEASE: ${{ steps.release.outputs.context }}
+          KIT_PAGES_RELEASE: ${{ steps.release.outputs.context }}
         run: ./scripts/build-site.sh _site
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -125,7 +125,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ needs.build.outputs.release }}
         run: |
-          environment=surfaces-pages-versions
+          environment=kit-pages-versions
           task=record-pages-versions
           deployment=$(jq -c --arg environment "$environment" --arg task "$task" --arg run "$GITHUB_RUN_ID" '{
             ref: .commit, environment: $environment, task: $task, auto_merge: false, required_contexts: [],

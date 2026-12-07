@@ -50,12 +50,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use apcore_surfaces::toolkit::auth::client::DeviceAuthClient;
-use apcore_surfaces::toolkit::auth::encoding::form_decode;
-use apcore_surfaces::toolkit::auth::request::{
+use apcore_kit::toolkit::auth::client::DeviceAuthClient;
+use apcore_kit::toolkit::auth::encoding::form_decode;
+use apcore_kit::toolkit::auth::request::{
     device_params, prepare_request, refresh_params, token_params,
 };
-use apcore_surfaces::toolkit::auth::{
+use apcore_kit::toolkit::auth::{
     classify, decode_body, decode_response, discovery_candidates, normalise_device_body,
     validate_error_aliases, AuthRuntime, BodyEncoding, ClientAuthMethod, DeviceAuthConfig,
     DeviceAuthError, DeviceCodeGrant, ExpiryCause, FileTokenStore, HttpResponse, HttpTransport,
@@ -73,7 +73,7 @@ const TOKEN_ENDPOINT: &str = "https://e.example/token";
 
 fn conformance_dir() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES").map_or_else(
-        || PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
+        || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
         PathBuf::from,
     )
 }
@@ -188,13 +188,13 @@ impl FakeTime {
         }
     }
 
-    fn clock(&self) -> apcore_surfaces::toolkit::auth::ClockFn {
+    fn clock(&self) -> apcore_kit::toolkit::auth::ClockFn {
         let base = self.base;
         let elapsed = Arc::clone(&self.elapsed);
         Arc::new(move || base + *elapsed.lock().expect("clock lock"))
     }
 
-    fn sleep(&self) -> apcore_surfaces::toolkit::auth::SleepFn {
+    fn sleep(&self) -> apcore_kit::toolkit::auth::SleepFn {
         let elapsed = Arc::clone(&self.elapsed);
         let delays = Arc::clone(&self.delays);
         Arc::new(move |duration| {
@@ -209,7 +209,7 @@ impl FakeTime {
     }
 }
 
-fn pinned_wall_clock(now: u64) -> apcore_surfaces::toolkit::auth::WallClockFn {
+fn pinned_wall_clock(now: u64) -> apcore_kit::toolkit::auth::WallClockFn {
     Arc::new(move || std::time::UNIX_EPOCH + Duration::from_secs(now))
 }
 

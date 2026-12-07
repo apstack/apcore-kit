@@ -7,7 +7,7 @@
 **Turn your APCore modules into command-line tools — with the same validation, approval,
 and audit trail as every other caller.**
 
-The CLI surface in `apcore-surfaces` reads your module registry and generates one command per module, with flags
+The CLI surface in `apcore-kit` reads your module registry and generates one command per module, with flags
 derived from the module's JSON Schema. It is the terminal-facing surface of APCore, next
 to [MCP](../mcp/index.md) for AI clients and [A2A](../a2a/index.md) for other agents.
 
@@ -33,7 +33,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 === "Python"
 
     ```bash
-    pip install 'apcore-surfaces[cli]'
+    pip install 'apcore-kit[cli]'
     ```
 
     Requires Python 3.11+ and Core 0.34.1. The `apcore-cli` command is installed with the
@@ -42,7 +42,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     ```
 
     Requires Node.js 20.10+ and Core 0.34.1. Run it with `npm exec -- apcore-cli …` or
@@ -51,19 +51,19 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 === "Rust"
 
     ```bash
-    cargo install apcore-surfaces --locked --features cli --bin apcore-cli
+    cargo install apcore-kit --locked --features cli --bin apcore-cli
     ```
 
     Requires Rust 1.88+. For library embedding, add the crate with
-    `apcore-surfaces = { version = "0.1", features = ["cli"] }` instead.
+    `apcore-kit = { version = "0.1", features = ["cli"] }` instead.
 
 ## First run
 
 The Python SDK ships example modules you can run immediately:
 
 ```bash
-git clone https://github.com/apstack/apcore-surfaces.git
-cd apcore-surfaces
+git clone https://github.com/apstack/apcore-kit.git
+cd apcore-kit
 pip install -e './python[cli]'
 export APCORE_EXTENSIONS_ROOT=python/examples/cli/extensions
 
@@ -93,7 +93,7 @@ commands of your own, or reuse a registry you already built.
 === "Python"
 
     ```python
-    from apcore_surfaces.cli import create_cli
+    from apcore_kit.cli import create_cli
 
     # Standalone mode: the CLI owns discovery and argument parsing
     cli = create_cli(extensions_dir="./extensions", prog_name="myapp")
@@ -125,7 +125,7 @@ commands of your own, or reuse a registry you already built.
 === "TypeScript"
 
     ```typescript
-    import { createCli } from "apcore-surfaces/cli";
+    import { createCli } from "apcore-kit/cli";
 
     const cli = createCli({ extensionsDir: "./extensions", progName: "myapp" });
 
@@ -151,7 +151,7 @@ commands of your own, or reuse a registry you already built.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::cli::{cli::exec_command, dispatch_module_with_result};
+    use apcore_kit::cli::{cli::exec_command, dispatch_module_with_result};
 
     let matches = exec_command().try_get_matches_from(["exec", "math.add"])?;
     let result = dispatch_module_with_result(
@@ -210,4 +210,4 @@ commands of your own, or reuse a registry you already built.
 
 ## License
 
-Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-surfaces/blob/main/LICENSE).
+Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-kit/blob/main/LICENSE).

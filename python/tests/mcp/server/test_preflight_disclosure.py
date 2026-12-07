@@ -40,7 +40,7 @@ from apcore.executor import Executor
 from apcore.module import Module, ModuleAnnotations
 from apcore.schema.loader import SchemaLoader
 
-from apcore_surfaces.mcp.server.async_task_bridge import AsyncTaskBridge
+from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
 
 # Sentinels chosen so that a plain substring search over the serialised envelope
 # is a sufficient leak assertion: neither string can arise from any value the

@@ -1,9 +1,9 @@
-//! Integration tests for the `apcore_surfaces::mcp::explorer` public API.
+//! Integration tests for the `apcore_kit::mcp::explorer` public API.
 //!
 //! These tests exercise the explorer mount through the *crate's* public
 //! surface (not internal helpers), so they catch breakage in:
 //!
-//! - The set of types re-exported under `apcore_surfaces::mcp::explorer::*`.
+//! - The set of types re-exported under `apcore_kit::mcp::explorer::*`.
 //! - The basic GET routes for the HTML page and the JSON tools listing.
 //! - The auth integration point (`Authenticator` + `AUTH_IDENTITY`).
 //!
@@ -21,10 +21,10 @@ use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use apcore_surfaces::mcp::explorer::{
+use apcore_kit::mcp::explorer::{
     create_explorer_mount, ExplorerConfig, HandleCallFn, ToolInfo,
 };
-use apcore_surfaces::mcp::{Authenticator, Identity};
+use apcore_kit::mcp::{Authenticator, Identity};
 
 // -- Fixtures ----------------------------------------------------------------
 

@@ -7,7 +7,7 @@
 **Serve your APCore modules as an A2A 1.0 agent: a discovery Agent Card, skills generated
 from module metadata, and the full task lifecycle — without hand-written JSON-RPC.**
 
-The A2A surface in `apcore-surfaces` reads your registry and publishes it over the
+The A2A surface in `apcore-kit` reads your registry and publishes it over the
 [Agent-to-Agent protocol](https://google.github.io/A2A/). Another agent can discover your
 capabilities, invoke them, stream progress, cancel work, and receive webhook updates.
 There is also a client, so your service can call other agents with the same types.
@@ -23,7 +23,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 === "Python"
 
     ```bash
-    pip install 'apcore-surfaces[a2a]'
+    pip install 'apcore-kit[a2a]'
     ```
 
     Requires Python 3.11+ and Core 0.34.1.
@@ -31,7 +31,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     ```
 
     Requires Node.js 20.10+ and Core 0.34.1.
@@ -39,8 +39,8 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 === "Rust"
 
     ```bash
-    cargo add apcore-surfaces --features a2a
-    cargo install apcore-surfaces --locked --features a2a --bin apcore-a2a
+    cargo add apcore-kit --features a2a
+    cargo install apcore-kit --locked --features a2a --bin apcore-a2a
     ```
 
     Requires Rust 1.88+ and Core 0.34.1.
@@ -51,7 +51,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.a2a import serve
+    from apcore_kit.a2a import serve
 
     registry = Registry(extensions_dir="./extensions")
     registry.discover()
@@ -63,7 +63,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 
     ```typescript
     import { Registry } from "apcore-js/full";
-    import { serve } from "apcore-surfaces/a2a";
+    import { serve } from "apcore-kit/a2a";
 
     const registry = new Registry({ extensionsDir: "./extensions" });
     await registry.discover();
@@ -74,7 +74,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{serve, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -110,7 +110,7 @@ delivery.
 
     ```python
     import asyncio
-    from apcore_surfaces.a2a import A2AClient
+    from apcore_kit.a2a import A2AClient
 
     async def main():
         async with A2AClient("http://remote-agent:8000") as client:
@@ -129,7 +129,7 @@ delivery.
 === "TypeScript"
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("http://remote-agent:8000");
 
@@ -148,7 +148,7 @@ delivery.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
     use serde_json::json;
 
     let client = A2AClient::new("http://remote-agent:8000");
@@ -225,4 +225,4 @@ The full feature list is in the [Feature Map](features/overview.md).
 
 ## License
 
-Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-surfaces/blob/main/LICENSE).
+Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-kit/blob/main/LICENSE).

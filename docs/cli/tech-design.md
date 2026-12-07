@@ -214,7 +214,7 @@ This decision is recorded as ADR-08.
 **Entry point (default, this package):**
 ```toml
 [project.scripts]
-apcore-surfaces = { version = "0.1", features = ["cli"] }
+apcore-kit = { version = "0.1", features = ["cli"] }
 ```
 
 **Downstream project entry point:**
@@ -227,7 +227,7 @@ myproject = "apcore_cli.__main__:main"
 
 **Explicit override (programmatic):**
 ```python
-from apcore_surfaces.cli.__main__ import main
+from apcore_kit.cli.__main__ import main
 main(prog_name="myproject")
 ```
 
@@ -635,15 +635,15 @@ flowchart TD
 
 | Component | Module Path | SRS Requirements | Priority | Feature Spec |
 |-----------|-------------|------------------|----------|--------------|
-| **Core Dispatcher** | `python/src/apcore_surfaces/cli/cli.py` | FR-DISP-001 through FR-DISP-006 | P0 | `docs/features/core-dispatcher.md` |
-| **Grouped Commands** | `python/src/apcore_surfaces/cli/cli.py` | FR-DISP-001, FR-DISP-002 | P0 | `docs/features/grouped-commands.md` |
-| **Schema Parser** | `python/src/apcore_surfaces/cli/schema_parser.py` | FR-SCHEMA-001 through FR-SCHEMA-006 | P0 | `docs/features/schema-parser.md` |
-| **Approval Gate** | `python/src/apcore_surfaces/cli/approval.py` | FR-APPR-001 through FR-APPR-005 | P1 | `docs/features/approval-gate.md` |
-| **Discovery** | `python/src/apcore_surfaces/cli/discovery.py` | FR-DISC-001 through FR-DISC-004 | P1 | `docs/features/discovery.md` |
-| **Security Manager** | `python/src/apcore_surfaces/cli/security/` | FR-SEC-001 through FR-SEC-004 | P1/P2 | `docs/features/security.md` |
-| **Shell Integration** | `python/src/apcore_surfaces/cli/shell.py` | FR-SHELL-001, FR-SHELL-002 | P2 | `docs/features/shell-integration.md` |
-| **Config Resolver** | `python/src/apcore_surfaces/cli/config.py` | FR-DISP-005 | P0 | `docs/features/config-resolver.md` |
-| **Output Formatter** | `python/src/apcore_surfaces/cli/output.py` | FR-DISC-004 | P1 | `docs/features/output-formatter.md` |
+| **Core Dispatcher** | `python/src/apcore_kit/cli/cli.py` | FR-DISP-001 through FR-DISP-006 | P0 | `docs/features/core-dispatcher.md` |
+| **Grouped Commands** | `python/src/apcore_kit/cli/cli.py` | FR-DISP-001, FR-DISP-002 | P0 | `docs/features/grouped-commands.md` |
+| **Schema Parser** | `python/src/apcore_kit/cli/schema_parser.py` | FR-SCHEMA-001 through FR-SCHEMA-006 | P0 | `docs/features/schema-parser.md` |
+| **Approval Gate** | `python/src/apcore_kit/cli/approval.py` | FR-APPR-001 through FR-APPR-005 | P1 | `docs/features/approval-gate.md` |
+| **Discovery** | `python/src/apcore_kit/cli/discovery.py` | FR-DISC-001 through FR-DISC-004 | P1 | `docs/features/discovery.md` |
+| **Security Manager** | `python/src/apcore_kit/cli/security/` | FR-SEC-001 through FR-SEC-004 | P1/P2 | `docs/features/security.md` |
+| **Shell Integration** | `python/src/apcore_kit/cli/shell.py` | FR-SHELL-001, FR-SHELL-002 | P2 | `docs/features/shell-integration.md` |
+| **Config Resolver** | `python/src/apcore_kit/cli/config.py` | FR-DISP-005 | P0 | `docs/features/config-resolver.md` |
+| **Output Formatter** | `python/src/apcore_kit/cli/output.py` | FR-DISC-004 | P1 | `docs/features/output-formatter.md` |
 
 ### 8.2 Core Dispatcher
 
@@ -1063,7 +1063,7 @@ create_cli(
 ) -> click.Group
 ```
 
-**File:** `python/src/apcore_surfaces/cli/__main__.py`
+**File:** `python/src/apcore_kit/cli/__main__.py`
 
 **Purpose:** Factory function that assembles and returns the fully configured Click group. In v2.0, uses `GroupedModuleGroup` instead of `LazyModuleGroup`.
 
@@ -1369,7 +1369,7 @@ Logic steps:
 The Security Manager is organized as a sub-package with four components:
 
 ```
-python/src/apcore_surfaces/cli/security/
+python/src/apcore_kit/cli/security/
 ├── __init__.py          # Exports: AuthProvider, ConfigEncryptor, AuditLogger, Sandbox
 ├── auth.py              # API key authentication
 ├── config_encryptor.py  # Keyring + AES-256-GCM fallback
@@ -1788,7 +1788,7 @@ complete -F _myproject myproject
 
 **Usage:**
 ```typescript
-import { setDocsUrl } from 'apcore-surfaces/cli';
+import { setDocsUrl } from 'apcore-kit/cli';
 setDocsUrl('https://docs.apcore.dev/cli');
 ```
 
@@ -1937,7 +1937,7 @@ All exit codes aligned with apcore PROTOCOL_SPEC section 8.
 
 ### 8.12 Init Command Implementation
 
-**Feature**: FE-10 | **Module**: `python/src/apcore_surfaces/cli/init_cmd.py` | **Entry point**: `register_init_command(cli)`
+**Feature**: FE-10 | **Module**: `python/src/apcore_kit/cli/init_cmd.py` | **Entry point**: `register_init_command(cli)`
 
 #### 8.12.1 Command Structure
 
@@ -1997,14 +1997,14 @@ Before generating files, `MODULE_ID` is checked against `RESERVED_GROUP_NAMES = 
 
 | Module | Responsibility |
 |--------|---------------|
-| `python/src/apcore_surfaces/cli/approval.py` | `CliApprovalHandler` class; backward-compat `check_approval()` shim |
-| `python/src/apcore_surfaces/cli/system_cmd.py` | `health`, `usage`, `enable`, `disable`, `reload`, `config` commands; `register_system_commands(cli, executor)` |
-| `python/src/apcore_surfaces/cli/output.py` | Enhanced `format_module_list` (search/filter/sort flags); extended `--format` values (`csv`, `yaml`, `jsonl`); `--fields` dot-path selector in `format_exec_result` |
-| `python/src/apcore_surfaces/cli/cli.py` / `__main__.py` | `--trace`, `--stream`, `--strategy`, `--dry-run` wired through `build_module_command`; `extra_commands` collision detection |
+| `python/src/apcore_kit/cli/approval.py` | `CliApprovalHandler` class; backward-compat `check_approval()` shim |
+| `python/src/apcore_kit/cli/system_cmd.py` | `health`, `usage`, `enable`, `disable`, `reload`, `config` commands; `register_system_commands(cli, executor)` |
+| `python/src/apcore_kit/cli/output.py` | Enhanced `format_module_list` (search/filter/sort flags); extended `--format` values (`csv`, `yaml`, `jsonl`); `--fields` dot-path selector in `format_exec_result` |
+| `python/src/apcore_kit/cli/cli.py` / `__main__.py` | `--trace`, `--stream`, `--strategy`, `--dry-run` wired through `build_module_command`; `extra_commands` collision detection |
 
 #### 8.13.2 `CliApprovalHandler`
 
-Implements the apcore `ApprovalHandler` protocol in `python/src/apcore_surfaces/cli/approval.py`:
+Implements the apcore `ApprovalHandler` protocol in `python/src/apcore_kit/cli/approval.py`:
 
 ```python
 class CliApprovalHandler:
@@ -2017,7 +2017,7 @@ Behavior: auto-approves when `auto_approve=True` or `APCORE_CLI_AUTO_APPROVE=1`;
 
 #### 8.13.3 System Management Commands
 
-`register_system_commands(cli, executor)` in `python/src/apcore_surfaces/cli/system_cmd.py` probes `executor.validate("system.health.summary", {})` at registration time; if the module is absent it returns without adding any commands. When present it registers: `health`, `usage`, `enable`, `disable`, `reload`, `config`. Each command delegates to the corresponding `system.*` apcore module via `executor.call()`. `enable`/`disable`/`reload`/`config set` require `--reason` (enforced by Click) and trigger the standard approval gate.
+`register_system_commands(cli, executor)` in `python/src/apcore_kit/cli/system_cmd.py` probes `executor.validate("system.health.summary", {})` at registration time; if the module is absent it returns without adding any commands. When present it registers: `health`, `usage`, `enable`, `disable`, `reload`, `config`. Each command delegates to the corresponding `system.*` apcore module via `executor.call()`. `enable`/`disable`/`reload`/`config set` require `--reason` (enforced by Click) and trigger the standard approval gate.
 
 #### 8.13.4 Dry-Run / `validate` Command
 
@@ -2048,7 +2048,7 @@ Behavior: auto-approves when `auto_approve=True` or `APCORE_CLI_AUTO_APPROVE=1`;
 
 ### 8.14 Module Exposure Filter Implementation
 
-**Feature**: FE-12 | **Module**: `python/src/apcore_surfaces/cli/exposure.py`
+**Feature**: FE-12 | **Module**: `python/src/apcore_kit/cli/exposure.py`
 
 #### 8.14.1 `ExposureFilter` Class
 
@@ -2126,7 +2126,7 @@ The `list` command gains:
 
 ### 8.15 ACL Governance Implementation
 
-**Feature**: FE-14 | **Modules**: `python/src/apcore_surfaces/cli/acl_loader.py`, `python/src/apcore_surfaces/cli/acl_cmd.py`
+**Feature**: FE-14 | **Modules**: `python/src/apcore_kit/cli/acl_loader.py`, `python/src/apcore_kit/cli/acl_cmd.py`
 
 #### 8.15.1 Position in the architecture
 
@@ -2184,7 +2184,7 @@ The missing-path branch is a hard invariant, not a convenience: synthesizing an 
 
 ### 8.16 OpenAPI Import Implementation
 
-**Feature**: FE-15 | **Modules**: `python/src/apcore_surfaces/cli/openapi_cmd.py`, `python/src/apcore_surfaces/cli/openapi_source.py`
+**Feature**: FE-15 | **Modules**: `python/src/apcore_kit/cli/openapi_cmd.py`, `python/src/apcore_kit/cli/openapi_source.py`
 
 #### 8.16.1 Staging
 
@@ -2248,7 +2248,7 @@ The keys survive the round-trip: `YAMLWriter` emits `metadata` verbatim and `Bin
 | Encryption Fallback | `cryptography` | >= 41.0 | AES-256-GCM for headless environments. | FR-SEC-002 ADR-04 |
 | YAML Parsing | `pyyaml` | >= 6.0 | Config file parsing. | FR-DISP-005 |
 | Core Protocol | `apcore` | >= 0.17.1 | Registry, Executor, error hierarchy, display overlay, Config Bus, Execution Pipeline Strategy. | SRS §4.5 |
-| Distribution | PyPI | — | `pip install 'apcore-surfaces[cli]'` | User requirement |
+| Distribution | PyPI | — | `pip install 'apcore-kit[cli]'` | User requirement |
 
 ### 9.1 Naming Conventions
 
@@ -2303,7 +2303,7 @@ The keys survive the round-trip: `YAMLWriter` emits `metadata` verbatim and `Bin
 ```
 apcore-cli/
 ├── pyproject.toml                 # Package metadata, dependencies, entry point
-├── python/src/apcore_surfaces/cli
+├── python/src/apcore_kit/cli
 │   ├── __init__.py                # Package init, version
 │   ├── __main__.py                # Entry point: main()
 │   ├── factory.py                 # create_cli() (v0.5.1+)
@@ -2376,7 +2376,7 @@ apcore-cli/
 
 **Package name:** `apcore-cli`
 **Registry:** PyPI
-**Install command:** `pip install 'apcore-surfaces[cli]'`
+**Install command:** `pip install 'apcore-kit[cli]'`
 
 **Entry point (pyproject.toml):**
 ```toml
@@ -2394,12 +2394,12 @@ dependencies = [
 ]
 
 [project.scripts]
-apcore-surfaces = { version = "0.1", features = ["cli"] }
+apcore-kit = { version = "0.1", features = ["cli"] }
 ```
 
 ### 12.2 First-Run Experience
 
-1. User runs `pip install 'apcore-surfaces[cli]'`.
+1. User runs `pip install 'apcore-kit[cli]'`.
 2. User runs `apcore-cli --help` — system uses default `./extensions` path.
 3. If no extensions directory found, clear error message suggests `APCORE_EXTENSIONS_ROOT`.
 4. User sets env var or uses `--extensions-dir` flag.

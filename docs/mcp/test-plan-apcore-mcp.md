@@ -155,7 +155,7 @@ markers = [
 
 [tool.coverage.run]
 source = ["src/apcore_mcp"]
-omit = ["python/src/apcore_surfaces/mcp/__main__.py"]
+omit = ["python/src/apcore_kit/mcp/__main__.py"]
 
 [tool.coverage.report]
 fail_under = 90
@@ -2732,7 +2732,7 @@ public function by that name in any SDK.
   ```
 - **Steps:**
   1. Create a temp directory with a mock apcore module.
-  2. Start `python -m apcore_surfaces.mcp --extensions-dir <temp_dir>` as a subprocess.
+  2. Start `python -m apcore_kit.mcp --extensions-dir <temp_dir>` as a subprocess.
   3. Connect MCP client via stdio (reading subprocess stdout, writing to stdin).
   4. Send `tools/list` request.
   5. Assert response contains the mock module as a tool.
@@ -3545,7 +3545,7 @@ This subsection lists each v0.14.0 fix ID and the corresponding test cases or te
 | **OC-1** | TypeScript strict-mode walker parity | 6 TS regression tests in `apcore-mcp-typescript/tests/converters/openai.test.ts` |
 | **OC-5** | Rust `convert_registry` accepts `&Registry` directly + `convert_registry_json` snapshot variant | 4 Rust regression tests for `convert_registry`/`convert_registry_json` |
 | **JWT-1** | Cross-SDK Authenticator headers-map signature unification | regression: TS `authenticate(Record<string,string>)`, Python async `authenticate`, `extractHeaders` helper |
-| **AH-1** | Rust per-request elicit task-local | 4 regression tests for Rust `tokio::task_local! ELICIT_CALLBACK` in `apcore_surfaces::mcp::helpers` |
+| **AH-1** | Rust per-request elicit task-local | 4 regression tests for Rust `tokio::task_local! ELICIT_CALLBACK` in `apcore_kit::mcp::helpers` |
 | **EUI-1** | mcp-embedded-ui 0.4.0 `/validate` endpoint flow-through | integration tests TC-011 in all three SDKs covering POST `/tools/{name}/validate` |
 | **MID-5 / MID-6** | Bijection-guarded denormalize variants and middleware ordering fixes | 8 Python + 9 TypeScript + 5 Rust tests (per CHANGELOG 0.14.0) |
 
@@ -3836,7 +3836,7 @@ EXPECTED_OPENAI_STRICT_TOOL = {
 
 1. **All P0 test cases pass** (100% pass rate).
 2. **All P1 test cases pass** (>= 95% pass rate; any failures documented with workarounds).
-3. **Line coverage >= 90%** on `python/src/apcore_surfaces/mcp` (measured by pytest-cov).
+3. **Line coverage >= 90%** on `python/src/apcore_kit/mcp` (measured by pytest-cov).
 4. **All performance benchmarks met** (TC-PERF-001 through TC-PERF-005).
 5. **All security tests pass** (TC-SEC-001 through TC-SEC-006).
 6. **Claude Desktop integration manually verified** (TC-E2E-007).

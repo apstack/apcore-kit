@@ -1,4 +1,4 @@
-name: Build Surfaces documentation
+name: Build Kit documentation
 
 on:
   pull_request:
@@ -34,5 +34,5 @@ jobs:
       - run: ./scripts/build-site.sh _site
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: surfaces-docs
+          name: docs-build
           path: _site/

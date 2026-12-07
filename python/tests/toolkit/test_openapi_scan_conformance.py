@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit.openapi_scanner import OpenAPIScanner
+from apcore_kit.toolkit.openapi_scanner import OpenAPIScanner
 
 _CONFORMANCE_DIR = shared_fixtures("toolkit")
 

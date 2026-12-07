@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from apcore_surfaces.toolkit import OpenAPIScanner
+from apcore_kit.toolkit import OpenAPIScanner
 
-from apcore_surfaces.cli.openapi_source import (
+from apcore_kit.cli.openapi_source import (
     Hazard,
     detect_proxy_hazards,
     load_openapi_source,
@@ -97,21 +97,21 @@ class TestLoadOpenapiSource:
 
     def test_missing_http_extra_names_the_extra(self, monkeypatch, capsys):
         """T-OAPI-15: never a bare ImportError."""
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
         def _boom(*_args, **_kwargs):
             raise ImportError("No module named 'httpx'")
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "load_spec", _boom)
+        monkeypatch.setattr(apcore_kit.toolkit, "load_spec", _boom)
         with pytest.raises(SystemExit) as exc:
             load_openapi_source("https://example.invalid/openapi.json")
         assert exc.value.code == 47
         err = capsys.readouterr().err
         assert "http-proxy" in err
-        assert "apcore-surfaces[http-proxy]" in err
+        assert "apcore-kit[http-proxy]" in err
 
     def test_http_status_error_reports_status(self, monkeypatch, capsys):
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
         class _Response:
             status_code = 404
@@ -126,14 +126,14 @@ class TestLoadOpenapiSource:
         def _boom(*_args, **_kwargs):
             raise _HttpError()
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "load_spec", _boom)
+        monkeypatch.setattr(apcore_kit.toolkit, "load_spec", _boom)
         with pytest.raises(SystemExit) as exc:
             load_openapi_source("https://example.invalid/openapi.json")
         assert exc.value.code == 47
         assert "HTTP 404" in capsys.readouterr().err
 
     def test_headers_are_forwarded_to_load_spec(self, monkeypatch, tmp_path):
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
         seen: dict = {}
 
@@ -142,7 +142,7 @@ class TestLoadOpenapiSource:
             seen["timeout"] = timeout
             return {"openapi": "3.1.0", "paths": {}}
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "load_spec", _capture)
+        monkeypatch.setattr(apcore_kit.toolkit, "load_spec", _capture)
         load_openapi_source("https://example.invalid/x", headers=["Authorization: Bearer t"], timeout=5.0)
         assert seen["headers"] == {"Authorization": "Bearer t"}
         assert seen["timeout"] == 5.0
@@ -248,7 +248,7 @@ class TestDetectProxyHazards:
 
     def test_resolve_ref_raising_yields_no_hazard_not_an_exception(self, monkeypatch):
         """openapi_source.py:185 — ``_parameter_entries`` called
-        ``apcore_surfaces.toolkit.openapi.resolve_ref`` with no exception handling,
+        ``apcore_kit.toolkit.openapi.resolve_ref`` with no exception handling,
         contradicting its own docstring's "a malformed entry yields nothing
         rather than an exception" guarantee. Against the currently pinned
         apcore-toolkit, ``resolve_ref`` happens to be a total function (it
@@ -258,7 +258,7 @@ class TestDetectProxyHazards:
         CLI-side defensive guard is exercised regardless of what any given
         toolkit version actually does internally.
         """
-        import apcore_surfaces.toolkit.openapi as toolkit_openapi
+        import apcore_kit.toolkit.openapi as toolkit_openapi
 
         def _boom(*_args, **_kwargs):
             raise RuntimeError("simulated unresolvable $ref")

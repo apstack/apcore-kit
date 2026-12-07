@@ -238,7 +238,7 @@ jobs:
       - run: pip install uv
       - run: uv sync --project python --locked --all-extras
       - run: uv run --project python --no-sync ruff check python/src python/tests
-      - run: uv run --project python --no-sync pytest python/tests/a2a --cov=apcore_surfaces.a2a --cov-report=xml
+      - run: uv run --project python --no-sync pytest python/tests/a2a --cov=apcore_kit.a2a --cov-report=xml
 ```
 
 ---

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.cli.security.sandbox import ModuleExecutionError, Sandbox
+from apcore_kit.cli.security.sandbox import ModuleExecutionError, Sandbox
 
 
 class _FakePopen:
@@ -51,7 +51,7 @@ def patch_popen(stdout: bytes = b"{}", stderr: bytes = b"", returncode: int = 0)
     Yields the :class:`_FakePopen` instance so tests can read ``call_args``.
     """
     fake = _FakePopen(stdout=stdout, stderr=stderr, returncode=returncode)
-    with patch("apcore_surfaces.cli.security.sandbox.subprocess.Popen", new=fake):
+    with patch("apcore_kit.cli.security.sandbox.subprocess.Popen", new=fake):
         yield fake
 
 
@@ -224,7 +224,7 @@ class TestSandbox:
 
     def test_sandbox_deny_keys_constant_exists(self):
         """D11-007: _SANDBOX_DENY_KEYS constant must be defined and contain APCORE_AUTH_API_KEY."""
-        from apcore_surfaces.cli.security import sandbox as sandbox_module
+        from apcore_kit.cli.security import sandbox as sandbox_module
 
         assert hasattr(sandbox_module, "_SANDBOX_DENY_KEYS"), "_SANDBOX_DENY_KEYS must be defined in sandbox.py"
         assert "APCORE_AUTH_API_KEY" in sandbox_module._SANDBOX_DENY_KEYS
@@ -240,7 +240,7 @@ class TestSandbox:
         that still matches the APCORE_ allow prefix; the sandbox must still
         strip it.
         """
-        from apcore_surfaces.cli.security import sandbox as sandbox_module
+        from apcore_kit.cli.security import sandbox as sandbox_module
 
         leaky_key = "APCORE_TEST_LEAK"
         # Extend the deny set so the test exercises the deny-keys check
@@ -267,7 +267,7 @@ class TestSandbox:
         """D11-002: for every key in the production _SANDBOX_DENY_KEYS, the
         sandbox env build must exclude that key — covers all current and
         future entries without enumerating them in the test."""
-        from apcore_surfaces.cli.security import sandbox as sandbox_module
+        from apcore_kit.cli.security import sandbox as sandbox_module
 
         deny_keys = list(sandbox_module._SANDBOX_DENY_KEYS)
         assert deny_keys, "_SANDBOX_DENY_KEYS must not be empty"

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.toolkit.display import DisplayResolver
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.display import DisplayResolver
+from apcore_kit.toolkit.types import ScannedModule
 
 
 def _mod(
@@ -279,7 +279,7 @@ def test_binding_data_as_direct_map(resolver: DisplayResolver) -> None:
 def test_binding_path_missing_logs_warning(resolver: DisplayResolver, tmp_path, caplog) -> None:
     import logging
 
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
         result = resolver.resolve([_mod()], binding_path=tmp_path / "nonexistent.binding.yaml")
     # Should not raise, just warn; module falls through to scanner values
     assert len(result) == 1
@@ -400,7 +400,7 @@ def test_existing_metadata_preserved(resolver: DisplayResolver) -> None:
 def test_cli_explicit_invalid_alias_falls_back(resolver: DisplayResolver, caplog) -> None:
     import logging
 
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
         result = resolver.resolve(
             [_mod("my.mod")],
             binding_data={"bindings": [{"module_id": "my.mod", "display": {"cli": {"alias": "MyAlias"}}}]},
@@ -414,7 +414,7 @@ def test_cli_implicit_module_id_no_warning(resolver: DisplayResolver, caplog) ->
     """No warning when CLI alias is implicitly from module_id (dots ok in CLI cmd names)."""
     import logging
 
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
         resolver.resolve([_mod("image.resize")])
     assert "image.resize" not in caplog.text or "CLI alias" not in caplog.text
 

@@ -15,7 +15,7 @@ import logging
 
 from apcore import ACL, ACLRule
 
-from apcore_surfaces.mcp.apcore_mcp import _warn_acl_rules_that_protect_nothing
+from apcore_kit.mcp.apcore_mcp import _warn_acl_rules_that_protect_nothing
 
 
 class _FakeExecutor:

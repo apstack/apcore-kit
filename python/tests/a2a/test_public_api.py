@@ -106,7 +106,7 @@ def make_valid_auth():
 
 async def test_async_serve_returns_starlette():
     """Valid registry → async_serve returns a Starlette ASGI instance."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry)
@@ -115,7 +115,7 @@ async def test_async_serve_returns_starlette():
 
 async def test_async_serve_zero_modules_raises_value_error():
     """Empty registry → ValueError with helpful message."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(modules={})
     with pytest.raises(ValueError, match="zero modules"):
@@ -124,7 +124,7 @@ async def test_async_serve_zero_modules_raises_value_error():
 
 async def test_async_serve_invalid_registry_type_raises_type_error():
     """Passing a plain dict (no list/call_async) → TypeError."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     with pytest.raises(TypeError, match="Expected apcore Registry"):
         await async_serve({"key": "value"})
@@ -132,7 +132,7 @@ async def test_async_serve_invalid_registry_type_raises_type_error():
 
 async def test_async_serve_invalid_auth_raises_type_error():
     """auth object missing authenticate → TypeError."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     bad_auth = MagicMock(spec=[])  # no attributes at all
@@ -142,7 +142,7 @@ async def test_async_serve_invalid_auth_raises_type_error():
 
 async def test_async_serve_invalid_task_store_raises_type_error():
     """task_store object missing save → TypeError."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     bad_store = MagicMock(spec=[])  # no attributes at all
@@ -152,8 +152,8 @@ async def test_async_serve_invalid_task_store_raises_type_error():
 
 async def test_async_serve_default_task_store_is_in_memory():
     """task_store defaults to InMemoryTaskStore when not provided."""
-    from apcore_surfaces.a2a import async_serve
-    from apcore_surfaces.a2a.server.factory import A2AServerFactory
+    from apcore_kit.a2a import async_serve
+    from apcore_kit.a2a.server.factory import A2AServerFactory
 
     registry = make_mock_registry()
 
@@ -166,7 +166,7 @@ async def test_async_serve_default_task_store_is_in_memory():
         created_store = task_store
         return original_create(self, reg, exc, task_store=task_store, **kwargs)
 
-    import apcore_surfaces.a2a._serve as serve_module
+    import apcore_kit.a2a._serve as serve_module
 
     original_factory_class = serve_module.A2AServerFactory
 
@@ -189,7 +189,7 @@ async def test_async_serve_name_resolution_kwarg():
     """name kwarg takes priority over registry config."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     config = {"project": {"name": "registry-name", "version": "2.0.0"}}
     registry = make_mock_registry(config=config)
@@ -206,7 +206,7 @@ async def test_async_serve_name_resolution_registry_config():
     """name falls back to registry.config['project']['name']."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     config = {"project": {"name": "config-agent", "version": "3.0.0"}}
     registry = make_mock_registry(config=config)
@@ -223,7 +223,7 @@ async def test_async_serve_name_resolution_fallback():
     """No kwarg, no registry config → name defaults to 'Apcore Agent'."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(config={})
     app = await async_serve(registry)
@@ -238,7 +238,7 @@ async def test_async_serve_version_fallback():
     """No kwarg, no registry config → version defaults to '0.0.0'."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(config={})
     app = await async_serve(registry)
@@ -253,7 +253,7 @@ async def test_async_serve_description_fallback():
     """No kwarg, no registry config → description includes 'skills'."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(config={})
     app = await async_serve(registry)
@@ -268,7 +268,7 @@ async def test_async_serve_url_default():
     """url defaults to 'http://localhost:8000' when not provided."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry)
@@ -284,7 +284,7 @@ async def test_async_serve_url_kwarg():
     """Custom url kwarg is used in agent card."""
     from starlette.testclient import TestClient
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry, url="https://myagent.example.com")
@@ -298,7 +298,7 @@ async def test_async_serve_url_kwarg():
 
 async def test_async_serve_with_auth():
     """Valid auth object → no error, app returns."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     auth = make_valid_auth()
@@ -308,7 +308,7 @@ async def test_async_serve_with_auth():
 
 async def test_async_serve_with_custom_task_store():
     """Providing InMemoryTaskStore() explicitly → no error."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     store = InMemoryTaskStore()
@@ -318,7 +318,7 @@ async def test_async_serve_with_custom_task_store():
 
 async def test_async_serve_starlette_app_has_routes():
     """Returned Starlette app has /.well-known/agent.json route."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry)
@@ -329,7 +329,7 @@ async def test_async_serve_starlette_app_has_routes():
 
 async def test_async_serve_starlette_app_has_health_route():
     """Returned Starlette app has /health route."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry)
@@ -340,7 +340,7 @@ async def test_async_serve_starlette_app_has_health_route():
 
 async def test_async_serve_with_executor():
     """Passing an executor (has call_async) → resolves registry from executor.registry."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     executor = make_mock_executor()
     app = await async_serve(executor)
@@ -349,7 +349,7 @@ async def test_async_serve_with_executor():
 
 async def test_async_serve_push_notifications_flag():
     """push_notifications=True passes through to factory without error."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry, push_notifications=True)
@@ -358,7 +358,7 @@ async def test_async_serve_push_notifications_flag():
 
 async def test_async_serve_cors_origins():
     """cors_origins list passes through without error."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
     app = await async_serve(registry, cors_origins=["https://example.com"])
@@ -371,30 +371,30 @@ async def test_async_serve_cors_origins():
 
 
 def test_a2a_client_importable_from_top_level():
-    """from apcore_surfaces.a2a import A2AClient should work."""
-    from apcore_surfaces.a2a import A2AClient  # noqa: F401 — import-only test
+    """from apcore_kit.a2a import A2AClient should work."""
+    from apcore_kit.a2a import A2AClient  # noqa: F401 — import-only test
 
     assert A2AClient is not None
 
 
 def test_version_exported():
-    """apcore_surfaces.a2a.__version__ is a non-empty string."""
-    import apcore_surfaces.a2a
+    """apcore_kit.a2a.__version__ is a non-empty string."""
+    import apcore_kit.a2a
 
-    assert isinstance(apcore_surfaces.a2a.__version__, str)
-    assert len(apcore_surfaces.a2a.__version__) > 0
+    assert isinstance(apcore_kit.a2a.__version__, str)
+    assert len(apcore_kit.a2a.__version__) > 0
 
 
 def test_serve_importable_from_top_level():
-    """from apcore_surfaces.a2a import serve should work."""
-    from apcore_surfaces.a2a import serve  # noqa: F401
+    """from apcore_kit.a2a import serve should work."""
+    from apcore_kit.a2a import serve  # noqa: F401
 
     assert callable(serve)
 
 
 def test_async_serve_importable_from_top_level():
-    """from apcore_surfaces.a2a import async_serve should work."""
-    from apcore_surfaces.a2a import async_serve  # noqa: F401
+    """from apcore_kit.a2a import async_serve should work."""
+    from apcore_kit.a2a import async_serve  # noqa: F401
 
     assert callable(async_serve)
 
@@ -406,7 +406,7 @@ def test_async_serve_importable_from_top_level():
 
 async def test_async_serve_with_path_string(tmp_path):
     """Passing a path string auto-discovers modules and returns Starlette app."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     # Create a minimal class-based module in the extensions dir
     ext_dir = tmp_path / "extensions"
@@ -445,7 +445,7 @@ async def test_async_serve_with_pathlib_path(tmp_path):
     """Passing a pathlib.Path works the same as a string path."""
     from pathlib import Path
 
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     ext_dir = tmp_path / "extensions"
     ext_dir.mkdir()
@@ -473,7 +473,7 @@ async def test_async_serve_with_pathlib_path(tmp_path):
 
 async def test_async_serve_with_empty_path_raises_value_error(tmp_path):
     """Path with no modules → ValueError (zero modules)."""
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     empty_dir = tmp_path / "empty"
     empty_dir.mkdir()
@@ -502,7 +502,7 @@ def _real_registry() -> Registry:
 
 
 async def test_registry_resolver_creates_an_executable_executor() -> None:
-    from apcore_surfaces.a2a._serve import _resolve_registry_and_executor
+    from apcore_kit.a2a._serve import _resolve_registry_and_executor
 
     registry = _real_registry()
     resolved, executor = _resolve_registry_and_executor(registry)
@@ -514,7 +514,7 @@ async def test_registry_resolver_creates_an_executable_executor() -> None:
 
 @pytest.mark.parametrize("backend", ["registry", "executor", "attached_executor"])
 async def test_async_serve_real_registry_executes_send_message(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     registry = _real_registry()
     supplied: Any = registry
@@ -546,7 +546,7 @@ async def test_async_serve_real_registry_executes_send_message(backend: str, mon
 
 
 def test_registry_resolver_preserves_an_attached_executor(monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.a2a._serve import _resolve_registry_and_executor
+    from apcore_kit.a2a._serve import _resolve_registry_and_executor
 
     registry = _real_registry()
     executor = Executor.from_registry(registry)
@@ -557,7 +557,7 @@ def test_registry_resolver_preserves_an_attached_executor(monkeypatch: pytest.Mo
 
 
 def test_registry_resolver_treats_none_executor_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.a2a._serve import _resolve_registry_and_executor
+    from apcore_kit.a2a._serve import _resolve_registry_and_executor
 
     registry = _real_registry()
     monkeypatch.setattr(registry, "executor", None, raising=False)
@@ -568,7 +568,7 @@ def test_registry_resolver_treats_none_executor_as_missing(monkeypatch: pytest.M
 
 @pytest.mark.parametrize("executor", [object(), {"call_async": None}, MagicMock(call_async=None)])
 def test_registry_resolver_rejects_invalid_attached_executor(executor: object, monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.a2a._serve import _resolve_registry_and_executor
+    from apcore_kit.a2a._serve import _resolve_registry_and_executor
 
     registry = _real_registry()
     monkeypatch.setattr(registry, "executor", executor, raising=False)

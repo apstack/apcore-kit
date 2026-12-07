@@ -15,7 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Registry, FunctionModule } from "apcore-js";
-import type { ScannedModule } from "apcore-surfaces/toolkit";
+import type { ScannedModule } from "apcore-kit/toolkit";
 import { openapiBackend, projectModuleId } from "../../src/mcp/openapi-backend.js";
 
 const OK = { responses: { "200": { description: "ok" } } };

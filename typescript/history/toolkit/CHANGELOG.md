@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Export delegated JWT verification for host adapters that bind caller delegation to a verified transport identity.
-- Export `normalizeModuleId` and `legalityWarning` from the root and browser entry points for adapters that need the OpenAPI scanner's dotted-ID policy. [Issue #117](https://github.com/apstack/apcore-surfaces/issues/117)
+- Export `normalizeModuleId` and `legalityWarning` from the root and browser entry points for adapters that need the OpenAPI scanner's dotted-ID policy. [Issue #117](https://github.com/apstack/apcore-kit/issues/117)
 - Add a standalone Prometheus listener with liveness and readiness endpoints and isolate it from Core metrics rendering.
 
 ### Changed

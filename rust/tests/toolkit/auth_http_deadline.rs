@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use apcore_surfaces::toolkit::auth::{
+use apcore_kit::toolkit::auth::{
     DeviceAuthConfig, HttpTransport, RequestBody, ReqwestTransport,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

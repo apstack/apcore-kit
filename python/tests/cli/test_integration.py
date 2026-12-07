@@ -7,8 +7,8 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.cli import LazyModuleGroup, build_module_command, set_audit_logger
-from apcore_surfaces.cli.discovery import register_discovery_commands
+from apcore_kit.cli.cli import LazyModuleGroup, build_module_command, set_audit_logger
+from apcore_kit.cli.discovery import register_discovery_commands
 
 from .shell_test_utils import register_shell_commands
 
@@ -187,7 +187,7 @@ class TestAuditLogIntegration:
     """HIGH-2 fix: audit logger called on exec."""
 
     def test_audit_log_on_success(self, tmp_path):
-        from apcore_surfaces.cli.security.audit import AuditLogger
+        from apcore_kit.cli.security.audit import AuditLogger
 
         log_path = tmp_path / "audit.jsonl"
         audit = AuditLogger(path=log_path)
@@ -214,7 +214,7 @@ class TestAuditLogIntegration:
     def test_audit_log_on_error(self, tmp_path):
         from apcore.errors import ModuleExecuteError
 
-        from apcore_surfaces.cli.security.audit import AuditLogger
+        from apcore_kit.cli.security.audit import AuditLogger
 
         log_path = tmp_path / "audit.jsonl"
         audit = AuditLogger(path=log_path)
@@ -297,7 +297,7 @@ class TestConfigResolverWiring:
     def test_create_cli_uses_config_resolver(self, tmp_path, monkeypatch):
         import pytest
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         # Isolate: chdir to a fresh dir (no ./extensions) and clear env var so
         # ConfigResolver defaults to "./extensions" which doesn't exist → exit 47.
@@ -310,7 +310,7 @@ class TestConfigResolverWiring:
     def test_create_cli_override_bypasses_config(self, tmp_path):
         import pytest
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         with pytest.raises(SystemExit) as exc_info:
             create_cli(extensions_dir="/nonexistent")
@@ -322,7 +322,7 @@ class TestPrePopulatedRegistry:
 
     def test_create_cli_with_registry_skips_filesystem(self):
         """When registry is provided, no filesystem discovery occurs."""
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         registry = MagicMock()
         registry.list.return_value = ["test.module"]
@@ -335,7 +335,7 @@ class TestPrePopulatedRegistry:
 
     def test_create_cli_with_registry_auto_builds_executor(self):
         """When registry is provided without executor, an Executor is auto-built."""
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         registry = MagicMock()
         registry.list.return_value = []
@@ -346,7 +346,7 @@ class TestPrePopulatedRegistry:
 
     def test_create_cli_executor_without_registry_raises(self):
         """Passing executor without registry is a usage error."""
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         executor = MagicMock()
 

@@ -4,7 +4,7 @@ description: "Pick the right APCore surface for your caller: MCP for AI clients,
 
 # Choose your surface
 
-All four components ship in the same `apcore-surfaces` package. You rarely need more
+All four components ship in the same `apcore-kit` package. You rarely need more
 than one to start; add a second when you gain a second kind of caller.
 
 ## Start from the caller, not the feature
@@ -15,7 +15,7 @@ than one to start; add a second when you gain a second kind of caller.
 | Another team's or vendor's agent, discovered over the network | **A2A** | A2A gives a machine-readable Agent Card, skills, task lifecycle, streaming, and push notifications. |
 | A human at a terminal, a shell script, or CI | **CLI** | The CLI gives real commands, typed flags, exit codes, and shell completions. |
 | Your own code, framework integration, or a new adapter you are building | **Toolkit** | Scanners, schema extraction, writers, and formatters — the metadata half, with no transport. |
-| Application code only, no protocol | **Core alone** | Install `apcore`; you may not need Surfaces at all. |
+| Application code only, no protocol | **Core alone** | Install `apcore`; you may not need the Kit at all. |
 
 Still unsure? Two follow-up questions usually settle it:
 
@@ -41,7 +41,7 @@ Still unsure? Two follow-up questions usually settle it:
 
 All three adapters project the same registry and route calls through the same executor,
 so governance — validation, ACL, approval, audit — is identical no matter which door a
-caller uses. See [How APCore Surfaces works](concepts.md).
+caller uses. See [How APCore Kit works](concepts.md).
 
 ## What each surface is good at
 
@@ -128,6 +128,6 @@ wrappers, or rendering identical bytes in several languages.
 ## Next steps
 
 - [Install and first run](getting-started.md) — install the SDK and verify the commands.
-- [How APCore Surfaces works](concepts.md) — the mental model and the metadata contract.
+- [How APCore Kit works](concepts.md) — the mental model and the metadata contract.
 - [Reference: packages and imports](reference/packages.md) — every package name, extra,
   feature flag, and import path in one table.

@@ -21,7 +21,7 @@ Command-line interface for launching an A2A agent server without writing Python 
 ## File: `__main__.py` (Python) / `cli.ts` (TypeScript) / `cli.rs` (Rust)
 
 The Python CLI exposes a `serve` subcommand with a rich flag set; the TypeScript
-CLI mirrors it (`npm exec --package=apcore-surfaces -- apcore-a2a serve ...`); the Rust CLI is a thin clap `Cli`
+CLI mirrors it (`npm exec --package=apcore-kit -- apcore-a2a serve ...`); the Rust CLI is a thin clap `Cli`
 struct with no `serve` subcommand and only a minimal set of flags (auth,
 explorer, metrics, and similar options are configured via code/env instead).
 
@@ -174,7 +174,7 @@ explorer, metrics, and similar options are configured via code/env instead).
     exports `main()`, `resolveAuthKey()` and `parseOpenapiHeaders()`.
 
     ```typescript
-    // src/cli.ts — entry point, invoked as `npm exec --package=apcore-surfaces -- apcore-a2a serve ...`
+    // src/cli.ts — entry point, invoked as `npm exec --package=apcore-kit -- apcore-a2a serve ...`
     export async function main(): Promise<void> {
       // parse flags (commander), build the registry from --extensions-dir,
       // resolve auth via resolveAuthKey(), then call serve(registry, opts).
@@ -251,7 +251,7 @@ if args.auth_type == "bearer":
     if not key:
         print("Error: --auth-key is required when --auth-type is bearer", file=sys.stderr)
         sys.exit(1)
-    from apcore_surfaces.a2a.auth import JWTAuthenticator
+    from apcore_kit.a2a.auth import JWTAuthenticator
     auth = JWTAuthenticator(
         key=key,
         issuer=args.auth_issuer,
@@ -275,7 +275,7 @@ if args.host == "0.0.0.0" and auth is None:
 
 **Step 5 — Call `serve()`:**
 ```python
-from apcore_surfaces.a2a import serve
+from apcore_kit.a2a import serve
 try:
     serve(
         registry,
@@ -456,21 +456,21 @@ All three bindings refuse an argument the flag table does not define, and exit `
 
     ```bash
     # Minimal
-    npm exec --package=apcore-surfaces -- apcore-a2a serve --extensions-dir ./extensions
+    npm exec --package=apcore-kit -- apcore-a2a serve --extensions-dir ./extensions
 
     # OpenAPI document as the backend source (F-12)
-    npm exec --package=apcore-surfaces -- apcore-a2a serve \
+    npm exec --package=apcore-kit -- apcore-a2a serve \
       --from-openapi https://petstore3.swagger.io/api/v3/openapi.json \
       --openapi-prefix petstore
 
     # With auth
-    npm exec --package=apcore-surfaces -- apcore-a2a serve --extensions-dir ./ext --auth-type bearer --auth-key $APCORE_JWT_SECRET
+    npm exec --package=apcore-kit -- apcore-a2a serve --extensions-dir ./ext --auth-type bearer --auth-key $APCORE_JWT_SECRET
 
     # With auth key file
-    npm exec --package=apcore-surfaces -- apcore-a2a serve --extensions-dir ./ext --auth-type bearer --auth-key /run/secrets/jwt.key
+    npm exec --package=apcore-kit -- apcore-a2a serve --extensions-dir ./ext --auth-type bearer --auth-key /run/secrets/jwt.key
 
     # Full configuration
-    npm exec --package=apcore-surfaces -- apcore-a2a serve \
+    npm exec --package=apcore-kit -- apcore-a2a serve \
       --extensions-dir ./extensions \
       --host 0.0.0.0 \
       --port 8080 \
@@ -518,13 +518,13 @@ Each SDK registers the `apcore-a2a` binary through its own packaging manifest.
     ```toml
     # pyproject.toml
     [project.scripts]
-    apcore-surfaces = { version = "0.1", features = ["a2a"] }
+    apcore-kit = { version = "0.1", features = ["a2a"] }
     ```
 
     Also invocable as a module:
 
     ```bash
-    python -m apcore_surfaces.a2a serve --extensions-dir ./ext
+    python -m apcore_kit.a2a serve --extensions-dir ./ext
     ```
 
 === "TypeScript"
@@ -539,7 +539,7 @@ Each SDK registers the `apcore-a2a` binary through its own packaging manifest.
     Invocable via the package runner:
 
     ```bash
-    npm exec --package=apcore-surfaces -- apcore-a2a serve --extensions-dir ./ext
+    npm exec --package=apcore-kit -- apcore-a2a serve --extensions-dir ./ext
     ```
 
 === "Rust"
@@ -565,7 +565,7 @@ Each SDK registers the `apcore-a2a` binary through its own packaging manifest.
 === "Python"
 
     ```
-    python/src/apcore_surfaces/a2a
+    python/src/apcore_kit/a2a
         __main__.py    # main(), _run_serve(), _resolve_auth_key()
     ```
 

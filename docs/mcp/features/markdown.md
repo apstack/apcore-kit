@@ -27,7 +27,7 @@ The helpers are intentionally thin: every public symbol either calls into the To
 > - **TypeScript: none of these helpers are importable from the package.** `isMarkdownAvailable`,
 >   `primeMarkdownToolkit` and `renderModuleMarkdownSync` are exported from `src/markdown.ts` but
 >   are **not** re-exported by `src/index.ts`, and `package.json` declares `exports` as `"."` only —
->   so there is no subpath to reach them either. `import { primeMarkdownToolkit } from "apcore-surfaces/mcp"`
+>   so there is no subpath to reach them either. `import { primeMarkdownToolkit } from "apcore-kit/mcp"`
 >   does not resolve. The "Required call site (TypeScript)" in the `prime_markdown_toolkit` contract
 >   below is therefore not satisfiable by a package consumer today; it applies to in-repo callers.
 > - **Python: `prime_markdown_toolkit` does not exist**, and `markdown.__all__` lists only
@@ -48,7 +48,7 @@ The helpers are intentionally thin: every public symbol either calls into the To
 
 1. **Toolkit Detection** — `is_available` checks whether the Toolkit's Markdown renderer can be imported in this process. Result MUST be cached after the first successful resolution; subsequent calls do not re-import. (Python memoizes with `lru_cache`; TypeScript caches the resolved dynamic import; Rust links the toolkit statically and returns a constant `true`.)
 2. **Renderer Adapter** — `render_module_markdown` builds the `ScannedModule` view (`descriptor_to_scanned_module`) and forwards to the Toolkit's `render_module(...)` when available.
-3. **Prime-on-Startup (TS)** — `primeMarkdownToolkit()` resolves the dynamic `import("apcore-surfaces/toolkit/markdown")` Promise so that synchronous `renderModuleMarkdownSync(descriptor)` callers see a populated cache.
+3. **Prime-on-Startup (TS)** — `primeMarkdownToolkit()` resolves the dynamic `import("apcore-kit/toolkit/markdown")` Promise so that synchronous `renderModuleMarkdownSync(descriptor)` callers see a populated cache.
 
 ## Interfaces
 
@@ -59,7 +59,7 @@ The helpers are intentionally thin: every public symbol either calls into the To
 - **str | None** (Python), **string | null** (TS), **Option<String>** (Rust) — rendered Markdown text, or absence when toolkit unavailable.
 
 ### Dependencies
-- **Toolkit** — bundled in `apcore-surfaces` for Python, TypeScript, and Rust; provides the Markdown renderer.
+- **Toolkit** — bundled in `apcore-kit` for Python, TypeScript, and Rust; provides the Markdown renderer.
 
 ## Notes
 

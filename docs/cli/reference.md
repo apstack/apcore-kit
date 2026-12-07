@@ -250,7 +250,7 @@ apcore Registry + Executor (unchanged)
 === "Python"
 
     ```
-    python/src/apcore_surfaces/cli/
+    python/src/apcore_kit/cli/
     ├── cli.py            dispatcher, GroupedModuleGroup
     ├── approval.py       HITL approval + CliApprovalHandler
     ├── output.py         TTY-adaptive formatting

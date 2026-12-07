@@ -3,7 +3,7 @@ import { ExecutionRouter } from "../../../src/mcp/server/router.js";
 import type { Executor } from "../../../src/mcp/types.js";
 
 // Mock apcore-toolkit
-vi.mock("apcore-surfaces/toolkit", () => ({
+vi.mock("apcore-kit/toolkit", () => ({
   formatCsv: (rows: any[]) => {
     if (rows.length === 0) return "";
     const keys = Object.keys(rows[0]);
@@ -100,7 +100,7 @@ describe("ExecutionRouter outputFormat fail-fast", () => {
   it("returns an error (not empty output) when csv requested but toolkit missing", async () => {
     // Make the dynamic import of apcore-toolkit fail to simulate a missing dep.
     vi.resetModules();
-    vi.doMock("apcore-surfaces/toolkit", () => {
+    vi.doMock("apcore-kit/toolkit", () => {
       throw new Error("Cannot find module 'apcore-toolkit'");
     });
 
@@ -122,7 +122,7 @@ describe("ExecutionRouter outputFormat fail-fast", () => {
     expect(isError).toBe(true);
     expect(content[0].text).not.toBe("");
 
-    vi.doUnmock("apcore-surfaces/toolkit");
+    vi.doUnmock("apcore-kit/toolkit");
     vi.resetModules();
   });
 });

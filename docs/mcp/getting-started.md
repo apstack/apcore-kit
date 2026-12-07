@@ -1,32 +1,32 @@
 ---
-description: "Getting-started guide for the MCP surface: install apcore-surfaces in Python/TypeScript/Rust and launch an MCP server from an extensions directory via zero-code CLI or programmatic API."
+description: "Getting-started guide for the MCP surface: install apcore-kit in Python/TypeScript/Rust and launch an MCP server from an extensions directory via zero-code CLI or programmatic API."
 ---
 
 # MCP quickstart
 
-This guide installs the MCP surface of `apcore-surfaces` and the `apcore-mcp` command, launches a server in front of your modules, and
+This guide installs the MCP surface of `apcore-kit` and the `apcore-mcp` command, launches a server in front of your modules, and
 connects an MCP client. Python, TypeScript, and Rust are covered side by side.
 
 ## 1. Installation
 
-Install the MCP adapter from `apcore-surfaces`. See the [SDK installation guide](../getting-started.md) for Core and import names.
+Install the MCP adapter from `apcore-kit`. See the [SDK installation guide](../getting-started.md) for Core and import names.
 
 === "Python"
 
     ```bash
-    pip install 'apcore-surfaces[mcp]'
+    pip install 'apcore-kit[mcp]'
     ```
 
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     ```
 
 === "Rust"
 
     ```bash
-    cargo add apcore-surfaces --features mcp
+    cargo add apcore-kit --features mcp
     ```
 
 ## 2. Zero-Code CLI Usage
@@ -67,7 +67,7 @@ If you have an `extensions/` directory containing your apcore modules, you can l
     For native Rust modules, use the compiled host in [Programmatic Usage](#3-programmatic-usage).
 
     ```bash
-    cargo install apcore-surfaces --locked --features mcp --bin apcore-mcp
+    cargo install apcore-kit --locked --features mcp --bin apcore-mcp
 
     # stdio (default)
     apcore-mcp --from-openapi ./openapi.yaml
@@ -85,7 +85,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import APCoreMCP
+    from apcore_kit.mcp import APCoreMCP
 
     # One line setup — auto-discovers all modules
     # Tool outputs default to raw JSON. To format as Markdown, pass
@@ -103,7 +103,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     # response = openai.chat.completions.create(tools=tools, ...)
 
     # Opt into Markdown formatting
-    from apcore_surfaces.toolkit import to_markdown
+    from apcore_kit.toolkit import to_markdown
     mcp = APCoreMCP("./extensions", output_formatter=to_markdown)
     ```
 
@@ -111,7 +111,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.mcp import APCoreMCP
+    from apcore_kit.mcp import APCoreMCP
 
     registry = Registry(extensions_dir="./extensions")
     registry.discover()
@@ -123,7 +123,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.mcp import serve, to_openai_tools
+    from apcore_kit.mcp import serve, to_openai_tools
 
     registry = Registry(extensions_dir="./extensions")
     registry.discover()
@@ -136,7 +136,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 === "TypeScript"
 
     ```typescript
-    import { APCoreMCP } from "apcore-surfaces/mcp";
+    import { APCoreMCP } from "apcore-kit/mcp";
 
     // One line setup — auto-discovers all modules
     // Tool outputs default to raw JSON; pass an `outputFormatter` for custom formatting.
@@ -156,7 +156,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 
     ```typescript
     import { Registry } from "apcore-js/full";
-    import { APCoreMCP } from "apcore-surfaces/mcp";
+    import { APCoreMCP } from "apcore-kit/mcp";
 
     const registry = new Registry({ extensionsDir: "./extensions" });
     await registry.discover();
@@ -168,7 +168,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 
     ```typescript
     import { Registry } from "apcore-js/full";
-    import { serve, toOpenaiTools } from "apcore-surfaces/mcp";
+    import { serve, toOpenaiTools } from "apcore-kit/mcp";
 
     const registry = new Registry({ extensionsDir: "./extensions" });
     await registry.discover();
@@ -183,7 +183,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     ```rust
     use std::sync::Arc;
     use apcore::{config::Config, executor::Executor, registry::registry::Registry};
-    use apcore_surfaces::mcp::APCoreMCP;
+    use apcore_kit::mcp::APCoreMCP;
 
     // Construct Registry → Executor first, then hand the Arc<Executor> to APCoreMCP.
     let registry = Registry::new();
@@ -219,7 +219,7 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     ```rust
     use std::sync::Arc;
     use apcore::registry::registry::Registry;
-    use apcore_surfaces::mcp::APCoreMCP;
+    use apcore_kit::mcp::APCoreMCP;
 
     let registry = Arc::new(Registry::new());
     // ... register modules ...

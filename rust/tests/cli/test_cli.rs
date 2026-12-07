@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::Mutex;
 
-use apcore_surfaces::cli::cli::{collect_input_from_reader, validate_module_id, CliError};
-use apcore_surfaces::cli::collect_input;
+use apcore_kit::cli::cli::{collect_input_from_reader, validate_module_id, CliError};
+use apcore_kit::cli::collect_input;
 use serde_json::{json, Value};
 
 /// Mutex serializes tests that manipulate the global all-options help flag.
@@ -137,7 +137,7 @@ fn test_collect_input_no_stdin_flag_returns_cli_kwargs() {
 
 /// Helper: build a test module command with a simple two-property schema.
 fn build_test_module_command(name: &str) -> clap::Command {
-    use apcore_surfaces::cli::cli::build_module_command;
+    use apcore_kit::cli::cli::build_module_command;
 
     let module_def = apcore::registry::registry::ModuleDescriptor {
         module_id: name.to_string(),
@@ -169,9 +169,9 @@ fn build_test_module_command(name: &str) -> clap::Command {
 fn test_build_module_command_creates_command() {
     let _guard = VERBOSE_MUTEX.lock().unwrap();
     // Ensure all-options is on so built-in flags are visible, then restore.
-    apcore_surfaces::cli::cli::set_all_options_help(true);
+    apcore_kit::cli::cli::set_all_options_help(true);
     let cmd = build_test_module_command("math.add");
-    apcore_surfaces::cli::cli::set_all_options_help(false);
+    apcore_kit::cli::cli::set_all_options_help(false);
 
     assert_eq!(cmd.get_name(), "math.add");
     // Verify built-in flags are present.
@@ -192,7 +192,7 @@ fn test_build_module_command_creates_command() {
 #[test]
 fn builtin_flags_hidden_by_default() {
     let _guard = VERBOSE_MUTEX.lock().unwrap();
-    apcore_surfaces::cli::cli::set_all_options_help(false);
+    apcore_kit::cli::cli::set_all_options_help(false);
     let cmd = build_test_module_command("test.hidden");
     let input_arg = cmd.get_arguments().find(|a| a.get_id() == "input").unwrap();
     assert!(
@@ -217,7 +217,7 @@ fn builtin_flags_hidden_by_default() {
 #[test]
 fn builtin_flags_shown_when_all_options() {
     let _guard = VERBOSE_MUTEX.lock().unwrap();
-    apcore_surfaces::cli::cli::set_all_options_help(true);
+    apcore_kit::cli::cli::set_all_options_help(true);
     let cmd = build_test_module_command("test.visible");
     let input_arg = cmd.get_arguments().find(|a| a.get_id() == "input").unwrap();
     assert!(
@@ -239,7 +239,7 @@ fn builtin_flags_shown_when_all_options() {
         "--sandbox should always be hidden (not yet implemented)"
     );
     // Reset to default state.
-    apcore_surfaces::cli::cli::set_all_options_help(false);
+    apcore_kit::cli::cli::set_all_options_help(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +251,7 @@ fn test_build_module_command_propagates_circular_ref_error() {
     // Regression for review #8: a circular $ref in input_schema must surface
     // as CliError::SchemaRefResolution mapped to EXIT_SCHEMA_CIRCULAR_REF (48),
     // not silently fall back to the un-resolved schema.
-    use apcore_surfaces::cli::cli::{build_module_command, CliError};
+    use apcore_kit::cli::cli::{build_module_command, CliError};
 
     let module_def = apcore::registry::registry::ModuleDescriptor {
         module_id: "circular.test".to_string(),
@@ -280,7 +280,7 @@ fn test_build_module_command_propagates_circular_ref_error() {
     );
     assert_eq!(
         err.exit_code(),
-        apcore_surfaces::cli::EXIT_SCHEMA_CIRCULAR_REF
+        apcore_kit::cli::EXIT_SCHEMA_CIRCULAR_REF
     );
 }
 
@@ -290,7 +290,7 @@ fn test_build_module_command_unresolvable_ref_maps_to_exit_45() {
     // must surface with EXIT_SCHEMA_VALIDATION_ERROR (45). Previously every
     // SchemaRefResolution variant collapsed to 48, so callers could not
     // distinguish "schema is invalid" from "schema cannot be inlined".
-    use apcore_surfaces::cli::cli::{build_module_command, CliError};
+    use apcore_kit::cli::cli::{build_module_command, CliError};
 
     let module_def = apcore::registry::registry::ModuleDescriptor {
         module_id: "unresolvable.test".to_string(),
@@ -320,7 +320,7 @@ fn test_build_module_command_unresolvable_ref_maps_to_exit_45() {
     );
     assert_eq!(
         err.exit_code(),
-        apcore_surfaces::cli::EXIT_SCHEMA_VALIDATION_ERROR,
+        apcore_kit::cli::EXIT_SCHEMA_VALIDATION_ERROR,
         "unresolvable $ref must map to EXIT_SCHEMA_VALIDATION_ERROR (45), not 48"
     );
 }
@@ -445,10 +445,10 @@ impl apcore::StreamingModule for StrictStreamModule {
 
 #[tokio::test]
 async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
-    use apcore_surfaces::cli::cli::{exec_command, set_audit_logger, set_executables};
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::dispatch_module_with_result;
-    use apcore_surfaces::cli::security::AuditLogger;
+    use apcore_kit::cli::cli::{exec_command, set_audit_logger, set_executables};
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::dispatch_module_with_result;
+    use apcore_kit::cli::security::AuditLogger;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -603,9 +603,9 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
 
 #[tokio::test]
 async fn embedded_dispatch_returns_raw_result() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
-    use apcore_surfaces::cli::{build_module_command, dispatch_module_with_result};
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
+    use apcore_kit::cli::{build_module_command, dispatch_module_with_result};
 
     let provider = ApCoreRegistryProvider::new(status_registry(false));
     let executor = apcore::Executor::new(status_registry(false), apcore::Config::default());
@@ -636,9 +636,9 @@ async fn embedded_dispatch_returns_raw_result() {
 
 #[tokio::test]
 async fn embedded_dispatch_returns_exit_codes_to_the_host() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::{
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::{
         dispatch_module_with_result, EXIT_INVALID_INPUT, EXIT_MODULE_NOT_FOUND,
     };
 
@@ -659,9 +659,9 @@ async fn embedded_dispatch_returns_exit_codes_to_the_host() {
 
 #[tokio::test]
 async fn embedded_dispatch_suppresses_stdout_and_preserves_terminal_trace() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::dispatch_module_with_result;
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::dispatch_module_with_result;
 
     const CHILD_MODE: &str = "APCORE_CLI_TEST_EMBEDDED_OUTPUT";
     if let Ok(mode) = std::env::var(CHILD_MODE) {
@@ -741,9 +741,9 @@ async fn embedded_dispatch_suppresses_stdout_and_preserves_terminal_trace() {
 
 #[tokio::test]
 async fn embedded_dispatch_rejects_sandbox_before_constructing_dispatch_future() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::{dispatch_module_with_result, EXIT_INVALID_INPUT};
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::{dispatch_module_with_result, EXIT_INVALID_INPUT};
 
     let provider = ApCoreRegistryProvider::new(status_registry(false));
     let executor = apcore::Executor::new(status_registry(false), apcore::Config::default());
@@ -815,9 +815,9 @@ impl apcore::module::Module for EchoModule {
 
 #[tokio::test]
 async fn embedded_dispatch_merges_extra_input() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::{dispatch_module_with_options, DispatchOptions};
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::{dispatch_module_with_options, DispatchOptions};
 
     let registry = apcore::Registry::new();
     registry
@@ -857,9 +857,9 @@ async fn embedded_dispatch_merges_extra_input() {
 
 #[tokio::test]
 async fn embedded_dispatch_reports_failures_to_on_error_and_the_chosen_stream() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::{
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::{
         dispatch_module_with_options, DispatchFailure, DispatchOptions, ErrorStream,
         EXIT_MODULE_NOT_FOUND,
     };
@@ -904,7 +904,7 @@ async fn embedded_dispatch_reports_failures_to_on_error_and_the_chosen_stream() 
 
 #[test]
 fn docs_url_is_normalized_and_uses_the_full_module_path() {
-    use apcore_surfaces::cli::cli::{build_module_command, get_docs_url, set_docs_url};
+    use apcore_kit::cli::cli::{build_module_command, get_docs_url, set_docs_url};
     use std::sync::{Mutex, OnceLock};
 
     static DOCS_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();
@@ -917,8 +917,8 @@ fn docs_url_is_normalized_and_uses_the_full_module_path() {
     );
 
     let provider =
-        apcore_surfaces::cli::discovery::ApCoreRegistryProvider::new(status_registry(false));
-    use apcore_surfaces::cli::discovery::RegistryProvider;
+        apcore_kit::cli::discovery::ApCoreRegistryProvider::new(status_registry(false));
+    use apcore_kit::cli::discovery::RegistryProvider;
     let descriptor = provider.get_module_descriptor("post.status").unwrap();
     let help = build_module_command(&descriptor)
         .unwrap()
@@ -935,9 +935,9 @@ fn docs_url_is_normalized_and_uses_the_full_module_path() {
 
 #[tokio::test]
 async fn embedded_dispatch_translates_exit_codes_for_the_host() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::{
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::{
         dispatch_module_with_options, DispatchFailure, DispatchOptions, ErrorStream,
     };
     use std::sync::{Arc, Mutex};
@@ -971,9 +971,9 @@ async fn embedded_dispatch_translates_exit_codes_for_the_host() {
 
 #[tokio::test]
 async fn embedded_dispatch_reports_early_failures_once_as_json() {
-    use apcore_surfaces::cli::cli::exec_command;
-    use apcore_surfaces::cli::discovery::ApCoreRegistryProvider;
-    use apcore_surfaces::cli::{
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::ApCoreRegistryProvider;
+    use apcore_kit::cli::{
         dispatch_module_with_options, DispatchFailure, DispatchOptions, ErrorStream,
     };
     use std::sync::Arc;

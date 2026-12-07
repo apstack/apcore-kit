@@ -231,7 +231,7 @@ class ExecutionRouter:
 
 **Identity bridging:**
 ```python
-from apcore_surfaces.a2a.auth.middleware import auth_identity_var
+from apcore_kit.a2a.auth.middleware import auth_identity_var
 
 async def handle_message_send(self, params, identity=None):
     identity = identity or auth_identity_var.get()
@@ -411,7 +411,7 @@ Auth exempt paths include `{"/.well-known/agent.json", "/.well-known/agent-card.
 === "Python"
 
     ```
-    python/src/apcore_surfaces/a2a/server/
+    python/src/apcore_kit/a2a/server/
         __init__.py         # exports: A2AServerFactory, ApCoreAgentExecutor
         factory.py          # A2AServerFactory (orchestrates all components, health/metrics handlers)
         executor.py         # ApCoreAgentExecutor (implements a2a-sdk AgentExecutor)

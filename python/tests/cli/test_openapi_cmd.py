@@ -17,7 +17,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.openapi_cmd import register_openapi_command
+from apcore_kit.cli.openapi_cmd import register_openapi_command
 
 _PETSTORE = """\
 openapi: "3.1.0"
@@ -133,7 +133,7 @@ class TestOpenapiScan:
 
     def test_ids_equal_toolkit_derive_module_id(self, cli, petstore):
         """T-OAPI-03: IDs equal the toolkit's derive_module_id output, unmodified by the CLI."""
-        from apcore_surfaces.toolkit import derive_module_id
+        from apcore_kit.toolkit import derive_module_id
 
         ids = [m["module_id"] for m in _scan_json(cli, petstore)["modules"]]
         doc = yaml.safe_load(_PETSTORE)
@@ -368,7 +368,7 @@ class TestOpenapiGenerate:
 
     def test_artifact_carries_an_intact_routing_contract(self, cli, petstore, tmp_path):
         """T-OAPI-20: target + metadata survive a BindingLoader round-trip."""
-        from apcore_surfaces.toolkit import BindingLoader
+        from apcore_kit.toolkit import BindingLoader
 
         out = tmp_path / "out"
         CliRunner().invoke(cli, ["openapi", "generate", petstore, "-o", str(out)])
@@ -441,10 +441,10 @@ class TestOpenapiGenerate:
 
     def test_header_credentials_never_reach_disk(self, cli, tmp_path, monkeypatch):
         """T-OAPI-24."""
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
         doc = yaml.safe_load(_PETSTORE)
-        monkeypatch.setattr(apcore_surfaces.toolkit, "load_spec", lambda *_a, **_k: doc)
+        monkeypatch.setattr(apcore_kit.toolkit, "load_spec", lambda *_a, **_k: doc)
 
         out = tmp_path / "out"
         result = CliRunner().invoke(
@@ -527,7 +527,7 @@ class TestOpenapiGenerateFilenameCollisions:
 
     @staticmethod
     def _colliding_modules():
-        from apcore_surfaces.toolkit.types import ScannedModule
+        from apcore_kit.toolkit.types import ScannedModule
 
         return [
             ScannedModule(
@@ -552,14 +552,14 @@ class TestOpenapiGenerateFilenameCollisions:
 
     def test_planned_output_paths_dedups_directly(self, tmp_path):
         """Unit-level: the dedup helper itself gives distinct, ordered paths."""
-        from apcore_surfaces.cli.openapi_cmd import _planned_output_paths
+        from apcore_kit.cli.openapi_cmd import _planned_output_paths
 
         planned = _planned_output_paths(self._colliding_modules(), tmp_path)
         paths = [p.name for _module, p in planned]
         assert paths == ["a_b.binding.yaml", "a_b_1.binding.yaml"]
 
     def test_both_modules_written_to_distinct_files(self, cli, petstore, tmp_path, monkeypatch):
-        import apcore_surfaces.cli.openapi_cmd as openapi_cmd
+        import apcore_kit.cli.openapi_cmd as openapi_cmd
 
         monkeypatch.setattr(openapi_cmd, "_scan_or_exit", lambda *_a, **_k: self._colliding_modules())
         out = tmp_path / "out"
@@ -595,7 +595,7 @@ class TestOpenapiGenerateFilenameCollisions:
         command's own success/skip counts rather than the exact on-disk
         filename, which is what this fix can actually guarantee.
         """
-        import apcore_surfaces.cli.openapi_cmd as openapi_cmd
+        import apcore_kit.cli.openapi_cmd as openapi_cmd
 
         monkeypatch.setattr(openapi_cmd, "_scan_or_exit", lambda *_a, **_k: self._colliding_modules())
         out = tmp_path / "out"
@@ -643,13 +643,13 @@ class TestOpenapiGenerateDryRunAndVerification:
     def test_verification_failure_warns_and_fails_and_is_excluded_from_count(
         self, cli, petstore, tmp_path, monkeypatch
     ):
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
-        from apcore_surfaces.cli.openapi_cmd import EXIT_WRITE_ERROR
+        from apcore_kit.cli.openapi_cmd import EXIT_WRITE_ERROR
 
         class _FakeWriter:
             def write(self, modules, output_dir, **_kwargs):
-                from apcore_surfaces.toolkit import WriteResult
+                from apcore_kit.toolkit import WriteResult
 
                 results = []
                 for i, module in enumerate(modules):
@@ -667,7 +667,7 @@ class TestOpenapiGenerateDryRunAndVerification:
                         results.append(WriteResult(module_id=module.module_id, path=path))
                 return results
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "YAMLWriter", _FakeWriter)
+        monkeypatch.setattr(apcore_kit.toolkit, "YAMLWriter", _FakeWriter)
         out = tmp_path / "out"
 
         result = CliRunner().invoke(cli, ["openapi", "generate", petstore, "-o", str(out)])
@@ -692,7 +692,7 @@ class TestRegistration:
         assert CliRunner().invoke(cli, ["openapi", "scan", petstore, "--format", "json"]).exit_code == 0
 
     def test_openapi_is_in_the_canonical_subcommand_set(self):
-        from apcore_surfaces.cli.builtin_group import APCLI_SUBCOMMAND_NAMES
+        from apcore_kit.cli.builtin_group import APCLI_SUBCOMMAND_NAMES
 
         assert "openapi" in APCLI_SUBCOMMAND_NAMES
         assert "acl" in APCLI_SUBCOMMAND_NAMES

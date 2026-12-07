@@ -104,7 +104,7 @@ fn test_e2e_sandbox_rejects_incompatible_flags() {
         let out = run_apcore(&args);
         assert_eq!(
             out.status.code(),
-            Some(apcore_surfaces::cli::EXIT_INVALID_INPUT)
+            Some(apcore_kit::cli::EXIT_INVALID_INPUT)
         );
         assert!(out.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -126,7 +126,7 @@ fn test_e2e_sandbox_rejects_filesystem_script_modules() {
     ]);
     assert_eq!(
         out.status.code(),
-        Some(apcore_surfaces::cli::EXIT_INVALID_INPUT)
+        Some(apcore_kit::cli::EXIT_INVALID_INPUT)
     );
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -486,7 +486,7 @@ fn test_e2e_invalid_positional_metadata_only_blocks_the_generated_command() {
     let generated = run_apcore(&["--extensions-dir", extensions, "test.script", "--help"]);
     assert_eq!(
         generated.status.code(),
-        Some(apcore_surfaces::cli::EXIT_SCHEMA_CIRCULAR_REF)
+        Some(apcore_kit::cli::EXIT_SCHEMA_CIRCULAR_REF)
     );
     assert!(
         String::from_utf8_lossy(&generated.stderr)
@@ -586,7 +586,7 @@ fn test_e2e_script_that_closes_stdin_preserves_exit_and_stderr() {
         run_script_with_unread_input("#!/bin/sh\nexec 0<&-\necho 'script failure' >&2\nexit 7\n");
     assert_eq!(
         out.status.code(),
-        Some(apcore_surfaces::cli::EXIT_MODULE_EXECUTE_ERROR)
+        Some(apcore_kit::cli::EXIT_MODULE_EXECUTE_ERROR)
     );
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&out.stderr);

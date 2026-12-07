@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from apcore_surfaces.a2a.client.card_fetcher import AgentCardFetcher
-from apcore_surfaces.a2a.client.exceptions import A2ADiscoveryError
+from apcore_kit.a2a.client.card_fetcher import AgentCardFetcher
+from apcore_kit.a2a.client.exceptions import A2ADiscoveryError
 
 AGENT_CARD = {"name": "Test Agent", "version": "1.0.0", "skills": []}
 

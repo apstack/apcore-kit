@@ -19,7 +19,7 @@
 use apcore::acl::{ACLRule, ApprovalRequirement, ACL};
 use apcore::module::Module;
 use apcore::{Config, Executor, ModuleAnnotations, Registry};
-use apcore_surfaces::cli::CliApprovalHandler;
+use apcore_kit::cli::CliApprovalHandler;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 

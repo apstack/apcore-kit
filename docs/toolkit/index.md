@@ -4,7 +4,7 @@
 
 # Toolkit
 
-**The metadata half of APCore Surfaces: scan capabilities, normalise them into
+**The metadata half of APCore Kit: scan capabilities, normalise them into
 `ScannedModule` values, and render or register them for any surface.**
 
 The Toolkit is a library, not a protocol server. It is what MCP, A2A, CLI, and the
@@ -24,7 +24,7 @@ several languages. **Use an adapter instead** when you need a transport. See
 === "Python"
 
     ```bash
-    pip install apcore-surfaces
+    pip install apcore-kit
     ```
 
     Requires Python 3.11+ and Core 0.34.1. The base install is the Toolkit; add
@@ -33,17 +33,17 @@ several languages. **Use an adapter instead** when you need a transport. See
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     ```
 
     Requires Node.js 20.10+ and Core 0.34.1. Browser and worker code should import from
-    `apcore-surfaces/toolkit/browser`.
+    `apcore-kit/toolkit/browser`.
 
 === "Rust"
 
     ```toml
     [dependencies]
-    apcore-surfaces = "0.1"
+    apcore-kit = "0.1"
     ```
 
     Requires Rust 1.88+ and Core 0.34.1. Enable `http-proxy` for
@@ -60,7 +60,7 @@ bindings, wrapper code, registry registration, Markdown — consumes that list.
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import BaseScanner, ScannedModule
+    from apcore_kit.toolkit import BaseScanner, ScannedModule
 
     class MyScanner(BaseScanner):
         def scan(self, **kwargs):
@@ -83,7 +83,7 @@ bindings, wrapper code, registry registration, Markdown — consumes that list.
 === "TypeScript"
 
     ```typescript
-    import { BaseScanner, ScannedModule, createScannedModule } from "apcore-surfaces/toolkit";
+    import { BaseScanner, ScannedModule, createScannedModule } from "apcore-kit/toolkit";
 
     class MyScanner extends BaseScanner {
       scan(): ScannedModule[] {
@@ -109,7 +109,7 @@ bindings, wrapper code, registry registration, Markdown — consumes that list.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::{BaseScanner, ScannedModule};
+    use apcore_kit::toolkit::{BaseScanner, ScannedModule};
     use async_trait::async_trait;
     use serde_json::json;
 
@@ -200,7 +200,7 @@ SDK.
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import format_csv, format_jsonl
+    from apcore_kit.toolkit import format_csv, format_jsonl
 
     rows = [
         {"sn": 1, "title": "First", "score": 78},
@@ -215,7 +215,7 @@ SDK.
 === "TypeScript"
 
     ```typescript
-    import { formatCsv, formatJsonl } from "apcore-surfaces/toolkit";
+    import { formatCsv, formatJsonl } from "apcore-kit/toolkit";
 
     const rows = [
       { sn: 1, title: "First", score: 78 },
@@ -227,7 +227,7 @@ SDK.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::format_csv;
+    use apcore_kit::toolkit::format_csv;
     use serde_json::{json, Map, Value};
 
     let rows: Vec<Map<String, Value>> = vec![
@@ -275,8 +275,9 @@ program. The same table appears in
 
 ## Version compatibility
 
-Surfaces `0.1.0` targets Core `0.34.1` in Python, TypeScript, and Rust. Each language SDK
-is versioned independently, and the Toolkit in each language ships inside that SDK. See
+APCore Kit `0.1.0` accepts Core `0.34.1` or any later `0.34.x` in Python, TypeScript, and
+Rust. Each language package is versioned independently, and the Toolkit in each language
+ships inside that package. See [Packages and imports](../reference/packages.md) and
 [Upgrade to the unified SDK](../migration/unified-sdk.md).
 
 ## Documentation map
@@ -304,4 +305,4 @@ is versioned independently, and the Toolkit in each language ships inside that S
 
 ## License
 
-Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-surfaces/blob/main/LICENSE).
+Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-kit/blob/main/LICENSE).

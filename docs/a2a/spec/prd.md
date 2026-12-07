@@ -131,7 +131,7 @@ apcore-a2a (this project -- A2A protocol)
 
 **User journey (after):**
 1. Maya writes apcore modules (same as before).
-2. Maya runs `pip install 'apcore-surfaces[a2a]'`.
+2. Maya runs `pip install 'apcore-kit[a2a]'`.
 3. Maya adds 3 lines of code: import, create registry, call `serve(registry)`.
 4. Agent Card is automatically served at `/.well-known/agent-card.json`. All modules appear as Skills.
 5. Other agents discover and invoke Maya's modules via standard A2A protocol.
@@ -365,10 +365,10 @@ Precondition: apcore Registry with 10+ modules is ready
 
 Flow:
   1. Maya installs apcore-a2a:
-       pip install 'apcore-surfaces[a2a]'
+       pip install 'apcore-kit[a2a]'
   2. Maya adds 3 lines to her application:
        from apcore import Registry
-       from apcore_surfaces.a2a import serve
+       from apcore_kit.a2a import serve
        serve(Registry(extensions_dir="./extensions"))
   3. Server starts on port 8000 (default)
   4. Maya verifies Agent Card:
@@ -478,7 +478,7 @@ Alternative Flow:
 
 ```python
 from apcore import Registry
-from apcore_surfaces.a2a import serve
+from apcore_kit.a2a import serve
 
 registry = Registry(extensions_dir="./extensions")
 registry.discover()
@@ -781,7 +781,7 @@ serve(registry)
 **Description:** Provide an `A2AClient` class that allows apcore agents (and any Python application) to discover and invoke remote A2A-compliant agents. This enables apcore to participate in multi-agent workflows as both a server and a client. The client is usable independently of the server (standalone import without server-side dependencies).
 
 ```python
-from apcore_surfaces.a2a.client import A2AClient
+from apcore_kit.a2a.client import A2AClient
 
 client = A2AClient("https://remote-agent.example.com")
 
@@ -812,7 +812,7 @@ async for event in client.stream_message(message):
 9. Client uses `httpx` for HTTP requests with configurable timeout (default: 30 seconds).
 10. Client raises typed exceptions for A2A error codes (`TaskNotFoundError`, `TaskNotCancelableError`, etc.).
 11. Agent Card cache has configurable TTL (default: 5 minutes).
-12. Client is importable independently: `from apcore_surfaces.a2a.client import A2AClient` does not import server-side dependencies.
+12. Client is importable independently: `from apcore_kit.a2a.client import A2AClient` does not import server-side dependencies.
 
 **Dependencies:** None (independent module)
 
@@ -951,7 +951,7 @@ async for event in client.stream_message(message):
 
 **Title:** Command-line interface for launching A2A server without code
 
-**Description:** Provide an `apcore-a2a` CLI command (and `python -m apcore_surfaces.a2a`) that discovers modules from a specified directory and starts the A2A server. This enables quick testing and deployment without writing Python code.
+**Description:** Provide an `apcore-a2a` CLI command (and `python -m apcore_kit.a2a`) that discovers modules from a specified directory and starts the A2A server. This enables quick testing and deployment without writing Python code.
 
 ```bash
 # Basic usage
@@ -1165,7 +1165,7 @@ apcore-a2a serve --extensions-dir ./extensions --push-notifications
 | Error mapping coverage | 100% of apcore error types mapped | Unit tests for each error type |
 | Test coverage | >= 90% line coverage | `pytest --cov` report |
 | P0 feature completion | 11/11 features pass acceptance criteria | Feature acceptance testing |
-| Package size | Core logic <= 1,500 lines | `cloc python/src/apcore_surfaces/a2a --exclude-dir=tests` |
+| Package size | Core logic <= 1,500 lines | `cloc python/src/apcore_kit/a2a --exclude-dir=tests` |
 
 ### 9.2 Adoption Metrics (Post-Launch)
 
@@ -1320,7 +1320,7 @@ The following must all be true before the v1.0.0 release:
 
 1. All P0 features (FR-001 through FR-011) pass their acceptance criteria.
 2. All P1 features (FR-012 through FR-016) pass their acceptance criteria.
-3. Test coverage >= 90% on core logic (`python/src/apcore_surfaces/a2a`).
+3. Test coverage >= 90% on core logic (`python/src/apcore_kit/a2a`).
 4. Verified working with at least one A2A reference client.
 5. Verified working with at least one non-apcore A2A agent (interoperability).
 6. Agent Card validates against A2A 1.0 JSON Schema.
@@ -1350,7 +1350,7 @@ The following must all be true before the v1.0.0 release:
 | OQ-002 | Should the Agent Card expose `output_schema` information? A2A has no native field for this. | FR-002, FR-003 | Resolved | A2A 1.0 `AgentSkill` has no `extensions` field, so output schema is **not** carried on the Skill. The converted `output_schema` is attached to Artifact metadata, and apcore-specific schema details are surfaced to apcore-aware tooling via the Explorer UI's `_inputSchemas` enrichment. Standard A2A clients see a clean Agent Card. |
 | OQ-003 | How should apcore's `requires_approval` map to A2A's `input_required` state? | FR-005, FR-006, FR-011 | Open | Map to `input_required` state with a structured message indicating approval is needed (type: "approval_request", module_id, description, arguments). Follow-up message with approval confirmation resumes execution. This is semantically closest to A2A's intent for human-in-the-loop scenarios. |
 | OQ-004 | How should `contextId` persistence work across server restarts? | FR-011, FR-015 | Open | Delegate to task store implementation. In-memory store loses context on restart (documented limitation). Persistent stores (Redis, PostgreSQL) maintain context across restarts. Document this as a deployment consideration with guidance on when to use persistent stores. |
-| OQ-005 | Should the A2A Client be importable independently without server dependencies? | FR-010 | Open | Yes. Structure the package so `from apcore_surfaces.a2a.client import A2AClient` does not import server-side dependencies (starlette, uvicorn). Use lazy imports or optional dependency groups (`pip install 'apcore-surfaces[a2a,client]'`). |
+| OQ-005 | Should the A2A Client be importable independently without server dependencies? | FR-010 | Open | Yes. Structure the package so `from apcore_kit.a2a.client import A2AClient` does not import server-side dependencies (starlette, uvicorn). Use lazy imports or optional dependency groups (`pip install 'apcore-kit[a2a,client]'`). |
 | OQ-006 | How to handle skill targeting when a message does not specify a target module? | FR-004, FR-006 | Open | Three strategies ordered by priority: (1) Require explicit `skillId` in message metadata (primary), (2) Default skill configuration via `serve(registry, default_skill="module.id")`, (3) Content-based routing using keyword matching to skill descriptions (deferred). Start with (1) and (2) in v1. |
 | OQ-007 | What is the versioning strategy when A2A protocol releases breaking changes? | All features | Open | Support the latest A2A spec version at time of release. Maintain a `PROTOCOL_VERSION` constant. When A2A releases breaking changes, cut a new major version of apcore-a2a. Maintain compatibility matrix in documentation. |
 

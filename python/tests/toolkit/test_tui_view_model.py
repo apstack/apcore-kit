@@ -14,8 +14,8 @@ import dataclasses
 import pytest
 from apcore import DEFAULT_ANNOTATIONS
 
-from apcore_surfaces.toolkit.tui_view_model import Cell, Filter, modules_to_view_model
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.tui_view_model import Cell, Filter, modules_to_view_model
+from apcore_kit.toolkit.types import ScannedModule
 
 # The 9 canonical boolean flags `filter.annotations` is allowed to recognize.
 _CANONICAL_FLAGS = (

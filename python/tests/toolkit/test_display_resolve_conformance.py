@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit.display.resolver import DisplayResolver
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.display.resolver import DisplayResolver
+from apcore_kit.toolkit.types import ScannedModule
 
 _CONFORMANCE_DIR = shared_fixtures("toolkit")
 

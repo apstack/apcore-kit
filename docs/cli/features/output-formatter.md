@@ -18,7 +18,7 @@ The Output Formatter provides TTY-adaptive output rendering for `apcore-cli`. It
 
 The canonical choice set differs by data shape: `list` and `describe` (which render `ScannedModule` metadata) accept `[table, json, csv, yaml, jsonl, markdown, skill]`; `exec`, `apcli system *`, and `apcli strategy *` (which render arbitrary business / health / strategy payloads) accept `[table, json, csv, yaml, jsonl]`. `markdown` and `skill` are deliberately excluded from the latter set — the surface-aware toolkit formatters target `ScannedModule` and are not meaningful for free-form payloads.
 
-For `markdown` and `skill` styles (added v0.9.0, this feature spec), the formatter delegates to `apcore_surfaces.toolkit.format_module` so the rendering is byte-identical across the Python / TypeScript / Rust SDKs (see the Toolkit `formatting.md` § "Annotations Rendering"). `markdown` produces an LLM-ready prose block; `skill` produces the same body wrapped in vendor-neutral YAML frontmatter (`name`, `description`) directly loadable by Claude Code (`.claude/skills/<id>/SKILL.md`) and Gemini CLI (`.gemini/skills/<id>/SKILL.md`).
+For `markdown` and `skill` styles (added v0.9.0, this feature spec), the formatter delegates to `apcore_kit.toolkit.format_module` so the rendering is byte-identical across the Python / TypeScript / Rust SDKs (see the Toolkit `formatting.md` § "Annotations Rendering"). `markdown` produces an LLM-ready prose block; `skill` produces the same body wrapped in vendor-neutral YAML frontmatter (`name`, `description`) directly loadable by Claude Code (`.claude/skills/<id>/SKILL.md`) and Gemini CLI (`.gemini/skills/<id>/SKILL.md`).
 
 ---
 
@@ -36,7 +36,7 @@ For `markdown` and `skill` styles (added v0.9.0, this feature spec), the formatt
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/output.py`
+`python/src/apcore_kit/cli/output.py`
 
 ---
 
@@ -232,7 +232,7 @@ Logic steps:
    - `"table"`: render via Rich (or `comfy-table` / hand-rolled table in TS); for dict-of-scalars use a 2-column key/value table; for list-of-dicts use one row per item with columns from union-of-keys. (Tier 2 — SDK-native presentation.)
    - `"csv"` (added v0.6.0; **promoted to toolkit-delegated tier v0.7.0**): MUST delegate to `apcore_toolkit.format_csv(rows, bom=False)`. The toolkit owns the canonical contract: header = union of keys across all rows (fixes prior single-row-keys data-loss bug); cell values serialized via toolkit's canonical encoder (Python repr / `str()` MUST NOT be used for non-scalars); RFC 4180 CRLF terminator; embedded `,` / `"` / `\n` / `\r` quote-wrapped. (Tier 1 — byte-equivalent across SDKs.)
    - `"yaml"` (added v0.6.0): print via idiomatic per-SDK YAML emitter (PyYAML / js-yaml / serde_yaml_ng). Currently Tier 2 (SDK-native, may differ across SDKs); toolkit-delegated byte-equivalent YAML is pending — see tech-design ADR-09 § YAML status.
-   - `"jsonl"` (added v0.6.0; **promoted to toolkit-delegated tier v0.7.0**): MUST delegate to `apcore_surfaces.toolkit.format_jsonl(rows)`. Toolkit's canonical compact JSON form (no inter-token whitespace, insertion-order preserved, whole-number floats drop trailing `.0`, NaN/Inf → null, LF terminator). (Tier 1 — byte-equivalent across SDKs.)
+   - `"jsonl"` (added v0.6.0; **promoted to toolkit-delegated tier v0.7.0**): MUST delegate to `apcore_kit.toolkit.format_jsonl(rows)`. Toolkit's canonical compact JSON form (no inter-token whitespace, insertion-order preserved, whole-number floats drop trailing `.0`, NaN/Inf → null, LF terminator). (Tier 1 — byte-equivalent across SDKs.)
 4. If `result is None`: print nothing (empty stdout).
 5. For non-mapping/non-list scalar `result` and a tabular format, render as a single-row table; for `"json"`/`"jsonl"` wrap the scalar.
 
@@ -298,11 +298,11 @@ def _truncate(text: str, max_length: int = 80) -> str:
 | T-OUT-09 | `format_exec_result` with dict | JSON-formatted dict. |
 | T-OUT-10 | `format_exec_result` with None | Empty stdout. |
 | T-OUT-11 | Description truncation at 80 chars | 77 chars + "..." for text > 80 chars. |
-| T-OUT-12 | `format_exec_result(rows, format="csv")` | Output MUST be byte-identical to `apcore_surfaces.toolkit.format_csv(rows)` (toolkit conformance corpus at `conformance/toolkit/fixtures/format_csv.json`). Header = union of all row keys; nested values = canonical compact JSON; RFC 4180 CRLF terminator. (added v0.6.0; toolkit-delegated v0.7.0) |
+| T-OUT-12 | `format_exec_result(rows, format="csv")` | Output MUST be byte-identical to `apcore_kit.toolkit.format_csv(rows)` (toolkit conformance corpus at `conformance/toolkit/fixtures/format_csv.json`). Header = union of all row keys; nested values = canonical compact JSON; RFC 4180 CRLF terminator. (added v0.6.0; toolkit-delegated v0.7.0) |
 | T-OUT-12a | `format_exec_result([{a:1},{a:2,b:3}], format="csv")` | Heterogeneous-keys regression — output header MUST be `a,b\r\n`; later-row extras MUST appear; first row emits empty cell for missing key. Output: `a,b\r\n1,\r\n2,3\r\n`. (added v0.7.0) |
 | T-OUT-12b | `format_exec_result([{schema:{type:"object"}}], format="csv")` | Nested-object regression — cell MUST contain canonical JSON `{"type":"object"}` (double-quoted, doubled per RFC 4180), NOT Python repr `{'type': 'object'}`. (added v0.7.0) |
 | T-OUT-13 | `format_exec_result(rows, format="yaml")` | YAML stream emitted via per-SDK idiomatic YAML library (Tier 2 — SDK-native; byte-equivalence pending). (added v0.6.0) |
-| T-OUT-14 | `format_exec_result(rows, format="jsonl")` | Output MUST be byte-identical to `apcore_surfaces.toolkit.format_jsonl(rows)` (toolkit conformance corpus at `conformance/toolkit/fixtures/format_jsonl.json`). Canonical compact JSON per row, LF terminator, no trailing blank. (added v0.6.0; toolkit-delegated v0.7.0) |
+| T-OUT-14 | `format_exec_result(rows, format="jsonl")` | Output MUST be byte-identical to `apcore_kit.toolkit.format_jsonl(rows)` (toolkit conformance corpus at `conformance/toolkit/fixtures/format_jsonl.json`). Canonical compact JSON per row, LF terminator, no trailing blank. (added v0.6.0; toolkit-delegated v0.7.0) |
 | T-OUT-15 | `format_exec_result(rows, format="json", fields="id,metadata.author")` | Output rows projected to only the two named dot-paths; missing keys produce `null`. (added v0.6.0) |
 | T-OUT-16 | `format_module_list(modules, format="markdown")` | stdout matches `apcore_toolkit.format_modules(modules, style="markdown")` byte-for-byte. (added v0.9.0) |
 | T-OUT-17 | `format_module_detail(module, format="skill")` | stdout starts with `---\nname: …\ndescription: …\n---\n` followed by the same Markdown body as `format="markdown"`. (added v0.9.0) |

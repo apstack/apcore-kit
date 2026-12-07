@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.mcp import APCoreMCP
-from apcore_surfaces.mcp.explorer import create_usage_routes
+from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp.explorer import create_usage_routes
 
 
 class _StubRegistry:

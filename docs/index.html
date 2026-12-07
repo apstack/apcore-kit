@@ -8,14 +8,14 @@
   <meta property="og:title" content="APCore Surfaces — Documentation">
   <meta property="og:description" content="Project APCore modules to MCP tools, A2A 1.0 agents, and CLI commands across Python, TypeScript, and Rust.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://surfaces.apstack.org/">
+  <meta property="og:url" content="https://kit.apstack.org/">
   <meta name="theme-color" id="theme-color-meta" content="#4f46e5">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="stylesheet" href="styles.css">
   <script>
     (function () {
       try {
-        var saved = localStorage.getItem("apcore-surfaces-theme");
+        var saved = localStorage.getItem("apcore-kit-theme");
         var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
         var theme = saved === "dark" || saved === "light" ? saved : (prefersDark ? "dark" : "light");
         document.documentElement.setAttribute("data-theme", theme);
@@ -44,7 +44,7 @@
           APCore Core
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
         </a>
-        <a class="icon-btn" href="https://github.com/apstack/apcore-surfaces" target="_blank" rel="noopener" aria-label="APCore Surfaces on GitHub">
+        <a class="icon-btn" href="https://github.com/apstack/apcore-kit" target="_blank" rel="noopener" aria-label="APCore Surfaces on GitHub">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>
         </a>
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light or dark mode">
@@ -297,7 +297,7 @@
           <span class="section-kicker">Quick Install</span>
           <h2 class="section-title">Install in your language</h2>
           <p class="section-desc">
-            Install <code>apcore-surfaces</code> in your project. See the <a href="getting-started/">installation and import guide</a> for APCore Core and each adapter.
+            Install <code>apcore-kit</code> in your project. See the <a href="getting-started/">installation and import guide</a> for APCore Core and each adapter.
           </p>
         </div>
 
@@ -316,30 +316,30 @@
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">Toolkit</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install apcore-surfaces</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install apcore-kit</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="pip install apcore-surfaces" aria-label="Copy pip install apcore-surfaces">Copy</button>
+                <button class="copy-btn" type="button" data-copy="pip install apcore-kit" aria-label="Copy pip install apcore-kit">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">MCP</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-surfaces[mcp]'</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-kit[mcp]'</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="pip install 'apcore-surfaces[mcp]'" aria-label="Copy pip install 'apcore-surfaces[mcp]'">Copy</button>
+                <button class="copy-btn" type="button" data-copy="pip install 'apcore-kit[mcp]'" aria-label="Copy pip install 'apcore-kit[mcp]'">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">A2A</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-surfaces[a2a]'</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-kit[a2a]'</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="pip install 'apcore-surfaces[a2a]'" aria-label="Copy pip install 'apcore-surfaces[a2a]'">Copy</button>
+                <button class="copy-btn" type="button" data-copy="pip install 'apcore-kit[a2a]'" aria-label="Copy pip install 'apcore-kit[a2a]'">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">CLI</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-surfaces[cli]'</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-kit[cli]'</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="pip install 'apcore-surfaces[cli]'" aria-label="Copy pip install 'apcore-surfaces[cli]'">Copy</button>
+                <button class="copy-btn" type="button" data-copy="pip install 'apcore-kit[cli]'" aria-label="Copy pip install 'apcore-kit[cli]'">Copy</button>
               </div>
             </div>
           </div>
@@ -349,9 +349,9 @@
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">Toolkit, MCP, A2A, and CLI</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>npm install apcore-surfaces</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>npm install apcore-kit</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="npm install apcore-surfaces" aria-label="Copy npm install apcore-surfaces">Copy</button>
+                <button class="copy-btn" type="button" data-copy="npm install apcore-kit" aria-label="Copy npm install apcore-kit">Copy</button>
               </div>
             </div>
           </div>
@@ -361,30 +361,30 @@
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">Toolkit</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-surfaces</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-kit</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="cargo add apcore-surfaces" aria-label="Copy cargo add apcore-surfaces">Copy</button>
+                <button class="copy-btn" type="button" data-copy="cargo add apcore-kit" aria-label="Copy cargo add apcore-kit">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">MCP</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-surfaces --features mcp</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-kit --features mcp</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="cargo add apcore-surfaces --features mcp" aria-label="Copy cargo add apcore-surfaces --features mcp">Copy</button>
+                <button class="copy-btn" type="button" data-copy="cargo add apcore-kit --features mcp" aria-label="Copy cargo add apcore-kit --features mcp">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">A2A</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-surfaces --features a2a</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-kit --features a2a</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="cargo add apcore-surfaces --features a2a" aria-label="Copy cargo add apcore-surfaces --features a2a">Copy</button>
+                <button class="copy-btn" type="button" data-copy="cargo add apcore-kit --features a2a" aria-label="Copy cargo add apcore-kit --features a2a">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
                   <span class="cmd-label">CLI</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-surfaces --features cli</code>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-kit --features cli</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="cargo add apcore-surfaces --features cli" aria-label="Copy cargo add apcore-surfaces --features cli">Copy</button>
+                <button class="copy-btn" type="button" data-copy="cargo add apcore-kit --features cli" aria-label="Copy cargo add apcore-kit --features cli">Copy</button>
               </div>
             </div>
           </div>
@@ -445,22 +445,22 @@
             <tbody>
               <tr>
                 <td><a class="table-name" href="toolkit/">Toolkit</a></td>
-                <td><a class="table-link" href="https://github.com/apstack/apcore-surfaces/tree/main/conformance/toolkit" target="_blank" rel="noopener">Fixtures</a></td>
+                <td><a class="table-link" href="https://github.com/apstack/apcore-kit/tree/main/conformance/toolkit" target="_blank" rel="noopener">Fixtures</a></td>
                 <td><a class="table-link" href="toolkit/llms.txt">llms.txt</a><span class="table-sep">/</span><a class="table-link" href="toolkit/llms-full.txt">full</a></td>
               </tr>
               <tr>
                 <td><a class="table-name" href="mcp/">MCP</a></td>
-                <td><a class="table-link" href="https://github.com/apstack/apcore-surfaces/tree/main/conformance/mcp" target="_blank" rel="noopener">Fixtures</a></td>
+                <td><a class="table-link" href="https://github.com/apstack/apcore-kit/tree/main/conformance/mcp" target="_blank" rel="noopener">Fixtures</a></td>
                 <td><a class="table-link" href="mcp/llms.txt">llms.txt</a><span class="table-sep">/</span><a class="table-link" href="mcp/llms-full.txt">full</a></td>
               </tr>
               <tr>
                 <td><a class="table-name" href="a2a/">A2A</a></td>
-                <td><a class="table-link" href="https://github.com/apstack/apcore-surfaces/tree/main/conformance/a2a" target="_blank" rel="noopener">Fixtures</a></td>
+                <td><a class="table-link" href="https://github.com/apstack/apcore-kit/tree/main/conformance/a2a" target="_blank" rel="noopener">Fixtures</a></td>
                 <td><a class="table-link" href="a2a/llms.txt">llms.txt</a><span class="table-sep">/</span><a class="table-link" href="a2a/llms-full.txt">full</a></td>
               </tr>
               <tr>
                 <td><a class="table-name" href="cli/">CLI</a></td>
-                <td><a class="table-link" href="https://github.com/apstack/apcore-surfaces/tree/main/conformance/cli" target="_blank" rel="noopener">Fixtures</a></td>
+                <td><a class="table-link" href="https://github.com/apstack/apcore-kit/tree/main/conformance/cli" target="_blank" rel="noopener">Fixtures</a></td>
                 <td><a class="table-link" href="cli/llms.txt">llms.txt</a><span class="table-sep">/</span><a class="table-link" href="cli/llms-full.txt">full</a></td>
               </tr>
             </tbody>
@@ -517,7 +517,7 @@
         <div>
           <h3 class="footer-heading">Resources</h3>
           <ul class="footer-list">
-            <li><a href="https://github.com/apstack/apcore-surfaces" target="_blank" rel="noopener">Surfaces on GitHub</a></li>
+            <li><a href="https://github.com/apstack/apcore-kit" target="_blank" rel="noopener">Surfaces on GitHub</a></li>
             <li><a href="https://github.com/apstack/apcore" target="_blank" rel="noopener">Core on GitHub</a></li>
             <li><a href="llms.txt">Root llms.txt</a></li>
             <li><a href="https://opensource.org/licenses/Apache-2.0" target="_blank" rel="noopener">Apache-2.0 License</a></li>
@@ -534,7 +534,7 @@
 
   <script>
     (function () {
-      var themeKey = "apcore-surfaces-theme";
+      var themeKey = "apcore-kit-theme";
       var themeMeta = document.getElementById("theme-color-meta");
 
       function applyTheme(theme) {

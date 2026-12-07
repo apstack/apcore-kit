@@ -5,7 +5,7 @@ import logging
 import click
 import pytest
 
-from apcore_surfaces.cli.schema_parser import (
+from apcore_kit.cli.schema_parser import (
     _BOOLEAN_FLAG,
     _extract_help,
     _map_type,
@@ -36,13 +36,13 @@ class TestMapType:
         assert _map_type("items", {"type": "array"}) is click.STRING
 
     def test_map_type_unknown(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.schema_parser"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.schema_parser"):
             result = _map_type("field", {"type": "foobar"})
         assert result is click.STRING
         assert "Unknown schema type 'foobar'" in caplog.text
 
     def test_map_type_missing(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.schema_parser"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.schema_parser"):
             result = _map_type("field", {})
         assert result is click.STRING
         assert "No type specified" in caplog.text
@@ -170,7 +170,7 @@ class TestBooleanAndEnum:
             },
             "required": [],
         }
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.schema_parser"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.schema_parser"):
             options = schema_to_click_options(schema)
         assert "Empty enum" in caplog.text
         # Should fall through to standard string option
@@ -260,7 +260,7 @@ class TestReservedPropertyNames:
 
     def test_reserved_names_constant_exists(self):
         """RESERVED_PROPERTY_NAMES frozenset must exist and contain 'format' and 'input'."""
-        from apcore_surfaces.cli import schema_parser as _schema_parser
+        from apcore_kit.cli import schema_parser as _schema_parser
 
         assert hasattr(_schema_parser, "RESERVED_PROPERTY_NAMES"), "RESERVED_PROPERTY_NAMES must be defined"
         assert "format" in _schema_parser.RESERVED_PROPERTY_NAMES
@@ -277,7 +277,7 @@ class TestNoFlagCollision:
     def test_bool_then_no_form_collision_raises_exit_48(self):
         """force: bool + no_force: str — the boolean processed first,
         then the non-boolean's ``--no-force`` collides with the auto-form."""
-        from apcore_surfaces.cli.schema_parser import schema_to_click_options
+        from apcore_kit.cli.schema_parser import schema_to_click_options
 
         schema = {
             "properties": {
@@ -292,7 +292,7 @@ class TestNoFlagCollision:
     def test_no_form_then_bool_collision_raises_exit_48(self):
         """no_force: str + force: bool — the non-boolean processed first,
         then the boolean's auto-generated ``--no-force`` collides."""
-        from apcore_surfaces.cli.schema_parser import schema_to_click_options
+        from apcore_kit.cli.schema_parser import schema_to_click_options
 
         schema = {
             "properties": {
@@ -307,7 +307,7 @@ class TestNoFlagCollision:
     def test_unrelated_no_prefixed_property_still_works(self):
         """A property that happens to start with ``no_`` is fine when there
         is no corresponding boolean — common case must keep working."""
-        from apcore_surfaces.cli.schema_parser import schema_to_click_options
+        from apcore_kit.cli.schema_parser import schema_to_click_options
 
         schema = {
             "properties": {
@@ -322,7 +322,7 @@ class TestNoFlagCollision:
         assert len(result) == 2
 
     def test_two_unrelated_booleans_no_collision(self):
-        from apcore_surfaces.cli.schema_parser import schema_to_click_options
+        from apcore_kit.cli.schema_parser import schema_to_click_options
 
         schema = {
             "properties": {
@@ -360,7 +360,7 @@ class TestMapTypeOptional:
         assert _map_type("name", {"type": ["string", "null"]}) is click.STRING
 
     def test_anyof_only_null_falls_back_to_string(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.schema_parser"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.schema_parser"):
             result = _map_type("field", {"anyOf": [{"type": "null"}]})
         assert result is click.STRING
         assert "No type specified" in caplog.text

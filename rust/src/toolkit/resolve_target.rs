@@ -114,7 +114,7 @@ fn validate_module_path(module_path: &str, target: &str) -> Result<(), ResolveTa
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::resolve_target::resolve_target;
+/// use apcore_kit::toolkit::resolve_target::resolve_target;
 ///
 /// let result = resolve_target("my_module:my_func").unwrap();
 /// assert_eq!(result.module_path, "my_module");

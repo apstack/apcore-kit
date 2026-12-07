@@ -30,7 +30,7 @@ The Config Resolver implements the 4-tier configuration precedence hierarchy use
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/config.py`
+`python/src/apcore_kit/cli/config.py`
 
 ---
 

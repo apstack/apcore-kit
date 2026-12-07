@@ -78,7 +78,7 @@ pub(crate) fn substitute_openapi_path_params<V: AsRef<str>>(
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::http_verb_map::has_path_params;
+/// use apcore_kit::toolkit::http_verb_map::has_path_params;
 ///
 /// assert_eq!(has_path_params("/tasks"), false);
 /// assert_eq!(has_path_params("/tasks/{id}"), true);
@@ -103,7 +103,7 @@ pub fn has_path_params(path: &str) -> bool {
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::http_verb_map::resolve_http_verb;
+/// use apcore_kit::toolkit::http_verb_map::resolve_http_verb;
 ///
 /// assert_eq!(resolve_http_verb("POST", false), "create");
 /// assert_eq!(resolve_http_verb("GET", false), "list");
@@ -137,7 +137,7 @@ pub fn resolve_http_verb(method: &str, path_has_params: bool) -> String {
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::http_verb_map::generate_suggested_alias;
+/// use apcore_kit::toolkit::http_verb_map::generate_suggested_alias;
 ///
 /// assert_eq!(
 ///     generate_suggested_alias("/tasks/user_data", "POST"),
@@ -165,7 +165,7 @@ pub fn resolve_http_verb(method: &str, path_has_params: bool) -> String {
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::http_verb_map::extract_path_param_names;
+/// use apcore_kit::toolkit::http_verb_map::extract_path_param_names;
 /// use std::collections::HashSet;
 ///
 /// let names = extract_path_param_names("/orgs/{org_id}/members/:m");
@@ -195,7 +195,7 @@ fn extract_names(path: &str, pattern: &Regex) -> HashSet<String> {
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::http_verb_map::substitute_path_params;
+/// use apcore_kit::toolkit::http_verb_map::substitute_path_params;
 /// use std::collections::HashMap;
 ///
 /// let mut values: HashMap<&str, String> = HashMap::new();
@@ -255,7 +255,7 @@ fn substitute_with_pattern<V: AsRef<str>>(
 /// # Examples
 ///
 /// ```
-/// use apcore_surfaces::toolkit::http_verb_map::generate_suggested_alias;
+/// use apcore_kit::toolkit::http_verb_map::generate_suggested_alias;
 ///
 /// assert_eq!(generate_suggested_alias("/tasks/user_data", "POST"), "tasks.user_data.create");
 /// assert_eq!(generate_suggested_alias("/tasks/user_data", "GET"), "tasks.user_data.list");

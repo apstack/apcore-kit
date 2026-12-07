@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.mcp.__main__ import main
+from apcore_kit.mcp.__main__ import main
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -36,7 +36,7 @@ def _make_patches(stub_registry_cls=None, discover_return=5):
 
     return {
         "registry_patch": patch("apcore.discovery.Registry", mock_registry_cls),
-        "serve_patch": patch("apcore_surfaces.mcp.__main__.serve"),
+        "serve_patch": patch("apcore_kit.mcp.__main__.serve"),
         "mock_registry_cls": mock_registry_cls,
     }
 
@@ -258,7 +258,7 @@ class TestLogLevel:
         with (
             patches["registry_patch"],
             patches["serve_patch"],
-            patch("apcore_surfaces.mcp.__main__.logging") as mock_logging,
+            patch("apcore_kit.mcp.__main__.logging") as mock_logging,
         ):
             _run_main("--extensions-dir", str(tmp_path), "--log-level", "DEBUG")
             mock_logging.basicConfig.assert_called_once()
@@ -272,7 +272,7 @@ class TestLogLevel:
         with (
             patches["registry_patch"],
             patches["serve_patch"],
-            patch("apcore_surfaces.mcp.__main__.logging") as mock_logging,
+            patch("apcore_kit.mcp.__main__.logging") as mock_logging,
         ):
             _run_main("--extensions-dir", str(tmp_path))
             call_kwargs = mock_logging.basicConfig.call_args
@@ -302,7 +302,7 @@ class TestFullWiring:
 
         with (
             patch("apcore.discovery.Registry", mock_registry_cls) as mock_reg,
-            patch("apcore_surfaces.mcp.__main__.serve") as mock_serve,
+            patch("apcore_kit.mcp.__main__.serve") as mock_serve,
         ):
             _run_main("--extensions-dir", str(tmp_path))
 
@@ -325,7 +325,7 @@ class TestFullWiring:
 
         with (
             patch("apcore.discovery.Registry", mock_registry_cls),
-            patch("apcore_surfaces.mcp.__main__.serve") as mock_serve,
+            patch("apcore_kit.mcp.__main__.serve") as mock_serve,
         ):
             _run_main("--extensions-dir", str(tmp_path))
 
@@ -341,7 +341,7 @@ class TestFullWiring:
 
         with (
             patch("apcore.discovery.Registry", mock_registry_cls),
-            patch("apcore_surfaces.mcp.__main__.serve", side_effect=RuntimeError("bind failed")),
+            patch("apcore_kit.mcp.__main__.serve", side_effect=RuntimeError("bind failed")),
         ):
             with pytest.raises(SystemExit) as exc_info:
                 _run_main("--extensions-dir", str(tmp_path))
@@ -407,7 +407,7 @@ class TestJWTKeyFile:
         with (
             patches["registry_patch"],
             patches["serve_patch"] as mock_serve,
-            patch.dict("sys.modules", {"apcore_surfaces.mcp.auth": auth_module}),
+            patch.dict("sys.modules", {"apcore_kit.mcp.auth": auth_module}),
         ):
             _run_main(
                 "--extensions-dir",
@@ -447,7 +447,7 @@ class TestJWTKeyFile:
         with (
             patches["registry_patch"],
             patches["serve_patch"],
-            patch.dict("sys.modules", {"apcore_surfaces.mcp.auth": auth_module}),
+            patch.dict("sys.modules", {"apcore_kit.mcp.auth": auth_module}),
         ):
             _run_main(
                 "--extensions-dir",
@@ -477,7 +477,7 @@ class TestJWTEnvVarFallback:
         with (
             patches["registry_patch"],
             patches["serve_patch"],
-            patch.dict("sys.modules", {"apcore_surfaces.mcp.auth": auth_module}),
+            patch.dict("sys.modules", {"apcore_kit.mcp.auth": auth_module}),
             patch.dict(os.environ, {"APCORE_JWT_SECRET": "env-secret"}, clear=False),
         ):
             _run_main("--extensions-dir", str(tmp_path))
@@ -492,7 +492,7 @@ class TestJWTEnvVarFallback:
         with (
             patches["registry_patch"],
             patches["serve_patch"],
-            patch.dict("sys.modules", {"apcore_surfaces.mcp.auth": auth_module}),
+            patch.dict("sys.modules", {"apcore_kit.mcp.auth": auth_module}),
             patch.dict(os.environ, {"APCORE_JWT_SECRET": "env-secret"}, clear=False),
         ):
             _run_main(
@@ -538,7 +538,7 @@ class TestApprovalFlag:
             mock_serve.assert_called_once()
             handler = mock_serve.call_args.kwargs["approval_handler"]
             assert handler is not None
-            from apcore_surfaces.mcp.adapters.approval import ElicitationApprovalHandler
+            from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler
 
             assert isinstance(handler, ElicitationApprovalHandler)
 
@@ -549,7 +549,7 @@ class TestApprovalFlag:
         with (
             patches["registry_patch"],
             patches["serve_patch"] as mock_serve,
-            patch("apcore_surfaces.mcp.__main__.AutoApproveHandler", mock_auto_cls, create=True),
+            patch("apcore_kit.mcp.__main__.AutoApproveHandler", mock_auto_cls, create=True),
             patch.dict("sys.modules", {"apcore.approval": MagicMock(AutoApproveHandler=mock_auto_cls)}),
         ):
             _run_main("--extensions-dir", str(tmp_path), "--approval", "auto-approve")
@@ -564,7 +564,7 @@ class TestApprovalFlag:
         with (
             patches["registry_patch"],
             patches["serve_patch"] as mock_serve,
-            patch("apcore_surfaces.mcp.__main__.AlwaysDenyHandler", mock_deny_cls, create=True),
+            patch("apcore_kit.mcp.__main__.AlwaysDenyHandler", mock_deny_cls, create=True),
             patch.dict("sys.modules", {"apcore.approval": MagicMock(AlwaysDenyHandler=mock_deny_cls)}),
         ):
             _run_main("--extensions-dir", str(tmp_path), "--approval", "always-deny")

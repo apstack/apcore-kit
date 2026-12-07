@@ -460,7 +460,7 @@ The `httpx.AsyncClient` is initialized with:
     ```python
     from uuid import uuid4
 
-    from apcore_surfaces.a2a import A2AClient
+    from apcore_kit.a2a import A2AClient
 
     async with A2AClient(
         "https://agent.example.com",
@@ -482,7 +482,7 @@ The `httpx.AsyncClient` is initialized with:
 === "TypeScript"
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("https://agent.example.com", { auth: "Bearer eyJ..." });
     try {
@@ -498,7 +498,7 @@ The `httpx.AsyncClient` is initialized with:
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
     use serde_json::json;
 
     // A2A 1.0 wire shape: role "ROLE_USER", text part { "text": ... }.
@@ -524,7 +524,7 @@ TypeScript's `close()` and Rust's `close()` are parity no-ops (no persistent con
 ## File Structure
 
 ```
-python/src/apcore_surfaces/a2a/client/
+python/src/apcore_kit/a2a/client/
     __init__.py       # exports: A2AClient, AgentCardFetcher,
                       #          A2AClientError, A2AConnectionError, A2ADiscoveryError,
                       #          TaskNotFoundError, TaskNotCancelableError, A2AServerError

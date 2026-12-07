@@ -1,8 +1,8 @@
-"""Tests for apcore_surfaces.toolkit.output.types — WriteResult."""
+"""Tests for apcore_kit.toolkit.output.types — WriteResult."""
 
 from __future__ import annotations
 
-from apcore_surfaces.toolkit.output.types import WriteResult
+from apcore_kit.toolkit.output.types import WriteResult
 
 
 class TestWriteResult:

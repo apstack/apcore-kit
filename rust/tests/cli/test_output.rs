@@ -1,7 +1,7 @@
 // apcore-cli — Integration tests for output formatting.
 // Protocol spec: FE-08
 
-use apcore_surfaces::cli::output::{
+use apcore_kit::cli::output::{
     format_exec_result, format_module_detail, format_module_list, resolve_format,
 };
 use serde_json::json;

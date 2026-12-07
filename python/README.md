@@ -1,6 +1,6 @@
-# APCore Surfaces for Python
+# APCore Kit for Python
 
-Install the Toolkit with `pip install apcore-surfaces`. Add extras for the adapters you use, for example `pip install 'apcore-surfaces[mcp,a2a,cli]'`.
+Install Core, the Toolkit, and the adapters with `pip install 'apcore-kit[mcp,a2a,cli]'`. Core is reachable as `apcore_kit.core` (for example `from apcore_kit.core import APCore`); add the `core-config`, `core-discovery`, `core-events`, or `core-observability` extra to enable the matching Core capability.
 
 Run development commands from `python/`.
 
@@ -10,4 +10,4 @@ uv run --no-sync python -m pytest
 uv build
 ```
 
-[APCore Surfaces documentation](https://surfaces.apstack.org/)
+[APCore Kit documentation](https://kit.apstack.org/)

@@ -11,9 +11,9 @@ import pytest
 from apcore import Registry
 from apcore.errors import ModuleError
 
-from apcore_surfaces.toolkit import OpenAPIScanner
-from apcore_surfaces.toolkit.output.http_proxy_writer import HTTPProxyRegistryWriter
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit import OpenAPIScanner
+from apcore_kit.toolkit.output.http_proxy_writer import HTTPProxyRegistryWriter
+from apcore_kit.toolkit.types import ScannedModule
 
 
 def _make_module(
@@ -475,7 +475,7 @@ class TestHTTPProxyRegistryWriter:
         monkeypatch.setattr(writer, "_build_module_class", _boom)
 
         mod = _make_module("test.bad.get")
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             results = writer.write([mod], registry)
 
         assert len(results) == 1
@@ -522,21 +522,21 @@ class TestExtractErrorMessage:
 
     def test_json_value_error_falls_through_to_text(self) -> None:
         """resp.json() raising ValueError (bad JSON body) must return text fallback."""
-        from apcore_surfaces.toolkit.output.http_proxy_writer import _extract_error_message
+        from apcore_kit.toolkit.output.http_proxy_writer import _extract_error_message
 
         resp = self._make_resp(json_side_effect=ValueError("bad json"), text="raw error")
         assert _extract_error_message(resp) == "raw error"
 
     def test_non_json_content_type_returns_text(self) -> None:
         """Non-JSON content-type must skip json() entirely and return text."""
-        from apcore_surfaces.toolkit.output.http_proxy_writer import _extract_error_message
+        from apcore_kit.toolkit.output.http_proxy_writer import _extract_error_message
 
         resp = self._make_resp(content_type="text/plain", text="plain error")
         assert _extract_error_message(resp) == "plain error"
 
     def test_json_error_message_key_used(self) -> None:
         """error_message key takes priority."""
-        from apcore_surfaces.toolkit.output.http_proxy_writer import _extract_error_message
+        from apcore_kit.toolkit.output.http_proxy_writer import _extract_error_message
 
         resp = self._make_resp(json_return={"error_message": "specific error"})
         assert _extract_error_message(resp) == "specific error"
@@ -544,7 +544,7 @@ class TestExtractErrorMessage:
     def test_non_value_error_from_json_propagates(self) -> None:
         """After fix: a RuntimeError from resp.json() must not be silently swallowed."""
         import pytest
-        from apcore_surfaces.toolkit.output.http_proxy_writer import _extract_error_message
+        from apcore_kit.toolkit.output.http_proxy_writer import _extract_error_message
 
         resp = self._make_resp(json_side_effect=RuntimeError("unexpected crash"))
         with pytest.raises(RuntimeError, match="unexpected crash"):
@@ -631,7 +631,7 @@ class TestProxyModuleExecute:
 
 
 def test_effective_openapi_path_treats_colon_as_literal(monkeypatch) -> None:
-    from apcore_surfaces.toolkit.openapi_proxy import detect_effective_proxy_hazards
+    from apcore_kit.toolkit.openapi_proxy import detect_effective_proxy_hazards
 
     spec = {
         "openapi": "3.1.0",
@@ -670,7 +670,7 @@ def test_effective_openapi_path_treats_colon_as_literal(monkeypatch) -> None:
     ["http://localhost/items", "//localhost/items", "items", "/items?option=1", "/items#part", "/items/{id"],
 )
 def test_effective_openapi_route_validation_matches_writer(path) -> None:
-    from apcore_surfaces.toolkit.openapi_proxy import detect_effective_proxy_hazards
+    from apcore_kit.toolkit.openapi_proxy import detect_effective_proxy_hazards
 
     spec = {"openapi": "3.1.0", "paths": {"/items": {"get": {"responses": {"200": {"description": "OK"}}}}}}
     [module] = OpenAPIScanner().scan_with_effective_parameters(spec)

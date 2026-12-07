@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from apcore_surfaces.cli.security.auth import AuthenticationError, AuthProvider
+from apcore_kit.cli.security.auth import AuthenticationError, AuthProvider
 
 
 def _make_config(api_key=None):
@@ -64,7 +64,7 @@ class TestAuthProvider:
 
     def test_decryption_error_wrapped_as_authentication_error(self):
         """A-D-009: ConfigDecryptionError must not leak past AuthProvider boundary."""
-        from apcore_surfaces.cli.security.config_encryptor import ConfigDecryptionError
+        from apcore_kit.cli.security.config_encryptor import ConfigDecryptionError
 
         config = _make_config("enc:v2:bad_payload")
         encryptor = MagicMock()

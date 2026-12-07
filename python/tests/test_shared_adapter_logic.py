@@ -8,9 +8,9 @@ import jwt
 import pytest
 from apcore import FunctionModule, Registry
 
-from apcore_surfaces import toolkit
+from apcore_kit import toolkit
 
-from apcore_surfaces._internal.openapi_registration import (
+from apcore_kit._internal.openapi_registration import (
     collect_registration_failures,
     find_registry_collisions,
 )
@@ -44,7 +44,7 @@ def test_registration_helper_reports_missing_and_unverified_modules_in_order():
 @pytest.mark.parametrize("component", ["mcp", "a2a"])
 @pytest.mark.parametrize("scp", [["read"], ["write"], []])
 async def test_shared_delegation_cases(component, scp):
-    adapter = importlib.import_module(f"apcore_surfaces.{component}")
+    adapter = importlib.import_module(f"apcore_kit.{component}")
     key = "scope-enabled-test-verifier-32-bytes"
     authenticator = adapter.JWTAuthenticator(
         key,
@@ -90,7 +90,7 @@ _DOCUMENT = {
 
 @pytest.fixture(params=["mcp", "a2a"])
 def openapi_backend(request):
-    return importlib.import_module(f"apcore_surfaces.{request.param}.openapi_backend").openapi_backend
+    return importlib.import_module(f"apcore_kit.{request.param}.openapi_backend").openapi_backend
 
 
 def test_openapi_conflicts_leave_registry_untouched(openapi_backend, monkeypatch):

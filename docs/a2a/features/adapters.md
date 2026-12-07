@@ -311,7 +311,7 @@ delegated to the shared **Toolkit** resolver (`deep_resolve_refs` /
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import deep_resolve_refs
+    from apcore_kit.toolkit import deep_resolve_refs
 
     class SchemaConverter:
         def convert_input_schema(self, descriptor: object) -> dict:
@@ -566,7 +566,7 @@ enforces the caller's authorization, expiry, and byte limit, including access fr
 === "Python"
 
     ```
-    python/src/apcore_surfaces/a2a/adapters/
+    python/src/apcore_kit/a2a/adapters/
         __init__.py          # exports: AgentCardBuilder, SkillMapper, SchemaConverter,
                              #          ErrorMapper, PartConverter
         agent_card.py        # AgentCardBuilder

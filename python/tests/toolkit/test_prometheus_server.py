@@ -13,8 +13,8 @@ from typing import Never
 
 import pytest
 
-from apcore_surfaces.toolkit import create_prometheus_server
-from apcore_surfaces.toolkit import prometheus_server
+from apcore_kit.toolkit import create_prometheus_server
+from apcore_kit.toolkit import prometheus_server
 
 
 @contextmanager

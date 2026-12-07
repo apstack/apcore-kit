@@ -22,8 +22,8 @@ use apcore::config::Config;
 use apcore::executor::Executor;
 use apcore::registry::Registry;
 use apcore::sys_modules::register_sys_modules;
-use apcore_surfaces::mcp::server::factory::MCPServerFactory;
-use apcore_surfaces::mcp::ExecutionRouter;
+use apcore_kit::mcp::server::factory::MCPServerFactory;
+use apcore_kit::mcp::ExecutionRouter;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -101,9 +101,9 @@ class TestServeLogging:
     def test_serve_logs_startup(self, registry, caplog):
         """serve() logs 'Starting MCP server' at INFO level with name, version, tool count, and transport."""
         with (
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter"),
         ):
             mock_factory = mock_factory_cls.return_value
             mock_factory.create_server.return_value = MagicMock()
@@ -113,8 +113,8 @@ class TestServeLogging:
             mock_tm = mock_tm_cls.return_value
             mock_tm.run_stdio = AsyncMock()
 
-            with caplog.at_level(logging.INFO, logger="apcore_surfaces.mcp"):
-                from apcore_surfaces.mcp import serve
+            with caplog.at_level(logging.INFO, logger="apcore_kit.mcp"):
+                from apcore_kit.mcp import serve
 
                 serve(registry, transport="stdio", name="test-srv", version="2.0.0")
 
@@ -140,8 +140,8 @@ class TestToOpenaiToolsLogging:
 
     def test_to_openai_tools_logs_conversion(self, registry, caplog):
         """to_openai_tools() logs 'Converted N tools to OpenAI format' at DEBUG level."""
-        with caplog.at_level(logging.DEBUG, logger="apcore_surfaces.mcp"):
-            from apcore_surfaces.mcp import to_openai_tools
+        with caplog.at_level(logging.DEBUG, logger="apcore_kit.mcp"):
+            from apcore_kit.mcp import to_openai_tools
 
             tools = to_openai_tools(registry)
 
@@ -156,50 +156,50 @@ class TestToOpenaiToolsLogging:
 
 
 # ===========================================================================
-# Test 3: Logger namespace starts with "apcore_surfaces.mcp"
+# Test 3: Logger namespace starts with "apcore_kit.mcp"
 # ===========================================================================
 
 
 class TestLoggerNamespace:
-    """Verify all loggers use the apcore_surfaces.mcp namespace."""
+    """Verify all loggers use the apcore_kit.mcp namespace."""
 
     def test_init_logger_namespace(self):
-        """apcore_surfaces.mcp.__init__ logger uses 'apcore_surfaces.mcp' namespace."""
-        import apcore_surfaces.mcp
+        """apcore_kit.mcp.__init__ logger uses 'apcore_kit.mcp' namespace."""
+        import apcore_kit.mcp
 
-        assert apcore_surfaces.mcp.logger.name == "apcore_surfaces.mcp"
+        assert apcore_kit.mcp.logger.name == "apcore_kit.mcp"
 
     def test_router_logger_namespace(self):
-        """router.py logger uses 'apcore_surfaces.mcp.server.router' namespace."""
-        from apcore_surfaces.mcp.server import router
+        """router.py logger uses 'apcore_kit.mcp.server.router' namespace."""
+        from apcore_kit.mcp.server import router
 
-        assert router.logger.name == "apcore_surfaces.mcp.server.router"
+        assert router.logger.name == "apcore_kit.mcp.server.router"
 
     def test_factory_logger_namespace(self):
-        """factory.py logger uses 'apcore_surfaces.mcp.server.factory' namespace."""
-        from apcore_surfaces.mcp.server import factory
+        """factory.py logger uses 'apcore_kit.mcp.server.factory' namespace."""
+        from apcore_kit.mcp.server import factory
 
-        assert factory.logger.name == "apcore_surfaces.mcp.server.factory"
+        assert factory.logger.name == "apcore_kit.mcp.server.factory"
 
     def test_transport_logger_namespace(self):
-        """transport.py logger uses 'apcore_surfaces.mcp.server.transport' namespace."""
-        from apcore_surfaces.mcp.server import transport
+        """transport.py logger uses 'apcore_kit.mcp.server.transport' namespace."""
+        from apcore_kit.mcp.server import transport
 
-        assert transport.logger.name == "apcore_surfaces.mcp.server.transport"
+        assert transport.logger.name == "apcore_kit.mcp.server.transport"
 
     def test_all_loggers_start_with_apcore_mcp(self):
-        """All component loggers start with 'apcore_surfaces.mcp'."""
-        import apcore_surfaces.mcp
-        from apcore_surfaces.mcp.server import factory, router, transport
+        """All component loggers start with 'apcore_kit.mcp'."""
+        import apcore_kit.mcp
+        from apcore_kit.mcp.server import factory, router, transport
 
         for mod_logger in [
-            apcore_surfaces.mcp.logger,
+            apcore_kit.mcp.logger,
             router.logger,
             factory.logger,
             transport.logger,
         ]:
-            assert mod_logger.name.startswith("apcore_surfaces.mcp"), (
-                f"Logger {mod_logger.name!r} does not start with 'apcore_surfaces.mcp'"
+            assert mod_logger.name.startswith("apcore_kit.mcp"), (
+                f"Logger {mod_logger.name!r} does not start with 'apcore_kit.mcp'"
             )
 
 
@@ -213,13 +213,13 @@ class TestRouterLogging:
 
     async def test_router_logs_tool_call_name(self, caplog):
         """Router logs 'Executing tool call: <tool_name>' at DEBUG level."""
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
         mock_executor.call_async = AsyncMock(return_value={"ok": True})
         router = ExecutionRouter(mock_executor)
 
-        with caplog.at_level(logging.DEBUG, logger="apcore_surfaces.mcp.server.router"):
+        with caplog.at_level(logging.DEBUG, logger="apcore_kit.mcp.server.router"):
             await router.handle_call("image.resize", {"width": 100})
 
         tool_call_records = [r for r in caplog.records if "Executing tool call" in r.message]
@@ -238,13 +238,13 @@ class TestRouterErrorLogging:
 
     async def test_router_logs_error(self, caplog):
         """Router logs 'handle_call error' at ERROR level when executor raises."""
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
         mock_executor.call_async = AsyncMock(side_effect=RuntimeError("something went wrong"))
         router = ExecutionRouter(mock_executor)
 
-        with caplog.at_level(logging.DEBUG, logger="apcore_surfaces.mcp.server.router"):
+        with caplog.at_level(logging.DEBUG, logger="apcore_kit.mcp.server.router"):
             content, is_error, trace_id = await router.handle_call("bad.module", {})
 
         assert is_error is True
@@ -264,7 +264,7 @@ class TestTransportLogging:
 
     async def test_stdio_logs_startup(self, caplog):
         """run_stdio logs 'Starting stdio transport' at INFO level."""
-        from apcore_surfaces.mcp.server.transport import TransportManager
+        from apcore_kit.mcp.server.transport import TransportManager
 
         tm = TransportManager()
         mock_server = MagicMock()
@@ -272,8 +272,8 @@ class TestTransportLogging:
         mock_init_options = MagicMock()
 
         with (
-            caplog.at_level(logging.INFO, logger="apcore_surfaces.mcp.server.transport"),
-            patch("apcore_surfaces.mcp.server.transport.stdio_server") as mock_stdio,
+            caplog.at_level(logging.INFO, logger="apcore_kit.mcp.server.transport"),
+            patch("apcore_kit.mcp.server.transport.stdio_server") as mock_stdio,
         ):
             # Make stdio_server an async context manager
             mock_read = MagicMock()
@@ -291,7 +291,7 @@ class TestTransportLogging:
 
     async def test_streamable_http_logs_startup(self, caplog):
         """run_streamable_http logs transport type, host, and port at INFO level."""
-        from apcore_surfaces.mcp.server.transport import TransportManager
+        from apcore_kit.mcp.server.transport import TransportManager
 
         tm = TransportManager()
         mock_server = MagicMock()
@@ -299,8 +299,8 @@ class TestTransportLogging:
         mock_init_options = MagicMock()
 
         with (
-            caplog.at_level(logging.INFO, logger="apcore_surfaces.mcp.server.transport"),
-            patch("apcore_surfaces.mcp.server.transport.uvicorn") as mock_uvicorn,
+            caplog.at_level(logging.INFO, logger="apcore_kit.mcp.server.transport"),
+            patch("apcore_kit.mcp.server.transport.uvicorn") as mock_uvicorn,
         ):
             mock_uvicorn.Server.return_value.serve = AsyncMock()
 
@@ -319,7 +319,7 @@ class TestTransportLogging:
 
     async def test_sse_logs_deprecation_warning(self, caplog):
         """run_sse logs SSE deprecation at WARNING level."""
-        from apcore_surfaces.mcp.server.transport import TransportManager
+        from apcore_kit.mcp.server.transport import TransportManager
 
         tm = TransportManager()
         mock_server = MagicMock()
@@ -327,9 +327,9 @@ class TestTransportLogging:
         mock_init_options = MagicMock()
 
         with (
-            caplog.at_level(logging.INFO, logger="apcore_surfaces.mcp.server.transport"),
-            patch("apcore_surfaces.mcp.server.transport.SseServerTransport"),
-            patch("apcore_surfaces.mcp.server.transport.uvicorn") as mock_uvicorn,
+            caplog.at_level(logging.INFO, logger="apcore_kit.mcp.server.transport"),
+            patch("apcore_kit.mcp.server.transport.SseServerTransport"),
+            patch("apcore_kit.mcp.server.transport.uvicorn") as mock_uvicorn,
         ):
             mock_uv_server = MagicMock()
             mock_uv_server.serve = AsyncMock()

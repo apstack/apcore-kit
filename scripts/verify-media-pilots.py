@@ -1,6 +1,6 @@
 """Verify reuse of an identity-bound media store through Python MCP and A2A.
 
-With compatible apcore and apcore-surfaces[mcp,a2a] installed, run
+With compatible apcore and apcore-kit[mcp,a2a] installed, run
 `python scripts/verify-media-pilots.py`. The A2A URL is fixture metadata;
 both protocol requests run in process and the URL is never fetched.
 Use `--artifact-ref` with the matching Core candidate to verify the typed reference.
@@ -16,9 +16,9 @@ from typing import Annotated, Any
 
 import httpx
 from apcore import ACL, ACLRule, APCore, Identity
-from apcore_surfaces.a2a import A2AServerFactory, ArtifactLinkPolicy, HostedArtifact
-from apcore_surfaces.mcp import APCoreMCP, MCPArtifactStore
-from apcore_surfaces.mcp.artifacts import ARTIFACT_URI_PREFIX
+from apcore_kit.a2a import A2AServerFactory, ArtifactLinkPolicy, HostedArtifact
+from apcore_kit.mcp import APCoreMCP, MCPArtifactStore
+from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError

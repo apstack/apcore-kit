@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit import OpenAPIScanner, ScannedModule
+from apcore_kit.toolkit import OpenAPIScanner, ScannedModule
 
-from apcore_surfaces.cli.openapi_source import detect_effective_proxy_hazards, detect_proxy_hazards
+from apcore_kit.cli.openapi_source import detect_effective_proxy_hazards, detect_proxy_hazards
 
 
 def test_cli_reexports_toolkit_proxy_diagnostics() -> None:
-    from apcore_surfaces.toolkit import detect_effective_proxy_hazards as toolkit_detector
+    from apcore_kit.toolkit import detect_effective_proxy_hazards as toolkit_detector
 
     assert detect_effective_proxy_hazards is toolkit_detector
 

@@ -11,9 +11,9 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from apcore_surfaces.mcp.auth.jwt import JWTAuthenticator
-from apcore_surfaces.mcp.auth.middleware import auth_identity_var
-from apcore_surfaces.mcp.explorer import create_explorer_mount
+from apcore_kit.mcp.auth.jwt import JWTAuthenticator
+from apcore_kit.mcp.auth.middleware import auth_identity_var
+from apcore_kit.mcp.explorer import create_explorer_mount
 
 # ---------------------------------------------------------------------------
 # Mock MCP Tool objects

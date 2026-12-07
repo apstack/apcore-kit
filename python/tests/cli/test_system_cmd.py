@@ -16,7 +16,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.system_cmd import (
+from apcore_kit.cli.system_cmd import (
     _call_system_module,
     _check_system_approval,
     _format_health_module_tty,
@@ -324,7 +324,7 @@ class TestEnableDisableReload:
 class TestConfigCommand:
     def test_config_get_success(self, monkeypatch):
         """`apcli config get <key>` reads from apcore.Config().get(key)."""
-        from apcore_surfaces.cli import system_cmd
+        from apcore_kit.cli import system_cmd
 
         fake_config_cls = MagicMock()
         fake_config_cls.return_value.get.return_value = "42"
@@ -392,7 +392,7 @@ class TestConfigCommand:
 
         ex = _make_executor(return_value={"old_value": None, "new_value": 1})
         cli = _build_apcli_with(register_config_command, ex)
-        with patch("apcore_surfaces.cli.system_cmd._check_system_approval") as mock_gate:
+        with patch("apcore_kit.cli.system_cmd._check_system_approval") as mock_gate:
             CliRunner().invoke(cli, ["config", "set", "k", "1", "--reason", "r", "-y"])
         mock_gate.assert_called_once()
         args, _ = mock_gate.call_args
@@ -424,12 +424,12 @@ class TestApprovalDenialExitsCleanly:
     def test_denied_approval_exits_46_not_unhandled(self, registrar, args):
         from unittest.mock import patch
 
-        from apcore_surfaces.cli.approval import ApprovalDeniedError
+        from apcore_kit.cli.approval import ApprovalDeniedError
 
         ex = _make_executor(return_value={"ok": True})
         cli = _build_apcli_with(registrar, ex)
         with patch(
-            "apcore_surfaces.cli.system_cmd._check_system_approval",
+            "apcore_kit.cli.system_cmd._check_system_approval",
             side_effect=ApprovalDeniedError("Approval denied."),
         ):
             result = CliRunner().invoke(cli, args)
@@ -449,12 +449,12 @@ class TestApprovalDenialExitsCleanly:
     def test_timed_out_approval_exits_46_not_unhandled(self, registrar, args):
         from unittest.mock import patch
 
-        from apcore_surfaces.cli.approval import ApprovalTimeoutError
+        from apcore_kit.cli.approval import ApprovalTimeoutError
 
         ex = _make_executor(return_value={"ok": True})
         cli = _build_apcli_with(registrar, ex)
         with patch(
-            "apcore_surfaces.cli.system_cmd._check_system_approval",
+            "apcore_kit.cli.system_cmd._check_system_approval",
             side_effect=ApprovalTimeoutError("Approval prompt timed out."),
         ):
             result = CliRunner().invoke(cli, args)
@@ -500,7 +500,7 @@ class TestLegacyBatchedWrapper:
 
 
 def test_system_cmd_module_importable():
-    from apcore_surfaces.cli import system_cmd
+    from apcore_kit.cli import system_cmd
 
     assert system_cmd is not None
 
@@ -533,7 +533,7 @@ class TestHealthSummaryFourTiers:
         }
 
     def test_unknown_only_project_is_not_reported_as_no_data(self, capsys):
-        from apcore_surfaces.cli.system_cmd import _format_health_summary_tty
+        from apcore_kit.cli.system_cmd import _format_health_summary_tty
 
         _format_health_summary_tty(
             self._payload({"total_modules": 1, "healthy": 0, "degraded": 0, "error": 0, "unknown": 1})
@@ -546,7 +546,7 @@ class TestHealthSummaryFourTiers:
         ), "a project whose modules are all unaccounted-for must not report 'no data' while the table above lists them"
 
     def test_all_four_tiers_are_reported(self, capsys):
-        from apcore_surfaces.cli.system_cmd import _format_health_summary_tty
+        from apcore_kit.cli.system_cmd import _format_health_summary_tty
 
         _format_health_summary_tty(
             self._payload({"total_modules": 10, "healthy": 4, "degraded": 3, "error": 2, "unknown": 1})
@@ -559,7 +559,7 @@ class TestHealthSummaryFourTiers:
         assert "1 unknown" in out
 
     def test_genuinely_empty_summary_still_reports_no_data(self, capsys):
-        from apcore_surfaces.cli.system_cmd import _format_health_summary_tty
+        from apcore_kit.cli.system_cmd import _format_health_summary_tty
 
         _format_health_summary_tty(
             self._payload({"total_modules": 0, "healthy": 0, "degraded": 0, "error": 0, "unknown": 0})

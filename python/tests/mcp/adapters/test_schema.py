@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.mcp.adapters.schema import SchemaConverter
+from apcore_kit.mcp.adapters.schema import SchemaConverter
 
 
 class TestSchemaConverter:

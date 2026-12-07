@@ -10,7 +10,7 @@ fn test_convention_style_creates_file() {
     let dir = tmp.path().join("cmds");
     let dir_str = dir.to_str().unwrap();
 
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let matches = cmd
         .try_get_matches_from(vec![
             "init",
@@ -22,7 +22,7 @@ fn test_convention_style_creates_file() {
             dir_str,
         ])
         .unwrap();
-    apcore_surfaces::cli::init_cmd::handle_init(&matches);
+    apcore_kit::cli::init_cmd::handle_init(&matches);
 
     let file = dir.join("greet.rs");
     assert!(file.exists(), "convention file must be created");
@@ -39,7 +39,7 @@ fn test_decorator_style_creates_file_with_module() {
     let dir = tmp.path().join("ext");
     let dir_str = dir.to_str().unwrap();
 
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let matches = cmd
         .try_get_matches_from(vec![
             "init",
@@ -51,7 +51,7 @@ fn test_decorator_style_creates_file_with_module() {
             dir_str,
         ])
         .unwrap();
-    apcore_surfaces::cli::init_cmd::handle_init(&matches);
+    apcore_kit::cli::init_cmd::handle_init(&matches);
 
     let file = dir.join("math_add.rs");
     assert!(file.exists(), "decorator file must be created");
@@ -68,7 +68,7 @@ fn test_binding_style_creates_yaml() {
     let dir = tmp.path().join("bindings");
     let dir_str = dir.to_str().unwrap();
 
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let matches = cmd
         .try_get_matches_from(vec![
             "init",
@@ -80,7 +80,7 @@ fn test_binding_style_creates_yaml() {
             dir_str,
         ])
         .unwrap();
-    apcore_surfaces::cli::init_cmd::handle_init(&matches);
+    apcore_kit::cli::init_cmd::handle_init(&matches);
 
     let yaml_file = dir.join("text_upper.binding.yaml");
     assert!(yaml_file.exists(), "YAML binding must be created");
@@ -91,7 +91,7 @@ fn test_binding_style_creates_yaml() {
     );
 
     for strict in [false, true] {
-        let modules = apcore_surfaces::toolkit::BindingLoader::new()
+        let modules = apcore_kit::toolkit::BindingLoader::new()
             .load(&yaml_file, strict, false)
             .expect("generated bindings must load with toolkit 0.14.0");
         assert_eq!(modules.len(), 1);
@@ -123,7 +123,7 @@ fn test_convention_dotted_id_has_cli_group() {
     let dir = tmp.path().join("cmds2");
     let dir_str = dir.to_str().unwrap();
 
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let matches = cmd
         .try_get_matches_from(vec![
             "init",
@@ -135,7 +135,7 @@ fn test_convention_dotted_id_has_cli_group() {
             dir_str,
         ])
         .unwrap();
-    apcore_surfaces::cli::init_cmd::handle_init(&matches);
+    apcore_kit::cli::init_cmd::handle_init(&matches);
 
     let file = dir.join("math").join("add.rs");
     let content = fs::read_to_string(&file).unwrap();
@@ -149,7 +149,7 @@ fn test_convention_dotted_id_has_cli_group() {
 fn test_force_flag_in_command_definition() {
     // Regression for review #4: --force / -f must be exposed on `init module`
     // so callers can opt into overwriting an existing scaffold.
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let module_cmd = cmd
         .get_subcommands()
         .find(|c| c.get_name() == "module")
@@ -173,7 +173,7 @@ fn test_force_overwrites_existing_companion() {
     fs::create_dir_all(companion.parent().unwrap()).unwrap();
     fs::write(&companion, "// pre-existing user code").unwrap();
 
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let matches = cmd
         .try_get_matches_from(vec![
             "init",
@@ -186,7 +186,7 @@ fn test_force_overwrites_existing_companion() {
             "--force",
         ])
         .unwrap();
-    apcore_surfaces::cli::init_cmd::handle_init(&matches);
+    apcore_kit::cli::init_cmd::handle_init(&matches);
 
     let after = fs::read_to_string(&companion).unwrap();
     assert!(
@@ -201,7 +201,7 @@ fn test_description_flag() {
     let dir = tmp.path().join("ext2");
     let dir_str = dir.to_str().unwrap();
 
-    let cmd = apcore_surfaces::cli::init_cmd::init_command();
+    let cmd = apcore_kit::cli::init_cmd::init_command();
     let matches = cmd
         .try_get_matches_from(vec![
             "init",
@@ -215,7 +215,7 @@ fn test_description_flag() {
             "My custom description",
         ])
         .unwrap();
-    apcore_surfaces::cli::init_cmd::handle_init(&matches);
+    apcore_kit::cli::init_cmd::handle_init(&matches);
 
     let file = dir.join("demo_hello.rs");
     let content = fs::read_to_string(&file).unwrap();

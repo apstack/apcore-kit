@@ -1,5 +1,12 @@
 # Rust SDK changelog
 
+## 0.2.0
+
+- Rename the crate from `apcore-surfaces` to `apcore-kit`. Module paths, features, and the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` binaries keep their names.
+- Re-export Core as `apcore_kit::core`. A crate that depends on the Kit alone can use Core without adding `apcore` to its manifest; `#[apcore_kit::core::module]` takes `crate = ::apcore_kit::core` unless `apcore` is also a direct dependency.
+- Accept `apcore >=0.34.1, <0.35` instead of the exact `0.34.1` pin, so a project can also depend on Core directly without resolving two copies.
+- Add `core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-macros`, `core-observability`, `core-sys-modules`, and `core-full` features that enable Core capabilities through the Kit.
+
 ## 0.1.1
 
 - Package the shared A2A Explorer HTML and conformance fixtures in the Rust crate. The packaged SDK can now build with the `a2a` feature.

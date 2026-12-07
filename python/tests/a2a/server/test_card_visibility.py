@@ -20,9 +20,9 @@ import pytest
 from apcore.acl import ACL, ACLRule
 from apcore.context import Identity
 
-from apcore_surfaces.a2a.adapters.agent_card import AgentCardBuilder
-from apcore_surfaces.a2a.adapters.card_visibility import build_extended_card, build_public_card
-from apcore_surfaces.a2a.adapters.skill_mapper import SkillMapper
+from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
+from apcore_kit.a2a.adapters.card_visibility import build_extended_card, build_public_card
+from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
 
 class _Annotations:

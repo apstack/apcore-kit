@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.output.python_writer — PythonWriter."""
+"""Tests for apcore_kit.toolkit.output.python_writer — PythonWriter."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from apcore_surfaces.toolkit.output.python_writer import PythonWriter
-from apcore_surfaces.toolkit.output.types import WriteResult
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.output.python_writer import PythonWriter
+from apcore_kit.toolkit.output.types import WriteResult
+from apcore_kit.toolkit.types import ScannedModule
 
 
 class TestPythonWriterDryRun:

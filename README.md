@@ -1,47 +1,50 @@
-# APCore Surfaces
+# APCore Kit
 
-The Toolkit, MCP, A2A, and CLI integrations for the [APCore runtime](https://apcore.apstack.org/) ship together as `apcore-surfaces`. One package per language — Python, Rust, and TypeScript — with a shared conformance corpus and independent releases.
+APCore Core, the Toolkit, and the MCP, A2A, and CLI integrations for the [APCore runtime](https://apcore.apstack.org/) ship together as `apcore-kit`. One package per language — Python, Rust, and TypeScript — with a shared conformance corpus and independent releases.
+
+The Kit re-exports Core, so one install is enough for an application. Core stays a separate package for code that only needs the runtime; the two share types and process-wide state.
 
 **Define a capability once in APCore; expose it to AI clients (MCP), other agents (A2A), and terminals (CLI) with identical governance.**
 
-[Install and first run](docs/getting-started.md) · [Documentation](https://surfaces.apstack.org/) · [Choose your surface](docs/choose-surface.md) · [Migration guide](docs/migration/unified-sdk.md) · [Changelog](CHANGELOG.md)
+[Install and first run](docs/getting-started.md) · [Documentation](https://kit.apstack.org/) · [Choose your surface](docs/choose-surface.md) · [Rename guide](docs/migration/rename-to-apcore-kit.md) · [Changelog](CHANGELOG.md)
 
 ## What's in here
 
 | Surface | What it does | Documentation | Shared conformance |
 | --- | --- | --- | --- |
-| Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://surfaces.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |
-| MCP | Serves modules as Model Context Protocol tools and OpenAI functions | [MCP](https://surfaces.apstack.org/mcp/) | [Fixtures](conformance/mcp/) |
-| A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://surfaces.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
-| CLI | Projects modules into typed commands with approval gates and exit codes | [CLI](https://surfaces.apstack.org/cli/) | [Fixtures](conformance/cli/) |
+| Core (`core`) | Re-exports `apcore` / `apcore-js` so one dependency reaches the runtime | [Packages and imports](docs/reference/packages.md#core-through-the-kit) | [Core conformance](https://github.com/apstack/apcore/tree/main/conformance) |
+| Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://kit.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |
+| MCP | Serves modules as Model Context Protocol tools and OpenAI functions | [MCP](https://kit.apstack.org/mcp/) | [Fixtures](conformance/mcp/) |
+| A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://kit.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
+| CLI | Projects modules into typed commands with approval gates and exit codes | [CLI](https://kit.apstack.org/cli/) | [Fixtures](conformance/cli/) |
 
-New to the project? Read [how APCore Surfaces works](docs/concepts.md) for the mental model, or [install and run](docs/getting-started.md) in five minutes.
+New to the project? Read [how APCore Kit works](docs/concepts.md) for the mental model, or [install and run](docs/getting-started.md) in five minutes.
 
 ## Quick start
 
 ```bash
 # Python
-pip install 'apcore-surfaces[mcp,a2a,cli]'
+pip install 'apcore-kit[mcp,a2a,cli]'
 apcore-cli --help
 
 # TypeScript
-npm install apcore-surfaces
+npm install apcore-kit
 npm exec -- apcore-cli --help
 
 # Rust
-cargo install apcore-surfaces --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp,a2a,cli --bins
 apcore-cli --help
 ```
 
-All three SDKs target Core `0.34.1` in the current release. Each language SDK has its own version; see [packages and imports](docs/reference/packages.md) for extras, Cargo features, and subpath exports.
+All three packages accept Core `>=0.34.1,<0.35` and are versioned independently. Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for extras, Cargo features, subpath exports, and the limits of each forwarding layer.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `python/` | Python SDK: `pyproject.toml`, `src/apcore_surfaces/{toolkit,mcp,a2a,cli}`, tests, examples |
-| `typescript/` | TypeScript SDK: `package.json`, `src/{toolkit,mcp,a2a,cli}`, tests, examples |
-| `rust/` | Rust SDK: `Cargo.toml`, `src/{toolkit,mcp,a2a,cli}`, binaries, tests, examples |
+| `python/` | Python SDK: `pyproject.toml`, `src/apcore_kit/{core,toolkit,mcp,a2a,cli}`, tests, examples |
+| `typescript/` | TypeScript SDK: `package.json`, `src/{core,toolkit,mcp,a2a,cli}`, tests, examples |
+| `rust/` | Rust SDK: `Cargo.toml`, `src/{toolkit,mcp,a2a,cli}`, binaries, tests, examples (Core is a re-export) |
 | `conformance/` | Shared fixtures per surface, run by all three test suites |
 | `docs/` | Documentation source (MkDocs Material) |
 | `scripts/` | Release, staging, site-build, and verification tooling |

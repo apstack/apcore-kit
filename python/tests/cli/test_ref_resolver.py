@@ -2,7 +2,7 @@
 
 import pytest
 
-from apcore_surfaces.cli.ref_resolver import resolve_refs
+from apcore_kit.cli.ref_resolver import resolve_refs
 
 
 class TestResolveRefs:
@@ -53,7 +53,7 @@ class TestResolveRefs:
         assert "city" in addr["properties"]
 
     def test_resolve_circular_ref(self):
-        from apcore_surfaces.cli.ref_resolver import CircularRefError
+        from apcore_kit.cli.ref_resolver import CircularRefError
 
         schema = {
             "properties": {
@@ -68,7 +68,7 @@ class TestResolveRefs:
             resolve_refs(schema, module_id="test")
 
     def test_resolve_depth_exceeded(self):
-        from apcore_surfaces.cli.ref_resolver import MaxDepthExceededError
+        from apcore_kit.cli.ref_resolver import MaxDepthExceededError
 
         # Build a chain of 33 refs
         defs = {}
@@ -84,7 +84,7 @@ class TestResolveRefs:
             resolve_refs(schema, max_depth=32, module_id="test")
 
     def test_resolve_unresolvable_ref(self):
-        from apcore_surfaces.cli.ref_resolver import UnresolvableRefError
+        from apcore_kit.cli.ref_resolver import UnresolvableRefError
 
         schema = {
             "properties": {
@@ -235,8 +235,8 @@ class TestRefResolverExceptions:
 
     def test_resolve_refs_raises_circular_ref(self):
         """resolve_refs must raise CircularRefError (not sys.exit) for circular schemas."""
-        from apcore_surfaces.cli.ref_resolver import CircularRefError
-        from apcore_surfaces.cli.ref_resolver import resolve_refs as _resolve_refs
+        from apcore_kit.cli.ref_resolver import CircularRefError
+        from apcore_kit.cli.ref_resolver import resolve_refs as _resolve_refs
 
         schema = {
             "properties": {"node": {"$ref": "#/$defs/A"}},
@@ -250,8 +250,8 @@ class TestRefResolverExceptions:
 
     def test_resolve_refs_raises_unresolvable_ref(self):
         """resolve_refs must raise UnresolvableRefError for missing $ref targets."""
-        from apcore_surfaces.cli.ref_resolver import UnresolvableRefError
-        from apcore_surfaces.cli.ref_resolver import resolve_refs as _resolve_refs
+        from apcore_kit.cli.ref_resolver import UnresolvableRefError
+        from apcore_kit.cli.ref_resolver import resolve_refs as _resolve_refs
 
         schema = {
             "properties": {"field": {"$ref": "#/$defs/Missing"}},
@@ -262,8 +262,8 @@ class TestRefResolverExceptions:
 
     def test_resolve_refs_raises_max_depth(self):
         """resolve_refs must raise MaxDepthExceededError when depth limit is hit."""
-        from apcore_surfaces.cli.ref_resolver import MaxDepthExceededError
-        from apcore_surfaces.cli.ref_resolver import resolve_refs as _resolve_refs
+        from apcore_kit.cli.ref_resolver import MaxDepthExceededError
+        from apcore_kit.cli.ref_resolver import resolve_refs as _resolve_refs
 
         defs = {}
         for i in range(33):
@@ -279,7 +279,7 @@ class TestRefResolverExceptions:
 
     def test_ref_resolver_error_classes_exist(self):
         """RefResolverError hierarchy must exist in ref_resolver module."""
-        from apcore_surfaces.cli import ref_resolver as _ref_resolver
+        from apcore_kit.cli import ref_resolver as _ref_resolver
 
         assert hasattr(_ref_resolver, "RefResolverError")
         assert hasattr(_ref_resolver, "CircularRefError")

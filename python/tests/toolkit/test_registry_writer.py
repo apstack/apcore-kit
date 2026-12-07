@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.output.registry_writer — RegistryWriter."""
+"""Tests for apcore_kit.toolkit.output.registry_writer — RegistryWriter."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.toolkit.output.registry_writer import RegistryWriter
-from apcore_surfaces.toolkit.output.types import WriteResult
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.output.registry_writer import RegistryWriter
+from apcore_kit.toolkit.output.types import WriteResult
+from apcore_kit.toolkit.types import ScannedModule
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ class TestRegistryWriterVerification:
 
 class TestGetWriterRegistry:
     def test_get_writer_registry(self) -> None:
-        from apcore_surfaces.toolkit.output import get_writer
+        from apcore_kit.toolkit.output import get_writer
 
         writer = get_writer("registry")
         assert isinstance(writer, RegistryWriter)
@@ -150,7 +150,7 @@ class TestRegistryWriterStreaming:
         """Target with async stream() → _StreamingFunctionModule adapter registered."""
         import inspect
         from typing import Any, AsyncIterator
-        from apcore_surfaces.toolkit.output.registry_writer import _StreamingFunctionModule
+        from apcore_kit.toolkit.output.registry_writer import _StreamingFunctionModule
 
         async def _fake_execute(name: str = "world") -> dict:
             return {"ok": True}
@@ -175,7 +175,7 @@ class TestRegistryWriterStreaming:
             annotations=ModuleAnnotations(streaming=True),
         )
 
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=fake_instance):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=fake_instance):
             results = writer.write([mod], mock_registry)
 
         assert len(results) == 1
@@ -208,8 +208,8 @@ class TestRegistryWriterStreaming:
             annotations=ModuleAnnotations(streaming=True),
         )
 
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=plain_func):
-            with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=plain_func):
+            with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
                 results = writer.write([mod], mock_registry)
 
         assert len(results) == 1
@@ -226,7 +226,7 @@ class TestRegistryWriterStreaming:
     ) -> None:
         """Non-streaming modules follow the existing FunctionModule path."""
         from apcore import FunctionModule
-        from apcore_surfaces.toolkit.output.registry_writer import _StreamingFunctionModule
+        from apcore_kit.toolkit.output.registry_writer import _StreamingFunctionModule
 
         with patch.object(writer, "_to_function_module") as mock_to_fm:
             mock_to_fm.return_value = MagicMock(spec=FunctionModule)
@@ -250,7 +250,7 @@ class TestRegistryWriterCustomVerifierAlwaysRuns:
             def verify(self, path: str, module_id: str):
                 nonlocal call_count
                 call_count += 1
-                from apcore_surfaces.toolkit.output.types import VerifyResult
+                from apcore_kit.toolkit.output.types import VerifyResult
 
                 return VerifyResult(ok=True)
 
@@ -290,7 +290,7 @@ class TestAnnotationRoundTrip:
 
         registry = Registry()
         mod = self._module(ModuleAnnotations(destructive=True, requires_approval=True))
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=_handler):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=_handler):
             RegistryWriter().write([mod], registry)
 
         definition = registry.get_definition("orders.delete_order")
@@ -317,7 +317,7 @@ class TestAnnotationRoundTrip:
 
         registry = Registry()
         mod = self._module(ModuleAnnotations(requires_approval=True))
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=_handler):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=_handler):
             HookOnlyWriter().write([mod], registry)
 
         # Hooks ran...

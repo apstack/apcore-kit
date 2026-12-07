@@ -13,10 +13,10 @@ use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::Registry;
-use apcore_surfaces::a2a::adapters::agent_card::AgentCapabilities;
-use apcore_surfaces::a2a::auth::protocol::Authenticator;
-use apcore_surfaces::a2a::types::Part;
-use apcore_surfaces::a2a::{
+use apcore_kit::a2a::adapters::agent_card::AgentCapabilities;
+use apcore_kit::a2a::auth::protocol::Authenticator;
+use apcore_kit::a2a::types::Part;
+use apcore_kit::a2a::{
     build_app, APCoreA2AConfig, AgentCardBuilder, BackendSource, ErrorMapper, JWTAuthenticator,
     PartConverter, SchemaConverter, SkillMapper,
 };
@@ -35,7 +35,7 @@ fn spec_root() -> PathBuf {
     if let Ok(p) = std::env::var("APCORE_A2A_SPEC_REPO") {
         return PathBuf::from(p);
     }
-    PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT"))
+    PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
 }
 
 fn load_fixture(name: &str) -> Option<Value> {

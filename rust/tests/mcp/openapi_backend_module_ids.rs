@@ -14,7 +14,7 @@ use crate::mcp_common as common;
 use std::sync::Arc;
 
 use apcore::Registry;
-use apcore_surfaces::mcp::openapi_backend::{
+use apcore_kit::mcp::openapi_backend::{
     is_legal_segment, openapi_backend, OpenAPIBackendOptions,
 };
 use serde_json::{json, Value};
@@ -120,7 +120,7 @@ async fn a_skipped_module_does_not_count_toward_the_collision_preflight() {
 #[test]
 #[allow(deprecated)]
 fn project_module_id_is_deprecated_with_its_behaviour_unchanged() {
-    use apcore_surfaces::mcp::openapi_backend::project_module_id;
+    use apcore_kit::mcp::openapi_backend::project_module_id;
 
     assert_eq!(project_module_id("listPets").as_deref(), Some("listpets"));
     assert_eq!(

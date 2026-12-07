@@ -4,7 +4,7 @@ use std::time::Duration;
 use apcore::{
     APCore, APCoreOptions, ApCoreEvent, Config, EventSubscriber, ModuleError, SubscriberRegistry,
 };
-use apcore_surfaces::a2a::{register_a2a_subscriber, A2AEventSubscriber};
+use apcore_kit::a2a::{register_a2a_subscriber, A2AEventSubscriber};
 use axum::{extract::State, http::HeaderMap, http::StatusCode, routing::post, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -205,7 +205,7 @@ async fn run_case(subscribers: &SubscriberRegistry, case: &FixtureCase, event: &
 
 #[tokio::test]
 async fn a2a_subscription_is_opt_in_and_uses_core_configured_delivery() {
-    let path = std::path::Path::new(env!("APCORE_SURFACES_FIXTURE_ROOT"))
+    let path = std::path::Path::new(env!("APCORE_KIT_FIXTURE_ROOT"))
         .join("conformance/a2a/fixtures/event_subscriber.json");
     let fixture: Fixture = serde_json::from_reader(std::fs::File::open(path).unwrap()).unwrap();
     let mut subscribers = SubscriberRegistry::new();

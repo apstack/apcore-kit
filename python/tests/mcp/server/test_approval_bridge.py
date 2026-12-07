@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock
 import pytest
 from apcore import Registry
 
-from apcore_surfaces.mcp.adapters.approval import _CORE_SCOPED_APPROVAL, StorageBackedApprovalHandler
-from apcore_surfaces.mcp.approval_store import InMemoryApprovalStore
-from apcore_surfaces.mcp.server.approval_bridge import APPROVAL_META_TOOL_NAMES, ApprovalBridge
+from apcore_kit.mcp.adapters.approval import _CORE_SCOPED_APPROVAL, StorageBackedApprovalHandler
+from apcore_kit.mcp.approval_store import InMemoryApprovalStore
+from apcore_kit.mcp.server.approval_bridge import APPROVAL_META_TOOL_NAMES, ApprovalBridge
 
 _requires_scoped_core = pytest.mark.skipif(not _CORE_SCOPED_APPROVAL, reason="requires scoped Core approval")
 
@@ -357,7 +357,7 @@ def test_approval_store_param_creates_handler() -> None:
     """Passing approval_store to APCoreMCP auto-creates StorageBackedApprovalHandler."""
     store = InMemoryApprovalStore()
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     mcp = APCoreMCP(Registry(), approval_store=store, async_tasks=False)
     assert mcp._approval_store is store
@@ -369,7 +369,7 @@ def test_explicit_approval_handler_not_overridden_by_store() -> None:
     store = InMemoryApprovalStore()
     explicit_handler = StorageBackedApprovalHandler(store)
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     mcp = APCoreMCP(
         Registry(),

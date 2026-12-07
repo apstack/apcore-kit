@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.mcp._utils import resolve_executor
-from apcore_surfaces.mcp.middleware_builder import build_middleware_from_config
+from apcore_kit.mcp._utils import resolve_executor
+from apcore_kit.mcp.middleware_builder import build_middleware_from_config
 
 # ---------------------------------------------------------------------------
 # build_middleware_from_config — unit tests
@@ -158,7 +158,7 @@ def test_apcore_mcp_reads_config_bus_middleware():
     """APCoreMCP should load middleware from Config Bus `mcp.middleware`."""
     from apcore import Registry, RetryMiddleware
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
 
@@ -185,7 +185,7 @@ def test_apcore_mcp_merges_config_and_constructor_middleware():
     from apcore import Registry, RetryMiddleware
     from apcore.observability.context_logger import ObsLoggingMiddleware
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
 
@@ -206,7 +206,7 @@ def test_apcore_mcp_no_config_bus_still_works():
     """If Config.load() returns None, constructor still accepts middleware."""
     from apcore import Registry, RetryMiddleware
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
     user_mw = RetryMiddleware()

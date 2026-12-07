@@ -17,7 +17,7 @@
 // alongside `apcore-cli-typescript/src/canonical-help.ts`) is ported
 // to clap.
 
-use apcore_surfaces::cli::{
+use apcore_kit::cli::{
     register_apcli_subcommands, ApcliConfig, ApcliGroup, ApcliMode, ConfigResolver,
 };
 use clap::Command;
@@ -36,7 +36,7 @@ fn spec_repo_root() -> PathBuf {
     if let Ok(p) = std::env::var("APCORE_CLI_SPEC_REPO") {
         return PathBuf::from(p);
     }
-    PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT"))
+    PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
 }
 
 fn fixture_root() -> PathBuf {

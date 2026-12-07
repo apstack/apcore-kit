@@ -16,7 +16,7 @@ use crate::mcp_common as common;
 
 use apcore::registry::{ModuleDescriptor, Registry};
 use apcore::ModuleAnnotations;
-use apcore_surfaces::mcp::converters::openai::{ConvertOptions, OpenAIConverter};
+use apcore_kit::mcp::converters::openai::{ConvertOptions, OpenAIConverter};
 use serde::Deserialize;
 use serde_json::Value;
 

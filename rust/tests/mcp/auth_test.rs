@@ -1,7 +1,7 @@
 //! Integration tests for the auth module.
 
-use apcore_surfaces::mcp::auth::protocol::Authenticator;
-use apcore_surfaces::mcp::{ClaimMapping, DelegatedClaims, JWTAuthenticator};
+use apcore_kit::mcp::auth::protocol::Authenticator;
+use apcore_kit::mcp::{ClaimMapping, DelegatedClaims, JWTAuthenticator};
 use jsonwebtoken::{EncodingKey, Header};
 use std::collections::HashMap;
 
@@ -146,7 +146,7 @@ async fn delegated_credentials_reject_bad_signature_claims_and_conflicts() {
 
 #[tokio::test]
 async fn delegated_middleware_rejects_present_invalid_credentials_in_permissive_mode() {
-    use apcore_surfaces::mcp::AuthMiddlewareLayer;
+    use apcore_kit::mcp::AuthMiddlewareLayer;
     use axum::body::Body;
     use axum::http::{Request, Response, StatusCode};
     use std::{convert::Infallible, sync::Arc};

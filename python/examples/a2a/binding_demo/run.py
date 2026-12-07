@@ -10,7 +10,7 @@ from pathlib import Path
 
 from apcore import BindingLoader, Executor, Registry
 
-from apcore_surfaces.a2a import serve
+from apcore_kit.a2a import serve
 
 # 1. Load modules from binding.yaml files (myapp.py stays untouched)
 registry = Registry()

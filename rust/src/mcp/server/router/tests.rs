@@ -2994,7 +2994,7 @@ async fn test_typed_dispatch_declining_falls_back_to_call_async() {
 /// Shared by the lookup and by `conformance_search_report` so the two
 /// cannot drift.
 fn conformance_candidates() -> Vec<std::path::PathBuf> {
-    let mut dir: std::path::PathBuf = env!("APCORE_SURFACES_FIXTURE_ROOT").into();
+    let mut dir: std::path::PathBuf = env!("APCORE_KIT_FIXTURE_ROOT").into();
     let mut out = vec![dir.join("conformance/mcp/fixtures")];
     for _ in 0..=4 {
         out.push(dir.join("apcore-mcp").join("conformance").join("fixtures"));
@@ -3029,7 +3029,7 @@ fn conformance_search_report(name: &str) -> String {
     }
     out.push_str(&format!(
         "  fixture directories relative to {}:\n",
-        env!("APCORE_SURFACES_FIXTURE_ROOT"),
+        env!("APCORE_KIT_FIXTURE_ROOT"),
     ));
     for candidate in conformance_candidates() {
         let status = if !candidate.is_dir() {

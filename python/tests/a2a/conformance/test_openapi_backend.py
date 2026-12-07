@@ -2,7 +2,7 @@
 
 Fixture: ``conformance/fixtures/openapi_backend.json`` (shared verbatim with the
 TypeScript and Rust runners). Builds a Registry from each document through
-:func:`apcore_surfaces.a2a.openapi_backend.openapi_backend` and asserts the registered
+:func:`apcore_kit.a2a.openapi_backend.openapi_backend` and asserts the registered
 module set, the repaired descriptions, the emitted diagnostics, and the resulting
 Agent Card.
 
@@ -21,9 +21,9 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("apcore_surfaces.toolkit")
+pytest.importorskip("apcore_kit.toolkit")
 
-from apcore_surfaces.a2a.openapi_backend import (  # noqa: E402
+from apcore_kit.a2a.openapi_backend import (  # noqa: E402
     openapi_backend,
     resolve_spec_location,
 )
@@ -285,9 +285,9 @@ def test_agent_card_visibility(case: dict[str, Any]) -> None:
     from a2a.types import AgentCapabilities
     from apcore.context import Identity
 
-    from apcore_surfaces.a2a.adapters.agent_card import AgentCardBuilder
-    from apcore_surfaces.a2a.adapters.card_visibility import build_extended_card, build_public_card
-    from apcore_surfaces.a2a.adapters.skill_mapper import SkillMapper
+    from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
+    from apcore_kit.a2a.adapters.card_visibility import build_extended_card, build_public_card
+    from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
     registry = _build(case)
     executor = _AclOnlyExecutor(_acl_from(case.get("acl")))
@@ -369,7 +369,7 @@ def _register_stub(registry: Any, module_id: str) -> None:
 )
 def test_project_module_id_is_deprecated_but_unchanged(raw: str, expected: str | None) -> None:
     """Kept for compatibility, behaviour unchanged, and warning on every call."""
-    from apcore_surfaces.a2a.openapi_backend import project_module_id
+    from apcore_kit.a2a.openapi_backend import project_module_id
 
     with pytest.warns(DeprecationWarning, match="apcore-toolkit >= 0.13"):
         assert project_module_id(raw) == expected
@@ -387,9 +387,9 @@ def test_the_backend_never_projects(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     import importlib
 
-    # `apcore_surfaces.a2a` re-exports the `openapi_backend` FUNCTION, which shadows the
+    # `apcore_kit.a2a` re-exports the `openapi_backend` FUNCTION, which shadows the
     # submodule as a package attribute; resolve the module itself.
-    backend = importlib.import_module("apcore_surfaces.a2a.openapi_backend")
+    backend = importlib.import_module("apcore_kit.a2a.openapi_backend")
 
     def _forbidden(module_id: str) -> str | None:
         raise AssertionError(f"project_module_id was called with {module_id!r}")
@@ -507,7 +507,7 @@ def test_a_string_never_acknowledges_unapproved_writes(raw: str) -> None:
     coercing read turns an operator's explicit "no" into an acknowledgement.
     TypeScript and Rust both type-guard; this pins Python to the same rule.
     """
-    from apcore_surfaces.a2a.openapi_backend import _as_bool
+    from apcore_kit.a2a.openapi_backend import _as_bool
 
     assert _as_bool(raw, False) is False
 
@@ -523,7 +523,7 @@ def test_a_string_never_acknowledges_unapproved_writes(raw: str) -> None:
     ],
 )
 def test_as_bool_accepts_only_real_booleans(value: object, default: bool, expected: bool) -> None:
-    from apcore_surfaces.a2a.openapi_backend import _as_bool
+    from apcore_kit.a2a.openapi_backend import _as_bool
 
     assert _as_bool(value, default) is expected
 
@@ -538,7 +538,7 @@ def test_as_float_ignores_non_numbers(value: object, expected: float) -> None:
     Both diverge from TypeScript and Rust, which ignore a non-number and fall
     back to the default.
     """
-    from apcore_surfaces.a2a.openapi_backend import _as_float
+    from apcore_kit.a2a.openapi_backend import _as_float
 
     assert _as_float(value, 30.0) == expected
 
@@ -553,7 +553,7 @@ def test_malformed_openapi_header_is_rejected_without_echoing_the_value(
     any CI log that captures stderr. The feature spec's Security considerations
     make this a MUST NOT, and apcore-a2a-rust already had this regression test.
     """
-    from apcore_surfaces.a2a.__main__ import _parse_headers
+    from apcore_kit.a2a.__main__ import _parse_headers
 
     secret = "supersecrettoken-do-not-echo"  # noqa: S105 - a test fixture, not a real key
     with pytest.raises(SystemExit) as excinfo:
@@ -567,7 +567,7 @@ def test_malformed_openapi_header_is_rejected_without_echoing_the_value(
 
 
 def test_wellformed_openapi_headers_parse() -> None:
-    from apcore_surfaces.a2a.__main__ import _parse_headers
+    from apcore_kit.a2a.__main__ import _parse_headers
 
     assert _parse_headers(["X-Api-Key: abc", "X-Tenant:t1"]) == {
         "X-Api-Key": "abc",
@@ -609,11 +609,11 @@ def test_config_bus_alone_supplies_a_backend_source(
     so `timeout`, `include`, `exclude` and `acknowledge_unapproved_writes` — none
     of which has a CLI flag — were unreachable through any live path.
     """
-    from apcore_surfaces.a2a import __main__ as cli
+    from apcore_kit.a2a import __main__ as cli
 
     monkeypatch.setattr(cli, "_parse_headers", lambda _raw: None)  # isolate from the header parser
     monkeypatch.setattr(
-        "apcore_surfaces.a2a._config.get_a2a_setting",
+        "apcore_kit.a2a._config.get_a2a_setting",
         lambda key, fallback=None: (
             {"spec": "./from-config.json", "timeout": 5.0, "prefix": "cfg"} if key == "openapi" else fallback
         ),
@@ -635,10 +635,10 @@ def test_an_explicit_flag_beats_the_config_bus_per_key(
     `--openapi-prefix` a silent no-op alongside a config-declared spec — the same
     shape as the apcore-mcp `--openapi-header` defect this binding filed upstream.
     """
-    from apcore_surfaces.a2a import __main__ as cli
+    from apcore_kit.a2a import __main__ as cli
 
     monkeypatch.setattr(
-        "apcore_surfaces.a2a._config.get_a2a_setting",
+        "apcore_kit.a2a._config.get_a2a_setting",
         lambda key, fallback=None: (
             {"spec": "./from-config.json", "prefix": "cfg", "timeout": 5.0} if key == "openapi" else fallback
         ),
@@ -660,10 +660,10 @@ def test_an_absent_store_true_flag_does_not_override_the_config(
     would overwrite a config `include_deprecated: false` with `True` — an absent
     flag silently reversing a setting the operator wrote.
     """
-    from apcore_surfaces.a2a import __main__ as cli
+    from apcore_kit.a2a import __main__ as cli
 
     monkeypatch.setattr(
-        "apcore_surfaces.a2a._config.get_a2a_setting",
+        "apcore_kit.a2a._config.get_a2a_setting",
         lambda key, fallback=None: {"spec": "./s.json", "include_deprecated": False} if key == "openapi" else fallback,
     )
 
@@ -689,11 +689,11 @@ def test_a_wrong_shaped_section_is_not_swallowed(
 
     Found by comparing against apcore-a2a-rust, which passes it through.
     """
-    from apcore_surfaces.a2a import __main__ as cli
-    from apcore_surfaces.a2a.openapi_backend import build_openapi_backend_from_config
+    from apcore_kit.a2a import __main__ as cli
+    from apcore_kit.a2a.openapi_backend import build_openapi_backend_from_config
 
     monkeypatch.setattr(
-        "apcore_surfaces.a2a._config.get_a2a_setting",
+        "apcore_kit.a2a._config.get_a2a_setting",
         lambda key, fallback=None: "./spec.json" if key == "openapi" else fallback,
     )
 
@@ -708,13 +708,13 @@ def test_a_wrong_shaped_section_is_not_swallowed(
 def test_no_spec_anywhere_is_not_an_openapi_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from apcore_surfaces.a2a import __main__ as cli
+    from apcore_kit.a2a import __main__ as cli
 
-    monkeypatch.setattr("apcore_surfaces.a2a._config.get_a2a_setting", lambda key, fallback=None: fallback)
+    monkeypatch.setattr("apcore_kit.a2a._config.get_a2a_setting", lambda key, fallback=None: fallback)
     assert cli._merge_openapi_settings(_ns_for()) is None
     # A section with no `spec` is equally not a source.
     monkeypatch.setattr(
-        "apcore_surfaces.a2a._config.get_a2a_setting",
+        "apcore_kit.a2a._config.get_a2a_setting",
         lambda key, fallback=None: {"prefix": "p"} if key == "openapi" else fallback,
     )
     assert cli._merge_openapi_settings(_ns_for()) is None
@@ -742,7 +742,7 @@ def test_synthesize_description_reads_strings_only(metadata: dict[str, Any], exp
             self.metadata = md
             self.module_id = "m"
 
-    from apcore_surfaces.a2a.openapi_backend import synthesize_description
+    from apcore_kit.a2a.openapi_backend import synthesize_description
 
     assert synthesize_description(_Module(metadata)) == expected
 

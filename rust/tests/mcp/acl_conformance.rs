@@ -8,7 +8,7 @@
 
 use crate::mcp_common as common;
 
-use apcore_surfaces::mcp::acl_builder::build_acl_from_config;
+use apcore_kit::mcp::acl_builder::build_acl_from_config;
 use serde::Deserialize;
 use serde_json::Value;
 

@@ -16,8 +16,8 @@ import pytest
 from a2a.types import AgentCapabilities
 from google.protobuf.json_format import MessageToDict
 
-from apcore_surfaces.a2a.adapters.agent_card import AgentCardBuilder
-from apcore_surfaces.a2a.adapters.skill_mapper import SkillMapper
+from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
+from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
 from ._spec import load_fixture, partial_match
 

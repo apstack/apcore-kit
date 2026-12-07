@@ -4,7 +4,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.init_cmd import register_init_command
+from apcore_kit.cli.init_cmd import register_init_command
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ class TestInitModule:
         assert len(yaml_files) == 1
         content = yaml_files[0].read_text()
         assert "ops.deploy" in content
-        from apcore_surfaces.toolkit import BindingLoader
+        from apcore_kit.toolkit import BindingLoader
 
         for strict in (False, True):
             modules = BindingLoader().load(str(yaml_files[0]), strict=strict)

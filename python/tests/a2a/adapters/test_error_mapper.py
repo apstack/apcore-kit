@@ -3,7 +3,7 @@
 import pytest
 from apcore.errors import ErrorCodes, ModuleError, SchemaValidationError
 
-from apcore_surfaces.a2a.adapters.errors import (
+from apcore_kit.a2a.adapters.errors import (
     ErrorMapper,
     carries_caller_detail,
     is_server_side_schema_error,

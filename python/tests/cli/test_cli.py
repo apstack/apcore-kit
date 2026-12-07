@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import click
 import pytest
 
-from apcore_surfaces.cli.cli import (
+from apcore_kit.cli.cli import (
     GroupedModuleGroup,
     LazyModuleGroup,
     _LazyGroup,
@@ -328,7 +328,7 @@ class TestMainEntryPoint:
     def test_main_help_flag(self, tmp_path):
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         runner = CliRunner()
         result = runner.invoke(create_cli(extensions_dir=str(tmp_path)), ["--help"])
@@ -341,8 +341,8 @@ class TestMainEntryPoint:
         # version is omitted, the flag is not registered at all.
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli import __version__
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli import __version__
+        from apcore_kit.cli.__main__ import create_cli
 
         runner = CliRunner()
         cli_with_version = create_cli(
@@ -366,7 +366,7 @@ class TestMainEntryPoint:
     def test_main_extensions_dir_not_found(self):
         import pytest
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         with pytest.raises(SystemExit) as exc_info:
             create_cli(extensions_dir="/nonexistent/path")
@@ -375,7 +375,7 @@ class TestMainEntryPoint:
     def test_main_extensions_dir_valid(self, tmp_path):
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         # Create a minimal extensions dir
         (tmp_path / "apcore.yaml").write_text("modules: {}\n")
@@ -391,7 +391,7 @@ class TestMainEntryPoint:
 
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         original_level = logging.getLogger().level
         try:
@@ -411,7 +411,7 @@ class TestMainEntryPoint:
         from click.testing import CliRunner
 
         monkeypatch.setenv("APCORE_LOGGING_LEVEL", "INFO")
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         runner = CliRunner()
         cli = create_cli(extensions_dir=str(tmp_path), prog_name="apcore-cli")
@@ -425,7 +425,7 @@ class TestMainEntryPoint:
 
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         original_level = logging.getLogger().level
         try:
@@ -445,7 +445,7 @@ class TestMainEntryPoint:
 
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         # CLI-specific not set — must fall back to global
         monkeypatch.delenv("APCORE_CLI_LOGGING_LEVEL", raising=False)
@@ -768,7 +768,7 @@ class TestBuildGroupMap:
         )
         defs = [("my.mod", desc)]
         group = _make_grouped_group(defs, builtins=False)
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.cli"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.cli"):
             group._build_group_map()
         assert "INVALID!" not in group._group_map
         assert "cmd" in group._top_level_modules
@@ -934,7 +934,7 @@ class TestCreateCliGrouped:
     """Test that create_cli uses GroupedModuleGroup."""
 
     def test_create_cli_uses_grouped_module_group(self, tmp_path):
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         cli = create_cli(extensions_dir=str(tmp_path), prog_name="test-cli")
         assert isinstance(cli, GroupedModuleGroup)
@@ -994,7 +994,7 @@ class TestVerboseHelp:
 
     def test_builtin_options_hidden_by_default(self):
         """Built-in options are hidden from help by default."""
-        from apcore_surfaces.cli import cli as cli_mod
+        from apcore_kit.cli import cli as cli_mod
 
         cli_mod._all_options_help = False
         try:
@@ -1011,7 +1011,7 @@ class TestVerboseHelp:
 
     def test_builtin_options_shown_when_verbose(self):
         """Built-in options are visible when --all-options help is enabled."""
-        from apcore_surfaces.cli import cli as cli_mod
+        from apcore_kit.cli import cli as cli_mod
 
         cli_mod._all_options_help = True
         try:
@@ -1029,8 +1029,8 @@ class TestVerboseHelp:
 
     def test_set_verbose_help_function(self):
         """set_verbose_help correctly sets the module-level _all_options_help flag."""
-        from apcore_surfaces.cli import cli as cli_mod
-        from apcore_surfaces.cli.cli import set_verbose_help
+        from apcore_kit.cli import cli as cli_mod
+        from apcore_kit.cli.cli import set_verbose_help
 
         original = cli_mod._all_options_help
         try:
@@ -1058,7 +1058,7 @@ class TestCreateCliWithApp:
 
     def test_app_mutually_exclusive_with_registry(self):
         """Passing both app= and registry= raises ValueError."""
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         app = self._make_mock_app(["math.add"])
         registry = _make_mock_registry(["math.add"])
@@ -1067,7 +1067,7 @@ class TestCreateCliWithApp:
 
     def test_app_mutually_exclusive_with_executor(self):
         """Passing both app= and executor= raises ValueError."""
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         app = self._make_mock_app(["math.add"])
         executor = _make_mock_executor()
@@ -1078,7 +1078,7 @@ class TestCreateCliWithApp:
         """When app has a pre-populated registry, create_cli skips filesystem discovery."""
         from unittest.mock import patch
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         app = self._make_mock_app(["math.add"])
 
@@ -1097,7 +1097,7 @@ class TestCreateCliWithApp:
 
     def test_app_with_empty_registry_falls_through_to_discovery(self, tmp_path):
         """When app.registry is empty, create_cli attempts filesystem discovery."""
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         # Empty registry — no modules registered yet
         app = self._make_mock_app(module_ids=[])
@@ -1115,7 +1115,7 @@ class TestCreateCliWithApp:
         import sys
         from unittest.mock import patch
 
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         mock_exec = _make_mock_executor()
         app = self._make_mock_app(["math.add"])
@@ -1135,7 +1135,7 @@ class TestExposureInGroupedModuleGroup:
     """Task 4: ExposureFilter integration into GroupedModuleGroup."""
 
     def test_build_group_map_with_include_filter(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         defs = [
             ("admin.users", _make_mock_module_def_with_display("admin.users")),
@@ -1153,7 +1153,7 @@ class TestExposureInGroupedModuleGroup:
         assert len(group._top_level_modules) == 0
 
     def test_build_group_map_with_exclude_filter(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         defs = [
             ("admin.users", _make_mock_module_def_with_display("admin.users")),
@@ -1178,7 +1178,7 @@ class TestExposureInGroupedModuleGroup:
         assert "webhooks" in group._group_map
 
     def test_list_commands_respects_filter(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         defs = [
             ("admin.users", _make_mock_module_def_with_display("admin.users")),
@@ -1194,7 +1194,7 @@ class TestExposureInGroupedModuleGroup:
         assert "webhooks" not in cmds
 
     def test_get_command_hidden_group_returns_none(self):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         defs = [
             ("admin.users", _make_mock_module_def_with_display("admin.users")),
@@ -1211,8 +1211,8 @@ class TestCreateCliExposure:
     """Task 5: create_cli() with expose parameter."""
 
     def test_create_cli_with_exposure_filter_instance(self, tmp_path):
-        from apcore_surfaces.cli.__main__ import create_cli
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.__main__ import create_cli
+        from apcore_kit.cli.exposure import ExposureFilter
 
         ef = ExposureFilter(mode="include", include=["admin.*"])
         cli = create_cli(extensions_dir=str(tmp_path), prog_name="test-cli", expose=ef)
@@ -1220,7 +1220,7 @@ class TestCreateCliExposure:
         assert cli._exposure_filter is ef
 
     def test_create_cli_with_exposure_dict(self, tmp_path):
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         cli = create_cli(
             extensions_dir=str(tmp_path),
@@ -1230,7 +1230,7 @@ class TestCreateCliExposure:
         assert cli._exposure_filter._mode == "exclude"
 
     def test_create_cli_default_no_exposure(self, tmp_path):
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         cli = create_cli(extensions_dir=str(tmp_path), prog_name="test-cli")
         assert cli._exposure_filter._mode == "all"
@@ -1240,7 +1240,7 @@ class TestExposureE2E:
     """Task 8: End-to-end exposure filtering tests."""
 
     def _make_e2e_group_with_filter(self, include=None, exclude=None, mode="include"):
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         defs = [
             ("admin.users", _make_mock_module_def_with_display("admin.users", "Manage users")),
@@ -1274,7 +1274,7 @@ class TestExposureE2E:
 
     def test_exec_bypasses_exposure_filter(self):
         """Hidden modules are still in the registry and accessible via exec."""
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         defs = [
             ("admin.users", _make_mock_module_def_with_display("admin.users", "Manage users")),
@@ -1361,7 +1361,7 @@ def test_native_validation_errors_preserve_json_pointers(tty, capsys):
     from apcore.schema import SchemaValidator
     from pydantic import Field, create_model
 
-    from apcore_surfaces.cli.cli import _emit_error_json, _emit_error_tty
+    from apcore_kit.cli.cli import _emit_error_json, _emit_error_tty
 
     item = create_model("ValidationItem", count=(int, ...))
     model = create_model(
@@ -1394,7 +1394,7 @@ def test_native_validation_errors_preserve_json_pointers(tty, capsys):
 def test_embedded_result_from_factory(args):
     from click.testing import CliRunner
 
-    from apcore_surfaces.cli.factory import create_cli
+    from apcore_kit.cli.factory import create_cli
 
     module_def = _make_mock_module_def()
     registry = _make_mock_registry(["math.add"])
@@ -1440,7 +1440,7 @@ def test_sandbox_rejects_options_that_require_in_process_execution(args, extra, 
     from apcore import ModuleAnnotations
     from click.testing import CliRunner
 
-    from apcore_surfaces.cli.factory import create_cli
+    from apcore_kit.cli.factory import create_cli
 
     async def stream(*_args):
         yield {"sum": 3}
@@ -1453,7 +1453,7 @@ def test_sandbox_rejects_options_that_require_in_process_execution(args, extra, 
     executor.call_with_trace.return_value = ({"sum": 3}, MagicMock(steps=[]))
     executor.stream.side_effect = stream
     sandbox_execute = MagicMock(return_value={"sum": 3})
-    monkeypatch.setattr("apcore_surfaces.cli.security.sandbox.Sandbox.execute", sandbox_execute)
+    monkeypatch.setattr("apcore_kit.cli.security.sandbox.Sandbox.execute", sandbox_execute)
     cli = create_cli(registry=registry, executor=executor)
 
     result = CliRunner().invoke(cli, [*args, "--sandbox", *extra])

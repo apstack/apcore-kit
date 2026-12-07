@@ -8,7 +8,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
 mkdocs build --strict --site-dir "$output"
 
-python3 - "$output" "${SURFACES_PAGES_RELEASE:-}" <<'PY'
+python3 - "$output" "${KIT_PAGES_RELEASE:-}" <<'PY'
 import json
 import re
 import sys
@@ -58,7 +58,7 @@ for component in ('toolkit', 'mcp', 'a2a', 'cli'):
     blocks = [f'# APCore Surfaces {component.upper()} documentation']
     for page in pages:
         relative = page.relative_to(root).with_suffix('')
-        url = f'https://surfaces.apstack.org/{component}/'
+        url = f'https://kit.apstack.org/{component}/'
         if relative.name != 'index':
             url += relative.as_posix() + '/'
         elif relative.parent != Path('.'):

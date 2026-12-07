@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit import deep_resolve_refs
+from apcore_kit.toolkit import deep_resolve_refs
 
 _CONFORMANCE_DIR = shared_fixtures("toolkit")
 _FIXTURE = _CONFORMANCE_DIR / "ref_resolution.json"

@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import yaml
 
-from apcore_surfaces.toolkit.output.types import Verifier, VerifyResult
-from apcore_surfaces.toolkit.output.verifiers import (
+from apcore_kit.toolkit.output.types import Verifier, VerifyResult
+from apcore_kit.toolkit.output.verifiers import (
     JSONVerifier,
     MagicBytesVerifier,
     SyntaxVerifier,
@@ -264,7 +264,7 @@ class TestRunVerifierChain:
 # ---------------------------------------------------------------------------
 class TestYAMLWriterWithVerifiers:
     def test_custom_verifier_runs_after_builtin(self, tmp_path, sample_module):
-        from apcore_surfaces.toolkit import YAMLWriter
+        from apcore_kit.toolkit import YAMLWriter
 
         class StrictVerifier:
             def verify(self, path: str, module_id: str) -> VerifyResult:
@@ -282,7 +282,7 @@ class TestYAMLWriterWithVerifiers:
         assert results[0].verification_error == "strict check failed"
 
     def test_custom_verifier_skipped_when_builtin_fails(self, tmp_path, sample_module):
-        from apcore_surfaces.toolkit import YAMLWriter
+        from apcore_kit.toolkit import YAMLWriter
 
         call_count = 0
 
@@ -303,7 +303,7 @@ class TestYAMLWriterWithVerifiers:
         assert call_count == 1
 
     def test_no_verifiers_backwards_compatible(self, tmp_path, sample_module):
-        from apcore_surfaces.toolkit import YAMLWriter
+        from apcore_kit.toolkit import YAMLWriter
 
         writer = YAMLWriter()
         results = writer.write([sample_module], output_dir=str(tmp_path), verify=True)
@@ -311,7 +311,7 @@ class TestYAMLWriterWithVerifiers:
         assert results[0].verified is True
 
     def test_verifiers_without_verify_flag(self, tmp_path, sample_module):
-        from apcore_surfaces.toolkit import YAMLWriter
+        from apcore_kit.toolkit import YAMLWriter
 
         class StrictVerifier:
             def verify(self, path: str, module_id: str) -> VerifyResult:
@@ -334,7 +334,7 @@ class TestYAMLWriterWithVerifiers:
 # ---------------------------------------------------------------------------
 class TestPythonWriterWithVerifiers:
     def test_custom_verifier_failure(self, tmp_path, sample_module):
-        from apcore_surfaces.toolkit import PythonWriter
+        from apcore_kit.toolkit import PythonWriter
 
         class RejectAll:
             def verify(self, path: str, module_id: str) -> VerifyResult:
@@ -352,7 +352,7 @@ class TestPythonWriterWithVerifiers:
         assert results[0].verification_error == "rejected"
 
     def test_custom_verifier_passes(self, tmp_path, sample_module):
-        from apcore_surfaces.toolkit import PythonWriter
+        from apcore_kit.toolkit import PythonWriter
 
         writer = PythonWriter()
         results = writer.write(
@@ -371,7 +371,7 @@ class TestRegistryWriterWithVerifiers:
     def test_custom_verifier_on_registry(self, sample_module):
         from unittest.mock import MagicMock, patch
 
-        from apcore_surfaces.toolkit import RegistryWriter
+        from apcore_kit.toolkit import RegistryWriter
 
         registry = MagicMock()
         registry.get.return_value = MagicMock()
@@ -384,8 +384,8 @@ class TestRegistryWriterWithVerifiers:
             return {}
 
         writer = RegistryWriter()
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=_fake_target):
-            with patch("apcore_surfaces.toolkit.output.registry_writer.flatten_pydantic_params", side_effect=lambda f: f):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=_fake_target):
+            with patch("apcore_kit.toolkit.output.registry_writer.flatten_pydantic_params", side_effect=lambda f: f):
                 results = writer.write(
                     [sample_module],
                     registry,

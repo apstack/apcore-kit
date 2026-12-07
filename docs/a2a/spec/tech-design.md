@@ -195,7 +195,7 @@ C4Container
 | AD-02 | Starlette as the ASGI framework | Lightweight, battle-tested, matches apcore-mcp pattern, native SSE support | FastAPI (too heavy), raw ASGI (too low-level) |
 | AD-03 | `TaskStore` as a runtime-checkable Protocol | Enables pluggable storage without inheritance coupling; matches apcore's duck-typing philosophy | ABC (too rigid), no abstraction (not extensible) |
 | AD-04 | asyncio locks (not threading locks) for task state | Server is async (uvicorn); asyncio locks are correct for single-threaded event loop with cooperative multitasking | threading.Lock (wrong concurrency model), no locking (data races) |
-| AD-05 | Client module has zero server-side imports | `from apcore_surfaces.a2a.client import A2AClient` must not pull in starlette/uvicorn; enables lightweight client-only usage | Shared module (import bloat) |
+| AD-05 | Client module has zero server-side imports | `from apcore_kit.a2a.client import A2AClient` must not pull in starlette/uvicorn; enables lightweight client-only usage | Shared module (import bloat) |
 | AD-06 | Agent Card pre-computed and cached in memory | Eliminates per-request generation cost; satisfies NFR-PERF-001 (<10ms p99) | Per-request generation (too slow), file-based caching (unnecessary I/O) |
 | AD-07 | ContextVar bridge for Identity | Same pattern as apcore-mcp; integrates cleanly with async request handling | Thread-local (wrong for async), request parameter (invasive) |
 
@@ -398,19 +398,19 @@ Returns a configured Starlette ASGI application without starting uvicorn. Suitab
 === "Python"
 
     ```python
-    from apcore_surfaces.a2a.client import A2AClient
+    from apcore_kit.a2a.client import A2AClient
     ```
 
 === "TypeScript"
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
     ```
 
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
     ```
 
 Re-exported at the package level for convenience. The client module has no server-side imports.
@@ -2847,14 +2847,14 @@ named, discoverable error formatter. On startup, every apcore-a2a SDK registers 
 
     ```typescript
     // The ErrorMapper is registered under the "a2a" key during server setup.
-    import { ErrorMapper } from "apcore-surfaces/a2a";
+    import { ErrorMapper } from "apcore-kit/a2a";
     ```
 
 === "Rust"
 
     ```rust
     // Idempotent; registers the A2aErrorFormatter under the "a2a" key.
-    use apcore_surfaces::a2a::register_a2a_error_formatter;
+    use apcore_kit::a2a::register_a2a_error_formatter;
     register_a2a_error_formatter();
     ```
 
@@ -3193,7 +3193,7 @@ def client(a2a_app):
     ```
     apcore-a2a-python/
       src/
-        python/src/apcore_surfaces/a2a
+        python/src/apcore_kit/a2a
           __init__.py           # serve(), async_serve(), re-exports
           __main__.py           # CLI entry point
           _utils.py             # resolve_registry(), resolve_executor()
@@ -3362,7 +3362,7 @@ def client(a2a_app):
     ]
 
     [project.scripts]
-    apcore-surfaces = { version = "0.1", features = ["a2a"] }
+    apcore-kit = { version = "0.1", features = ["a2a"] }
 
     [tool.pytest.ini_options]
     asyncio_mode = "auto"
@@ -3437,7 +3437,7 @@ def client(a2a_app):
 
     [dependencies]
     apcore = ">=0.31"
-    apcore-surfaces = "0.1"
+    apcore-kit = "0.1"
     axum = { version = "0.8", features = ["ws"] }
     tokio = { version = "1", features = ["full"] }
     tokio-stream = "0.1"

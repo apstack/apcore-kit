@@ -11,8 +11,8 @@ from apcore import Executor, Registry
 from apcore.errors import ModuleError
 from jsonschema import Draft202012Validator
 
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
 from tests.mcp.conformance_fixtures import load_fixture
 
 _CASES = load_fixture("mcp_input_contract.json")["schema_cases"]

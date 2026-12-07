@@ -1,13 +1,13 @@
-"""Tests for apcore_surfaces.toolkit.scanner — BaseScanner ABC."""
+"""Tests for apcore_kit.toolkit.scanner — BaseScanner ABC."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from apcore import parse_docstring
-from apcore_surfaces.toolkit.http_verb_map import generate_suggested_alias
-from apcore_surfaces.toolkit.scanner import BaseScanner
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.http_verb_map import generate_suggested_alias
+from apcore_kit.toolkit.scanner import BaseScanner
+from apcore_kit.toolkit.types import ScannedModule
 
 
 class ConcreteScanner(BaseScanner):
@@ -237,8 +237,8 @@ class TestGenerateSuggestedAlias:
         assert generate_suggested_alias("/users", "POST") == "users.create"
 
     def test_via_module_import(self) -> None:
-        # Also accessible via apcore_surfaces.toolkit top-level import.
-        from apcore_surfaces.toolkit import generate_suggested_alias as top_level_fn
+        # Also accessible via apcore_kit.toolkit top-level import.
+        from apcore_kit.toolkit import generate_suggested_alias as top_level_fn
 
         result = top_level_fn("/users", "POST")
         assert result == "users.create"
@@ -301,7 +301,7 @@ class TestModuleLevelWrappers:
     """Tri-language parity: Rust exports these as free functions at crate root."""
 
     def test_filter_modules_is_exported_at_package_root(self) -> None:
-        from apcore_surfaces.toolkit import filter_modules
+        from apcore_kit.toolkit import filter_modules
 
         modules = [_make_module("users.list"), _make_module("tasks.list")]
         result = filter_modules(modules, include=r"^users\.")
@@ -309,13 +309,13 @@ class TestModuleLevelWrappers:
         assert result[0].module_id == "users.list"
 
     def test_infer_annotations_from_method_is_exported_at_package_root(self) -> None:
-        from apcore_surfaces.toolkit import infer_annotations_from_method
+        from apcore_kit.toolkit import infer_annotations_from_method
 
         annotations = infer_annotations_from_method("GET")
         assert annotations.readonly is True
 
     def test_deduplicate_ids_is_exported_at_package_root(self) -> None:
-        from apcore_surfaces.toolkit import deduplicate_ids
+        from apcore_kit.toolkit import deduplicate_ids
 
         modules = [
             _make_module("users.list"),
@@ -326,7 +326,7 @@ class TestModuleLevelWrappers:
         assert [m.module_id for m in result] == ["users.list", "users.list_2", "users.list_3"]
 
     def test_create_scanned_module_is_exported_at_package_root(self) -> None:
-        from apcore_surfaces.toolkit import create_scanned_module
+        from apcore_kit.toolkit import create_scanned_module
 
         m = create_scanned_module(
             module_id="a",
@@ -339,7 +339,7 @@ class TestModuleLevelWrappers:
         assert m.module_id == "a"
 
     def test_clone_module_is_exported_at_package_root(self) -> None:
-        from apcore_surfaces.toolkit import clone_module
+        from apcore_kit.toolkit import clone_module
 
         original = _make_module("users.list")
         cloned = clone_module(original, description="new desc")

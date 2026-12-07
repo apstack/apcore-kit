@@ -14,10 +14,10 @@ import pytest
 from jsonschema import Draft202012Validator
 from mcp import types as mcp_types
 
-from apcore_surfaces.mcp import to_openai_tools
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.listener import RegistryListener
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp import to_openai_tools
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.listener import RegistryListener
+from apcore_kit.mcp.server.router import ExecutionRouter
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------

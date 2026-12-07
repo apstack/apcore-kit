@@ -65,7 +65,7 @@ apcore modules carry rich, machine-readable metadata -- `input_schema` (JSON Sch
 | Tool registration time    | < 100ms/100  | Benchmark: 100-module registry schema conversion |
 | Memory overhead           | < 10MB/100   | Memory profiling with 100 registered tools       |
 | Integration time          | < 5 minutes  | Timed walkthrough from `pip install` to working server |
-| Test coverage             | >= 90%       | pytest-cov line coverage on `python/src/apcore_surfaces/mcp`    |
+| Test coverage             | >= 90%       | pytest-cov line coverage on `python/src/apcore_kit/mcp`    |
 | Core logic size           | 500-1200 LOC | cloc measurement excluding tests                 |
 
 ---
@@ -121,7 +121,7 @@ The PRD (`docs/prd-apcore-mcp.md` v1.7) defines 41 features across three priorit
 
 ### 2.3 Key Constraints from User Requirements
 
-1. **Architecture:** Layered module structure (`python/src/apcore_surfaces/mcp{adapters,server,cli,converters}/`) -- extensible for future `xxx-apcore` projects.
+1. **Architecture:** Layered module structure (`python/src/apcore_kit/mcp{adapters,server,cli,converters}/`) -- extensible for future `xxx-apcore` projects.
 2. **Async strategy:** Async-first internally; sync modules bridged via `asyncio.to_thread()` (leveraging `Executor.call_async()` which already handles this).
 3. **Testing:** TDD strict mode with comprehensive coverage -- this is a foundation project.
 4. **Auth/ACL:** Optional JWT authentication at the HTTP transport layer (F-027) bridges to apcore `Executor`'s built-in ACL via `Identity` injection. Custom backends via `Authenticator` protocol.
@@ -168,7 +168,7 @@ C4Container
         Container(adapters, "Adapters Layer", "Python", "SchemaConverter, AnnotationMapper, ErrorMapper")
         Container(server, "Server Layer", "Python", "MCPServerFactory, ExecutionRouter, TransportManager")
         Container(converters, "Converters Layer", "Python", "OpenAIConverter, ModuleIDNormalizer")
-        Container(cli, "CLI Module", "Python", "python -m apcore_surfaces.mcp entry point")
+        Container(cli, "CLI Module", "Python", "python -m apcore_kit.mcp entry point")
         Container(dynamic, "Dynamic Registry", "Python", "RegistryListener for hot-reload")
     }
 
@@ -351,9 +351,9 @@ External references are outside the scope of that operation.
 Solution A uses a **layered module architecture** with clear separation of concerns:
 
 ```
-python/src/apcore_surfaces/mcp
+python/src/apcore_kit/mcp
     __init__.py          # Public API: serve(), to_openai_tools()
-    __main__.py          # CLI entry point: python -m apcore_surfaces.mcp
+    __main__.py          # CLI entry point: python -m apcore_kit.mcp
     _types.py            # Internal type definitions and TypeAliases
     adapters/
         __init__.py
@@ -660,7 +660,7 @@ sequenceDiagram
 ### 4.4 Package Structure
 
 ```
-python/src/apcore_surfaces/mcp
+python/src/apcore_kit/mcp
     __init__.py              # 30 LOC  - Public API exports
     __main__.py              # 60 LOC  - CLI entry point
     _types.py                # 30 LOC  - Internal types (RegistryOrExecutor union, etc.)
@@ -697,7 +697,7 @@ python/src/apcore_surfaces/mcp
 Solution B consolidates all logic into a single Python module file (`apcore_mcp.py`) with a flat function-based API. Instead of a layered architecture with separate adapter, server, and converter packages, all classes are defined in one file and all logic is co-located.
 
 ```
-python/src/apcore_surfaces/mcp
+python/src/apcore_kit/mcp
     __init__.py          # Re-exports from core.py
     __main__.py          # CLI entry point
     core.py              # ALL logic: schema conversion, annotation mapping,
@@ -739,7 +739,7 @@ python/src/apcore_surfaces/mcp
 
 ### 6.1 Schema Converter
 
-**File:** `python/src/apcore_surfaces/mcp/adapters/schema.py`
+**File:** `python/src/apcore_kit/mcp/adapters/schema.py`
 
 **Responsibility** — Normalize apcore module schema roots and provide optional
 local reference inlining. MCPServerFactory discovery copies the runtime input
@@ -856,7 +856,7 @@ class SchemaConverter:
 
 ### 6.2 Annotation Mapper
 
-**File:** `python/src/apcore_surfaces/mcp/adapters/annotations.py`
+**File:** `python/src/apcore_kit/mcp/adapters/annotations.py`
 
 **Responsibility:** Convert apcore `ModuleAnnotations` dataclass to MCP `ToolAnnotations` and optionally generate a description suffix for OpenAI tools.
 
@@ -944,7 +944,7 @@ class AnnotationMapper:
 
 ### 6.3 Execution Router
 
-**File:** `python/src/apcore_surfaces/mcp/server/router.py`
+**File:** `python/src/apcore_kit/mcp/server/router.py`
 
 For the next SDK release, the factory derives optional structured results from the router's already-redacted JSON text and validates them against any advertised output schema. The router's public return shape remains unchanged. See the [structured tool result contract](features/mcp-server-factory.md#structured-tool-results-next-sdk-release).
 
@@ -1078,7 +1078,7 @@ class ExecutionRouter:
 
 ### 6.4 Error Mapper
 
-**File:** `python/src/apcore_surfaces/mcp/adapters/errors.py`
+**File:** `python/src/apcore_kit/mcp/adapters/errors.py`
 
 **Responsibility:** Convert apcore error hierarchy instances into error response dicts with `isError: True`, an `errorType` code, a safe `message`, optional `details`, and the camelCase AI-guidance keys (`retryable`, `aiGuidance`, `userFixable`, `suggestion`). The router lifts `message` into the content items; the MCP SDK renders the eventual `CallToolResult`.
 
@@ -1203,7 +1203,7 @@ class ErrorMapper:
 
 ### 6.5 MCP Server Factory
 
-**File:** `python/src/apcore_surfaces/mcp/server/factory.py`
+**File:** `python/src/apcore_kit/mcp/server/factory.py`
 
 **Responsibility:** Create and configure an MCP `Server` (low-level API) instance with tool handlers. Build `types.Tool` objects from `ModuleDescriptor` instances.
 
@@ -1318,7 +1318,7 @@ class MCPServerFactory:
 
 ### 6.6 OpenAI Converter
 
-**File:** `python/src/apcore_surfaces/mcp/converters/openai.py`
+**File:** `python/src/apcore_kit/mcp/converters/openai.py`
 
 **Responsibility:** Convert an apcore `Registry` into a list of OpenAI-compatible tool definition dicts. Handles module ID normalization, optional annotation embedding, and optional strict mode.
 
@@ -1425,7 +1425,7 @@ class OpenAIConverter:
 
 ### 6.7 Transport Manager
 
-**File:** `python/src/apcore_surfaces/mcp/server/transport.py`
+**File:** `python/src/apcore_kit/mcp/server/transport.py`
 
 **Responsibility:** Manage the lifecycle of MCP transport connections (stdio, Streamable HTTP, SSE).
 
@@ -1556,14 +1556,14 @@ class TransportManager:
 
 ### 6.8 CLI Module
 
-**File:** `python/src/apcore_surfaces/mcp/__main__.py`
+**File:** `python/src/apcore_kit/mcp/__main__.py`
 
-**Responsibility:** Provide a `python -m apcore_surfaces.mcp` entry point that parses command-line arguments, creates a Registry, discovers modules, and calls `serve()`.
+**Responsibility:** Provide a `python -m apcore_kit.mcp` entry point that parses command-line arguments, creates a Registry, discovers modules, and calls `serve()`.
 
 **Public API (CLI interface):**
 
 ```
-usage: python -m apcore_surfaces.mcp [OPTIONS]
+usage: python -m apcore_kit.mcp [OPTIONS]
 
 Launch an apcore-mcp MCP server.
 
@@ -1630,7 +1630,7 @@ def main() -> None:
 
 ### 6.9 Dynamic Registry Listener
 
-**File:** `python/src/apcore_surfaces/mcp/server/listener.py`
+**File:** `python/src/apcore_kit/mcp/server/listener.py`
 
 **Responsibility:** Subscribe to apcore Registry `register`/`unregister` events and update the MCP server's tool list dynamically.
 
@@ -1893,7 +1893,7 @@ This separation ensures browsing is frictionless while execution remains secured
 
 ### 6.12 Approval Handler (F-028)
 
-**File:** `python/src/apcore_surfaces/mcp/adapters/approval.py` (Python) / `src/adapters/approval.ts` (TypeScript)
+**File:** `python/src/apcore_kit/mcp/adapters/approval.py` (Python) / `src/adapters/approval.ts` (TypeScript)
 
 **Responsibility:** Bridges MCP elicitation to apcore's runtime approval system, enabling human-in-the-loop tool execution for modules annotated with `requires_approval=True`.
 
@@ -1955,10 +1955,10 @@ MCP Client → tools/call → ExecutionRouter → Executor
 ### 6.13 AI Guidance & Intent Metadata (F-029, F-030, F-031)
 
 **Files:**
-- `python/src/apcore_surfaces/mcp/adapters/errors.py` / `src/adapters/errors.ts` — AI guidance extraction
-- `python/src/apcore_surfaces/mcp/server/router.py` / `src/server/router.ts` — AI guidance in error text
-- `python/src/apcore_surfaces/mcp/server/factory.py` / `src/server/factory.ts` — AI intent metadata
-- `python/src/apcore_surfaces/mcp/adapters/annotations.py` / `src/adapters/annotations.ts` — Streaming suffix
+- `python/src/apcore_kit/mcp/adapters/errors.py` / `src/adapters/errors.ts` — AI guidance extraction
+- `python/src/apcore_kit/mcp/server/router.py` / `src/server/router.ts` — AI guidance in error text
+- `python/src/apcore_kit/mcp/server/factory.py` / `src/server/factory.ts` — AI intent metadata
+- `python/src/apcore_kit/mcp/adapters/annotations.py` / `src/adapters/annotations.ts` — Streaming suffix
 
 **6.13.1 AI Guidance Field Extraction**
 
@@ -2007,7 +2007,7 @@ These are appended to the tool description as labeled lines, giving AI agents ri
 
 ### 6.14 Pipeline Strategy Manager (F-036)
 
-**File:** `python/src/apcore_surfaces/mcp/apcore_mcp.py` (`_load_config_bus_overrides`). The standalone `strategy.py` planned below was never split out.
+**File:** `python/src/apcore_kit/mcp/apcore_mcp.py` (`_load_config_bus_overrides`). The standalone `strategy.py` planned below was never split out.
 
 **Responsibility:** Resolve the pipeline execution strategy from `serve()` parameters, CLI flags, and Config Bus, then configure the `Executor` accordingly.
 
@@ -2042,7 +2042,7 @@ def resolve_strategy(
 
 ### 6.15 Pipeline Trace Handler (F-037)
 
-**File:** `python/src/apcore_surfaces/mcp/server/router.py` (`ExecutionRouter` trace capture). The standalone `trace.py` planned below was never split out.
+**File:** `python/src/apcore_kit/mcp/server/router.py` (`ExecutionRouter` trace capture). The standalone `trace.py` planned below was never split out.
 
 **Responsibility:** Capture, format, and distribute `PipelineTrace` data from `call_async_with_trace()`.
 
@@ -2085,7 +2085,7 @@ def trace_to_metrics(
 
 ### 6.16 Output Redactor (F-038)
 
-**File:** `python/src/apcore_surfaces/mcp/server/router.py` (inlined into `ExecutionRouter`; there is no separate `redactor.py`)
+**File:** `python/src/apcore_kit/mcp/server/router.py` (inlined into `ExecutionRouter`; there is no separate `redactor.py`)
 
 **Responsibility:** Thin wrapper around `apcore.utils.redact_sensitive()` for MCP output sanitization.
 
@@ -2128,7 +2128,7 @@ def redact_tool_output(
 
 ### 6.17 Preflight Validator (F-039)
 
-**File:** `python/src/apcore_surfaces/mcp/server/router.py` (`ExecutionRouter.validate_tool`, plus the `__apcore_module_preview` meta-tool in `server/async_task_bridge.py`). The standalone `preflight.py` planned below was never split out.
+**File:** `python/src/apcore_kit/mcp/server/router.py` (`ExecutionRouter.validate_tool`, plus the `__apcore_module_preview` meta-tool in `server/async_task_bridge.py`). The standalone `preflight.py` planned below was never split out.
 
 **Responsibility:** Provide dry-run validation of tool calls via `Executor.validate()`.
 
@@ -2154,7 +2154,7 @@ def redact_tool_output(
 
 ### 6.18 YAML Pipeline Config Loader (F-040)
 
-**File:** `python/src/apcore_surfaces/mcp/apcore_mcp.py` (`_load_config_bus_overrides` reads `mcp.pipeline` and calls apcore's `build_strategy_from_config`). The standalone `pipeline_config.py` planned below was never split out.
+**File:** `python/src/apcore_kit/mcp/apcore_mcp.py` (`_load_config_bus_overrides` reads `mcp.pipeline` and calls apcore's `build_strategy_from_config`). The standalone `pipeline_config.py` planned below was never split out.
 
 **Responsibility:** Read `mcp.pipeline` from Config Bus and build a custom `ExecutionStrategy` via `build_strategy_from_config()`.
 
@@ -2243,7 +2243,7 @@ After generating the standard `[Annotations: ...]` suffix, the mapper checks `an
 
 **Lifecycle and shutdown:** Terminal tasks are retained until `async.cleanup_interval_s` elapses (forwarded to `AsyncTaskManager.cleanup()`). On server shutdown, the bridge awaits `manager.shutdown()` so pending/running tasks are cancelled deterministically. Capacity-exceeded submissions raise `ASYNC_CAPACITY_EXCEEDED`; unknown ids raise `ASYNC_TASK_NOT_FOUND`; calling `__apcore_task_submit` against a non-async module raises `ASYNC_MODULE_NOT_ASYNC` — all surfaced via the Error Mapper.
 
-**SDK reference (Python):** `python/src/apcore_surfaces/mcp/server/async_task_bridge.py` hosts `AsyncTaskBridge`, constructed by `MCPServerFactory` alongside the Execution Router and wired into `serve()` via an `async_manager: AsyncTaskManager | None = None` parameter (auto-created when `None`).
+**SDK reference (Python):** `python/src/apcore_kit/mcp/server/async_task_bridge.py` hosts `AsyncTaskBridge`, constructed by `MCPServerFactory` alongside the Execution Router and wired into `serve()` via an `async_manager: AsyncTaskManager | None = None` parameter (auto-created when `None`).
 
 ---
 
@@ -2251,7 +2251,7 @@ After generating the standard `[Annotations: ...]` suffix, the mapper checks `an
 
 ### 7.1 `serve()` Function
 
-**File:** `python/src/apcore_surfaces/mcp/__init__.py`
+**File:** `python/src/apcore_kit/mcp/__init__.py`
 
 > 37 keyword parameters at 0.17.2. SRS §8.1.1 carries the same list; if the two ever disagree, SRS
 > §8.1.1 is authoritative and this block is stale. `extensions` / `schema_converter` /
@@ -2464,7 +2464,7 @@ def serve(
 
 ### 7.1a `async_serve()` Function
 
-**File:** `python/src/apcore_surfaces/mcp/__init__.py`
+**File:** `python/src/apcore_kit/mcp/__init__.py`
 
 **Traces to:** FR-SERVER-012
 
@@ -2533,7 +2533,7 @@ async def async_serve(
 
 ### 7.2 `to_openai_tools()` Function
 
-**File:** `python/src/apcore_surfaces/mcp/__init__.py`
+**File:** `python/src/apcore_kit/mcp/__init__.py`
 
 ```python
 def to_openai_tools(
@@ -2641,10 +2641,10 @@ See section 6.8 for the full CLI specification. Entry points configuration in `p
 
 ```toml
 [project.scripts]
-apcore-surfaces = { version = "0.1", features = ["mcp"] }
+apcore-kit = { version = "0.1", features = ["mcp"] }
 ```
 
-This enables both `python -m apcore_surfaces.mcp` and `apcore-mcp` command invocations.
+This enables both `python -m apcore_kit.mcp` and `apcore-mcp` command invocations.
 
 ---
 
@@ -2954,7 +2954,7 @@ CallToolResult(
       /--------------\
 ```
 
-**Target: >= 90% line coverage on `python/src/apcore_surfaces/mcp`**
+**Target: >= 90% line coverage on `python/src/apcore_kit/mcp`**
 
 ### 10.2 Test File Structure
 
@@ -3183,7 +3183,7 @@ def descriptor_with_refs() -> ModuleDescriptor:
 ```python
 # Profile script for development use
 import tracemalloc
-from apcore_surfaces.mcp import MCPServerFactory
+from apcore_kit.mcp import MCPServerFactory
 # ... setup mock registry with N modules ...
 
 tracemalloc.start()
@@ -3326,7 +3326,7 @@ dev = [
 ]
 
 [project.scripts]
-apcore-surfaces = { version = "0.1", features = ["mcp"] }
+apcore-kit = { version = "0.1", features = ["mcp"] }
 
 [project.urls]
 Homepage = "https://github.com/apstack/apcore-mcp-python"
@@ -3356,7 +3356,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "SIM"]
 
 [tool.coverage.run]
 source = ["src/apcore_mcp"]
-omit = ["python/src/apcore_surfaces/mcp/__main__.py"]
+omit = ["python/src/apcore_kit/mcp/__main__.py"]
 
 [tool.coverage.report]
 fail_under = 90
@@ -3368,7 +3368,7 @@ show_missing = true
 | Entry Point Type | Name         | Target                         | Description                          |
 |-----------------|--------------|--------------------------------|--------------------------------------|
 | Console script  | `apcore-mcp` | `apcore_mcp.__main__:main`    | CLI command for launching MCP server |
-| Module          | `__main__`   | `apcore_mcp.__main__`         | `python -m apcore_surfaces.mcp` support       |
+| Module          | `__main__`   | `apcore_mcp.__main__`         | `python -m apcore_kit.mcp` support       |
 
 ### 13.3 PyPI Publishing Plan
 
@@ -3580,9 +3580,9 @@ apcore-mcp/
     ideas/
         apcore-mcp.md               # Validated idea document
     src/
-        python/src/apcore_surfaces/mcp
+        python/src/apcore_kit/mcp
             __init__.py              # Public API: serve(), to_openai_tools()
-            __main__.py              # CLI: python -m apcore_surfaces.mcp
+            __main__.py              # CLI: python -m apcore_kit.mcp
             _types.py                # Internal types: RegistryOrExecutor, TransportType
             py.typed                 # PEP 561 marker for type checking
             adapters/
@@ -3692,7 +3692,7 @@ Validation: each entry must be an `apcore.middleware.Middleware` instance; other
 
 **Interaction with F-046:** `middlewares=` entries install after extension-registered middleware (via `middleware` extension point) so the effective order remains: built-ins (innermost) <- extension-registered <- `middlewares=` (outermost).
 
-**SDK file reference (Python):** *Planned, not present.* The design targets `python/src/apcore_surfaces/mcp/server/extension_bridge.py` hosting `ExtensionBridge.wire(factory, registry, executor, extensions, adapter_kwargs)`, but EB-1 (`apply()`) is withdrawn and EB-2 (adapter-hook injection) is unimplemented in all three SDKs — see [Extension Bridge](features/extension-bridge.md).
+**SDK file reference (Python):** *Planned, not present.* The design targets `python/src/apcore_kit/mcp/server/extension_bridge.py` hosting `ExtensionBridge.wire(factory, registry, executor, extensions, adapter_kwargs)`, but EB-1 (`apply()`) is withdrawn and EB-2 (adapter-hook injection) is unimplemented in all three SDKs — see [Extension Bridge](features/extension-bridge.md).
 
 ---
 

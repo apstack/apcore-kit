@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.cli.system_usage — audit-log aggregator.
+"""Tests for apcore_kit.cli.system_usage — audit-log aggregator.
 
 Covers:
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from apcore_surfaces.cli.system_usage import compute_summary, sort_modules_by_usage
+from apcore_kit.cli.system_usage import compute_summary, sort_modules_by_usage
 
 # --------------------------------------------------------------------------- #
 # Helpers / fixtures
@@ -162,7 +162,7 @@ class TestComputeSummary:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """When audit_path is None, the default AuditLogger.DEFAULT_PATH is used."""
-        from apcore_surfaces.cli.security.audit import AuditLogger
+        from apcore_kit.cli.security.audit import AuditLogger
 
         # Redirect the default path to a tmp file we control.
         fake = tmp_path / "default-audit.jsonl"

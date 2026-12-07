@@ -32,7 +32,7 @@ The Security Manager is a sub-package providing four security components: API ke
 ## 3. Module Paths
 
 ```
-python/src/apcore_surfaces/cli/security/
+python/src/apcore_kit/cli/security/
 ├── __init__.py            # Exports: AuthProvider, ConfigEncryptor, AuditLogger, Sandbox
 ├── auth.py                # API key authentication
 ├── config_encryptor.py    # Keyring + AES-256-GCM fallback
@@ -670,7 +670,7 @@ Logic steps:
    - Allow: `PATH`, `LANG`, `LC_ALL` (locale / executable lookup).
    - Allow prefix: all `APCORE_*` variables from host.
    - Deny prefix: `APCORE_AUTH_*` (auth credentials must not cross trust boundary).
-   - **`PYTHONPATH` (and any other `*PATH` variable that influences module / package resolution — e.g., `NODE_PATH`, `RUBYLIB`, `GOPATH`, `LD_LIBRARY_PATH`) MUST NOT cross the sandbox boundary, regardless of language.** Rationale: an attacker-controlled module-resolution path can inject a sibling import path the host did not authorize, defeating the trust boundary. The hardened reference impl (`python/src/apcore_surfaces/cli/security/sandbox.py`) defines `_SANDBOX_ALLOW_KEYS = ("PATH", "LANG", "LC_ALL")` and explicitly omits `PYTHONPATH`; future SDKs MUST follow this convention.
+   - **`PYTHONPATH` (and any other `*PATH` variable that influences module / package resolution — e.g., `NODE_PATH`, `RUBYLIB`, `GOPATH`, `LD_LIBRARY_PATH`) MUST NOT cross the sandbox boundary, regardless of language.** Rationale: an attacker-controlled module-resolution path can inject a sibling import path the host did not authorize, defeating the trust boundary. The hardened reference impl (`python/src/apcore_kit/cli/security/sandbox.py`) defines `_SANDBOX_ALLOW_KEYS = ("PATH", "LANG", "LC_ALL")` and explicitly omits `PYTHONPATH`; future SDKs MUST follow this convention.
    - Omit all other environment variables.
 2. Create temporary directory (platform temp location; prefix `apcore_sandbox_`).
 3. Set `HOME` and `TMPDIR` to temporary directory.
@@ -704,7 +704,7 @@ Each language port ships a runner entry point that reads `module_id` from argv, 
 | `HOME` | Temp dir | Prevent access to real home |
 | `TMPDIR` | Temp dir | Isolate temp files |
 
-**Explicitly excluded** (security-gated; MUST NOT cross the sandbox boundary): `PYTHONPATH`, `NODE_PATH`, `RUBYLIB`, `GOPATH`, `LD_LIBRARY_PATH`, and any other `*PATH` variable that influences module / package / shared-library resolution. Allowing such variables would let a module inject a sibling import path the host did not authorize. The canonical allow-list lives in `python/src/apcore_surfaces/cli/security/sandbox.py` as `_SANDBOX_ALLOW_KEYS` and is the reference all language ports must match.
+**Explicitly excluded** (security-gated; MUST NOT cross the sandbox boundary): `PYTHONPATH`, `NODE_PATH`, `RUBYLIB`, `GOPATH`, `LD_LIBRARY_PATH`, and any other `*PATH` variable that influences module / package / shared-library resolution. Allowing such variables would let a module inject a sibling import path the host did not authorize. The canonical allow-list lives in `python/src/apcore_kit/cli/security/sandbox.py` as `_SANDBOX_ALLOW_KEYS` and is the reference all language ports must match.
 
 ---
 

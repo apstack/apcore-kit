@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.mcp.server.server import MCPServer
+from apcore_kit.mcp.server.server import MCPServer
 
 # ---------------------------------------------------------------------------
 # Stub Registry / Executor
@@ -306,7 +306,7 @@ class TestMCPServerRun:
             approval_store=sentinel_store,
             acl=sentinel_acl,
         )
-        with patch("apcore_surfaces.mcp.apcore_mcp.APCoreMCP") as mock_cls:
+        with patch("apcore_kit.mcp.apcore_mcp.APCoreMCP") as mock_cls:
             mock_cls.return_value._build_serve_coro.return_value = lambda: _done()
             server._build_app()
         kwargs = mock_cls.call_args.kwargs

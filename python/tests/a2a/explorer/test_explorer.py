@@ -8,7 +8,7 @@ from starlette.routing import Mount
 from starlette.testclient import TestClient
 
 from tests._paths import PYTHON_ROOT, REPOSITORY
-from apcore_surfaces.a2a.explorer import create_explorer_mount
+from apcore_kit.a2a.explorer import create_explorer_mount
 
 SAMPLE_CARD = {
     "name": "Test Agent",
@@ -107,18 +107,18 @@ def test_nested_explorer_card_points_to_the_mounted_a2a_endpoint():
 
 
 def test_explorer_no_auth_imports():
-    init_path = PYTHON_ROOT / "src" / "apcore_surfaces" / "a2a" / "explorer" / "__init__.py"
+    init_path = PYTHON_ROOT / "src" / "apcore_kit" / "a2a" / "explorer" / "__init__.py"
     source = init_path.read_text()
-    assert "from apcore_surfaces.a2a.auth" not in source, "explorer/__init__.py must NOT import from apcore_surfaces.a2a.auth"
+    assert "from apcore_kit.a2a.auth" not in source, "explorer/__init__.py must NOT import from apcore_kit.a2a.auth"
 
 
 # ── T10-09: no storage imports in explorer/__init__.py ──────────────────────
 
 
 def test_explorer_no_storage_imports():
-    init_path = PYTHON_ROOT / "src" / "apcore_surfaces" / "a2a" / "explorer" / "__init__.py"
+    init_path = PYTHON_ROOT / "src" / "apcore_kit" / "a2a" / "explorer" / "__init__.py"
     source = init_path.read_text()
-    assert "from apcore_surfaces.a2a.storage" not in source, "explorer/__init__.py must NOT import from apcore_surfaces.a2a.storage"
+    assert "from apcore_kit.a2a.storage" not in source, "explorer/__init__.py must NOT import from apcore_kit.a2a.storage"
 
 
 # ── T10-10: index.html has no external CDN URLs ──────────────────────────────

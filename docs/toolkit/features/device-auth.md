@@ -7,7 +7,7 @@ description: "RFC 8628 Device Authorization Flow client with polling, TokenSet l
 !!! success "Status: IMPLEMENTED — shipped in 0.12.0"
     `DeviceAuthClient`, `DeviceAuthConfig`, `TokenSet`, `TokenStore` /
     `FileTokenStore`, `Grant` / `DeviceCodeGrant` and the four extension hooks
-    ship in `apcore-surfaces` for all three SDKs as of Toolkit 0.12.0, asserted
+    ship in `apcore-kit` for all three SDKs as of Toolkit 0.12.0, asserted
     behaviourally equivalent by the shared 65-case corpus below. Rust gates it
     behind a `device-auth` cargo feature. The CLI's `apcli login` command
     supplies the terminal interface.
@@ -1389,7 +1389,7 @@ anyone's baseline.
 ### Python
 
 ```python
-from apcore_surfaces.toolkit.auth import (
+from apcore_kit.toolkit.auth import (
     DeviceAuthClient, DeviceAuthConfig, FileTokenStore, TokenSet,
 )
 
@@ -1432,7 +1432,7 @@ headers = client.as_auth_header_factory()
 ```typescript
 import {
   DeviceAuthClient, FileTokenStore, type TokenSet,
-} from "apcore-surfaces/toolkit";
+} from "apcore-kit/toolkit";
 
 const client = new DeviceAuthClient({
   deviceAuthorizationEndpoint: "https://auth.example.com/device/code",
@@ -1454,7 +1454,7 @@ const headers = client.asAuthHeaderFactory();
 ### Rust
 
 ```rust
-use apcore_surfaces::toolkit::auth::{DeviceAuthClient, DeviceAuthConfig, FileTokenStore, TokenSet};
+use apcore_kit::toolkit::auth::{DeviceAuthClient, DeviceAuthConfig, FileTokenStore, TokenSet};
 
 let client = DeviceAuthClient::new(
     DeviceAuthConfig {
@@ -1513,7 +1513,7 @@ proxy writer knowing anything about OAuth.
 ## Conformance Corpus
 
 The fixture lives at
-[`conformance/toolkit/fixtures/device_auth.json`](https://github.com/apstack/apcore-surfaces/blob/main/conformance/toolkit/fixtures/device_auth.json)
+[`conformance/toolkit/fixtures/device_auth.json`](https://github.com/apstack/apcore-kit/blob/main/conformance/toolkit/fixtures/device_auth.json)
 and follows the structure used by `format_csv.json` and `display_resolve.json`
 (a single JSON document with `$schema`, `title`, `description`, `version`, and
 a `test_cases` array). It ships **65 cases** — the 55 enumerated below, plus ten added during review and
@@ -1965,7 +1965,7 @@ second pattern.
 
 ### Phase 2 — Toolkit implementation
 
-In `apcore-surfaces`:
+In `apcore-kit`:
 
 1. `TokenSet`, `TokenStore` protocol, `FileTokenStore`.
 2. `DeviceAuthConfig` including the provider-compatibility surface

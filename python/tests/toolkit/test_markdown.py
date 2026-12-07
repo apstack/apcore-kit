@@ -1,10 +1,10 @@
-"""Tests for apcore_surfaces.toolkit.formatting.markdown — to_markdown()."""
+"""Tests for apcore_kit.toolkit.formatting.markdown — to_markdown()."""
 
 from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.toolkit.formatting.markdown import to_markdown
+from apcore_kit.toolkit.formatting.markdown import to_markdown
 
 
 class TestScalarDict:

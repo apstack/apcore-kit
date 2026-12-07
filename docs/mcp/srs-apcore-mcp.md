@@ -160,7 +160,7 @@ apcore-mcp is the first adapter in a planned family (apcore-a2a is future). It d
 4. **Execution Routing**: Route MCP tool calls through the apcore `Executor` pipeline with full ACL, validation, and middleware.
 5. **Error Mapping**: Translate apcore error hierarchy to structured MCP error responses.
 6. **OpenAI Export**: Export registry modules as OpenAI-compatible tool definition dicts via `to_openai_tools()`.
-7. **CLI Entry Point**: Provide `python -m apcore_surfaces.mcp` for launching the server without writing Python code.
+7. **CLI Entry Point**: Provide `python -m apcore_kit.mcp` for launching the server without writing Python code.
 8. **Dynamic Registration**: Reflect runtime registry changes in the MCP tool list.
 9. **Logging**: Structured logging for tool calls, errors, and server lifecycle events.
 
@@ -1728,7 +1728,7 @@ preserved unchanged, including `keyword`.
 
 <a id="fr-cli-001-python-m-apcore_mcp-starts-mcp-server"></a>
 
-#### FR-CLI-001: python -m apcore_surfaces.mcp starts MCP server
+#### FR-CLI-001: python -m apcore_kit.mcp starts MCP server
 
 | Field | Value |
 |-------|-------|
@@ -1737,9 +1737,9 @@ preserved unchanged, including `keyword`.
 | **Priority** | P0 |
 | **Traces to** | F-009 |
 
-**Description:** Running `python -m apcore_surfaces.mcp --extensions-dir ./extensions` shall create a `Registry`, call `registry.discover()` to load modules from the specified directory, and call `serve(registry)` with the configured transport.
+**Description:** Running `python -m apcore_kit.mcp --extensions-dir ./extensions` shall create a `Registry`, call `registry.discover()` to load modules from the specified directory, and call `serve(registry)` with the configured transport.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir ./extensions`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir ./extensions`.
 
 **Expected Output:** MCP Server starts with stdio transport (default), all discovered modules registered as tools.
 
@@ -1763,7 +1763,7 @@ preserved unchanged, including `keyword`.
 
 **Description:** The `--extensions-dir` flag shall specify the filesystem path to the apcore extensions directory. The path must exist and be a readable directory.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir /path/to/extensions`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir /path/to/extensions`.
 
 **Expected Output:** Registry created with `extensions_dir="/path/to/extensions"`.
 
@@ -1789,7 +1789,7 @@ preserved unchanged, including `keyword`.
 
 **Description:** The `--transport` flag shall accept values `stdio`, `streamable-http`, and `sse`. Default is `stdio`.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir ./ext --transport streamable-http`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir ./ext --transport streamable-http`.
 
 **Expected Output:** Server starts with Streamable HTTP transport.
 
@@ -1815,7 +1815,7 @@ preserved unchanged, including `keyword`.
 
 **Description:** The `--host` flag (default `"127.0.0.1"`) and `--port` flag (default `8000`) shall configure the bind address for HTTP-based transports. They are ignored for stdio transport.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir ./ext --transport streamable-http --host 0.0.0.0 --port 9000`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir ./ext --transport streamable-http --host 0.0.0.0 --port 9000`.
 
 **Expected Output:** Server starts on `0.0.0.0:9000`.
 
@@ -1841,7 +1841,7 @@ preserved unchanged, including `keyword`.
 
 **Description:** The `--name` flag (default `"apcore-mcp"`, max 255 chars) and `--version` flag (default: package version) shall configure the server name and version reported to MCP clients.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir ./ext --name "my-tools" --version "1.0.0"`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir ./ext --name "my-tools" --version "1.0.0"`.
 
 **Expected Output:** Server reports name="my-tools" and version="1.0.0".
 
@@ -1866,7 +1866,7 @@ preserved unchanged, including `keyword`.
 
 **Description:** The `--log-level` flag shall accept values `DEBUG`, `INFO`, `WARNING`, `ERROR` (default `INFO`).
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir ./ext --log-level DEBUG`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir ./ext --log-level DEBUG`.
 
 **Expected Output:** Logging configured at DEBUG level.
 
@@ -1889,7 +1889,7 @@ preserved unchanged, including `keyword`.
 
 **Description:** The `--help` flag shall display usage information including all available flags, their types, defaults, and descriptions, then exit with code 0.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --help`.
+**Input/Trigger:** `python -m apcore_kit.mcp --help`.
 
 **Expected Output:** Usage text printed to stdout, exit code 0.
 
@@ -2998,7 +2998,7 @@ Workflow Hints: ...
 
 **Description:** The CLI shall accept `--strategy {standard,internal,testing,performance}`. The selected strategy is passed to `serve()`. Default: `standard`.
 
-**Input/Trigger:** `python -m apcore_surfaces.mcp --extensions-dir ./modules --strategy testing`.
+**Input/Trigger:** `python -m apcore_kit.mcp --extensions-dir ./modules --strategy testing`.
 
 **Expected Output:** Server starts with the testing strategy.
 
@@ -3923,10 +3923,10 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | **ID** | NFR-MAINT-001 |
 | **Title** | Core logic under 1,200 lines of code |
 | **Target** | 500-1,200 lines (excluding tests and documentation) |
-| **Measurement** | `cloc python/src/apcore_surfaces/mcp --exclude-dir=tests` |
+| **Measurement** | `cloc python/src/apcore_kit/mcp --exclude-dir=tests` |
 | **Traces to** | PRD Section 5.3 |
 
-**Description:** The total lines of code in `python/src/apcore_surfaces/mcp` (excluding tests and documentation) shall not exceed 1,200 lines. This enforces the thin adapter design principle.
+**Description:** The total lines of code in `python/src/apcore_kit/mcp` (excluding tests and documentation) shall not exceed 1,200 lines. This enforces the thin adapter design principle.
 
 ---
 
@@ -3940,7 +3940,7 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | **Measurement** | `pytest --cov=apcore_mcp --cov-report=term` |
 | **Traces to** | PRD Section 5.3 |
 
-**Description:** Automated tests shall achieve at least 90% line coverage on all code in `python/src/apcore_surfaces/mcp`. Coverage shall be measured using `pytest-cov`.
+**Description:** Automated tests shall achieve at least 90% line coverage on all code in `python/src/apcore_kit/mcp`. Coverage shall be measured using `pytest-cov`.
 
 ---
 
@@ -3951,7 +3951,7 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | **ID** | NFR-MAINT-003 |
 | **Title** | All public functions and methods have complete type annotations |
 | **Target** | 100% of public APIs annotated |
-| **Measurement** | `mypy python/src/apcore_surfaces/mcp --strict` passes with zero errors |
+| **Measurement** | `mypy python/src/apcore_kit/mcp --strict` passes with zero errors |
 | **Traces to** | PRD Section 7.2 |
 
 **Description:** All public functions (`serve()`, `to_openai_tools()`), all public class methods, and all public class attributes shall have complete Python type annotations compatible with `mypy --strict` and `pyright`.
@@ -3995,12 +3995,12 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | Field | Value |
 |-------|-------|
 | **ID** | NFR-COMPAT-002 |
-| **Title** | APCore Surfaces Core compatibility |
+| **Title** | APCore Kit Core compatibility |
 | **Target** | Core 0.34.1, Python 3.11+, Node.js 20.10+, Rust 1.88+ |
 | **Measurement** | Full SDK suites and independent installs using packed artifacts |
 | **Traces to** | PRD Section 8.3 |
 
-**Description:** All three SDKs in APCore Surfaces 0.1.0 declare Core 0.34.1 as their runtime baseline. Toolkit is in the same distribution. The bridge registers canonical OpenAPI module IDs and uses the runtime's current validation, management, and governance contracts.
+**Description:** All three SDKs in APCore Kit 0.1.0 declare Core 0.34.1 as their runtime baseline. Toolkit is in the same distribution. The bridge registers canonical OpenAPI module IDs and uses the runtime's current validation, management, and governance contracts.
 
 ---
 
@@ -4076,7 +4076,7 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | **Traces to FRs** | FR-SERVER-001, FR-SERVER-004, FR-SERVER-005, FR-SERVER-006, FR-SERVER-011, FR-SCHEMA-001, FR-ANNOT-001 through FR-ANNOT-006 |
 
 **Preconditions:**
-1. apcore-mcp is installed (`pip install 'apcore-surfaces[mcp]'`).
+1. apcore-mcp is installed (`pip install 'apcore-kit[mcp]'`).
 2. An apcore `Registry` exists with at least one registered module.
 
 **Main Success Scenario:**
@@ -4267,7 +4267,7 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 2. An extensions directory exists with apcore module files.
 
 **Main Success Scenario:**
-1. User runs `python -m apcore_surfaces.mcp --extensions-dir ./extensions`.
+1. User runs `python -m apcore_kit.mcp --extensions-dir ./extensions`.
 2. CLI parses arguments.
 3. CLI validates `--extensions-dir` exists and is a directory.
 4. CLI creates `Registry(extensions_dir="./extensions")`.
@@ -4688,7 +4688,7 @@ MCP_ELICIT_KEY: str = "_mcp_elicit"
 ### 8.2 CLI Interface
 
 **Entry points:**
-- `python -m apcore_surfaces.mcp [OPTIONS]`
+- `python -m apcore_kit.mcp [OPTIONS]`
 - `apcore-mcp [OPTIONS]` (via `pyproject.toml` script entry point)
 
 **Arguments:** See Section 7.7.

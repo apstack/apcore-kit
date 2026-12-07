@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Preserve request ID `0` in unsupported-version errors. Keep omitted status filters unfiltered and include mandatory paging fields for empty and final pages. [PR #132](https://github.com/apstack/apcore-surfaces/pull/132)
-- Apply the inclusive `statusTimestampAfter` cutoff before counting and paging results in the SDK in-memory store. Compare sub-millisecond timestamps at nanosecond precision. [PR #133](https://github.com/apstack/apcore-surfaces/pull/133)
+- Preserve request ID `0` in unsupported-version errors. Keep omitted status filters unfiltered and include mandatory paging fields for empty and final pages. [PR #132](https://github.com/apstack/apcore-kit/pull/132)
+- Apply the inclusive `statusTimestampAfter` cutoff before counting and paging results in the SDK in-memory store. Compare sub-millisecond timestamps at nanosecond precision. [PR #133](https://github.com/apstack/apcore-kit/pull/133)
 - Harden hosted artifact link validation and URL allowlist checks.
 
 ## [0.8.8] - 2026-11-20

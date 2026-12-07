@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use apcore_surfaces::cli::security::audit::AuditLogger;
+use apcore_kit::cli::security::audit::AuditLogger;
 use serde_json::json;
 use tempfile::tempdir;
 use tracing::Level;

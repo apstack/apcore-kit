@@ -33,7 +33,7 @@ import pytest
 from click.testing import CliRunner
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.cli.factory import create_cli
+from apcore_kit.cli.factory import create_cli
 
 # ---------------------------------------------------------------------------
 # Fixture location — matches the TS test's APCORE_CLI_SPEC_REPO convention.

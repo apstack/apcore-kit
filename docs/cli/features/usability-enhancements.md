@@ -991,7 +991,7 @@ create_cli(..., extra_commands: list[click.Command | click.Group] | None = None)
 
 ```python
 import click
-from apcore_surfaces.cli import create_cli
+from apcore_kit.cli import create_cli
 
 @click.command()
 @click.argument("environment")

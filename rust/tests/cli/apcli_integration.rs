@@ -8,7 +8,7 @@
 // coverage of tier precedence, env parsing, and yaml validation lives in
 // `src/builtin_group.rs::tests` (33 cases).
 
-use apcore_surfaces::cli::{
+use apcore_kit::cli::{
     register_apcli_subcommands, ApcliConfig, ApcliGroup, ApcliMode, ConfigResolver,
     APCLI_SUBCOMMAND_NAMES,
 };
@@ -188,7 +188,7 @@ fn apcli_exclude_filter_excludes_init() {
 
 #[test]
 fn apcli_reserved_name_rejected_in_build_module_command() {
-    use apcore_surfaces::cli::{build_module_command, cli::CliError};
+    use apcore_kit::cli::{build_module_command, cli::CliError};
 
     let descriptor = apcore::registry::registry::ModuleDescriptor {
         module_id: "apcli".to_string(),

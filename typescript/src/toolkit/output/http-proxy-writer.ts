@@ -12,7 +12,7 @@
  *
  * @example
  * ```ts
- * import { HTTPProxyRegistryWriter } from 'apcore-surfaces/toolkit';
+ * import { HTTPProxyRegistryWriter } from 'apcore-kit/toolkit';
  *
  * const writer = new HTTPProxyRegistryWriter({
  *   baseUrl: 'http://localhost:8000',

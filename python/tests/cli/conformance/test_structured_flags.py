@@ -14,8 +14,8 @@ from tests._paths import shared_fixtures
 from apcore import Context, Executor, Registry
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.cli import build_module_command
-from apcore_surfaces.cli.exit_codes import EXIT_SCHEMA_VALIDATION_ERROR
+from apcore_kit.cli.cli import build_module_command
+from apcore_kit.cli.exit_codes import EXIT_SCHEMA_VALIDATION_ERROR
 
 _FIXTURE = json.loads(
     (shared_fixtures("cli") / "structured_flags.json").read_text(encoding="utf-8")
@@ -132,7 +132,7 @@ def test_object_flag_reads_bounded_utf8_json_file(tmp_path: Path) -> None:
 
 
 def test_generated_and_generic_stdin_limit_precedence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from apcore_surfaces.cli.discovery import register_exec_command
+    from apcore_kit.cli.discovery import register_exec_command
 
     module = _CaptureModule(_FIXTURE["schema"])
     registry = Registry()

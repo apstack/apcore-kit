@@ -17,8 +17,8 @@ from unittest.mock import patch
 
 import pytest
 
-from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
-from apcore_surfaces.mcp.openapi_backend import build_openapi_backend_from_config
+from apcore_kit.mcp.apcore_mcp import APCoreMCP
+from apcore_kit.mcp.openapi_backend import build_openapi_backend_from_config
 
 
 class _FakeConfig:

@@ -24,8 +24,8 @@ from apcore.config import Config
 from apcore.sys_modules.registration import register_sys_modules
 from mcp.server.lowlevel import Server
 
-from apcore_surfaces.mcp.server import factory as factory_module
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server import factory as factory_module
+from apcore_kit.mcp.server.factory import MCPServerFactory
 from tests.mcp.conformance_fixtures import load_fixture
 
 _FIXTURE = load_fixture("system_surface.json")

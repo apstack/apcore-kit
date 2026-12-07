@@ -6,7 +6,7 @@ The production CLI (``factory.create_cli``) registers ``completion`` under the
 ``completion`` and ``man`` as root subcommands — purely so the completion
 generators and the man-page builder can be exercised through a CLI in tests.
 
-Relocated from ``apcore_surfaces.cli.shell.register_shell_commands`` (audit D9-001): the
+Relocated from ``apcore_kit.cli.shell.register_shell_commands`` (audit D9-001): the
 shim had zero production callers and was removed from the shipped package to
 match apcore-cli-rust and apcore-cli-typescript, both of which dropped the
 equivalent wrapper in v0.7.0 / FE-13. Keeping it here preserves the behavioral
@@ -17,7 +17,7 @@ import sys
 
 import click
 
-from apcore_surfaces.cli.shell import _generate_man_page, register_completion_command
+from apcore_kit.cli.shell import _generate_man_page, register_completion_command
 
 
 def register_shell_commands(cli: click.Group, prog_name: str = "apcore-cli") -> None:

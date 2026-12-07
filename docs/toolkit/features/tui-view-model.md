@@ -6,7 +6,7 @@ description: "Tier-1 byte-equivalent TuiViewModel lifting module-list shape (col
 
 !!! success "Status: IMPLEMENTED (Phase 1 — toolkit)"
     `TuiViewModel` + `modules_to_view_model` / `format_view_model` ship in
-    `apcore-surfaces`, asserted byte-identical
+    `apcore-kit`, asserted byte-identical
     across all three SDKs by the shared conformance corpus below. Phase 2
     (the CLI adopting this as its `--format table` renderer,
     replacing each SDK's local filter/sort/table code) is separate,
@@ -19,7 +19,7 @@ description: "Tier-1 byte-equivalent TuiViewModel lifting module-list shape (col
     | **Implemented** | 2026-09-04 |
     | **Tracking issue** | [apstack/apcore-toolkit#14](https://github.com/apstack/apcore-toolkit/issues/14) |
     | **Depends on** | `docs/toolkit/features/formatting.md` (byte-equivalent contract precedent) |
-    | **Affects** | `apcore-surfaces` (Phase 2, separate PR — not yet started) |
+    | **Affects** | `apcore-kit` (Phase 2, separate PR — not yet started) |
 
 ---
 
@@ -316,7 +316,7 @@ future SDK languages.
 ### Python
 
 ```python
-from apcore_surfaces.toolkit import (
+from apcore_kit.toolkit import (
     TuiViewModel, Column, Row, Cell, Sort, Filter, TonePalette, ToneRule,
     modules_to_view_model, format_view_model,
 )
@@ -342,7 +342,7 @@ canonical_json: str = format_view_model(vm)
 import {
   TuiViewModel, Column, Row, Cell, Sort, Filter, TonePalette, ToneRule,
   modulesToViewModel, formatViewModel,
-} from "apcore-surfaces/toolkit";
+} from "apcore-kit/toolkit";
 
 const vm: TuiViewModel = modulesToViewModel(modules, {
   view: "list",
@@ -358,13 +358,13 @@ const vm: TuiViewModel = modulesToViewModel(modules, {
 const canonicalJson: string = formatViewModel(vm);
 ```
 
-Also re-exported from `apcore-surfaces/toolkit/browser` (the model is pure data with
+Also re-exported from `apcore-kit/toolkit/browser` (the model is pure data with
 no Node.js dependency).
 
 ### Rust
 
 ```rust
-use apcore_surfaces::toolkit::{
+use apcore_kit::toolkit::{
     TuiViewModel, Column, Row, Cell, Sort, Filter, TonePalette,
     modules_to_view_model, format_view_model,
 };
@@ -803,7 +803,7 @@ the CLI.
 - **Interactive TUI**: `apcore-cli list --format tui` consuming the same
   `TuiViewModel` via `textual.DataTable` / `ink-table` / `ratatui::Table`.
 - **Browser dashboards**: tiptap-apcore / apcore-studio consuming the
-  `apcore-surfaces/toolkit/browser` export to render HTML/React tables from the
+  `apcore-kit/toolkit/browser` export to render HTML/React tables from the
   same view model.
 - **`TuiDetailViewModel`** (separate proposal): the detail-view counterpart
   modelled as typed sections + key/value blocks + schema trees.

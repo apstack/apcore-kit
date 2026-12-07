@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.ai_enhancer — AIEnhancer."""
+"""Tests for apcore_kit.toolkit.ai_enhancer — AIEnhancer."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from unittest.mock import patch
 import pytest
 from apcore import ModuleAnnotations
 
-from apcore_surfaces.toolkit.ai_enhancer import AIEnhancer
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.ai_enhancer import AIEnhancer
+from apcore_kit.toolkit.types import ScannedModule
 
 
 @pytest.fixture
@@ -177,7 +177,7 @@ class TestBuildPrompt:
     def test_prompt_annotations_confidence_matches_validators(
         self, enhancer: AIEnhancer, sparse_module: ScannedModule
     ) -> None:
-        from apcore_surfaces.toolkit.ai_enhancer import _ANNOTATION_FIELD_VALIDATORS
+        from apcore_kit.toolkit.ai_enhancer import _ANNOTATION_FIELD_VALIDATORS
 
         prompt = enhancer._build_prompt(sparse_module, ["annotations"])
         confidence_line = self._extract_confidence_line(prompt)
@@ -299,7 +299,7 @@ class TestEnhanceModule:
                 "confidence": {"input_schema": 0.99},
             }
         )
-        with caplog.at_level("WARNING", logger="apcore_surfaces.toolkit"):
+        with caplog.at_level("WARNING", logger="apcore_kit.toolkit"):
             with patch.object(enhancer, "_call_llm", return_value=llm_response):
                 result = enhancer._enhance_module(sparse_module, ["input_schema"])
 
@@ -317,7 +317,7 @@ class TestEnhanceModule:
                 "confidence": {"input_schema": 0.99},
             }
         )
-        with caplog.at_level("WARNING", logger="apcore_surfaces.toolkit"):
+        with caplog.at_level("WARNING", logger="apcore_kit.toolkit"):
             with patch.object(enhancer, "_call_llm", return_value=llm_response):
                 result = enhancer._enhance_module(sparse_module, ["input_schema"])
 

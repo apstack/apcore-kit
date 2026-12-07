@@ -21,7 +21,7 @@
 
 use std::path::PathBuf;
 
-use apcore_surfaces::toolkit::{
+use apcore_kit::toolkit::{
     legality_warning, normalize_module_id, OpenAPIScanner, ScanOptions, ScannedModule, ScannerError,
 };
 use serde_json::{json, Value};
@@ -39,7 +39,7 @@ fn module_id_normalization_and_diagnostics_are_exported() {
 
 fn conformance_dir() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES").map_or_else(
-        || PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
+        || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
         PathBuf::from,
     )
 }

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.mcp.acl_builder import build_acl_from_config
+from apcore_kit.mcp.acl_builder import build_acl_from_config
 from tests.mcp.conformance_fixtures import load_fixture
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 //! dedicated `tests/` peer that exercises the public re-exports through the
 //! library boundary, complementing the in-file unit tests.
 
-use apcore_surfaces::cli::{get_cli_display_fields, get_display};
+use apcore_kit::cli::{get_cli_display_fields, get_display};
 use serde_json::json;
 
 #[test]

@@ -39,8 +39,8 @@ pub const BODY_METHODS: &[&str] = &["post", "put", "patch"];
 /// test and stays available if the feature is ever made optional again
 /// (spec section 4.6 / T-OAPI-15).
 pub const HTTP_SUPPORT_MISSING: &str =
-    "HTTP sources require the apcore-surfaces 'http-proxy' feature; \
-     rebuild with `apcore-surfaces = { features = [\"http-proxy\"] }`.";
+    "HTTP sources require the apcore-kit 'http-proxy' feature; \
+     rebuild with `apcore-kit = { features = [\"http-proxy\"] }`.";
 
 // ---------------------------------------------------------------------------
 // Errors

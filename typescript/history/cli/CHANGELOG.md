@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Configure positional arguments with `x-cli-positional`, repeat scalar array flags, and load object arguments with `@file`. [Issues #59 and #121](https://github.com/apstack/apcore-surfaces/issues/121)
-- Add `--max-input-bytes` and consistent large-input overrides on generated commands and `apcli exec`. [Issue #121](https://github.com/apstack/apcore-surfaces/issues/121)
-- Add `apcli login` for device authorization and refresh credentials on authenticated application requests. [Issue #89](https://github.com/apstack/apcore-surfaces/issues/89)
+- Configure positional arguments with `x-cli-positional`, repeat scalar array flags, and load object arguments with `@file`. [Issues #59 and #121](https://github.com/apstack/apcore-kit/issues/121)
+- Add `--max-input-bytes` and consistent large-input overrides on generated commands and `apcli exec`. [Issue #121](https://github.com/apstack/apcore-kit/issues/121)
+- Add `apcli login` for device authorization and refresh credentials on authenticated application requests. [Issue #89](https://github.com/apstack/apcore-kit/issues/89)
 
 ### Changed
 

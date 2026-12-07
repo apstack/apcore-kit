@@ -13,11 +13,11 @@ from a2a.server.events.in_memory_queue_manager import InMemoryQueueManager
 from a2a.types import Message, Part, Role, Task, TaskArtifactUpdateEvent, TaskState, TaskStatusUpdateEvent
 from apcore.errors import ErrorCodes, ModuleError
 
-from apcore_surfaces.a2a.adapters.errors import ErrorMapper
-from apcore_surfaces.a2a.adapters.parts import PartConverter
-from apcore_surfaces.a2a.adapters.schema import SchemaConverter
-from apcore_surfaces.a2a.server.context import IdentityUser
-from apcore_surfaces.a2a.server.executor import ApCoreAgentExecutor
+from apcore_kit.a2a.adapters.errors import ErrorMapper
+from apcore_kit.a2a.adapters.parts import PartConverter
+from apcore_kit.a2a.adapters.schema import SchemaConverter
+from apcore_kit.a2a.server.context import IdentityUser
+from apcore_kit.a2a.server.executor import ApCoreAgentExecutor
 
 # ---------------------------------------------------------------------------
 # Helpers

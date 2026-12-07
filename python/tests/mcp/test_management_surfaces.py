@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.mcp.apcore_mcp import _compute_management_surfaces, _warn_if_unprotected_control_surface
+from apcore_kit.mcp.apcore_mcp import _compute_management_surfaces, _warn_if_unprotected_control_surface
 
 # ---------------------------------------------------------------------------
 # _compute_management_surfaces — unit tests
@@ -114,7 +114,7 @@ class StubExecutorWithoutGovernance:
 class TestWarnIfUnprotectedControlSurface:
     def test_warns_when_unprotected(self, caplog: pytest.LogCaptureFixture) -> None:
         executor = StubExecutorWithGovernance(_fake_governance_state())
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _warn_if_unprotected_control_surface(executor)
         assert "UNPROTECTED MANAGEMENT SURFACE" in caplog.text
         assert "No ACL is configured" in caplog.text
@@ -126,7 +126,7 @@ class TestWarnIfUnprotectedControlSurface:
 
     def test_no_warning_when_protected(self, caplog: pytest.LogCaptureFixture) -> None:
         executor = StubExecutorWithGovernance(_fake_governance_state(unprotected_control_surface=False))
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _warn_if_unprotected_control_surface(executor)
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
 
@@ -134,13 +134,13 @@ class TestWarnIfUnprotectedControlSurface:
         executor = StubExecutorWithGovernance(
             _fake_governance_state(control_modules_registered=False, unprotected_control_surface=False)
         )
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _warn_if_unprotected_control_surface(executor)
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
 
     def test_acl_wired_but_gate_missing_names_the_right_gap(self, caplog: pytest.LogCaptureFixture) -> None:
         executor = StubExecutorWithGovernance(_fake_governance_state(acl_configured=True, builtin_acl_gate_wired=False))
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _warn_if_unprotected_control_surface(executor)
         assert "does not include the built-in ACL gate" in caplog.text
         assert "No ACL is configured" not in caplog.text
@@ -149,7 +149,7 @@ class TestWarnIfUnprotectedControlSurface:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         executor = StubExecutorWithoutGovernance()
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _warn_if_unprotected_control_surface(executor)  # must not raise
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
 
@@ -158,7 +158,7 @@ class TestWarnIfUnprotectedControlSurface:
             def governance_state(self):
                 raise RuntimeError("boom")
 
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _warn_if_unprotected_control_surface(RaisingExecutor())  # must not raise
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
 
@@ -187,7 +187,7 @@ class TestEndToEndWithRealApcore:
         from apcore import Executor, Registry
         from apcore.sys_modules.registration import register_sys_modules
 
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
         from apcore.policy import ExecutionPolicy
@@ -196,7 +196,7 @@ class TestEndToEndWithRealApcore:
         register_sys_modules(registry=registry, executor=executor, config=_sys_modules_config())
 
         mcp = APCoreMCP(executor, async_tasks=False)
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             server, router, tools, init_options, version = mcp._build_server_components()
 
         assert "UNPROTECTED MANAGEMENT SURFACE" in caplog.text
@@ -217,7 +217,7 @@ class TestEndToEndWithRealApcore:
         from apcore import ACL, ACLRule, Executor, Registry
         from apcore.sys_modules.registration import register_sys_modules
 
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
         executor = Executor(registry=registry)
@@ -232,7 +232,7 @@ class TestEndToEndWithRealApcore:
         executor.set_acl(acl)
 
         mcp = APCoreMCP(executor, async_tasks=False)
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             mcp._build_server_components()
 
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
@@ -240,13 +240,13 @@ class TestEndToEndWithRealApcore:
     def test_no_sys_modules_registered_no_warning_no_extension(self, caplog: pytest.LogCaptureFixture) -> None:
         from apcore import Executor, Registry
 
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
         executor = Executor(registry=registry)
 
         mcp = APCoreMCP(executor, async_tasks=False)
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.apcore_mcp"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             _server, _router, _tools, init_options, _version = mcp._build_server_components()
 
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
@@ -261,7 +261,7 @@ class TestEndToEndWithRealApcore:
         from apcore.sys_modules.registration import register_sys_modules
         from mcp import types as mcp_types
 
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
         executor = Executor(registry=registry)

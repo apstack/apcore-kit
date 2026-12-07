@@ -137,7 +137,7 @@ When multiple sources supply a hint, the router resolves in this order (first ma
 When the request carries `_meta.trace == true`, `version_hint` may be unavailable in some SDKs pending apcore 0.19's `call_with_trace` signature extension. This is a known gap tracked by the Rust SDK TODO (`src/server/router.rs`, see `TODO(apcore>=0.19)`); implementations that cannot forward the hint through the trace path MUST still honor it on the non-trace path.
 
 ### Implementation References
-- Python: `python/src/apcore_surfaces/mcp/server/router.py` (version_hint extraction around the `_meta.apcore.version` branch).
+- Python: `python/src/apcore_kit/mcp/server/router.py` (version_hint extraction around the `_meta.apcore.version` branch).
 - TypeScript: `src/server/router.ts` (`versionHint` resolution at the extras/`_meta.apcore.version`/descriptor cascade).
 - Rust: `src/server/router.rs` (`handle_call` — `version_hint` extraction and `TODO(apcore>=0.19)` streaming-trace gap).
 

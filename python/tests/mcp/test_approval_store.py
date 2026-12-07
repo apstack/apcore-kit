@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from apcore_surfaces.mcp import approval_store
-from apcore_surfaces.mcp.approval_store import ApprovalScope, ApprovalStore, InMemoryApprovalStore, ScopedApprovalStore
+from apcore_kit.mcp import approval_store
+from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, InMemoryApprovalStore, ScopedApprovalStore
 
 # ---------------------------------------------------------------------------
 # Protocol check

@@ -3,7 +3,7 @@
 import click
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.shell import (
+from apcore_kit.cli.shell import (
     _generate_bash_completion,
     _generate_fish_completion,
     _generate_zsh_completion,

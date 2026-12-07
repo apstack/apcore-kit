@@ -13,12 +13,12 @@ use std::process::ExitCode;
 /// exits 1 for any `Err` — which is how `apcore-a2a --bogus` came to exit 2
 /// (clap) while `apcore-a2a` with no backend source exited 1 (this crate).
 fn main() -> ExitCode {
-    match apcore_surfaces::a2a::cli::run() {
+    match apcore_kit::a2a::cli::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error}");
             if error
-                .downcast_ref::<apcore_surfaces::a2a::cli::UsageError>()
+                .downcast_ref::<apcore_kit::a2a::cli::UsageError>()
                 .is_some()
             {
                 ExitCode::from(2)

@@ -786,7 +786,7 @@ async function serveInternal(
     allowExecute = false,
     explorerTitle = "APCore MCP Explorer",
     explorerProjectName = "apcore-mcp",
-    explorerProjectUrl = "https://github.com/apstack/apcore-surfaces/tree/main/typescript/src/mcp",
+    explorerProjectUrl = "https://github.com/apstack/apcore-kit/tree/main/typescript/src/mcp",
     authenticator,
     requireAuth: optRequireAuth,
     exemptPaths,
@@ -1117,7 +1117,7 @@ export interface AsyncServeApp {
  * @example
  * ```ts
  * import { createServer } from "node:http";
- * import { asyncServe } from "apcore-surfaces/mcp";
+ * import { asyncServe } from "apcore-kit/mcp";
  *
  * const { handler, close } = await asyncServe(registry, { explorer: true });
  *
@@ -1149,7 +1149,7 @@ export async function asyncServe(
     allowExecute = false,
     explorerTitle = "APCore MCP Explorer",
     explorerProjectName = "apcore-mcp",
-    explorerProjectUrl = "https://github.com/apstack/apcore-surfaces/tree/main/typescript/src/mcp",
+    explorerProjectUrl = "https://github.com/apstack/apcore-kit/tree/main/typescript/src/mcp",
     authenticator,
     requireAuth: optRequireAuth,
     exemptPaths,

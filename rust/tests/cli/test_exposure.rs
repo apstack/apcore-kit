@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use apcore_surfaces::cli::ExposureFilter;
+use apcore_kit::cli::ExposureFilter;
 use tracing::Level;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::Registry;

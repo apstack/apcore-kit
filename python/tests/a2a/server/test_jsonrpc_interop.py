@@ -6,7 +6,7 @@ import httpx
 import pytest
 from apcore import APCore, Identity
 
-from apcore_surfaces.a2a.server.factory import A2AServerFactory
+from apcore_kit.a2a.server.factory import A2AServerFactory
 
 SKILL = "wire.echo"
 

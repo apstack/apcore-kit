@@ -17,8 +17,8 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.builtin_group import ApcliGroup
-from apcore_surfaces.cli.factory import create_cli
+from apcore_kit.cli.builtin_group import ApcliGroup
+from apcore_kit.cli.factory import create_cli
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -355,7 +355,7 @@ class TestEnvVarParsingIntegration:
         """T-APCLI-25: unknown subcommand in include list → WARNING."""
         import logging as pylogging
 
-        with caplog.at_level(pylogging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(pylogging.WARNING, logger="apcore_kit.cli.builtin_group"):
             _make_embedded_cli(apcli={"mode": "include", "include": ["list", "unknown_sub"]})
         assert "Unknown apcli subcommand 'unknown_sub'" in caplog.text
 
@@ -366,7 +366,7 @@ class TestEnvVarParsingIntegration:
         cfg = tmp_path / "apcore.yaml"
         cfg.write_text("apcli:\n  mode: none\n  disable_env: 'yes'\n")
         monkeypatch.chdir(tmp_path)
-        with caplog.at_level(pylogging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(pylogging.WARNING, logger="apcore_kit.cli.builtin_group"):
             _make_standalone_cli(tmp_path)
         assert "disable_env must be boolean" in caplog.text
 
@@ -484,7 +484,7 @@ class TestDeprecationShimsRemoved:
         argv = [
             sys.executable,
             "-m",
-            "apcore_surfaces.cli",
+            "apcore_kit.cli",
             "--extensions-dir",
             str(tmp_path),
             "list",

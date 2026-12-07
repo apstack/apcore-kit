@@ -2,7 +2,7 @@
 //!
 //! Fixture: `conformance/fixtures/openapi_backend.json`, shared verbatim with
 //! the Python and TypeScript runners. Each case builds a `Registry` through
-//! [`apcore_surfaces::a2a::openapi_backend::openapi_backend`] and asserts the registered
+//! [`apcore_kit::a2a::openapi_backend::openapi_backend`] and asserts the registered
 //! module set, the repaired descriptions, the emitted diagnostics and the
 //! resulting Agent Card.
 //!
@@ -31,15 +31,15 @@ use apcore::errors::ModuleError;
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_surfaces::a2a::adapters::agent_card::AgentCapabilities;
-use apcore_surfaces::a2a::openapi_backend::{
+use apcore_kit::a2a::adapters::agent_card::AgentCapabilities;
+use apcore_kit::a2a::openapi_backend::{
     openapi_backend, resolve_spec_location, OpenAPIBackendOptions,
 };
-use apcore_surfaces::a2a::{
+use apcore_kit::a2a::{
     build_app, build_app_with_auth, APCoreA2AConfig, AgentCardBuilder, BackendSource, SkillMapper,
 };
-use apcore_surfaces::toolkit::openapi_scanner::TransformModuleHook;
-use apcore_surfaces::toolkit::types::ScannedModule;
+use apcore_kit::toolkit::openapi_scanner::TransformModuleHook;
+use apcore_kit::toolkit::types::ScannedModule;
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
@@ -54,7 +54,7 @@ fn spec_root() -> PathBuf {
     if let Ok(p) = std::env::var("APCORE_A2A_SPEC_REPO") {
         return PathBuf::from(p);
     }
-    PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT"))
+    PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
 }
 
 fn fixture() -> Option<Value> {
@@ -618,7 +618,7 @@ async fn conformance_openapi_spec_location() {
 struct CardAuth;
 
 #[async_trait]
-impl apcore_surfaces::a2a::Authenticator for CardAuth {
+impl apcore_kit::a2a::Authenticator for CardAuth {
     async fn authenticate(
         &self,
         headers: &std::collections::HashMap<String, String>,
@@ -840,7 +840,7 @@ async fn timeout_is_the_spec_fetch_timeout() {
         ..OpenAPIBackendOptions::new()
     };
     let spec = format!("http://{addr}/openapi.json");
-    let call = apcore_surfaces::a2a::openapi_backend::openapi_backend_from_spec(
+    let call = apcore_kit::a2a::openapi_backend::openapi_backend_from_spec(
         &spec,
         Arc::new(Registry::new()),
         options,
@@ -888,7 +888,7 @@ async fn headers_are_sent_with_the_spec_fetch() {
         )])),
         ..OpenAPIBackendOptions::new()
     };
-    let registry = apcore_surfaces::a2a::openapi_backend::openapi_backend_from_spec(
+    let registry = apcore_kit::a2a::openapi_backend::openapi_backend_from_spec(
         &format!("http://{addr}/openapi.json"),
         Arc::new(Registry::new()),
         options,
@@ -923,7 +923,7 @@ fn projection_alphabet() {
         ("9lives", None),
     ] {
         assert_eq!(
-            apcore_surfaces::a2a::project_module_id(raw).as_deref(),
+            apcore_kit::a2a::project_module_id(raw).as_deref(),
             expected,
             "project_module_id({raw:?})"
         );

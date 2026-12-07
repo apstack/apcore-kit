@@ -17,7 +17,7 @@ This is the lowest-friction path to creating apcore modules: drop a `.py` file i
 ## `ConventionScanner`
 
 **Class**: `apcore_toolkit.convention_scanner.ConventionScanner`
-**Module**: `python/src/apcore_surfaces/toolkit/convention_scanner.py`
+**Module**: `python/src/apcore_kit/toolkit/convention_scanner.py`
 
 !!! note "Relationship to BaseScanner"
     `ConventionScanner` **extends** `BaseScanner` and inherits its shared utilities (`filter_modules`, `deduplicate_ids`, `infer_annotations_from_method`, `extract_docstring`). Its `scan()` method accepts a positional `commands_dir` parameter (plus keyword-only `include`/`exclude`) rather than the generic `**kwargs` of the abstract base — this is valid because `BaseScanner.scan()` declares `**kwargs` to allow subclass-specific signatures. Convention scanning is currently **Python-only** because it relies on Python's `importlib` to dynamically load `.py` files.
@@ -25,7 +25,7 @@ This is the lowest-friction path to creating apcore modules: drop a `.py` file i
 ### Method Signature
 
 ```python
-from apcore_surfaces.toolkit.convention_scanner import ConventionScanner
+from apcore_kit.toolkit.convention_scanner import ConventionScanner
 
 scanner = ConventionScanner()
 modules = scanner.scan(
@@ -146,7 +146,7 @@ modules = scanner.scan("commands/", include=r"^ops\.", exclude=r"debug")
 
 ### Errors
 - `ValueError` — invalid `include` or `exclude` regex pattern (forwarded to `BaseScanner.filter_modules`, which catches the underlying `re.error` and re-raises `ValueError`; `re.error` does not subclass `ValueError`, so a caller catching `re.error` would not catch what is actually raised)
-- **Not raised, despite being plausible caller-observable errors — both are best-effort, logged-and-skipped internal conditions** (verified against `python/src/apcore_surfaces/toolkit/convention_scanner.py`, matching this file's own description under [File Discovery Rules](#file-discovery-rules) items 6 and the paragraph below the numbered list):
+- **Not raised, despite being plausible caller-observable errors — both are best-effort, logged-and-skipped internal conditions** (verified against `python/src/apcore_kit/toolkit/convention_scanner.py`, matching this file's own description under [File Discovery Rules](#file-discovery-rules) items 6 and the paragraph below the numbered list):
     - A missing/non-directory `commands_dir` (`:75-77`) — logs a WARNING and returns `[]`; does **not** raise `FileNotFoundError`.
     - A command file with an unresolvable import, or any other exception while scanning one file (`:83-89`) — caught by a blanket `except Exception`, logged as a WARNING with the traceback, and scanning continues with the remaining files; does **not** raise `ImportError` or propagate any other exception from the offending file.
 
@@ -167,7 +167,7 @@ Each `ScannedModule.target` is set to `{file_path}:{function_name}`, providing a
 ## Code Example
 
 ```python
-from apcore_surfaces.toolkit.convention_scanner import ConventionScanner
+from apcore_kit.toolkit.convention_scanner import ConventionScanner
 
 scanner = ConventionScanner()
 modules = scanner.scan("commands/")

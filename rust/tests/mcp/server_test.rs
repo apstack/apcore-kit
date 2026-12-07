@@ -2,8 +2,8 @@
 
 use apcore::module::ModuleAnnotations;
 use apcore::registry::ModuleDescriptor;
-use apcore_surfaces::mcp::server::factory::MCPServerFactory;
-use apcore_surfaces::mcp::server::server::{MCPServer, MCPServerConfig};
+use apcore_kit::mcp::server::factory::MCPServerFactory;
+use apcore_kit::mcp::server::server::{MCPServer, MCPServerConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -95,7 +95,7 @@ fn factory_build_tool_with_registry_uses_schema_converter() {
 fn factory_create_server_rejects_empty_name() {
     // [D10-002] Spec mandates `name` must be a non-empty string of at
     // most 255 chars. An empty name must return InvalidName(0).
-    use apcore_surfaces::mcp::server::server::FactoryError;
+    use apcore_kit::mcp::server::server::FactoryError;
     let factory = MCPServerFactory::new();
     let result = factory.create_server("", "1.0.0");
     match result {
@@ -109,7 +109,7 @@ fn factory_create_server_rejects_empty_name() {
 fn factory_create_server_rejects_name_over_255_chars() {
     // [D10-002] Spec mandates `name` must be a non-empty string of at
     // most 255 chars. A 256-char name must return InvalidName(256).
-    use apcore_surfaces::mcp::server::server::FactoryError;
+    use apcore_kit::mcp::server::server::FactoryError;
     let factory = MCPServerFactory::new();
     let long = "x".repeat(256);
     let result = factory.create_server(&long, "1.0.0");
@@ -138,7 +138,7 @@ use apcore::context::Context;
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_surfaces::mcp::{async_serve, AsyncServeConfig};
+use apcore_kit::mcp::{async_serve, AsyncServeConfig};
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
@@ -271,7 +271,7 @@ async fn streamable_http_exposes_the_sdk_stateless_protocol() {
     struct Auth;
 
     #[async_trait::async_trait]
-    impl apcore_surfaces::mcp::auth::protocol::Authenticator for Auth {
+    impl apcore_kit::mcp::auth::protocol::Authenticator for Auth {
         async fn authenticate(
             &self,
             headers: &HashMap<String, String>,
@@ -444,8 +444,8 @@ async fn streamable_http_exposes_the_sdk_stateless_protocol() {
 
 #[tokio::test]
 async fn live_multi_round_tool_and_resource_are_single_use_and_bound_to_the_caller() {
-    use apcore_surfaces::mcp::multi_round::{MultiRound, MultiRoundOutcome};
-    use apcore_surfaces::mcp::{APCoreMCP, AsyncServeOptions};
+    use apcore_kit::mcp::multi_round::{MultiRound, MultiRoundOutcome};
+    use apcore_kit::mcp::{APCoreMCP, AsyncServeOptions};
     use http_body_util::{BodyExt, Full};
     use hyper_util::{client::legacy::Client, rt::TokioExecutor};
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -453,7 +453,7 @@ async fn live_multi_round_tool_and_resource_are_single_use_and_bound_to_the_call
     struct Auth;
 
     #[async_trait]
-    impl apcore_surfaces::mcp::Authenticator for Auth {
+    impl apcore_kit::mcp::Authenticator for Auth {
         async fn authenticate(
             &self,
             headers: &HashMap<String, String>,

@@ -18,9 +18,9 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "apcore-surfaces": ["./src/toolkit/index.ts"],
-      "apcore-surfaces/toolkit/browser": ["./src/toolkit/browser/index.ts"],
-      "apcore-surfaces/*": ["./src/*/index.ts"]
+      "apcore-kit": ["./src/toolkit/index.ts"],
+      "apcore-kit/toolkit/browser": ["./src/toolkit/browser/index.ts"],
+      "apcore-kit/*": ["./src/*/index.ts"]
     }
   },
   "include": ["src/**/*.ts"]

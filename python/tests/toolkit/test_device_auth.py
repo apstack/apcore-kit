@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import pytest
 
-from apcore_surfaces.toolkit.auth import (
+from apcore_kit.toolkit.auth import (
     DeviceAuthClient,
     DeviceAuthConfig,
     DeviceCodeGrant,
@@ -36,7 +36,7 @@ from apcore_surfaces.toolkit.auth import (
     effective_deadline,
     store_key,
 )
-from apcore_surfaces.toolkit.auth.errors import (
+from apcore_kit.toolkit.auth.errors import (
     AuthorizationExpiredError,
     AuthorizationProtocolError,
     ConfigurationError,
@@ -594,7 +594,7 @@ def test_logout_clears_even_when_revocation_fails() -> None:
 
 def test_a_custom_grant_can_replace_the_device_flow() -> None:
     """The ``Grant`` interface is the seam a second grant plugs into."""
-    from apcore_surfaces.toolkit.auth import Grant
+    from apcore_kit.toolkit.auth import Grant
 
     class _StubGrant(Grant):
         name = "stub"
@@ -612,7 +612,7 @@ def test_a_custom_grant_can_replace_the_device_flow() -> None:
 
 
 def test_grant_is_abstract() -> None:
-    from apcore_surfaces.toolkit.auth import Grant
+    from apcore_kit.toolkit.auth import Grant
 
     with pytest.raises(TypeError):
         Grant()  # type: ignore[abstract]

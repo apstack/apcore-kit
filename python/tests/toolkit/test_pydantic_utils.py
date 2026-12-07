@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.pydantic_utils — Pydantic flattening and target resolution."""
+"""Tests for apcore_kit.toolkit.pydantic_utils — Pydantic flattening and target resolution."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import inspect
 import pytest
 from pydantic import BaseModel
 
-from apcore_surfaces.toolkit.pydantic_utils import flatten_pydantic_params, resolve_target
+from apcore_kit.toolkit.pydantic_utils import flatten_pydantic_params, resolve_target
 
 
 # --- Test models ---
@@ -209,13 +209,13 @@ class TestResolveTargetAllowedPrefixes:
         executed at import time) even when the target is ultimately
         refused. Parallels the TS SDK's pre-import allowlist check.
         """
-        # ``importlib.import_module`` lives in ``apcore_surfaces.toolkit.resolve_target``
-        # since the D9-002 split. ``apcore_surfaces.toolkit.resolve_target`` is shadowed
+        # ``importlib.import_module`` lives in ``apcore_kit.toolkit.resolve_target``
+        # since the D9-002 split. ``apcore_kit.toolkit.resolve_target`` is shadowed
         # at the package attribute level by the re-exported function of the
         # same name, so reach the module via ``sys.modules`` to monkeypatch it.
         import sys
 
-        _rt = sys.modules["apcore_surfaces.toolkit.resolve_target"]
+        _rt = sys.modules["apcore_kit.toolkit.resolve_target"]
 
         calls: list[str] = []
 

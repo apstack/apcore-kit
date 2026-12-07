@@ -4,8 +4,8 @@ import time
 
 import jwt as pyjwt
 
-from apcore_surfaces.a2a.auth.jwt import ClaimMapping, JWTAuthenticator
-from apcore_surfaces.a2a.auth.protocol import Authenticator
+from apcore_kit.a2a.auth.jwt import ClaimMapping, JWTAuthenticator
+from apcore_kit.a2a.auth.protocol import Authenticator
 
 SECRET = "test-secret-key-that-is-at-least-32-bytes-long"
 
@@ -151,8 +151,8 @@ def test_security_schemes_compatible_with_agent_card():
 
     from a2a.types import AgentCapabilities
 
-    from apcore_surfaces.a2a.adapters.agent_card import AgentCardBuilder
-    from apcore_surfaces.a2a.adapters.skill_mapper import SkillMapper
+    from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
+    from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
     auth = JWTAuthenticator(SECRET)
     schemes = auth.security_schemes()

@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from a2a.types import Part
 
-from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+from apcore_kit.a2a.adapters.schema import SchemaConverter
 
 # ── adapters/parts.py ──────────────────────────────────────────────────────────
 
 
 def test_parts_to_input_multiple_parts_raises():
-    from apcore_surfaces.a2a.adapters.parts import PartConverter
+    from apcore_kit.a2a.adapters.parts import PartConverter
 
     pc = PartConverter(SchemaConverter())
     parts = [
@@ -25,7 +25,7 @@ def test_parts_to_input_multiple_parts_raises():
 
 
 def test_parts_to_input_unsupported_kind_raises():
-    from apcore_surfaces.a2a.adapters.parts import PartConverter
+    from apcore_kit.a2a.adapters.parts import PartConverter
 
     pc = PartConverter(SchemaConverter())
     # A Part carrying a file URL is a file part, which is not supported.
@@ -50,7 +50,7 @@ class _ApCoreError(Exception):
 
 
 def test_error_mapper_module_timeout():
-    from apcore_surfaces.a2a.adapters.errors import ErrorMapper
+    from apcore_kit.a2a.adapters.errors import ErrorMapper
 
     mapper = ErrorMapper()
     result = mapper.to_jsonrpc_error(_ApCoreError("MODULE_TIMEOUT", "timed out"))
@@ -59,7 +59,7 @@ def test_error_mapper_module_timeout():
 
 
 def test_error_mapper_execution_cancelled_code():
-    from apcore_surfaces.a2a.adapters.errors import ErrorMapper
+    from apcore_kit.a2a.adapters.errors import ErrorMapper
 
     mapper = ErrorMapper()
     result = mapper.to_jsonrpc_error(_ApCoreError("EXECUTION_CANCELLED", "execution cancelled"))
@@ -68,7 +68,7 @@ def test_error_mapper_execution_cancelled_code():
 
 
 def test_error_mapper_call_depth_exceeded():
-    from apcore_surfaces.a2a.adapters.errors import ErrorMapper
+    from apcore_kit.a2a.adapters.errors import ErrorMapper
 
     mapper = ErrorMapper()
     result = mapper.to_jsonrpc_error(_ApCoreError("CALL_DEPTH_EXCEEDED", "too deep"))
@@ -77,7 +77,7 @@ def test_error_mapper_call_depth_exceeded():
 
 
 def test_error_mapper_invalid_input():
-    from apcore_surfaces.a2a.adapters.errors import ErrorMapper
+    from apcore_kit.a2a.adapters.errors import ErrorMapper
 
     mapper = ErrorMapper()
     result = mapper.to_jsonrpc_error(_ApCoreError("GENERAL_INVALID_INPUT", "bad schema"))
@@ -89,42 +89,42 @@ def test_error_mapper_invalid_input():
 
 
 def test_detect_root_type_none_schema():
-    from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+    from apcore_kit.a2a.adapters.schema import SchemaConverter
 
     sc = SchemaConverter()
     assert sc.detect_root_type(None) == "unknown"
 
 
 def test_detect_root_type_empty_dict():
-    from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+    from apcore_kit.a2a.adapters.schema import SchemaConverter
 
     sc = SchemaConverter()
     assert sc.detect_root_type({}) == "unknown"
 
 
 def test_detect_root_type_string():
-    from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+    from apcore_kit.a2a.adapters.schema import SchemaConverter
 
     sc = SchemaConverter()
     assert sc.detect_root_type({"type": "string"}) == "string"
 
 
 def test_detect_root_type_object_explicit():
-    from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+    from apcore_kit.a2a.adapters.schema import SchemaConverter
 
     sc = SchemaConverter()
     assert sc.detect_root_type({"type": "object"}) == "object"
 
 
 def test_detect_root_type_via_properties():
-    from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+    from apcore_kit.a2a.adapters.schema import SchemaConverter
 
     sc = SchemaConverter()
     assert sc.detect_root_type({"properties": {"x": {"type": "integer"}}}) == "object"
 
 
 def test_detect_root_type_unknown_type():
-    from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+    from apcore_kit.a2a.adapters.schema import SchemaConverter
 
     sc = SchemaConverter()
     assert sc.detect_root_type({"type": "integer"}) == "unknown"
@@ -136,7 +136,7 @@ def test_detect_root_type_unknown_type():
 @pytest.fixture
 def mock_client_with_http():
     """A2AClient with a mocked httpx.AsyncClient."""
-    from apcore_surfaces.a2a.client.client import A2AClient
+    from apcore_kit.a2a.client.client import A2AClient
 
     client = A2AClient("http://localhost:8000")
     mock_http = AsyncMock()
@@ -200,7 +200,7 @@ async def test_agent_card_property(mock_client_with_http):
 
 async def test_jsonrpc_call_raises_a2a_server_error_for_unknown_code(mock_client_with_http):
     """Tests A2AServerError raised for non-special error codes."""
-    from apcore_surfaces.a2a.client.exceptions import A2AServerError
+    from apcore_kit.a2a.client.exceptions import A2AServerError
 
     client, mock_http = mock_client_with_http
     error = {"code": -32603, "message": "Internal server error"}
@@ -213,7 +213,7 @@ async def test_jsonrpc_call_raises_connection_error_on_http_status_error(mock_cl
     """Tests HTTPStatusError → A2AConnectionError."""
     import httpx
 
-    from apcore_surfaces.a2a.client.exceptions import A2AConnectionError
+    from apcore_kit.a2a.client.exceptions import A2AConnectionError
 
     client, mock_http = mock_client_with_http
     mock_resp = MagicMock()
@@ -227,7 +227,7 @@ async def test_jsonrpc_call_raises_connection_error_on_http_status_error(mock_cl
 
 
 def test_a2a_server_error_with_code():
-    from apcore_surfaces.a2a.client.exceptions import A2AServerError
+    from apcore_kit.a2a.client.exceptions import A2AServerError
 
     err = A2AServerError("boom", code=-32603)
     assert err.code == -32603
@@ -235,7 +235,7 @@ def test_a2a_server_error_with_code():
 
 
 def test_a2a_server_error_default_code():
-    from apcore_surfaces.a2a.client.exceptions import A2AServerError
+    from apcore_kit.a2a.client.exceptions import A2AServerError
 
     err = A2AServerError("boom")
     assert err.code == -32603

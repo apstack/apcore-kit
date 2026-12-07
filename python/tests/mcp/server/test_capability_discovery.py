@@ -9,7 +9,7 @@ import httpx
 import pytest
 from apcore import ACL, ACLRule, Executor, Identity, ModuleAnnotations, Registry
 
-from apcore_surfaces.mcp import APCoreMCP
+from apcore_kit.mcp import APCoreMCP
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession
 from tests.mcp.server.test_versioned_tool_wire import connected_client
 

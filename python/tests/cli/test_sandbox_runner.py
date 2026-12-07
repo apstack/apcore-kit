@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 def _invoke_main(module_id: str, stdin_json: str, extra_env: dict | None = None) -> str:
     """Run _sandbox_runner.main() in-process with faked stdin/argv/env."""
-    from apcore_surfaces.cli._sandbox_runner import main
+    from apcore_kit.cli._sandbox_runner import main
 
     mock_registry = MagicMock()
     mock_executor = MagicMock()
@@ -46,7 +46,7 @@ class TestSandboxRunnerMain:
             patch("apcore.discovery.Registry", return_value=mock_registry),
             patch("apcore.executor.Executor", return_value=mock_executor),
         ):
-            from apcore_surfaces.cli._sandbox_runner import main
+            from apcore_kit.cli._sandbox_runner import main
 
             main()
 
@@ -69,7 +69,7 @@ class TestSandboxRunnerMain:
             patch("apcore.discovery.Registry", registry_cls),
             patch("apcore.executor.Executor", return_value=mock_executor),
         ):
-            from apcore_surfaces.cli._sandbox_runner import main
+            from apcore_kit.cli._sandbox_runner import main
 
             main()
 
@@ -89,7 +89,7 @@ class TestSandboxRunnerMain:
             patch("apcore.discovery.Registry", return_value=mock_registry),
             patch("apcore.executor.Executor", return_value=mock_executor),
         ):
-            from apcore_surfaces.cli._sandbox_runner import main
+            from apcore_kit.cli._sandbox_runner import main
 
             main()
 

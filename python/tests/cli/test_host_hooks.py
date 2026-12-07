@@ -14,9 +14,9 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.cli import build_module_command, set_docs_url
-from apcore_surfaces.cli.discovery import register_exec_command
-from apcore_surfaces.cli.exit import exit_with, reset_exit_handler, set_exit_handler
+from apcore_kit.cli.cli import build_module_command, set_docs_url
+from apcore_kit.cli.discovery import register_exec_command
+from apcore_kit.cli.exit import exit_with, reset_exit_handler, set_exit_handler
 
 
 def _make_module_def(module_id: str = "series.asset.add", input_schema=None):

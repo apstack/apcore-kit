@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.http_verb_map — HTTP verb semantic mapping utilities."""
+"""Tests for apcore_kit.toolkit.http_verb_map — HTTP verb semantic mapping utilities."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from apcore_surfaces.toolkit.http_verb_map import (
+from apcore_kit.toolkit.http_verb_map import (
     SCANNER_VERB_MAP,
     extract_path_param_names,
     generate_suggested_alias,
@@ -27,23 +27,23 @@ def _load_fixture() -> list[dict[str, str]]:
 
 class TestPublicApiReexports:
     def test_import_scanner_verb_map(self) -> None:
-        from apcore_surfaces.toolkit import SCANNER_VERB_MAP as reexported
+        from apcore_kit.toolkit import SCANNER_VERB_MAP as reexported
 
         assert isinstance(reexported, dict)
         assert reexported["POST"] == "create"
 
     def test_import_resolve_http_verb(self) -> None:
-        from apcore_surfaces.toolkit import resolve_http_verb as reexported
+        from apcore_kit.toolkit import resolve_http_verb as reexported
 
         assert reexported("POST", False) == "create"
 
     def test_import_has_path_params(self) -> None:
-        from apcore_surfaces.toolkit import has_path_params as reexported
+        from apcore_kit.toolkit import has_path_params as reexported
 
         assert reexported("/tasks/{id}") is True
 
     def test_import_generate_suggested_alias(self) -> None:
-        from apcore_surfaces.toolkit import generate_suggested_alias as reexported
+        from apcore_kit.toolkit import generate_suggested_alias as reexported
 
         assert reexported("/tasks", "POST") == "tasks.create"
 
@@ -183,7 +183,7 @@ class TestExtractPathParamNames:
         assert extract_path_param_names("/") == set()
 
     def test_reexported_from_package(self) -> None:
-        from apcore_surfaces.toolkit import extract_path_param_names as pkg_fn
+        from apcore_kit.toolkit import extract_path_param_names as pkg_fn
 
         assert pkg_fn("/tasks/{id}") == {"id"}
 
@@ -213,7 +213,7 @@ class TestSubstitutePathParams:
         assert substitute_path_params("/tasks/data", {"id": 1}) == "/tasks/data"
 
     def test_reexported_from_package(self) -> None:
-        from apcore_surfaces.toolkit import substitute_path_params as pkg_fn
+        from apcore_kit.toolkit import substitute_path_params as pkg_fn
 
         assert pkg_fn("/tasks/{id}", {"id": 7}) == "/tasks/7"
 

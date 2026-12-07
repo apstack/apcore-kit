@@ -171,7 +171,7 @@ apcore-a2a is the second adapter in the planned family. It depends on the `apcor
 | C-03 | Core logic must not exceed 1,500 lines (excluding tests, docs, and Explorer UI assets) | Thin adapter design principle |
 | C-04 | Python >= 3.11 required | Aligns with apcore-python minimum; needed for modern async features |
 | C-05 | Authentication bridges to apcore ACL, not replaces it | JWT validation at HTTP layer injects Identity into Context for Executor ACL |
-| C-06 | A2A Client must be importable independently without server-side dependencies | Maximum flexibility; `from apcore_surfaces.a2a.client import A2AClient` shall not import starlette/uvicorn |
+| C-06 | A2A Client must be importable independently without server-side dependencies | Maximum flexibility; `from apcore_kit.a2a.client import A2AClient` shall not import starlette/uvicorn |
 | C-07 | Full compliance with A2A 1.0 specification | Interoperability with all A2A-compliant agents and clients |
 
 ### 2.5 Assumptions and Dependencies
@@ -1227,7 +1227,7 @@ Code -32040 is a JSON-RPC implementation-defined server error (the §13.2 "JSON-
 3. `A2AClient(url, auth="Bearer <token>")` SHALL set the authentication header for all requests.
 4. `A2AClient(url, timeout=60)` SHALL set the HTTP request timeout (default: 30 seconds).
 5. The client SHALL use `httpx.AsyncClient` for HTTP requests.
-6. The client SHALL be importable independently: `from apcore_surfaces.a2a.client import A2AClient` SHALL NOT import server-side dependencies (starlette, uvicorn).
+6. The client SHALL be importable independently: `from apcore_kit.a2a.client import A2AClient` SHALL NOT import server-side dependencies (starlette, uvicorn).
 
 ---
 
@@ -1651,7 +1651,7 @@ Code -32040 is a JSON-RPC implementation-defined server error (the §13.2 "JSON-
 | **Priority** | P1 |
 | **PRD Trace** | FR-016 |
 
-**Description:** The system SHALL provide an `apcore-a2a` CLI command and `python -m apcore_surfaces.a2a` entry point for launching the A2A server from the command line.
+**Description:** The system SHALL provide an `apcore-a2a` CLI command and `python -m apcore_kit.a2a` entry point for launching the A2A server from the command line.
 
 **Rationale:** CLI access enables quick testing and deployment without writing Python code, lowering the barrier to entry.
 
@@ -2374,8 +2374,8 @@ on the other end.
 **Rationale:** Comprehensive tests prevent regression and enable confident refactoring.
 
 **Acceptance Criteria:**
-1. Line coverage SHALL be >= 90% on `python/src/apcore_surfaces/a2a` (excluding tests).
-2. Branch coverage SHALL be >= 85% on `python/src/apcore_surfaces/a2a`.
+1. Line coverage SHALL be >= 90% on `python/src/apcore_kit/a2a` (excluding tests).
+2. Branch coverage SHALL be >= 85% on `python/src/apcore_kit/a2a`.
 3. Target test count SHALL be ~400-500 tests (comparable to apcore-mcp-python's ~450).
 
 ---
@@ -2431,7 +2431,7 @@ on the other end.
 **Rationale:** The thin adapter design principle ensures complexity remains in apcore-python and a2a-sdk, not in the adapter.
 
 **Acceptance Criteria:**
-1. `cloc python/src/apcore_surfaces/a2a --exclude-dir=tests` SHALL report <= 1,500 lines of Python code.
+1. `cloc python/src/apcore_kit/a2a --exclude-dir=tests` SHALL report <= 1,500 lines of Python code.
 2. Explorer UI HTML assets are excluded from this count.
 
 ---

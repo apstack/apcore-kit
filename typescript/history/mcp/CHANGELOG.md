@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Require `apcore-js@0.34.0` and verify wire cancellation in the shared stdio and Streamable HTTP suite. [PR #133](https://github.com/apstack/apcore-surfaces/pull/133)
+- Require `apcore-js@0.34.0` and verify wire cancellation in the shared stdio and Streamable HTTP suite. [PR #133](https://github.com/apstack/apcore-kit/pull/133)
 - Use `apcore-toolkit 0.16.0` for the coordinated release.
 
 ### Fixed
@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its `previewTool` with the intended arguments and the same authenticated
   session to check `requires_approval` before calling the tool. The server
   enforces approval during execution.
-  [Issue #114](https://github.com/apstack/apcore-surfaces/issues/114)
+  [Issue #114](https://github.com/apstack/apcore-kit/issues/114)
 
 ## [0.23.8] - 2026-11-20
 

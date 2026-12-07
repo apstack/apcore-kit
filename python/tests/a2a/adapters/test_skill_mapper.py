@@ -3,7 +3,7 @@
 import pytest
 from a2a.types import AgentSkill
 
-from apcore_surfaces.a2a.adapters.skill_mapper import SkillMapper
+from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 from tests.a2a.conftest import ModuleDescriptor, ModuleExample
 
 

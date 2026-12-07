@@ -24,7 +24,7 @@
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use apcore_surfaces::toolkit::auth::{
+//! use apcore_kit::toolkit::auth::{
 //!     DeviceAuthClient, DeviceAuthConfig, FileTokenStore, LoginCallbacks,
 //! };
 //!

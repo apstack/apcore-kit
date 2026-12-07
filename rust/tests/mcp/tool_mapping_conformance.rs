@@ -13,7 +13,7 @@ use crate::mcp_common as common;
 
 use apcore::registry::ModuleDescriptor;
 use apcore::ModuleAnnotations;
-use apcore_surfaces::mcp::server::factory::MCPServerFactory;
+use apcore_kit::mcp::server::factory::MCPServerFactory;
 use serde::Deserialize;
 use serde_json::Value;
 

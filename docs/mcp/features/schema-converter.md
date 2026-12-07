@@ -73,7 +73,7 @@ A key written beside `$ref` (e.g. `{"$ref": "#/$defs/Token", "x-sensitive": true
 - A chained `$ref` (one `$defs` entry pointing at another) carries siblings contributed at each hop, with the outermost sibling winning on conflict.
 - This does **not** change error behavior: a `$ref` naming a definition absent from `$defs` still raises (`KeyError` / `Definition not found`); sibling merging only applies once a reference resolves.
 
-This mirrors the identical fix landed in apcore 0.31.0 (decision D-98/D-124) and Toolkit 0.12.0's `deep_resolve_refs` — this converter is an independent implementation with no shared code path, so it carried the same latent defect and needed the same fix applied separately. Conformance: [`schema_converter.json`](https://github.com/apstack/apcore-surfaces/blob/main/conformance/mcp/fixtures/schema_converter.json).
+This mirrors the identical fix landed in apcore 0.31.0 (decision D-98/D-124) and Toolkit 0.12.0's `deep_resolve_refs` — this converter is an independent implementation with no shared code path, so it carried the same latent defect and needed the same fix applied separately. Conformance: [`schema_converter.json`](https://github.com/apstack/apcore-kit/blob/main/conformance/mcp/fixtures/schema_converter.json).
 
 ### Root Object Guarantee
 If a schema is empty (`{}`), it is normalized to `{"type": "object", "properties": {}}`. If it lacks a `type` but has `properties`, `type: object` is added.
@@ -121,7 +121,7 @@ Unlike apcore's core `to_strict_schema`, the MCP-side strict mode does **not** f
 User-set `additionalProperties` values (whether `true`, `false`, or a subschema) are always preserved — strict mode never overwrites an existing declaration. Injection only occurs when the key is absent.
 
 ### Implementation References
-- Python: `python/src/apcore_surfaces/mcp/adapters/schema.py` (`_inject_additional_properties_false`).
+- Python: `python/src/apcore_kit/mcp/adapters/schema.py` (`_inject_additional_properties_false`).
 - TypeScript: `src/adapters/schema.ts` (`ConvertSchemaOptions.strict`).
 - Rust: `src/adapters/schema.rs` (`inject_strict`).
 

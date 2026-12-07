@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.router import ExecutionRouter
 
 
 class RecordingExecutor:

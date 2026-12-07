@@ -3,7 +3,7 @@
 import json
 from unittest.mock import MagicMock
 
-from apcore_surfaces.a2a.auth.middleware import AuthMiddleware, auth_identity_var
+from apcore_kit.a2a.auth.middleware import AuthMiddleware, auth_identity_var
 
 
 class FakeIdentity:

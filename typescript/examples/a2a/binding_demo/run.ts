@@ -13,7 +13,7 @@
 
 import { Type } from "@sinclair/typebox";
 import { Registry, module } from "apcore-js";
-import { serve } from "apcore-surfaces/a2a";
+import { serve } from "apcore-kit/a2a";
 import { convert_temperature, word_count } from "./myapp.js";
 
 // 1. Create an empty registry

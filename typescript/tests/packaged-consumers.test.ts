@@ -10,12 +10,12 @@ import { describe, expect, it } from "vitest";
 const consumer = process.env.APCORE_NPM_CONSUMER ?? "";
 const run = promisify(execFile);
 const imports = `
-  import { BindingParser } from "apcore-surfaces";
-  import { OpenAPIScanner } from "apcore-surfaces/toolkit";
-  import { createScannedModule } from "apcore-surfaces/toolkit/browser";
-  import { asyncServe as mcpServe } from "apcore-surfaces/mcp";
-  import { asyncServe as a2aServe } from "apcore-surfaces/a2a";
-  import { createCli } from "apcore-surfaces/cli";
+  import { BindingParser } from "apcore-kit";
+  import { OpenAPIScanner } from "apcore-kit/toolkit";
+  import { createScannedModule } from "apcore-kit/toolkit/browser";
+  import { asyncServe as mcpServe } from "apcore-kit/mcp";
+  import { asyncServe as a2aServe } from "apcore-kit/a2a";
+  import { createCli } from "apcore-kit/cli";
   export const entries = [BindingParser, OpenAPIScanner, createScannedModule, mcpServe, a2aServe, createCli];
 `;
 
@@ -47,7 +47,7 @@ describe.skipIf(!consumer)("installed npm consumer", () => {
   });
 
   it("embeds the canonical A2A Explorer", () => {
-    const installed = join(consumer, "node_modules", "apcore-surfaces", "dist", "a2a", "explorer", "index.html");
+    const installed = join(consumer, "node_modules", "apcore-kit", "dist", "a2a", "explorer", "index.html");
     const canonical = new URL("../../assets/a2a/explorer/index.html", import.meta.url);
     expect(readFileSync(installed)).toEqual(readFileSync(canonical));
   });
@@ -56,7 +56,7 @@ describe.skipIf(!consumer)("installed npm consumer", () => {
     expect(existsSync(join(consumer, "node_modules", "keytar"))).toBe(false);
 
     const directory = mkdtempSync(join(consumer, "credential-test-"));
-    const cli = join(consumer, "node_modules", "apcore-surfaces", "dist", "cli", "bin.js");
+    const cli = join(consumer, "node_modules", "apcore-kit", "dist", "cli", "bin.js");
     const requested: string[] = [];
     const provider = createServer((request, response) => {
       requested.push(request.url ?? "");

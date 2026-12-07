@@ -199,7 +199,7 @@ State change callbacks update counters:
 === "TypeScript"
 
     ```typescript
-    import { serve } from "apcore-surfaces/a2a";
+    import { serve } from "apcore-kit/a2a";
     // metrics: true enables the GET /metrics endpoint (default: false)
     serve(registry, { metrics: true, port: 8000 });
     ```
@@ -314,9 +314,9 @@ Ops features are implemented across existing files:
 === "Python"
 
     ```
-    python/src/apcore_surfaces/a2a/server/
+    python/src/apcore_kit/a2a/server/
         factory.py      # _build_health_handler(), _build_metrics_handler(), register_module()
-    python/src/apcore_surfaces/a2a/adapters/
+    python/src/apcore_kit/a2a/adapters/
         agent_card.py   # invalidate_cache()
     ```
 

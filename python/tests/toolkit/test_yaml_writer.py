@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.output.yaml_writer — YAMLWriter."""
+"""Tests for apcore_kit.toolkit.output.yaml_writer — YAMLWriter."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from apcore_surfaces.toolkit.output.types import WriteResult
-from apcore_surfaces.toolkit.output.yaml_writer import YAMLWriter
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.output.types import WriteResult
+from apcore_kit.toolkit.output.yaml_writer import YAMLWriter
+from apcore_kit.toolkit.types import ScannedModule
 
 
 class TestYAMLWriterDryRun:
@@ -87,13 +87,13 @@ class TestYAMLWriterFileOutput:
         self, tmp_path: Path, sample_module: ScannedModule, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """When ``os.replace`` fails, the tmp file must not be left behind."""
-        from apcore_surfaces.toolkit.output import yaml_writer as _yw
+        from apcore_kit.toolkit.output import yaml_writer as _yw
 
         def _boom(_src: str, _dst: str) -> None:
             raise OSError("simulated rename failure")
 
         monkeypatch.setattr(_yw.os, "replace", _boom)
-        from apcore_surfaces.toolkit.output.errors import WriteError
+        from apcore_kit.toolkit.output.errors import WriteError
 
         with pytest.raises(WriteError):
             self.writer.write([sample_module], str(tmp_path))

@@ -79,7 +79,7 @@ def app():
     """Build a full A2A Starlette app with all 5 example modules + explorer."""
     from apcore import BindingLoader, Executor, Registry
 
-    from apcore_surfaces.a2a._serve import async_serve
+    from apcore_kit.a2a._serve import async_serve
 
     registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
     registry.discover()
@@ -390,7 +390,7 @@ class TestExplorerCustomPrefix:
     def custom_app(self):
         from apcore import Executor, Registry
 
-        from apcore_surfaces.a2a._serve import async_serve
+        from apcore_kit.a2a._serve import async_serve
 
         registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
         registry.discover()
@@ -421,7 +421,7 @@ class TestExplorerDisabledByDefault:
     def no_explorer_app(self):
         from apcore import Executor, Registry
 
-        from apcore_surfaces.a2a._serve import async_serve
+        from apcore_kit.a2a._serve import async_serve
 
         registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
         registry.discover()

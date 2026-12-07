@@ -1,6 +1,6 @@
 """Tests for `markdown` and `skill` output formats (FE-08, issue #20).
 
-Both formats delegate to apcore_surfaces.toolkit.format_module(s) — these tests assert
+Both formats delegate to apcore_kit.toolkit.format_module(s) — these tests assert
 the CLI wrapper produces output byte-identical to the toolkit primitive when
 fed an adapted ScannedModule.
 """
@@ -9,14 +9,14 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from apcore_surfaces.cli.output import (
+from apcore_kit.cli.output import (
     _descriptor_to_scanned,
     format_module_detail,
     format_module_list,
 )
 
-format_module = pytest.importorskip("apcore_surfaces.toolkit").format_module
-format_modules = pytest.importorskip("apcore_surfaces.toolkit").format_modules
+format_module = pytest.importorskip("apcore_kit.toolkit").format_module
+format_modules = pytest.importorskip("apcore_kit.toolkit").format_modules
 
 
 def _mock_descriptor(

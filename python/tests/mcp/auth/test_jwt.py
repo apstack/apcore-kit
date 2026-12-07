@@ -7,8 +7,8 @@ import time
 import jwt as pyjwt
 import pytest
 
-from apcore_surfaces.mcp.auth.jwt import ClaimMapping, JWTAuthenticator
-from apcore_surfaces.mcp.auth.protocol import Authenticator
+from apcore_kit.mcp.auth.jwt import ClaimMapping, JWTAuthenticator
+from apcore_kit.mcp.auth.protocol import Authenticator
 
 SECRET = "test-secret-key-that-is-32-bytes!"
 

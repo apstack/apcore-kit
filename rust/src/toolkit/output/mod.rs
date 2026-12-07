@@ -63,8 +63,8 @@ pub enum OutputFormat {
 /// # Usage
 ///
 /// ```rust
-/// use apcore_surfaces::toolkit::output::get_writer;
-/// use apcore_surfaces::toolkit::output::OutputFormat;
+/// use apcore_kit::toolkit::output::get_writer;
+/// use apcore_kit::toolkit::output::OutputFormat;
 ///
 /// let fmt = get_writer("yaml").unwrap();
 /// assert_eq!(fmt, OutputFormat::Yaml);

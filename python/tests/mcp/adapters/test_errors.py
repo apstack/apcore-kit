@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.mcp.adapters.errors import CIRCUIT_BREAKER_RECOVERY_GUIDANCE, ErrorMapper
+from apcore_kit.mcp.adapters.errors import CIRCUIT_BREAKER_RECOVERY_GUIDANCE, ErrorMapper
 
 
 @pytest.mark.parametrize(
@@ -339,7 +339,7 @@ class TestErrorMapper:
 
     def test_internal_error_response_helper_envelope(self) -> None:
         """internal_error_response() returns the canonical GENERAL_INTERNAL_ERROR envelope (EM-6)."""
-        from apcore_surfaces.mcp.adapters.errors import internal_error_response
+        from apcore_kit.mcp.adapters.errors import internal_error_response
 
         envelope = internal_error_response()
         assert envelope == {
@@ -356,7 +356,7 @@ class TestErrorMapper:
         traceback, and details to avoid leaking server-side state. Parity with
         TS/Rust: only the method form on ErrorMapper exists.
         """
-        from apcore_surfaces.mcp.adapters.errors import internal_error_response
+        from apcore_kit.mcp.adapters.errors import internal_error_response
 
         canonical = internal_error_response()
         # Method form on ErrorMapper: never leaks input contents
@@ -367,7 +367,7 @@ class TestErrorMapper:
 
     def test_to_mcp_error_any_method_form_matches_helper(self, mapper: ErrorMapper) -> None:
         """ErrorMapper.to_mcp_error_any returns the canonical internal-error envelope."""
-        from apcore_surfaces.mcp.adapters.errors import internal_error_response
+        from apcore_kit.mcp.adapters.errors import internal_error_response
 
         assert mapper.to_mcp_error_any(RuntimeError("boom")) == internal_error_response()
 
@@ -726,7 +726,7 @@ class TestD9003ToMcpErrorAnyDelegatesToModuleError:
         assert result["userFixable"] is True
 
     def test_to_mcp_error_any_falls_back_for_plain_runtime_error(self, mapper: ErrorMapper) -> None:
-        from apcore_surfaces.mcp.adapters.errors import internal_error_response
+        from apcore_kit.mcp.adapters.errors import internal_error_response
 
         # Non-ModuleError input must still produce the sanitized envelope to
         # avoid leaking server-side state (security: EM-6).

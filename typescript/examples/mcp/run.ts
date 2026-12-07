@@ -9,7 +9,7 @@
 
 import { Type } from "@sinclair/typebox";
 import { Registry, module } from "apcore-js";
-import { serve, JWTAuthenticator } from "apcore-surfaces/mcp";
+import { serve, JWTAuthenticator } from "apcore-kit/mcp";
 import { convert_temperature, word_count } from "./binding_demo/myapp.js";
 
 // 1. Discover class-based modules from extensions/

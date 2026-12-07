@@ -8,25 +8,15 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from release import COMMIT_PATTERN, NAME, SDK_REGISTRIES, STABLE_VERSION_PATTERN, validate_manifest, verify_manifest
+from release import COMMIT_PATTERN, SDK_REGISTRIES, STABLE_VERSION_PATTERN, validate_manifest
 
 
-RECEIPT = "surfaces-verified-receipt"
+RECEIPT = "kit-verified-receipt"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 PAGES_WORKFLOW = ".github/workflows/pages.yml"
-DEPLOYMENT_ENVIRONMENT = "surfaces-pages-versions"
+DEPLOYMENT_ENVIRONMENT = "kit-pages-versions"
 DEPLOYMENT_TASK = "record-pages-versions"
 ACTIONS_BOT = "github-actions[bot]"
-INITIAL_COMMIT = "c5c2644381b9f525b5fb491d39a401e1e1dd8892"
-INITIAL_VERSION = "0.1.0"
-INITIAL_FILES = {
-    "pypi": {
-        "apcore_surfaces-0.1.0-py3-none-any.whl": "1e56f5c9cbbde2fd53ff762da5f9973f1ea37cf610484fe22e8e9abdaa99ad07",
-        "apcore_surfaces-0.1.0.tar.gz": "6cf3d6efecb977b77306f1a40fcdba0a50faf58eba568b18a7fc058ffc3a1019",
-    },
-    "crates.io": {"apcore-surfaces-0.1.0.crate": "d0b6d7aacde8e05811255c658af92e4b7d8311da9def34cf8665fce7beaf4d78"},
-    "npm": {"apcore-surfaces-0.1.0.tgz": "a2a45fd69c62ac7681960ce24d7af5a4e6bb8ccc60ff6c8ee1af6cc20b18d0c2"},
-}
 
 
 def run_id(value: str | int) -> str:
@@ -152,22 +142,6 @@ def resolve_versions(repo: str, main_run: str, previous_runs: list[str]) -> dict
                 print(f"Skipping historical receipt from run {previous}: {error}", file=sys.stderr)
             if versions.keys() == SDK_REGISTRIES.keys():
                 break
-
-    # The first unified releases predate workflow receipts. Recheck only the
-    # recorded public 0.1.0 archives still needed for the initial deployment.
-    if repo == "apstack/apcore-surfaces" and (missing := SDK_REGISTRIES.keys() - versions.keys()):
-        baseline = {
-            "package": NAME,
-            "commit": INITIAL_COMMIT,
-            "versions": {sdk: INITIAL_VERSION for sdk in sorted(missing)},
-            "tags": {sdk: f"surfaces/{sdk}/v{INITIAL_VERSION}" for sdk in sorted(missing)},
-            "files": {SDK_REGISTRIES[sdk]: INITIAL_FILES[SDK_REGISTRIES[sdk]] for sdk in sorted(missing)},
-        }
-        statuses = verify_manifest(baseline)["registries"]
-        carry_forward({
-            sdk: INITIAL_VERSION for sdk in missing
-            if statuses.get(SDK_REGISTRIES[sdk], {}).get("status") == "verified"
-        })
 
     if missing := SDK_REGISTRIES.keys() - versions.keys():
         languages = ", ".join(sorted(missing))

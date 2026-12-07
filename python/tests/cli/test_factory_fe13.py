@@ -21,8 +21,8 @@ from unittest.mock import MagicMock
 import click
 import pytest
 
-from apcore_surfaces.cli.builtin_group import ApcliGroup
-from apcore_surfaces.cli.factory import create_cli
+from apcore_kit.cli.builtin_group import ApcliGroup
+from apcore_kit.cli.factory import create_cli
 
 EXIT_CONFIG_NOT_FOUND = 47
 
@@ -74,7 +74,7 @@ class TestExtensionsDirErrors:
                 return False
             return real_access(path, mode)
 
-        monkeypatch.setattr("apcore_surfaces.cli.factory.os.access", fake_access)
+        monkeypatch.setattr("apcore_kit.cli.factory.os.access", fake_access)
         with pytest.raises(SystemExit) as exc:
             create_cli(extensions_dir=str(unreadable), prog_name="apcore-cli")
         assert exc.value.code == EXIT_CONFIG_NOT_FOUND
@@ -93,15 +93,15 @@ class TestRegisterApcliSubcommandsEdges:
         # We need a real-ish call: standalone mode with no executor wired via
         # the public API is not reachable (factory always builds one). Drive
         # the dispatcher directly instead.
-        from apcore_surfaces.cli.builtin_group import ApcliGroup
-        from apcore_surfaces.cli.exposure import ExposureFilter
-        from apcore_surfaces.cli.factory import _register_apcli_subcommands
+        from apcore_kit.cli.builtin_group import ApcliGroup
+        from apcore_kit.cli.exposure import ExposureFilter
+        from apcore_kit.cli.factory import _register_apcli_subcommands
 
         apcli_group = click.Group("apcli")
         cfg = ApcliGroup.from_cli_config(True, registry_injected=True)
         registry = MagicMock()
         registry.list.return_value = []
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli"):
             _register_apcli_subcommands(
                 apcli_group,
                 cfg,
@@ -133,7 +133,7 @@ class TestDeprecationShimsRemoved:
             [
                 sys.executable,
                 "-m",
-                "apcore_surfaces.cli",
+                "apcore_kit.cli",
                 "--extensions-dir",
                 str(tmp_path),
                 "list",
@@ -158,7 +158,7 @@ class TestDeprecationShimsRemoved:
             [
                 sys.executable,
                 "-m",
-                "apcore_surfaces.cli",
+                "apcore_kit.cli",
                 "--extensions-dir",
                 str(tmp_path),
                 "apcli",
@@ -231,7 +231,7 @@ class TestApprovalHandlerWiringFailure:
         executor = MagicMock()
         executor.set_approval_handler.side_effect = RuntimeError("handler hook broken")
 
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.factory"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.factory"):
             create_cli(
                 extensions_dir=str(tmp_path),
                 prog_name="apcore-cli",

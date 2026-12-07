@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.router import ExecutionRouter
 from tests.mcp.conformance_fixtures import load_fixture
 
 _FIXTURE = load_fixture("output_redaction.json")

@@ -13,7 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Command } from "commander";
 import yaml from "js-yaml";
-import { BindingLoader, deriveModuleId } from "apcore-surfaces/toolkit";
+import { BindingLoader, deriveModuleId } from "apcore-kit/toolkit";
 
 import { registerOpenapiCommand } from "../../src/cli/openapi-cmd.js";
 import {
@@ -301,9 +301,9 @@ describe("loadOpenapiSource (FE-15a §4.1)", () => {
     // the conversion happens at the call boundary and is asserted here.
     const calls: Array<{ source: string; options?: { timeout?: number } }> = [];
     vi.resetModules();
-    vi.doMock("apcore-surfaces/toolkit", async () => {
+    vi.doMock("apcore-kit/toolkit", async () => {
       const actual =
-        await vi.importActual<typeof import("apcore-surfaces/toolkit")>("apcore-surfaces/toolkit");
+        await vi.importActual<typeof import("apcore-kit/toolkit")>("apcore-kit/toolkit");
       return {
         ...actual,
         loadSpec: async (source: string, options?: { timeout?: number }) => {
@@ -321,7 +321,7 @@ describe("loadOpenapiSource (FE-15a §4.1)", () => {
       expect(calls[1].options?.timeout).toBe(dflt * 1000);
       expect(dflt).toBe(DEFAULT_OPENAPI_TIMEOUT_SECONDS);
     } finally {
-      vi.doUnmock("apcore-surfaces/toolkit");
+      vi.doUnmock("apcore-kit/toolkit");
       vi.resetModules();
     }
   });
@@ -598,7 +598,7 @@ describe("detectProxyHazards (FE-15a §4.3)", () => {
 
   it("T-OAPI-17: a GET with query parameters is NOT a hazard", async () => {
     const spec = (await loadOpenapiSource(fixture("petstore.yaml"))) as Record<string, unknown>;
-    const { OpenAPIScanner } = await import("apcore-surfaces/toolkit");
+    const { OpenAPIScanner } = await import("apcore-kit/toolkit");
     const modules = new OpenAPIScanner().scan(spec);
     const hazards = detectProxyHazards(spec, modules);
     expect(hazards.map((h) => h.moduleId)).toEqual(["create_pets"]);
@@ -607,14 +607,14 @@ describe("detectProxyHazards (FE-15a §4.3)", () => {
 
   it("correlates by the toolkit's own metadata, so --prefix does not lose the hazard", async () => {
     const spec = (await loadOpenapiSource(fixture("petstore.yaml"))) as Record<string, unknown>;
-    const { OpenAPIScanner } = await import("apcore-surfaces/toolkit");
+    const { OpenAPIScanner } = await import("apcore-kit/toolkit");
     const modules = new OpenAPIScanner().scan(spec, { basePathPrefix: "api" });
     expect(detectProxyHazards(spec, modules)[0].moduleId).toBe("api.create_pets");
   });
 
   it("a filtered-out operation produces no hazard — no module, no hazard", async () => {
     const spec = (await loadOpenapiSource(fixture("petstore.yaml"))) as Record<string, unknown>;
-    const { OpenAPIScanner } = await import("apcore-surfaces/toolkit");
+    const { OpenAPIScanner } = await import("apcore-kit/toolkit");
     const modules = new OpenAPIScanner().scan(spec, { exclude: "^create_pets$" });
     // The pattern must still select exactly the hazardous operation, or an
     // empty hazard list would prove nothing.

@@ -29,8 +29,8 @@ from pathlib import Path
 
 from apcore import BindingLoader, Executor, Registry
 
-from apcore_surfaces.a2a import serve
-from apcore_surfaces.a2a.auth import JWTAuthenticator
+from apcore_kit.a2a import serve
+from apcore_kit.a2a.auth import JWTAuthenticator
 
 # 1. Discover class-based modules from extensions/
 examples = Path(__file__).resolve().parent

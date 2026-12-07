@@ -12,9 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use apcore_surfaces::cli::openapi_cmd::{planned_paths, sanitize_binding_filename, BINDING_SUFFIX};
-use apcore_surfaces::cli::openapi_source::{detect_proxy_hazards, load_openapi_source};
-use apcore_surfaces::toolkit::{BindingLoader, OpenAPIScanner, ScanOptions};
+use apcore_kit::cli::openapi_cmd::{planned_paths, sanitize_binding_filename, BINDING_SUFFIX};
+use apcore_kit::cli::openapi_source::{detect_proxy_hazards, load_openapi_source};
+use apcore_kit::toolkit::{BindingLoader, OpenAPIScanner, ScanOptions};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -224,7 +224,7 @@ fn module_ids(payload: &Value) -> Vec<String> {
 async fn scan_fixture(
     text: &str,
     options: ScanOptions,
-) -> (Value, Vec<apcore_surfaces::toolkit::ScannedModule>) {
+) -> (Value, Vec<apcore_kit::toolkit::ScannedModule>) {
     let spec: Value = serde_yaml_ng::from_str(text).expect("fixture parses");
     let modules = OpenAPIScanner::new()
         .scan(&spec, &options)
@@ -334,7 +334,7 @@ fn t_oapi_03_ids_equal_the_toolkits_derive_module_id_output() {
     ];
     let mut expected = Vec::new();
     for (path, method, operation, literal) in &operations {
-        let derived = apcore_surfaces::toolkit::derive_module_id(path, method, operation);
+        let derived = apcore_kit::toolkit::derive_module_id(path, method, operation);
         assert_eq!(derived, *literal, "toolkit derivation of {method} {path}");
         expected.push(derived);
     }
@@ -347,7 +347,7 @@ fn t_oapi_03_ids_equal_the_toolkits_derive_module_id_output() {
     for id in &ids {
         assert_eq!(
             *id,
-            apcore_surfaces::toolkit::derive_module_id(
+            apcore_kit::toolkit::derive_module_id(
                 "/ignored",
                 "get",
                 &serde_json::json!({"operationId": id})
@@ -362,7 +362,7 @@ fn t_oapi_04_operations_without_an_operation_id_use_the_path_algorithm() {
     let (project, source) = Project::petstore();
     let out = project.run(&["apcli", "openapi", "scan", &source, "--format", "json"]);
     let ids = module_ids(&json_stdout(&out));
-    let derived = apcore_surfaces::toolkit::derive_module_id(
+    let derived = apcore_kit::toolkit::derive_module_id(
         "/pets/{petId}",
         "delete",
         &serde_json::json!({}),
@@ -1139,7 +1139,7 @@ fn t_oapi_28_unrepairable_id_is_listed_with_the_toolkits_legality_warning() {
     // The CLI neither repairs nor drops the ID: it is the toolkit's own
     // path-derived output.
     let derived =
-        apcore_surfaces::toolkit::derive_module_id("/v1/2fa", "post", &serde_json::json!({}));
+        apcore_kit::toolkit::derive_module_id("/v1/2fa", "post", &serde_json::json!({}));
     assert_eq!(derived, "v1.2fa.post");
 
     // (a) Table: the module is listed, and the warnings block carries exactly
@@ -1206,9 +1206,9 @@ fn t_oapi_28_unrepairable_id_is_listed_with_the_toolkits_legality_warning() {
 
 #[test]
 fn openapi_is_registered_under_the_apcli_group() {
-    let group = apcore_surfaces::cli::register_apcli_subcommands(
+    let group = apcore_kit::cli::register_apcli_subcommands(
         clap::Command::new("apcli"),
-        &apcore_surfaces::cli::ApcliGroup::from_yaml(None, /*registry_injected*/ false),
+        &apcore_kit::cli::ApcliGroup::from_yaml(None, /*registry_injected*/ false),
         "apcore-cli",
     );
     let openapi = group
@@ -1221,8 +1221,8 @@ fn openapi_is_registered_under_the_apcli_group() {
 
 #[test]
 fn openapi_is_not_always_registered_and_is_not_a_system_command() {
-    assert!(!apcore_surfaces::cli::APCLI_ALWAYS_REGISTERED.contains(&"openapi"));
-    assert!(!apcore_surfaces::cli::SYSTEM_COMMANDS.contains(&"openapi"));
+    assert!(!apcore_kit::cli::APCLI_ALWAYS_REGISTERED.contains(&"openapi"));
+    assert!(!apcore_kit::cli::SYSTEM_COMMANDS.contains(&"openapi"));
 }
 
 #[test]
@@ -1278,7 +1278,7 @@ fn planned_paths_match_what_the_writer_actually_produced() {
 
 #[test]
 fn planned_paths_and_sanitizer_are_pure() {
-    let module = apcore_surfaces::toolkit::ScannedModule::new(
+    let module = apcore_kit::toolkit::ScannedModule::new(
         "a/b".to_string(),
         String::new(),
         serde_json::json!({}),
@@ -1309,7 +1309,7 @@ async fn load_openapi_source_takes_the_source_verbatim() {
 #[test]
 fn test_effective_openapi_commands_match_shared_document_selection() {
     let spec_root = std::env::var_os("APCORE_CLI_SPEC_REPO").map_or_else(
-        || PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")),
+        || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")),
         PathBuf::from,
     );
     let fixture: Value = serde_json::from_slice(

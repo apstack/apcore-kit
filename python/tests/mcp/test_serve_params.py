@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.mcp import serve
+from apcore_kit.mcp import serve
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------
@@ -101,9 +101,9 @@ class TestServeTagsPrefix:
         @contextmanager
         def _ctx():
             with (
-                patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-                patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-                patch("apcore_surfaces.mcp.ExecutionRouter"),
+                patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+                patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+                patch("apcore_kit.mcp.ExecutionRouter"),
             ):
                 mock_factory = mock_factory_cls.return_value
                 mock_factory.create_server.return_value = MagicMock()
@@ -165,7 +165,7 @@ class TestServeApprovalForwarding:
         async def notify(*_a, **_kw):
             return None
 
-        with patch("apcore_surfaces.mcp.APCoreMCP") as mock_cls:
+        with patch("apcore_kit.mcp.APCoreMCP") as mock_cls:
             mock_cls.return_value.serve = MagicMock()
             serve(registry, approval_store=store, approval_notify=notify)
 
@@ -174,14 +174,14 @@ class TestServeApprovalForwarding:
         assert kwargs["approval_notify"] is notify
 
     def test_async_serve_forwards_approval_store_and_notify(self, registry):
-        from apcore_surfaces.mcp import async_serve
+        from apcore_kit.mcp import async_serve
 
         store = MagicMock()
 
         async def notify(*_a, **_kw):
             return None
 
-        with patch("apcore_surfaces.mcp.APCoreMCP") as mock_cls:
+        with patch("apcore_kit.mcp.APCoreMCP") as mock_cls:
             async_serve(registry, approval_store=store, approval_notify=notify)
 
         kwargs = mock_cls.call_args.kwargs
@@ -190,9 +190,9 @@ class TestServeApprovalForwarding:
 
     def test_async_serve_forwards_dynamic(self, registry):
         """[Problem D] async_serve gains the dynamic param to match serve()."""
-        from apcore_surfaces.mcp import async_serve
+        from apcore_kit.mcp import async_serve
 
-        with patch("apcore_surfaces.mcp.APCoreMCP") as mock_cls:
+        with patch("apcore_kit.mcp.APCoreMCP") as mock_cls:
             async_serve(registry, dynamic=True)
 
         assert mock_cls.call_args.kwargs["dynamic"] is True
@@ -213,9 +213,9 @@ class TestServeLogLevel:
         @contextmanager
         def _ctx():
             with (
-                patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
-                patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-                patch("apcore_surfaces.mcp.ExecutionRouter"),
+                patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
+                patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+                patch("apcore_kit.mcp.ExecutionRouter"),
             ):
                 mock_factory = mock_factory_cls.return_value
                 mock_factory.create_server.return_value = MagicMock()
@@ -230,26 +230,26 @@ class TestServeLogLevel:
         return _ctx()
 
     def test_log_level_applies_package_logger(self, registry):
-        """When log_level is provided, the apcore_surfaces.mcp logger level is set."""
-        with self._patch_server(), patch("apcore_surfaces.mcp.logging.getLogger") as mock_get_logger:
+        """When log_level is provided, the apcore_kit.mcp logger level is set."""
+        with self._patch_server(), patch("apcore_kit.mcp.logging.getLogger") as mock_get_logger:
             mock_logger = mock_get_logger.return_value
             serve(registry, log_level="DEBUG")
 
-            mock_get_logger.assert_called_with("apcore_surfaces.mcp")
+            mock_get_logger.assert_called_with("apcore_kit.mcp")
             mock_logger.setLevel.assert_called_once_with(logging.DEBUG)
 
     def test_log_level_case_insensitive(self, registry):
         """log_level is case-insensitive ('info' works like 'INFO')."""
-        with self._patch_server(), patch("apcore_surfaces.mcp.logging.getLogger") as mock_get_logger:
+        with self._patch_server(), patch("apcore_kit.mcp.logging.getLogger") as mock_get_logger:
             mock_logger = mock_get_logger.return_value
             serve(registry, log_level="info")
 
-            mock_get_logger.assert_called_with("apcore_surfaces.mcp")
+            mock_get_logger.assert_called_with("apcore_kit.mcp")
             mock_logger.setLevel.assert_called_once_with(logging.INFO)
 
     def test_log_level_not_applied_when_none(self, registry):
         """When log_level is None (default), the package logger level is not changed."""
-        with self._patch_server(), patch("apcore_surfaces.mcp.logging.getLogger") as mock_get_logger:
+        with self._patch_server(), patch("apcore_kit.mcp.logging.getLogger") as mock_get_logger:
             mock_logger = mock_get_logger.return_value
             serve(registry)
 
@@ -257,9 +257,9 @@ class TestServeLogLevel:
 
     def test_log_level_warning(self, registry):
         """log_level='WARNING' sets WARNING level."""
-        with self._patch_server(), patch("apcore_surfaces.mcp.logging.getLogger") as mock_get_logger:
+        with self._patch_server(), patch("apcore_kit.mcp.logging.getLogger") as mock_get_logger:
             mock_logger = mock_get_logger.return_value
             serve(registry, log_level="WARNING")
 
-            mock_get_logger.assert_called_with("apcore_surfaces.mcp")
+            mock_get_logger.assert_called_with("apcore_kit.mcp")
             mock_logger.setLevel.assert_called_once_with(logging.WARNING)

@@ -1,7 +1,7 @@
 """Top-level public-API surface tests.
 
 [D1-001] AsyncTaskBridge, META_TOOL_NAMES, and APCORE_META_TOOL_PREFIX must
-be importable from ``apcore_surfaces.mcp`` directly so the Python public API mirrors
+be importable from ``apcore_kit.mcp`` directly so the Python public API mirrors
 TypeScript's ``src/index.ts:88`` re-export block:
 
     export { AsyncTaskBridge, createAsyncTaskBridge, META_TOOL_NAMES,
@@ -14,19 +14,19 @@ directly.)
 
 from __future__ import annotations
 
-import apcore_surfaces.mcp
+import apcore_kit.mcp
 
 
 class TestAsyncTaskBridgeReExports:
     def test_async_task_bridge_importable_from_top_level(self) -> None:
-        from apcore_surfaces.mcp import AsyncTaskBridge
-        from apcore_surfaces.mcp.server.async_task_bridge import AsyncTaskBridge as Internal
+        from apcore_kit.mcp import AsyncTaskBridge
+        from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge as Internal
 
         assert AsyncTaskBridge is Internal
 
     def test_meta_tool_names_importable_from_top_level(self) -> None:
-        from apcore_surfaces.mcp import META_TOOL_NAMES
-        from apcore_surfaces.mcp.server.async_task_bridge import META_TOOL_NAMES as INTERNAL
+        from apcore_kit.mcp import META_TOOL_NAMES
+        from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES as INTERNAL
 
         assert META_TOOL_NAMES is INTERNAL
         # Sanity: the tuple mirrors the TS list.
@@ -34,8 +34,8 @@ class TestAsyncTaskBridgeReExports:
         assert "__apcore_module_preview" in META_TOOL_NAMES
 
     def test_apcore_meta_tool_prefix_importable_from_top_level(self) -> None:
-        from apcore_surfaces.mcp import APCORE_META_TOOL_PREFIX
-        from apcore_surfaces.mcp.server.async_task_bridge import RESERVED_PREFIX
+        from apcore_kit.mcp import APCORE_META_TOOL_PREFIX
+        from apcore_kit.mcp.server.async_task_bridge import RESERVED_PREFIX
 
         # The TS name is APCORE_META_TOOL_PREFIX; Python's internal symbol is
         # RESERVED_PREFIX. The top-level alias must match the TS name.
@@ -45,6 +45,6 @@ class TestAsyncTaskBridgeReExports:
 
 class TestPublicApiAllList:
     def test_new_re_exports_listed_in_all(self) -> None:
-        assert "AsyncTaskBridge" in apcore_surfaces.mcp.__all__
-        assert "META_TOOL_NAMES" in apcore_surfaces.mcp.__all__
-        assert "APCORE_META_TOOL_PREFIX" in apcore_surfaces.mcp.__all__
+        assert "AsyncTaskBridge" in apcore_kit.mcp.__all__
+        assert "META_TOOL_NAMES" in apcore_kit.mcp.__all__
+        assert "APCORE_META_TOOL_PREFIX" in apcore_kit.mcp.__all__

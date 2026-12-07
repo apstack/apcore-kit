@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-import apcore_surfaces.mcp
-from apcore_surfaces.mcp.adapters.errors import ErrorMapper
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import TransportManager
+import apcore_kit.mcp
+from apcore_kit.mcp.adapters.errors import ErrorMapper
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import TransportManager
 
 # ---------------------------------------------------------------------------
 # Stub error classes (same pattern as tests/server/test_router.py)
@@ -371,7 +371,7 @@ class TestDefaultHostLocalhost:
 
     def test_serve_default_host_is_localhost(self) -> None:
         """serve() function default host parameter is 127.0.0.1."""
-        sig = inspect.signature(apcore_surfaces.mcp.serve)
+        sig = inspect.signature(apcore_kit.mcp.serve)
         host_param = sig.parameters["host"]
         assert (
             host_param.default == "127.0.0.1"

@@ -21,11 +21,11 @@ fi
 cd "$consumers/$project"
 
 if [[ "$project" == workspace ]]; then
-    surfaces=../apcore-surfaces
-    mkdir -p "$surfaces/python"
-    cp "$root/python/"{pyproject.toml,hatch_build.py,README.md,LICENSE,CHANGELOG.md} "$surfaces/python"
-    cp -R "$root/python/src" "$surfaces/python"
-    cp -R "$root/assets" "$surfaces"
+    surfaces=../apcore-kit
+    mkdir -p "$kit/python"
+    cp "$root/python/"{pyproject.toml,hatch_build.py,README.md,LICENSE,CHANGELOG.md} "$kit/python"
+    cp -R "$root/python/src" "$kit/python"
+    cp -R "$root/assets" "$kit"
     if [[ "$mode" == candidate ]]; then
         if [[ "$version" == *-rc.* ]]; then
             for member in fastapi-apcore flask-apcore django-apcore pydantic-ai-apcore; do
@@ -39,24 +39,24 @@ if [[ "$project" == workspace ]]; then
 from importlib.metadata import version
 from sys import argv
 
-from apcore_surfaces import a2a, cli, mcp, toolkit
+from apcore_kit import a2a, cli, mcp, toolkit
 
-assert version("apcore-surfaces") == argv[1]
+assert version("apcore-kit") == argv[1]
 PY
     exit
 fi
 
 configure_npm_candidate() {
-    CANDIDATE="$root/dist/apcore-surfaces-$version.tgz" SDK_VERSION="$version" node --input-type=module <<'JS'
+    CANDIDATE="$root/dist/apcore-kit-$version.tgz" SDK_VERSION="$version" node --input-type=module <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs';
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-const groups = ['dependencies', 'devDependencies'].filter(group => manifest[group]?.['apcore-surfaces']);
-if (groups.length === 0) throw new Error('Consumer must declare apcore-surfaces');
+const groups = ['dependencies', 'devDependencies'].filter(group => manifest[group]?.['apcore-kit']);
+if (groups.length === 0) throw new Error('Consumer must declare apcore-kit');
 for (const group of groups) {
-  manifest[group]['apcore-surfaces'] = 'file:' + process.env.CANDIDATE;
+  manifest[group]['apcore-kit'] = 'file:' + process.env.CANDIDATE;
 }
-if (process.env.SDK_VERSION.includes('-rc.') && manifest.peerDependencies?.['apcore-surfaces']) {
-  manifest.peerDependencies['apcore-surfaces'] = process.env.SDK_VERSION;
+if (process.env.SDK_VERSION.includes('-rc.') && manifest.peerDependencies?.['apcore-kit']) {
+  manifest.peerDependencies['apcore-kit'] = process.env.SDK_VERSION;
 }
 writeFileSync('package.json', JSON.stringify(manifest, null, 2) + '\n');
 JS
@@ -72,7 +72,7 @@ install_npm_consumer() {
     SDK_VERSION="$version" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const manifest = new URL('../../package.json', import.meta.resolve('apcore-surfaces'));
+const manifest = new URL('../../package.json', import.meta.resolve('apcore-kit'));
 assert.equal(JSON.parse(readFileSync(manifest, 'utf8')).version, process.env.SDK_VERSION);
 JS
 }
@@ -90,9 +90,9 @@ case "$language" in
         else
             uv venv --python 3.12 .candidate-venv
             python=.candidate-venv/bin/python
-            package="apcore-surfaces==$python_version"
+            package="apcore-kit==$python_version"
             if [[ "$mode" == candidate ]]; then
-                wheels=("$root/dist/apcore_surfaces-$python_version-"*.whl)
+                wheels=("$root/dist/apcore_kit-$python_version-"*.whl)
                 if [[ ${#wheels[@]} != 1 || ! -f "${wheels[0]}" ]]; then
                     echo "Expected one candidate wheel for Python $version" >&2
                     exit 2
@@ -105,7 +105,7 @@ case "$language" in
             uv pip install --python "$python" "$package" -e '.[all,dev]' "$@"
         fi
         uv pip check --python "$python"
-        "$python" -c 'from importlib.metadata import version; import sys; assert version("apcore-surfaces") == sys.argv[1]' "$python_version"
+        "$python" -c 'from importlib.metadata import version; import sys; assert version("apcore-kit") == sys.argv[1]' "$python_version"
         "$python" -m pytest -q --tb=short
         ;;
     typescript)
@@ -128,8 +128,8 @@ case "$language" in
     rust)
         cargo_flags=(--all-features)
         if [[ "$mode" == candidate ]]; then
-            tar -xf "$root/dist/apcore-surfaces-$version.crate" -C "$consumers"
-            cargo_config=(--config "patch.crates-io.apcore-surfaces.path='$consumers/apcore-surfaces-$version'")
+            tar -xf "$root/dist/apcore-kit-$version.crate" -C "$consumers"
+            cargo_config=(--config "patch.crates-io.apcore-kit.path='$consumers/apcore-kit-$version'")
             if [[ "$version" == *-rc.* ]]; then
                 python3 "$root/scripts/release.py" allow-prerelease Cargo.toml "$version"
             fi
@@ -139,7 +139,7 @@ case "$language" in
             cargo_flags+=(--locked)
         fi
         cargo check --all-targets "${cargo_flags[@]}"
-        cargo tree -i "apcore-surfaces@$version" "${cargo_flags[@]}" > /dev/null
+        cargo tree -i "apcore-kit@$version" "${cargo_flags[@]}" > /dev/null
         cargo test "${cargo_flags[@]}"
         ;;
     *)

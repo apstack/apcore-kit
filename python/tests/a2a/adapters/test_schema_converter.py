@@ -2,7 +2,7 @@
 
 import pytest
 
-from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+from apcore_kit.a2a.adapters.schema import SchemaConverter
 from tests.a2a.conftest import ModuleDescriptor
 
 

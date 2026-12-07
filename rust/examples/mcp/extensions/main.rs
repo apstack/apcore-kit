@@ -26,7 +26,7 @@ use std::sync::Arc;
 use apcore::config::Config;
 use apcore::executor::Executor;
 use apcore::registry::registry::Registry;
-use apcore_surfaces::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
+use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()

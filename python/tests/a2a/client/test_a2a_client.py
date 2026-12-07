@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.a2a.client.client import A2AClient, _raise_jsonrpc_error
-from apcore_surfaces.a2a.client.exceptions import (
+from apcore_kit.a2a.client.client import A2AClient, _raise_jsonrpc_error
+from apcore_kit.a2a.client.exceptions import (
     A2AClientError,
     A2AConnectionError,
     A2ADiscoveryError,
@@ -340,7 +340,7 @@ async def test_stream_message_raises_on_a_mid_stream_error_frame():
 
     import pytest
 
-    from apcore_surfaces.a2a.client.exceptions import TaskNotFoundError
+    from apcore_kit.a2a.client.exceptions import TaskNotFoundError
 
     lines = [
         _frame("TASK_STATE_WORKING"),

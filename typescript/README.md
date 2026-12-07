@@ -1,11 +1,11 @@
-# APCore Surfaces for TypeScript
+# APCore Kit for TypeScript
 
 ```sh
-npm install apcore-surfaces
+npm install apcore-kit
 ```
 
-Import the Toolkit from `apcore-surfaces/toolkit` or the package root. Browser and edge consumers use `apcore-surfaces/toolkit/browser`. Server and command-line integrations are available from `apcore-surfaces/mcp`, `apcore-surfaces/a2a`, and `apcore-surfaces/cli`.
+Import Core from `apcore-kit/core`, the Toolkit from `apcore-kit/toolkit` or the package root, and browser-safe code from `apcore-kit/toolkit/browser`. Server and command-line integrations are available from `apcore-kit/mcp`, `apcore-kit/a2a`, and `apcore-kit/cli`. Core's Node-only entries live under `apcore-kit/core/{full,config,discovery,sys-modules,events,compiler}`.
 
 The package installs the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` commands. The CLI's keyring-based device login requires a separate `keytar` installation. To use file-based login storage, set `auth.device.token_storage` to `file`.
 
-[APCore Surfaces documentation](https://surfaces.apstack.org/)
+[APCore Kit documentation](https://kit.apstack.org/)

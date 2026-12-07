@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.a2a.adapters.errors import ErrorMapper
-from apcore_surfaces.a2a.adapters.parts import PartConverter
-from apcore_surfaces.a2a.adapters.schema import SchemaConverter
-from apcore_surfaces.a2a.server.executor import ApCoreAgentExecutor
+from apcore_kit.a2a.adapters.errors import ErrorMapper
+from apcore_kit.a2a.adapters.parts import PartConverter
+from apcore_kit.a2a.adapters.schema import SchemaConverter
+from apcore_kit.a2a.server.executor import ApCoreAgentExecutor
 
 from . import _server
 from ._spec import load_fixture

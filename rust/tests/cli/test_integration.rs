@@ -1,6 +1,6 @@
 // apcore-cli — Integration tests: cross-component interactions.
 
-use apcore_surfaces::cli::{
+use apcore_kit::cli::{
     config::ConfigResolver,
     output::{format_exec_result, format_module_list},
     ref_resolver::resolve_refs,

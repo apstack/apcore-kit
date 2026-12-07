@@ -7,7 +7,7 @@ test corresponds to a finding from the 2026-05-08 audit.
 
 from __future__ import annotations
 
-import apcore_surfaces.cli
+import apcore_kit.cli
 
 
 def test_apcli_subcommand_names_reexported() -> None:
@@ -16,22 +16,22 @@ def test_apcli_subcommand_names_reexported() -> None:
     Rust re-exports it via ``pub use builtin_group::{APCLI_SUBCOMMAND_NAMES,
     RESERVED_GROUP_NAMES}`` (lib.rs); Python must expose the same set.
     """
-    from apcore_surfaces.cli import APCLI_SUBCOMMAND_NAMES
+    from apcore_kit.cli import APCLI_SUBCOMMAND_NAMES
 
     assert isinstance(APCLI_SUBCOMMAND_NAMES, frozenset)
     assert "list" in APCLI_SUBCOMMAND_NAMES
     assert "describe" in APCLI_SUBCOMMAND_NAMES
-    assert "APCLI_SUBCOMMAND_NAMES" in apcore_surfaces.cli.__all__
+    assert "APCLI_SUBCOMMAND_NAMES" in apcore_kit.cli.__all__
 
 
 def test_apcli_config_typed_dict_reexported() -> None:
     """D1-W2: ``ApcliConfig`` TypedDict is re-exported (parity with TS/Rust)."""
-    from apcore_surfaces.cli import ApcliConfig
+    from apcore_kit.cli import ApcliConfig
 
     # TypedDict instances are dicts at runtime; verify the shape declaration.
     cfg: ApcliConfig = {"mode": "all", "include": ["health"]}
     assert cfg["mode"] == "all"
-    assert "ApcliConfig" in apcore_surfaces.cli.__all__
+    assert "ApcliConfig" in apcore_kit.cli.__all__
 
 
 def test_register_config_namespace_helper_reexported() -> None:
@@ -40,13 +40,13 @@ def test_register_config_namespace_helper_reexported() -> None:
     Mirrors apcore-cli-typescript's ``registerConfigNamespace`` /
     ``DEFAULTS`` exports and apcore-cli-rust's ``DEFAULTS`` const.
     """
-    from apcore_surfaces.cli import DEFAULTS, register_config_namespace
+    from apcore_kit.cli import DEFAULTS, register_config_namespace
 
     assert callable(register_config_namespace)
     assert isinstance(DEFAULTS, dict)
     assert {"help_text_max_length", "approval_timeout", "group_depth"} <= set(DEFAULTS.keys())
-    assert "register_config_namespace" in apcore_surfaces.cli.__all__
-    assert "DEFAULTS" in apcore_surfaces.cli.__all__
+    assert "register_config_namespace" in apcore_kit.cli.__all__
+    assert "DEFAULTS" in apcore_kit.cli.__all__
 
 
 def test_apcli_group_error_reexported() -> None:
@@ -54,13 +54,13 @@ def test_apcli_group_error_reexported() -> None:
 
     Cross-SDK parity with apcore-cli-rust which re-exports
     ``ApcliGroupError`` from ``lib.rs``. Embedders should be able to
-    catch this typed error without reaching into ``apcore_surfaces.cli.builtin_group``.
+    catch this typed error without reaching into ``apcore_kit.cli.builtin_group``.
     Must remain a ``ValueError`` subclass for back-compat.
     """
-    from apcore_surfaces.cli import ApcliGroupError
+    from apcore_kit.cli import ApcliGroupError
 
     assert issubclass(ApcliGroupError, ValueError)
-    assert "ApcliGroupError" in apcore_surfaces.cli.__all__
+    assert "ApcliGroupError" in apcore_kit.cli.__all__
 
 
 def test_dispatcher_symbols_reexported() -> None:
@@ -71,7 +71,7 @@ def test_dispatcher_symbols_reexported() -> None:
     ``set_docs_url``. Python must expose the same set so embedders do not
     have to import from private submodules.
     """
-    from apcore_surfaces.cli import (
+    from apcore_kit.cli import (
         build_module_command,
         collect_input,
         set_audit_logger,
@@ -89,4 +89,4 @@ def test_dispatcher_symbols_reexported() -> None:
         ("set_docs_url", set_docs_url),
     ]:
         assert callable(obj), f"{name} should be callable"
-        assert name in apcore_surfaces.cli.__all__, f"{name} should be in __all__"
+        assert name in apcore_kit.cli.__all__, f"{name} should be in __all__"

@@ -18,7 +18,7 @@ from pages_release import (
 from release import NAME, SDK_REGISTRIES, selected_artifacts
 
 
-REPO = "apstack/apcore-surfaces"
+REPO = "apstack/apcore-kit"
 INITIAL = {sdk: "0.1.0" for sdk in SDK_REGISTRIES}
 
 
@@ -27,7 +27,7 @@ def receipt(versions, commit):
         "package": NAME,
         "commit": commit * 40,
         "versions": versions,
-        "tags": {sdk: f"surfaces/{sdk}/v{version}" for sdk, version in versions.items()},
+        "tags": {sdk: f"kit/{sdk}/v{version}" for sdk, version in versions.items()},
         "files": {
             registry: {filename: "a" * 64 for filename in filenames}
             for registry, filenames in selected_artifacts(versions).items()
@@ -74,23 +74,9 @@ class PagesReleaseTest(unittest.TestCase):
             patch("pages_release.verified_release", return_value=receipt({"rust": "0.1.1"}, "b")),
             patch("pages_release.latest_deployed_versions", return_value={}),
             patch("pages_release.recent_receipt_runs", return_value=[]),
-            patch("pages_release.verify_manifest", return_value={"registries": {}}),
             self.assertRaisesRegex(ValueError, "No previously deployed or retained stable release receipt for python, typescript"),
         ):
             resolve_versions(REPO, "101", [])
-
-    def test_first_independent_release_can_use_verified_public_baseline(self):
-        with (
-            patch("pages_release.verified_release", return_value=receipt({"rust": "0.1.1"}, "b")),
-            patch("pages_release.latest_deployed_versions", return_value={}),
-            patch("pages_release.recent_receipt_runs", return_value=[]),
-            patch("pages_release.verify_manifest", return_value={
-                "registries": {"pypi": {"status": "verified"}, "npm": {"status": "verified"}},
-            }) as verify,
-        ):
-            result = resolve_versions(REPO, "101", [])
-        self.assertEqual(result["versions"], {**INITIAL, "rust": "0.1.1"})
-        self.assertEqual(verify.call_args.args[0]["versions"], {"python": "0.1.0", "typescript": "0.1.0"})
 
     def test_deployed_baseline_survives_expired_release_receipts(self):
         with (

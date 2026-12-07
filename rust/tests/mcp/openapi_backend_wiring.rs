@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use apcore::registry::registry::Registry;
-use apcore_surfaces::mcp::openapi_backend::{
+use apcore_kit::mcp::openapi_backend::{
     build_openapi_backend_from_config, openapi_backend_from_spec, OpenAPIBackendOptions,
 };
 use serde_json::json;
@@ -122,7 +122,7 @@ async fn build_async_with_no_backend_and_no_config_bus_errors_like_build() {
     // No --extensions-dir equivalent, no mcp.openapi on the Config Bus in
     // this bare test environment: build_async must fail with the same
     // BackendResolution error the plain, synchronous build() raises.
-    let result = apcore_surfaces::mcp::APCoreMCPBuilder::default()
+    let result = apcore_kit::mcp::APCoreMCPBuilder::default()
         .build_async()
         .await;
     let err = match result {

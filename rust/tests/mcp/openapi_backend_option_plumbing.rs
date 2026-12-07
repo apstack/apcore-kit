@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use apcore::{Context, Registry};
-use apcore_surfaces::mcp::openapi_backend::{
+use apcore_kit::mcp::openapi_backend::{
     build_openapi_backend_from_config, openapi_backend, openapi_backend_from_spec,
     OpenAPIBackendOptions,
 };

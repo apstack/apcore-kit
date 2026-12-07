@@ -26,12 +26,12 @@ from pydantic import BaseModel
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from apcore_surfaces.a2a import A2AClient
-from apcore_surfaces.a2a.adapters.errors import ErrorMapper
-from apcore_surfaces.a2a.adapters.parts import PartConverter
-from apcore_surfaces.a2a.adapters.schema import SchemaConverter
-from apcore_surfaces.a2a.server.executor import ApCoreAgentExecutor
-from apcore_surfaces.a2a.server.factory import (
+from apcore_kit.a2a import A2AClient
+from apcore_kit.a2a.adapters.errors import ErrorMapper
+from apcore_kit.a2a.adapters.parts import PartConverter
+from apcore_kit.a2a.adapters.schema import SchemaConverter
+from apcore_kit.a2a.server.executor import ApCoreAgentExecutor
+from apcore_kit.a2a.server.factory import (
     A2AServerFactory,
     A2ATaskStore,
     _ObservedTaskStore,

@@ -1,6 +1,6 @@
 //! Integration tests for the adapters module.
 
-use apcore_surfaces::mcp::{AnnotationMapper, ErrorMapper, SchemaConverter};
+use apcore_kit::mcp::{AnnotationMapper, ErrorMapper, SchemaConverter};
 use serde_json::json;
 
 // ---- AnnotationMapper integration tests ------------------------------------

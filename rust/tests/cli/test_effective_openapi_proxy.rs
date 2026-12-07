@@ -1,6 +1,6 @@
 use apcore::{Config, Executor, Registry};
-use apcore_surfaces::cli::{detect_effective_proxy_hazards, detect_proxy_hazards};
-use apcore_surfaces::toolkit::{HTTPProxyRegistryWriter, OpenAPIScanner, ScanOptions};
+use apcore_kit::cli::{detect_effective_proxy_hazards, detect_proxy_hazards};
+use apcore_kit::toolkit::{HTTPProxyRegistryWriter, OpenAPIScanner, ScanOptions};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

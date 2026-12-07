@@ -13,7 +13,7 @@ import json
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit.formatting.tabular import format_csv, format_jsonl
+from apcore_kit.toolkit.formatting.tabular import format_csv, format_jsonl
 
 _CONFORMANCE_DIR = shared_fixtures("toolkit")
 

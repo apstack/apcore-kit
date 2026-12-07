@@ -5,7 +5,7 @@ Cross-language fixture lives at
 shared verbatim with the TypeScript and Rust SDK runners.
 
 Targets the per-module ``click.Command`` produced by
-:func:`apcore_surfaces.cli.cli.build_module_command`. For every case the runner
+:func:`apcore_kit.cli.cli.build_module_command`. For every case the runner
 parses ``args``, lets the command flow into ``Sandbox.execute`` (which calls
 ``executor.call(module_id, merged)``), and asserts that the captured
 ``merged`` dict contains every expected snake_case key with the expected
@@ -25,7 +25,7 @@ import pytest
 from click.testing import CliRunner
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.cli.cli import build_module_command
+from apcore_kit.cli.cli import build_module_command
 
 _SPEC_OVERRIDE = os.environ.get("APCORE_CLI_SPEC_REPO")
 FIXTURE_PATH = (

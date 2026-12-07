@@ -16,7 +16,7 @@ from __future__ import annotations
 import pytest
 from apcore import ModuleAnnotations, ModuleDescriptor
 
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.factory import MCPServerFactory
 from tests.mcp.conformance_fixtures import load_fixture
 
 _FIXTURE = load_fixture("tool_mapping.json")

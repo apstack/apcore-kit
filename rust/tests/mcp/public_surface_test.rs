@@ -7,11 +7,11 @@
 
 #[test]
 fn mcp_defaults_is_exported_at_crate_root() {
-    // [D1-001] `apcore_surfaces::mcp::MCP_DEFAULTS` (Python) and
+    // [D1-001] `apcore_kit::mcp::MCP_DEFAULTS` (Python) and
     // `MCP_DEFAULTS` (TypeScript) are top-level constants. Rust exposes
     // the same data through the `mcp_defaults()` function — verify the
     // re-export compiles and returns the expected shape.
-    use apcore_surfaces::mcp::mcp_defaults;
+    use apcore_kit::mcp::mcp_defaults;
 
     let defaults = mcp_defaults();
     assert_eq!(defaults["transport"], "stdio");
@@ -32,17 +32,17 @@ fn mcp_defaults_is_exported_at_crate_root() {
 fn meta_tool_names_is_exported_at_crate_root() {
     // [D1-002] Python and TypeScript SDKs expose `META_TOOL_NAMES` as a
     // top-level constant listing all five apcore meta-tool identifiers.
-    use apcore_surfaces::mcp::META_TOOL_NAMES;
+    use apcore_kit::mcp::META_TOOL_NAMES;
 
     assert_eq!(META_TOOL_NAMES.len(), 5);
     // Every entry should be a meta-tool name carrying the apcore meta
     // prefix.
     for name in META_TOOL_NAMES.iter() {
         assert!(
-            name.starts_with(apcore_surfaces::mcp::APCORE_META_TOOL_PREFIX),
+            name.starts_with(apcore_kit::mcp::APCORE_META_TOOL_PREFIX),
             "expected {} to begin with {}",
             name,
-            apcore_surfaces::mcp::APCORE_META_TOOL_PREFIX,
+            apcore_kit::mcp::APCORE_META_TOOL_PREFIX,
         );
     }
 }
@@ -55,7 +55,7 @@ fn async_task_bridge_is_exported_at_crate_root() {
     // a real bridge is covered by the server-level tests because the
     // constructor takes live apcore executor handles.
     fn _assert_type<T>() {}
-    _assert_type::<apcore_surfaces::mcp::AsyncTaskBridge>();
+    _assert_type::<apcore_kit::mcp::AsyncTaskBridge>();
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn output_format_is_exported_at_crate_root() {
     // `server::router::OutputFormat`, so the documented call in README.md
     // cannot be written without a crate-root re-export — every other type in a
     // public builder signature has one.
-    use apcore_surfaces::mcp::OutputFormat;
+    use apcore_kit::mcp::OutputFormat;
     use std::str::FromStr;
 
     assert_eq!(OutputFormat::default(), OutputFormat::Json);

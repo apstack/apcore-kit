@@ -45,7 +45,7 @@ use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_surfaces::a2a::{APCoreA2AConfig, APCoreA2AError, BackendSource};
+use apcore_kit::a2a::{APCoreA2AConfig, APCoreA2AError, BackendSource};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -112,7 +112,7 @@ async fn main() {
     println!("  Health:      {}/health", config.url);
     println!("  Explorer UI: {}/explorer", config.url);
 
-    match apcore_surfaces::a2a::serve(source, config).await {
+    match apcore_kit::a2a::serve(source, config).await {
         Ok(()) => {}
         Err(APCoreA2AError::EmptyRegistry) => {
             // Unreachable here (the registry always has demo.greet), but kept so

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.mcp.adapters.annotations import AnnotationMapper
+from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 from tests.mcp.conftest import ModuleAnnotations
 
 
@@ -166,7 +166,7 @@ class TestAnnotationMapper:
 
     def test_default_annotations_contains_streaming(self) -> None:
         """DEFAULT_ANNOTATIONS contains streaming key."""
-        from apcore_surfaces.mcp.adapters.annotations import DEFAULT_ANNOTATIONS
+        from apcore_kit.mcp.adapters.annotations import DEFAULT_ANNOTATIONS
 
         assert "streaming" in DEFAULT_ANNOTATIONS
         assert DEFAULT_ANNOTATIONS["streaming"] is False

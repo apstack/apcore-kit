@@ -91,7 +91,7 @@ If apcore-mcp is not built:
 
 **User journey (after):**
 1. Maya writes an apcore module (same as before).
-2. Maya runs `pip install 'apcore-surfaces[mcp]'`.
+2. Maya runs `pip install 'apcore-kit[mcp]'`.
 3. Maya adds 3 lines of code: import, create registry, call `serve(registry)`.
 4. Claude Desktop connects. All modules are available as tools. Annotations are preserved.
 5. Maya also calls `to_openai_tools(registry)` to get OpenAI-compatible definitions for her chatbot.
@@ -317,7 +317,7 @@ The `requires_approval` annotation is not a native MCP annotation but is preserv
 
 ```python
 from apcore import Registry
-from apcore_surfaces.mcp import serve
+from apcore_kit.mcp import serve
 
 registry = Registry(extensions_dir="./extensions")
 registry.discover()
@@ -385,7 +385,7 @@ serve(registry)
 
 ```python
 from apcore import Registry
-from apcore_surfaces.mcp import to_openai_tools
+from apcore_kit.mcp import to_openai_tools
 
 registry = Registry(extensions_dir="./extensions")
 registry.discover()
@@ -426,23 +426,23 @@ tools = to_openai_tools(registry)
 
 **Title:** Command-line interface for launching apcore-mcp server
 
-**Description:** Provide a `python -m apcore_surfaces.mcp` (or `apcore-mcp`) CLI command that discovers modules from a specified directory and starts the MCP Server. This enables stdio-based usage in MCP client configurations without writing any Python code.
+**Description:** Provide a `python -m apcore_kit.mcp` (or `apcore-mcp`) CLI command that discovers modules from a specified directory and starts the MCP Server. This enables stdio-based usage in MCP client configurations without writing any Python code.
 
 ```bash
 # Simplest usage
-python -m apcore_surfaces.mcp --extensions-dir ./extensions
+python -m apcore_kit.mcp --extensions-dir ./extensions
 
 # With Streamable HTTP transport
-python -m apcore_surfaces.mcp --extensions-dir ./extensions --transport streamable-http --port 8000
+python -m apcore_kit.mcp --extensions-dir ./extensions --transport streamable-http --port 8000
 
 # With SSE transport
-python -m apcore_surfaces.mcp --extensions-dir ./extensions --transport sse --port 8000
+python -m apcore_kit.mcp --extensions-dir ./extensions --transport sse --port 8000
 ```
 
 **User Story:** As an AI agent builder configuring Claude Desktop, I want to point to a command-line executable for the MCP server, so that I can configure it in `claude_desktop_config.json` without writing a Python script.
 
 **Acceptance Criteria:**
-1. `python -m apcore_surfaces.mcp --extensions-dir ./extensions` starts an MCP server over stdio.
+1. `python -m apcore_kit.mcp --extensions-dir ./extensions` starts an MCP server over stdio.
 2. The `--transport` flag accepts `stdio`, `streamable-http`, and `sse`.
 3. The `--host` and `--port` flags configure network transports.
 4. The `--help` flag displays usage information.
@@ -992,7 +992,7 @@ The wire format uses camelCase (`retryable`, `aiGuidance`, `userFixable`, `sugge
 3. `serve(registry, strategy="internal")` creates an Executor with the internal strategy (no ACL/approval).
 4. `serve(registry)` without strategy uses `"standard"` (default, full 11-step pipeline).
 5. `serve(executor, strategy="testing")` logs WARNING "strategy parameter ignored when Executor is provided" and uses the Executor's own strategy.
-6. CLI: `python -m apcore_surfaces.mcp --strategy testing` selects the testing strategy.
+6. CLI: `python -m apcore_kit.mcp --strategy testing` selects the testing strategy.
 7. Config Bus: `mcp.pipeline.strategy: "testing"` in apcore.yaml selects the strategy.
 8. Invalid strategy name raises `ValueError` with valid choices listed.
 
@@ -1220,7 +1220,7 @@ extra as its own `\n\n`-separated paragraph while Python joins them with `\n`.
 
 **Acceptance Criteria:**
 1. `rich_description` defaults to `False` (backward-compatible).
-2. When enabled and apcore-toolkit is installed (`pip install 'apcore-surfaces[mcp]'` / `optionalDependencies` in TS / linked at build time in Rust), `Tool.description` and OpenAI `function.description` are the Markdown output of `apcore_toolkit.format_module(style=Markdown)` (Python+Rust) or the canonical port (TS).
+2. When enabled and apcore-toolkit is installed (`pip install 'apcore-kit[mcp]'` / `optionalDependencies` in TS / linked at build time in Rust), `Tool.description` and OpenAI `function.description` are the Markdown output of `apcore_toolkit.format_module(style=Markdown)` (Python+Rust) or the canonical port (TS).
 3. When apcore-toolkit is not installed, the factory falls back to plain text and emits ONE warning per factory instance.
 4. TS callers must `await MCPServerFactory.prepare()` once at startup to prime the lazy Markdown import; Python/Rust expose `prepare()` as a parity no-op.
 5. `embed_annotations` + `rich_description` together append the annotation suffix AFTER the Markdown block, separated by a blank line.
@@ -1252,7 +1252,7 @@ extra as its own `\n\n`-separated paragraph while Python joins them with `\n`.
 
 **Title:** First-class `apcore_mcp.markdown` rendering helpers.
 
-**Description:** Exposes the Markdown rendering helpers used internally by F-047 as a public submodule (`apcore_mcp.markdown` / TS `"apcore-mcp"` named exports / Rust `apcore_surfaces::mcp::markdown`) so callers can render module descriptors to canonical apcore-toolkit Markdown outside the bridge — e.g., for documentation generation or for embedding rendered descriptions in custom UIs.
+**Description:** Exposes the Markdown rendering helpers used internally by F-047 as a public submodule (`apcore_mcp.markdown` / TS `"apcore-mcp"` named exports / Rust `apcore_kit::mcp::markdown`) so callers can render module descriptors to canonical apcore-toolkit Markdown outside the bridge — e.g., for documentation generation or for embedding rendered descriptions in custom UIs.
 
 **User Story:** As a docs generator author, I want to call the same Markdown renderer apcore-mcp uses internally so my generated docs and the bridge's tool descriptions stay in lockstep.
 
@@ -1421,7 +1421,7 @@ extra as its own `\n\n`-separated paragraph while Python joins them with `\n`.
 
 ```python
 from apcore import Registry
-from apcore_surfaces.mcp import serve
+from apcore_kit.mcp import serve
 
 registry = Registry(extensions_dir="./extensions")
 registry.discover()
@@ -1434,7 +1434,7 @@ serve(registry)
 
 ```python
 from apcore import Registry, Executor, ACL, ACLRule
-from apcore_surfaces.mcp import serve
+from apcore_kit.mcp import serve
 
 registry = Registry(extensions_dir="./extensions")
 registry.discover()
@@ -1454,7 +1454,7 @@ serve(executor, transport="streamable-http", host="0.0.0.0", port=8000)
 ```python
 from openai import OpenAI
 from apcore import Registry, Executor
-from apcore_surfaces.mcp import to_openai_tools
+from apcore_kit.mcp import to_openai_tools
 
 registry = Registry(extensions_dir="./extensions")
 registry.discover()
@@ -1589,7 +1589,7 @@ for tool_call in response.choices[0].message.tool_calls:
 - Transport support: stdio, Streamable HTTP, SSE
 - `serve()` function for MCP Server launch
 - `to_openai_tools()` function for OpenAI tool list export
-- CLI entry point (`python -m apcore_surfaces.mcp`)
+- CLI entry point (`python -m apcore_kit.mcp`)
 - Dynamic tool registration via Registry events
 - Structured logging
 
@@ -1652,7 +1652,7 @@ for tool_call in response.choices[0].message.tool_calls:
 The following must all be true before the v0.1.0 release:
 
 1. All P0 features (F-001 through F-009) pass their acceptance criteria.
-2. Test coverage >= 90% on core logic (`python/src/apcore_surfaces/mcp`).
+2. Test coverage >= 90% on core logic (`python/src/apcore_kit/mcp`).
 3. Verified working with Claude Desktop via stdio transport.
 4. Verified working with at least one HTTP-based MCP client via Streamable HTTP transport.
 5. `to_openai_tools()` output verified with OpenAI API (`gpt-4o` model).
@@ -1682,11 +1682,11 @@ The following must all be true before the v0.1.0 release:
 | Schema mapping accuracy | 100% field correctness | At launch | Automated test suite: every `ModuleDescriptor` field mapped and verified |
 | Time from install to working MCP server | < 5 minutes | At launch | Timed walkthrough with quickstart guide |
 | Lines of user code required for basic MCP server | <= 5 lines | At launch | Count lines in quickstart example |
-| Package core logic size | 500-1,200 lines | At launch | `cloc python/src/apcore_surfaces/mcp --exclude-dir=tests` |
+| Package core logic size | 500-1,200 lines | At launch | `cloc python/src/apcore_kit/mcp --exclude-dir=tests` |
 | Test coverage | >= 90% line coverage | At launch | `pytest --cov` report |
 | P0 feature completion | 9/9 | At launch | Feature checklist |
 | MCP client compatibility | >= 2 verified clients | At launch | Manual testing log |
-| PyPI release | Published and installable | At launch | `pip install 'apcore-surfaces[mcp]'` succeeds |
+| PyPI release | Published and installable | At launch | `pip install 'apcore-kit[mcp]'` succeeds |
 
 ### 11.2 Qualitative Success Indicators
 

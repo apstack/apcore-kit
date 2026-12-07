@@ -1,7 +1,7 @@
 // apcore-cli — Integration tests for shell completion and man page commands.
 // Protocol spec: FE-10 (FR-SHELL-001, FR-SHELL-002)
 
-use apcore_surfaces::cli::shell::{register_completion_command, register_man_command, ShellError};
+use apcore_kit::cli::shell::{register_completion_command, register_man_command, ShellError};
 use clap::Command;
 use clap_complete::Shell;
 
@@ -41,21 +41,21 @@ fn test_compose_registrars_adds_man() {
 #[test]
 fn test_completion_bash_outputs_nonempty() {
     let mut cmd = make_root_cmd();
-    let output = apcore_surfaces::cli::shell::cmd_completion(Shell::Bash, "apcore-cli", &mut cmd);
+    let output = apcore_kit::cli::shell::cmd_completion(Shell::Bash, "apcore-cli", &mut cmd);
     assert!(!output.is_empty(), "bash completion must not be empty");
 }
 
 #[test]
 fn test_completion_zsh_outputs_nonempty() {
     let mut cmd = make_root_cmd();
-    let output = apcore_surfaces::cli::shell::cmd_completion(Shell::Zsh, "apcore-cli", &mut cmd);
+    let output = apcore_kit::cli::shell::cmd_completion(Shell::Zsh, "apcore-cli", &mut cmd);
     assert!(!output.is_empty(), "zsh completion must not be empty");
 }
 
 #[test]
 fn test_completion_fish_outputs_nonempty() {
     let mut cmd = make_root_cmd();
-    let output = apcore_surfaces::cli::shell::cmd_completion(Shell::Fish, "apcore-cli", &mut cmd);
+    let output = apcore_kit::cli::shell::cmd_completion(Shell::Fish, "apcore-cli", &mut cmd);
     assert!(!output.is_empty(), "fish completion must not be empty");
 }
 
@@ -63,7 +63,7 @@ fn test_completion_fish_outputs_nonempty() {
 fn test_completion_invalid_shell_rejected_at_parse() {
     // clap rejects unknown shell values at parse time; verify the arg definition
     // uses a value_parser that does not accept arbitrary strings.
-    use apcore_surfaces::cli::shell::completion_command;
+    use apcore_kit::cli::shell::completion_command;
     let cmd = completion_command();
     let shell_arg = cmd.get_arguments().find(|a| a.get_id() == "shell");
     assert!(
@@ -82,7 +82,7 @@ fn test_completion_invalid_shell_rejected_at_parse() {
 
 #[test]
 fn test_man_command_outputs_nonempty_for_known_builtin() {
-    use apcore_surfaces::cli::shell::cmd_man;
+    use apcore_kit::cli::shell::cmd_man;
     let root = make_root_cmd();
     let result = cmd_man("list", &root, "apcore-cli", "0.2.0");
     assert!(result.is_ok(), "man for known builtin 'list' must succeed");
@@ -93,7 +93,7 @@ fn test_man_command_outputs_nonempty_for_known_builtin() {
 
 #[test]
 fn test_man_command_outputs_nonempty_for_exec() {
-    use apcore_surfaces::cli::shell::cmd_man;
+    use apcore_kit::cli::shell::cmd_man;
     let root = make_root_cmd();
     let result = cmd_man("exec", &root, "apcore-cli", "0.2.0");
     assert!(result.is_ok(), "man for 'exec' must succeed");
@@ -106,7 +106,7 @@ fn test_man_command_outputs_nonempty_for_exec() {
 
 #[test]
 fn test_man_command_unknown_returns_error() {
-    use apcore_surfaces::cli::shell::cmd_man;
+    use apcore_kit::cli::shell::cmd_man;
     let root = make_root_cmd();
     let result = cmd_man("bogus-command", &root, "apcore-cli", "0.2.0");
     assert!(result.is_err());
@@ -121,7 +121,7 @@ fn test_completion_bash_valid_syntax() {
     // Validate bash completion script with `bash -n`.
     use std::io::Write;
     let mut cmd = make_root_cmd();
-    let script = apcore_surfaces::cli::shell::cmd_completion(Shell::Bash, "apcore-cli", &mut cmd);
+    let script = apcore_kit::cli::shell::cmd_completion(Shell::Bash, "apcore-cli", &mut cmd);
     let mut tmpfile = tempfile::NamedTempFile::new().unwrap();
     tmpfile.write_all(script.as_bytes()).unwrap();
     let status = std::process::Command::new("bash")
@@ -147,7 +147,7 @@ fn build_program_man_page_generates_roff() {
             .arg(clap::Arg::new("name").long("name").help("Your name")),
     );
     let roff =
-        apcore_surfaces::cli::shell::build_program_man_page(&cmd, "test-cli", "1.0.0", None, None);
+        apcore_kit::cli::shell::build_program_man_page(&cmd, "test-cli", "1.0.0", None, None);
     assert!(roff.contains(".TH \"TEST-CLI\""));
     assert!(roff.contains(".SH COMMANDS"));
     assert!(roff.contains("hello"));
@@ -164,14 +164,14 @@ fn build_program_man_page_includes_nested() {
         ),
     );
     let roff =
-        apcore_surfaces::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
+        apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
     assert!(roff.contains("mycli grp sub"));
 }
 
 #[test]
 fn build_program_man_page_uses_explicit_description() {
     let cmd = clap::Command::new("mycli").about("Default desc");
-    let roff = apcore_surfaces::cli::shell::build_program_man_page(
+    let roff = apcore_kit::cli::shell::build_program_man_page(
         &cmd,
         "mycli",
         "1.0.0",
@@ -185,7 +185,7 @@ fn build_program_man_page_uses_explicit_description() {
 fn build_program_man_page_includes_environment() {
     let cmd = clap::Command::new("mycli");
     let roff =
-        apcore_surfaces::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
+        apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
     assert!(roff.contains(".SH ENVIRONMENT"));
     assert!(roff.contains("APCORE_EXTENSIONS_ROOT"));
 }
@@ -194,7 +194,7 @@ fn build_program_man_page_includes_environment() {
 fn build_program_man_page_includes_exit_codes() {
     let cmd = clap::Command::new("mycli");
     let roff =
-        apcore_surfaces::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
+        apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
     assert!(roff.contains(".SH EXIT CODES"));
     assert!(roff.contains("\\fB0\\fR"));
     assert!(roff.contains("\\fB130\\fR"));
@@ -205,11 +205,11 @@ fn build_program_man_page_includes_exit_codes() {
 #[test]
 fn has_man_flag_detects_flag() {
     let args: Vec<String> = vec!["--help".into(), "--man".into()];
-    assert!(apcore_surfaces::cli::shell::has_man_flag(&args));
+    assert!(apcore_kit::cli::shell::has_man_flag(&args));
 }
 
 #[test]
 fn has_man_flag_returns_false_when_absent() {
     let args: Vec<String> = vec!["--help".into()];
-    assert!(!apcore_surfaces::cli::shell::has_man_flag(&args));
+    assert!(!apcore_kit::cli::shell::has_man_flag(&args));
 }

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from apcore.config import Config
 
-from apcore_surfaces.mcp.config import MCP_DEFAULTS, MCP_ENV_PREFIX, MCP_NAMESPACE, register_mcp_namespace
+from apcore_kit.mcp.config import MCP_DEFAULTS, MCP_ENV_PREFIX, MCP_NAMESPACE, register_mcp_namespace
 
 
 class TestMcpConfigNamespace:
     """Test that the mcp namespace is registered with the Config Bus."""
 
     def test_mcp_namespace_registered(self):
-        """The 'mcp' namespace should be registered after importing apcore_surfaces.mcp."""
+        """The 'mcp' namespace should be registered after importing apcore_kit.mcp."""
         register_mcp_namespace()
         namespaces = Config.registered_namespaces()
         ns_names = [ns["name"] if isinstance(ns, dict) else ns for ns in namespaces]

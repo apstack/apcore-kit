@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use apcore_surfaces::cli::discovery::{
+use apcore_kit::cli::discovery::{
     cmd_describe, cmd_list_enhanced, register_describe_command, register_list_command,
     DiscoveryError, ListOptions, MockRegistry,
 };
@@ -42,7 +42,7 @@ fn build_root() -> Command {
 }
 
 fn list_with_tags<'a>(
-    registry: &dyn apcore_surfaces::cli::discovery::RegistryProvider,
+    registry: &dyn apcore_kit::cli::discovery::RegistryProvider,
     tags: &'a [&'a str],
     explicit_format: Option<&'a str>,
 ) -> Result<String, DiscoveryError> {
