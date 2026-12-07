@@ -10,19 +10,16 @@ on:
       artifact_run_id:
         description: Reuse archives from a successful preparation run
         type: string
-      downstream_refs:
-        description: JSON object mapping selected downstream repositories to full commit SHAs
-        type: string
       verify_registry:
         description: Download and verify the published artifacts
         type: boolean
         default: false
       publish_registry:
-        description: Publish the selected distributions after candidate downstream tests
+        description: Publish the selected distributions after package verification
         type: boolean
         default: false
       deploy_release:
-        description: Promote npm latest and deploy Pages after stable registry and downstream verification
+        description: Promote npm latest and deploy Pages after stable registry verification
         type: boolean
         default: false
 
@@ -75,12 +72,11 @@ jobs:
           VERIFY_REGISTRY: ${{ inputs.verify_registry }}
           PUBLISH_REGISTRY: ${{ inputs.publish_registry }}
           DEPLOY_RELEASE: ${{ inputs.deploy_release }}
-          DOWNSTREAM_REFS: ${{ inputs.downstream_refs }}
           ARTIFACT_RUN: ${{ inputs.artifact_run_id }}
         run: |
           [[ -z "$(git status --porcelain)" ]]
-          if [[ "$VERIFY_REGISTRY" == "true" && ( -z "$DOWNSTREAM_REFS" || -z "$ARTIFACT_RUN" ) ]]; then
-            echo "Registry verification requires the preparation run and downstream commits." >&2
+          if [[ "$VERIFY_REGISTRY" == "true" && -z "$ARTIFACT_RUN" ]]; then
+            echo "Registry verification requires the preparation run ID." >&2
             exit 1
           fi
           plan=$(python scripts/release.py plan "$RELEASE_TAGS")
@@ -88,8 +84,8 @@ jobs:
           if [[ "$PUBLISH_REGISTRY" == "true" || "$DEPLOY_RELEASE" == "true" ]]; then
             git merge-base --is-ancestor "$commit" refs/remotes/origin/main
           fi
-          if [[ "$PUBLISH_REGISTRY" == "true" && ( "$VERIFY_REGISTRY" == "true" || -z "$DOWNSTREAM_REFS" ) ]]; then
-            echo "Publishing requires a candidate run with downstream commits." >&2
+          if [[ "$PUBLISH_REGISTRY" == "true" && "$VERIFY_REGISTRY" == "true" ]]; then
+            echo "Publishing and registry verification must run separately." >&2
             exit 1
           fi
           versions=$(jq -c '.versions' <<< "$plan")
@@ -99,7 +95,7 @@ jobs:
             exit 1
           fi
           if [[ "$DEPLOY_RELEASE" == "true" && ( "$VERIFY_REGISTRY" != "true" || "$stable" != "true" ) ]]; then
-            echo "Deployment requires stable registry and downstream verification." >&2
+            echo "Deployment requires stable registry verification." >&2
             exit 1
           fi
           printf 'commit=%s\nversions=%s\nstable=%s\n' "$(jq -r '.commit' <<< "$plan")" "$versions" "$stable" >> "$GITHUB_OUTPUT"
@@ -124,7 +120,7 @@ jobs:
           name: kit-distributions
           path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: inputs.verify_registry
+        if: inputs.artifact_run_id != ''
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.artifact_run_id }}
@@ -181,15 +177,55 @@ jobs:
         env:
           RELEASE_TAGS: ${{ inputs.tags }}
         run: python scripts/release.py verify-local dist/manifest.json "$RELEASE_TAGS"
-      - name: Confirm the selected archives passed downstream preparation
-        if: inputs.verify_registry
+      - name: Confirm reused archives passed package verification
+        if: inputs.artifact_run_id != ''
         shell: bash
         run: |
           jq -e --slurpfile manifest dist/manifest.json '
-            del(.downstream) == $manifest[0] and
-            (.downstream | type == "object" and length > 0 and
-              all(.[]; type == "string" and test("\\A[0-9a-f]{40}\\z")))
+            .package_smoke == true and del(.package_smoke) == $manifest[0]
           ' preparation/candidate-receipt.json
+      - name: Install and smoke test the candidate wheel
+        if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).python != null
+        shell: bash
+        env:
+          SDK_VERSION: ${{ fromJSON(steps.plan.outputs.versions).python }}
+        run: |
+          wheel="$PWD/dist/apcore_kit-${SDK_VERSION/-rc./rc}-py3-none-any.whl"
+          cd "$(mktemp -d)"
+          mkdir extensions
+          uv venv python
+          uv pip install --python python/bin/python "${wheel}[all]"
+          for command in apcore-mcp apcore-a2a apcore-cli; do
+            "python/bin/$command" --help
+          done
+      - name: Install and smoke test the candidate crate
+        if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).rust != null
+        shell: bash
+        env:
+          SDK_VERSION: ${{ fromJSON(steps.plan.outputs.versions).rust }}
+        run: |
+          archive="$PWD/dist/apcore-kit-$SDK_VERSION.crate"
+          cd "$(mktemp -d)"
+          tar -xzf "$archive"
+          mkdir extensions
+          CARGO_TARGET_DIR="$RUNNER_TEMP/kit-package-target" cargo install \
+            --path "apcore-kit-$SDK_VERSION" --locked --debug --all-features --bins --root "$PWD/install"
+          for command in apcore-mcp apcore-a2a apcore-cli; do
+            "install/bin/$command" --help
+          done
+      - name: Install and smoke test the candidate npm tarball
+        if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).typescript != null
+        shell: bash
+        env:
+          SDK_VERSION: ${{ fromJSON(steps.plan.outputs.versions).typescript }}
+        run: |
+          archive="$PWD/dist/apcore-kit-$SDK_VERSION.tgz"
+          cd "$(mktemp -d)"
+          mkdir extensions
+          npm install --prefix npm --no-audit --no-fund "$archive"
+          for command in apcore-mcp apcore-a2a apcore-cli; do
+            "npm/node_modules/.bin/$command" --help
+          done
       - run: git diff --exit-code HEAD
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -197,30 +233,18 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  downstream:
-    needs: artifacts
-    if: ${{ !inputs.verify_registry && inputs.downstream_refs != '' }}
-    uses: ./.github/workflows/downstream.yml
-    with:
-      kit_ref: ${{ needs.artifacts.outputs.commit }}
-      versions: ${{ needs.artifacts.outputs.versions }}
-      downstream_refs: ${{ inputs.downstream_refs }}
-    secrets:
-      DOWNSTREAM_READ_TOKEN: ${{ secrets.DOWNSTREAM_READ_TOKEN }}
-
   candidate-receipt:
-    needs: [artifacts, downstream]
+    needs: artifacts
+    if: ${{ !inputs.verify_registry }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: kit-distributions
           path: dist
-      - name: Record the tested downstream commits and artifacts
-        env:
-          DOWNSTREAM_REFS: ${{ needs.downstream.outputs.tested_refs }}
+      - name: Record the tested package archives
         run: |
-          jq --argjson downstream "$DOWNSTREAM_REFS" '. + {downstream: $downstream}' dist/manifest.json > candidate-receipt.json
+          jq '. + {package_smoke: true}' dist/manifest.json > candidate-receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kit-candidate-receipt
@@ -436,35 +460,19 @@ jobs:
           path: dist/receipt.json
           if-no-files-found: error
 
-  downstream-public:
+  cutover-receipt:
     needs: [artifacts, verify]
     if: inputs.verify_registry && needs.artifacts.outputs.stable == 'true'
-    uses: ./.github/workflows/downstream.yml
-    with:
-      kit_ref: ${{ needs.artifacts.outputs.commit }}
-      versions: ${{ needs.artifacts.outputs.versions }}
-      downstream_refs: ${{ inputs.downstream_refs }}
-      install_mode: registry
-    secrets:
-      DOWNSTREAM_READ_TOKEN: ${{ secrets.DOWNSTREAM_READ_TOKEN }}
-
-  cutover-receipt:
-    needs: [verify, downstream-public]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: kit-registry-receipt
           path: dist
-      - name: Record the verified downstream lockfile commits
-        env:
-          DOWNSTREAM_REFS: ${{ needs.downstream-public.outputs.tested_refs }}
-        run: |
-          jq --argjson downstream "$DOWNSTREAM_REFS" '. + {downstream: $downstream}' dist/receipt.json > receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kit-verified-receipt
-          path: receipt.json
+          path: dist/receipt.json
           if-no-files-found: error
 
 

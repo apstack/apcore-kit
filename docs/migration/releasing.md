@@ -37,9 +37,9 @@ A run can use one tag or group several SDK tags on the same commit. A Python-onl
    `apstack/apcore-kit` + `release.yml`, then rely on OIDC for `0.2.1` and later. Do not
    leave the token configured.
 
-The workflow still requires candidate downstream verification before it uploads, and the
-candidate path installs local archives rather than registry packages, so it works before
-the package exists publicly.
+The workflow requires package verification before it uploads. Candidate checks install
+local archives rather than registry packages, so they work before the package exists
+publicly.
 
 Leave the `apcore-surfaces` releases in place: existing lockfiles keep resolving, and the
 npm package carries a deprecation notice that points at `apcore-kit`.
@@ -48,22 +48,14 @@ Run stable releases and release candidates in separate batches. Release candidat
 
 ## Prepare and verify the selected SDKs
 
-1. Run **Verify Kit release** on `main` with `tags` and `downstream_refs`. The downstream input maps each consumer to its full commit SHA. Select **Publish the selected distributions after candidate downstream tests** to upload through OIDC after `kit-candidate-receipt` is recorded. The workflow publishes stable npm versions under `candidate` and release candidates under `next`.
+1. Run **Verify Kit release** on `main` with `tags`. It runs SDK tests, builds the selected archives, installs them in clean directories, and smoke-tests their commands. Select **Publish the selected distributions after package verification** to upload through OIDC after `kit-candidate-receipt` is recorded. The workflow publishes stable npm versions under `candidate` and release candidates under `next`. To review the candidates before uploading, leave publication unchecked; then run again with the same `tags`, the successful preparation run ID in `artifact_run_id`, and publication enabled to upload those exact archives.
 2. If a registry upload fails, rerun failed jobs. Matching files already on the registry are skipped. A checksum conflict stops publication and requires a new version to replace the conflicting bytes.
-3. Refresh the selected downstream locks using the published versions. Run the workflow again with the same `tags`, the successful preparation run ID in `artifact_run_id`, and the downstream commits containing the refreshed locks. Select **Download and verify the published artifacts**. The workflow reuses the prepared archives, checks their public registry digests, installs the selected packages, and verifies stable downstream commits with unmodified locks.
-4. For a stable release, select **Promote npm latest and deploy Pages after stable registry and downstream verification** in that second run. After it emits `kit-verified-receipt`, the workflow promotes npm `latest` if TypeScript was selected and triggers Pages when the verification run completes.
+3. After uploading, run the workflow again with the same `tags` and the successful publication run ID in `artifact_run_id`. Select **Download and verify the published artifacts**. The workflow checks the public registry digests against the prepared archives, installs the published packages, and smoke-tests their commands.
+4. For a stable release, select **Promote npm latest and deploy Pages after stable registry verification** in that second run. After it emits `kit-verified-receipt`, the workflow promotes npm `latest` if TypeScript was selected and triggers Pages when the verification run completes.
 
 Configure one GitHub Actions Trusted Publisher per registry for `apcore-kit`. Use owner `apstack`, repository `apcore-kit`, and workflow filename `release.yml`. Set the environment to `pypi`, `crates-io`, or `npm` for the corresponding registry. The npm binding needs **Allow npm publish** and **Allow npm dist-tag**.
 
-| SDK | Downstream repositories |
-| --- | --- |
-| Python | `django-apcore`, `fastapi-apcore`, `flask-apcore`, `pydantic-ai-apcore`, `flowvane`, and `workspace`. Include the workspace sibling commits for `apcore` and `mcp-embedded-ui-python`. |
-| Rust | `axum-apcore` and `callpact`. |
-| TypeScript | `hono-apcore`, `nestjs-apcore`, and `tiptap-apcore`. The workflow also checks their standalone demos. |
-
-Use `callpact` and `flowvane` as the keys in `downstream_refs`. For the `mcp-embedded-ui-python` key, supply a commit from [the `mcp-embedded-ui` monorepo](https://github.com/apstack/mcp-embedded-ui) with Python version `0.5.1` or later. The workflow extracts its `python/` subtree into the workspace's `mcp-embedded-ui-python` sibling directory.
-
-The Tiptap candidate commit must also update its `mcp-embedded-ui` patch from `0.5.1` to the resolved version (`0.5.2` for the first Kit release). Otherwise pnpm rejects the unused patch before it can test Kit.
+Downstream compatibility checks belong in the consuming projects' CI. The Kit release workflow does not need consumer commits, lockfile changes, or private repository access.
 
 ## Deploy the documentation
 
