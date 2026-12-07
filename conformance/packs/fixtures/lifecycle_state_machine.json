@@ -1,0 +1,1807 @@
+{
+  "version": "1.0.0",
+  "title": "Packs installation and snapshot lifecycle",
+  "resources_from": "anti_rollback_and_window.json",
+  "cases": [
+    {
+      "id": "staged_is_not_selected_after_restart",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {
+            "installed_sequences": [
+              10
+            ],
+            "selected_sequence": null,
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {}
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "expect": {
+            "error": "PACK_NOT_FOUND"
+          }
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {}
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "snapshot_stale": false
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "staging_update_leaves_selection_unchanged",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {
+            "selected_sequence": 10,
+            "installed_sequences": [
+              10,
+              11
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "empty_snapshot_creates_no_lease",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "snapshot",
+          "expect": {
+            "snapshot_digests": [],
+            "lease_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "fabricated_candidate_rejected",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "fabricate_candidate",
+          "save_candidate": "fake",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10
+        },
+        {
+          "op": "stage",
+          "candidate": "fake",
+          "expect": {
+            "error": "PACK_STALE_CANDIDATE",
+            "network_requests": 0,
+            "package_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "foreign_candidate_rejected",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "open_peer",
+          "peer": "other"
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "manager": "other",
+          "expect": {
+            "error": "PACK_STALE_CANDIDATE",
+            "network_requests": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "candidate_superseded_between_calls",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {
+            "error": "PACK_STALE_CANDIDATE",
+            "network_requests": 0,
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_changes_while_stage_is_in_flight",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "open_peer",
+          "peer": "other"
+        },
+        {
+          "op": "begin_stage",
+          "candidate": "first",
+          "barrier": "before_promotion_lock",
+          "save_operation": "downloaded"
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "manager": "other",
+          "expect": {
+            "entry_sequence": 11
+          }
+        },
+        {
+          "op": "finish_operation",
+          "operation": "downloaded",
+          "expect": {
+            "error": "PACK_STALE_CANDIDATE",
+            "selected_sequence": null,
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "quarantine_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "revocation_commits_without_staging_and_survives_restart",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "revokes_base",
+          "expect": {
+            "candidate_count": 0,
+            "selected_sequence": 10,
+            "revoked_versions": [
+              "1.0.0"
+            ]
+          }
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {}
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "expect": {
+            "error": "PACK_REVOKED",
+            "lease_count": 0
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "after_revocation_omits_entry",
+          "expect": {
+            "revoked_versions": [
+              "1.0.0"
+            ]
+          }
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "expect": {
+            "error": "PACK_REVOKED"
+          }
+        }
+      ]
+    },
+    {
+      "id": "recognized_revoked_candidate_fails_as_revoked",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "revokes_base",
+          "expect": {
+            "candidate_count": 0
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {
+            "error": "PACK_REVOKED",
+            "network_requests": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "revocation_with_nonmatching_digest_leaves_selection_usable",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "revokes_other_digest",
+          "expect": {
+            "candidate_count": 0
+          }
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "existing_snapshot_survives_revocation_and_disable",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 1
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "revokes_base",
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "disable",
+          "pack_id": "acme/prompts-core",
+          "expect": {
+            "selected_sequence": null
+          }
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 1
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 0,
+            "revoked_versions": [
+              "1.0.0"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "current_watermark_blocks_older_activation",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "error": "PACK_ROLLBACK_DETECTED",
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {
+            "selected_sequence": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "rollback_keeps_watermark",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {}
+        },
+        {
+          "op": "rollback",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10,
+            "entry_sequence": 11
+          }
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "error": "PACK_ROLLBACK_DETECTED",
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {
+            "selected_sequence": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "rollback_refuses_revoked_selection_target",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "revokes_base_and_offers_next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {}
+        },
+        {
+          "op": "rollback",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "error": "PACK_REVOKED",
+            "selected_sequence": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "distinct_sequences_share_one_digest",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next_same_digest",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {}
+        },
+        {
+          "op": "list",
+          "expect": {
+            "installed_sequences": [
+              10,
+              11
+            ],
+            "selected_sequence": 11,
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "package_count": 1
+          }
+        },
+        {
+          "op": "rollback",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10,
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "snapshot_and_prune_across_managers",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "open_peer",
+          "peer": "other"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 1
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {}
+        },
+        {
+          "op": "prune",
+          "manager": "other",
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3"
+            ]
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        },
+        {
+          "op": "prune",
+          "manager": "other",
+          "expect": {
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "present_digests": [
+              "299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "snapshot_commits_lease_before_competing_prune",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "open_peer",
+          "peer": "other"
+        },
+        {
+          "op": "begin_snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "barrier": "before_lease_index_replace",
+          "save_operation": "acquiring",
+          "save_lease": "work"
+        },
+        {
+          "op": "begin_prune",
+          "manager": "other",
+          "barrier": "waiting_for_store_lock",
+          "save_operation": "pruning"
+        },
+        {
+          "op": "finish_operation",
+          "operation": "acquiring",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 1
+          }
+        },
+        {
+          "op": "finish_operation",
+          "operation": "pruning",
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "disable",
+          "pack_id": "acme/prompts-core",
+          "expect": {
+            "selected_sequence": null
+          }
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "caller_reference_preserves_disabled_package",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "disable",
+          "pack_id": "acme/prompts-core",
+          "expect": {
+            "selected_sequence": null
+          }
+        },
+        {
+          "op": "prune",
+          "referenced_digests": [
+            "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+          ],
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "entry_sequence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "failed_snapshot_creates_no_partial_lease",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core",
+            "acme/missing"
+          ],
+          "expect": {
+            "error": "PACK_NOT_FOUND",
+            "lease_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "stage_rechecks_catalog_expiry",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "set_clock",
+          "now_utc": "2026-12-20T00:01:01Z"
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {
+            "error": "PACK_MANIFEST_EXPIRED",
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "selected_sequence": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "offline_strict_rejects_expired_entry",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "restart",
+          "manager_options": {
+            "offline": true
+          },
+          "source_overrides": {}
+        },
+        {
+          "op": "set_clock",
+          "now_utc": "2027-01-05T00:01:01Z"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "expect": {
+            "error": "PACK_MANIFEST_EXPIRED",
+            "network_requests": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "offline_stale_policy_keeps_verified_selection",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "restart",
+          "manager_options": {
+            "offline": true,
+            "offline_policy": "allow_stale_offline"
+          },
+          "source_overrides": {}
+        },
+        {
+          "op": "set_clock",
+          "now_utc": "2027-01-05T00:01:01Z"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_stale": true,
+            "network_requests": 0
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "past_catalog_expiry_entry_still_valid_locally",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "set_clock",
+          "now_utc": "2026-12-20T00:01:01Z"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_stale": false,
+            "network_requests": 0
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "restart_rechecks_current_key_revocations",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {
+            "revoked_key_ids": [
+              "revoked",
+              "active"
+            ]
+          }
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "error": "PACK_KEY_REVOKED",
+            "selected_sequence": null,
+            "network_requests": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "restage_same_sequence_records_rotated_signature",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base_resigned",
+          "save_candidate": "rotated",
+          "expect": {
+            "candidate_action": "current"
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "rotated",
+          "expect": {
+            "package_count": 1,
+            "selected_sequence": 10,
+            "evidence_key_id": "rotation"
+          }
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {
+            "revoked_key_ids": [
+              "revoked",
+              "active"
+            ]
+          }
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "network_requests": 0
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "offline_check_does_not_fetch",
+      "requirements": [
+        "FR-PACK-005",
+        "NFR-PACK-002"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "restart",
+          "manager_options": {
+            "offline": true
+          },
+          "source_overrides": {}
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "error": "PACK_DOWNLOAD_FAILED",
+            "network_requests": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "corrupt_index_fails_closed_without_overwrite",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "write_index",
+          "raw_json": "{\"schema_version\":"
+        },
+        {
+          "op": "list",
+          "expect": {
+            "error": "PACK_INDEX_CORRUPTED",
+            "index_bytes_unchanged": true
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "expect": {
+            "error": "PACK_INDEX_CORRUPTED",
+            "index_bytes_unchanged": true,
+            "network_requests": 0
+          }
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "error": "PACK_INDEX_CORRUPTED",
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "unknown_index_schema_fails_closed",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "set_index_schema_version",
+          "schema_version": "999"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "expect": {
+            "error": "PACK_INDEX_CORRUPTED",
+            "index_bytes_unchanged": true,
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "abandoned_lock_requires_quiescent_recovery",
+      "requirements": [
+        "FR-PACK-005"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "abandon_lock",
+          "age_seconds": 86400
+        },
+        {
+          "op": "restart",
+          "manager_options": {
+            "lock_timeout_ms": 25
+          },
+          "source_overrides": {}
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "expect": {
+            "error": "PACK_LOCK_TIMEOUT",
+            "lock_unchanged": true
+          }
+        },
+        {
+          "op": "quiescent_recovery"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "orphan_after_promotion_is_prunable",
+      "requirements": [
+        "FR-PACK-005",
+        "NFR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "crash_stage",
+          "candidate": "next",
+          "barrier": "after_promotion_before_index_replace"
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {}
+        },
+        {
+          "op": "list",
+          "expect": {
+            "selected_sequence": 10,
+            "installed_sequences": [
+              10
+            ],
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3"
+            ]
+          }
+        },
+        {
+          "op": "quiescent_recovery"
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "absent_digests": [
+              "299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "crash_after_activation_replace_preserves_new_selection",
+      "requirements": [
+        "FR-PACK-005",
+        "NFR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "crash_activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "barrier": "after_index_replace_before_unlock"
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {}
+        },
+        {
+          "op": "list",
+          "expect": {
+            "selected_sequence": 11,
+            "installed_sequences": [
+              10,
+              11
+            ]
+          }
+        },
+        {
+          "op": "quiescent_recovery"
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "snapshot_digests": [
+              "299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3"
+            ]
+          }
+        },
+        {
+          "op": "release",
+          "lease": "work",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "crashed_job_retains_durable_lease",
+      "requirements": [
+        "FR-PACK-005",
+        "NFR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "snapshot",
+          "pack_ids": [
+            "acme/prompts-core"
+          ],
+          "save_lease": "work",
+          "expect": {
+            "lease_count": 1
+          }
+        },
+        {
+          "op": "crash_job",
+          "lease": "work"
+        },
+        {
+          "op": "restart",
+          "manager_options": {},
+          "source_overrides": {}
+        },
+        {
+          "op": "disable",
+          "pack_id": "acme/prompts-core",
+          "expect": {
+            "selected_sequence": null
+          }
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "present_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 1
+          }
+        },
+        {
+          "op": "quiescent_recovery",
+          "abandon_leases": [
+            "work"
+          ]
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ],
+            "lease_count": 0
+          }
+        }
+      ]
+    }
+  ]
+}

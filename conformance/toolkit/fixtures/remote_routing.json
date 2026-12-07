@@ -1,0 +1,645 @@
+{
+  "version": "1.0.0",
+  "title": "Toolkit remote routing and safe fallback",
+  "defaults": {
+    "endpoint_configured": true,
+    "offline": false,
+    "repeatability": "unknown"
+  },
+  "cases": [
+    {
+      "id": "local_makes_no_network_request",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "local"
+      },
+      "expected": {
+        "output": "local-output",
+        "provenance": {
+          "target_requested": "local",
+          "executed_on": "local"
+        },
+        "calls": {
+          "remote": 0,
+          "local": 1,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "remote_success",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "remote"
+      },
+      "expected": {
+        "output": "remote-output",
+        "provenance": {
+          "target_requested": "remote",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_remote_success",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto"
+      },
+      "expected": {
+        "output": "remote-output",
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_offline",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "offline": true
+      },
+      "expected": {
+        "output": "fallback-output",
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "fallback",
+          "fallback_reason": "offline_mode"
+        },
+        "calls": {
+          "remote": 0,
+          "local": 0,
+          "fallback": 1
+        }
+      }
+    },
+    {
+      "id": "auto_endpoint_absent",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "endpoint_configured": false
+      },
+      "expected": {
+        "output": "fallback-output",
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "fallback",
+          "fallback_reason": "no_remote_endpoint"
+        },
+        "calls": {
+          "remote": 0,
+          "local": 0,
+          "fallback": 1
+        }
+      }
+    },
+    {
+      "id": "auto_dns_confirms_not_dispatched",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "dns",
+          "dispatch_state": "not_dispatched"
+        }
+      },
+      "expected": {
+        "output": "fallback-output",
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "fallback",
+          "fallback_reason": "transport_unreachable"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 1
+        }
+      }
+    },
+    {
+      "id": "auto_timeout_repeatable",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "timeout",
+          "dispatch_state": "unknown"
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "output": "fallback-output",
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "fallback",
+          "fallback_reason": "transport_timeout"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 1
+        }
+      }
+    },
+    {
+      "id": "auto_503_shared_deduplication",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 503
+        },
+        "repeatability": "shared_deduplication"
+      },
+      "expected": {
+        "output": "fallback-output",
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "fallback",
+          "fallback_reason": "remote_unavailable"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 1
+        }
+      }
+    },
+    {
+      "id": "remote_only_propagates_transport",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "remote",
+        "remote_error": {
+          "kind": "dns",
+          "dispatch_state": "not_dispatched"
+        }
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "remote",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_timeout_unknown_dispatch",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "timeout",
+          "dispatch_state": "unknown"
+        }
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_reset_unknown_dispatch",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "connection_reset",
+          "dispatch_state": "unknown"
+        }
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_503_without_repeatability",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 503
+        }
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_cancel_propagates_even_if_repeatable",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "caller_cancelled",
+          "dispatch_state": "unknown"
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_500_default_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 500
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_502_explicit_status_still_requires_dispatch_safety",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 502
+        },
+        "fallback_on_status_codes": [
+          502
+        ]
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_business_error_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "business",
+          "dispatch_state": "possibly_dispatched",
+          "code": "ACL_DENIED"
+        }
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_400_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 400
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_401_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 401
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_403_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 403
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_404_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 404
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_409_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 409
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_422_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 422
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "id": "auto_http_429_propagates",
+      "requirements": [
+        "FR-REMOTE-001",
+        "FR-REMOTE-002",
+        "FR-REMOTE-003"
+      ],
+      "input": {
+        "execution_target": "auto",
+        "remote_error": {
+          "kind": "http",
+          "dispatch_state": "possibly_dispatched",
+          "status": 429
+        },
+        "repeatability": "safe_to_repeat"
+      },
+      "expected": {
+        "propagate_remote_error": true,
+        "provenance": {
+          "target_requested": "auto",
+          "executed_on": "remote"
+        },
+        "calls": {
+          "remote": 1,
+          "local": 0,
+          "fallback": 0
+        }
+      }
+    }
+  ]
+}

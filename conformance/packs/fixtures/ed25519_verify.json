@@ -1,0 +1,839 @@
+{
+  "version": "1.0.0",
+  "title": "Ed25519 signing input and verification",
+  "source_config": {
+    "source_id": "official",
+    "catalog_url": "https://packs.example.test/stable/catalog.json",
+    "public_keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "dlFbwqhwiWvWbUrhwsN6og5SVllu77eriurMLEDSQXg",
+        "alg": "Ed25519",
+        "kid": "active"
+      },
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "MtqDMTf5CeIuMBdFQGKCb1yWiDsd8wiI11Dj_dMkqbY",
+        "alg": "Ed25519",
+        "kid": "rotation"
+      },
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "vpCfV1cBzHtdfSPm0xN97zzM4b2pPn8JRDL284zi1zs",
+        "alg": "Ed25519",
+        "kid": "revoked"
+      }
+    ],
+    "revoked_key_ids": [
+      "revoked"
+    ],
+    "channel": "stable",
+    "scope": "global"
+  },
+  "notice": "Fixed Ed25519 test seeds. Never use these keys outside tests.",
+  "cases": [
+    {
+      "id": "valid_catalog",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_signing_input_base64": "YXBjb3JlLXBhY2tzL2NhdGFsb2cvdjEvZ2xvYmFsL2FjdGl2ZQp7ImNoYW5uZWwiOiJzdGFibGUiLCJleHBpcmVzX2F0IjoiMjAyNi0xMi0yMFQwMDowMDowMFoiLCJpc3N1ZWRfYXQiOiIyMDI2LTEyLTA2VDAwOjAwOjAwWiIsInBhY2tzIjpbeyJhcnRpZmFjdCI6eyJlbmNyeXB0ZWQiOmZhbHNlLCJmb3JtYXQiOiJqc29uIiwicGF0aCI6ImFydGlmYWN0cy9maXJzdC5qc29uIiwic2hhMjU2IjoiYTQ3Y2QzMTA0YzhiYzVlYmI5ZTY1MzE4MjAxMGQwNzVlMjJiYzcxNTA3MjhiYTU5MmU3MTg0OTY4ZjBlYjVmMSIsInNpemVfYnl0ZXMiOjE5fSwiY29tcGF0X3JhbmdlIjoiPj0wLjIuMCA8MS4wLjAiLCJleHBpcmVzX2F0IjoiMjAyNy0wMS0wNVQwMDowMDowMFoiLCJpZCI6ImFjbWUvcHJvbXB0cy1jb3JlIiwiaXNzdWVkX2F0IjoiMjAyNi0xMi0wNlQwMDowMDowMFoiLCJraW5kIjoicHJvbXB0LXBhY2siLCJwZXJtaXNzaW9ucyI6W10sInB1Ymxpc2hlcl9pZCI6ImFjbWUiLCJzZXF1ZW5jZSI6MTAsInZlcnNpb24iOiIxLjAuMCJ9XSwic2NoZW1hX3ZlcnNpb24iOiIxLjAiLCJzY29wZSI6Imdsb2JhbCIsInNlcXVlbmNlIjoyMCwic291cmNlX2lkIjoib2ZmaWNpYWwifQ=="
+    },
+    {
+      "id": "valid_rotation",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "rotation",
+          "sig": "EhrBgy5/DYL4b5QjvpYYjSiEQ9z8PAefVvIY+H9LB2lUkYEJAze0Mx60ASJiLUTmA6rpt95UNtyzhD4c9/4EAQ=="
+        }
+      },
+      "expected_signing_input_base64": "YXBjb3JlLXBhY2tzL2NhdGFsb2cvdjEvZ2xvYmFsL3JvdGF0aW9uCnsiY2hhbm5lbCI6InN0YWJsZSIsImV4cGlyZXNfYXQiOiIyMDI2LTEyLTIwVDAwOjAwOjAwWiIsImlzc3VlZF9hdCI6IjIwMjYtMTItMDZUMDA6MDA6MDBaIiwicGFja3MiOlt7ImFydGlmYWN0Ijp7ImVuY3J5cHRlZCI6ZmFsc2UsImZvcm1hdCI6Impzb24iLCJwYXRoIjoiYXJ0aWZhY3RzL2ZpcnN0Lmpzb24iLCJzaGEyNTYiOiJhNDdjZDMxMDRjOGJjNWViYjllNjUzMTgyMDEwZDA3NWUyMmJjNzE1MDcyOGJhNTkyZTcxODQ5NjhmMGViNWYxIiwic2l6ZV9ieXRlcyI6MTl9LCJjb21wYXRfcmFuZ2UiOiI+PTAuMi4wIDwxLjAuMCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTA1VDAwOjAwOjAwWiIsImlkIjoiYWNtZS9wcm9tcHRzLWNvcmUiLCJpc3N1ZWRfYXQiOiIyMDI2LTEyLTA2VDAwOjAwOjAwWiIsImtpbmQiOiJwcm9tcHQtcGFjayIsInBlcm1pc3Npb25zIjpbXSwicHVibGlzaGVyX2lkIjoiYWNtZSIsInNlcXVlbmNlIjoxMCwidmVyc2lvbiI6IjEuMC4wIn1dLCJzY2hlbWFfdmVyc2lvbiI6IjEuMCIsInNjb3BlIjoiZ2xvYmFsIiwic2VxdWVuY2UiOjIwLCJzb3VyY2VfaWQiOiJvZmZpY2lhbCJ9"
+    },
+    {
+      "id": "valid_pack",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "pack",
+      "source_overrides": {},
+      "envelope": {
+        "payload": "fixture",
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "kxqifWM44LxX0wZTCqQ6HOUp3Mx5EDvHDErDRuVUwYByLJDGnMxfpQrN0o25sCZhitOP9JMacosKJZoV/IhGBw=="
+        }
+      },
+      "expected_signing_input_base64": "YXBjb3JlLXBhY2tzL3BhY2svdjEvZ2xvYmFsL2FjdGl2ZQp7InBheWxvYWQiOiJmaXh0dXJlIn0="
+    },
+    {
+      "id": "valid_release",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004",
+        "FR-PACK-007"
+      ],
+      "role": "release",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "channel": "stable",
+        "latest_version": "1.4.0",
+        "issued_at": "2026-12-01T00:00:00Z",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "MaTKi9awDKuKccauPhXKVLOqBp1CAxC8ZR+Ce5Z0FtemWDvwhwMnM/Qrx5cSCq+jdTJ+brE+YjoFQW0zyo0BCw=="
+        }
+      },
+      "expected_signing_input_base64": "YXBjb3JlLXBhY2tzL3JlbGVhc2UvdjEvZ2xvYmFsL2FjdGl2ZQp7ImNoYW5uZWwiOiJzdGFibGUiLCJleHBpcmVzX2F0IjoiMjAyNy0wMS0wMVQwMDowMDowMFoiLCJpc3N1ZWRfYXQiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImxhdGVzdF92ZXJzaW9uIjoiMS40LjAiLCJzY2hlbWFfdmVyc2lvbiI6IjEuMCJ9"
+    },
+    {
+      "id": "valid_default_scope",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_config": {
+        "source_id": "official",
+        "catalog_url": "https://packs.example.test/stable/catalog.json",
+        "public_keys": [
+          {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "dlFbwqhwiWvWbUrhwsN6og5SVllu77eriurMLEDSQXg",
+            "alg": "Ed25519",
+            "kid": "active"
+          },
+          {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "MtqDMTf5CeIuMBdFQGKCb1yWiDsd8wiI11Dj_dMkqbY",
+            "alg": "Ed25519",
+            "kid": "rotation"
+          },
+          {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "vpCfV1cBzHtdfSPm0xN97zzM4b2pPn8JRDL284zi1zs",
+            "alg": "Ed25519",
+            "kid": "revoked"
+          }
+        ],
+        "revoked_key_ids": [
+          "revoked"
+        ],
+        "channel": "stable"
+      },
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "RgG4Z0en2euca7X9N45ISQbbPpL4HwhiHaYkJOXIwaMoX+UvhBcTVbGZn/+mWNWciJx9gfw87nktBlDdSeeUBA=="
+        }
+      },
+      "expected_signing_input_base64": "YXBjb3JlLXBhY2tzL2NhdGFsb2cvdjEvZGVmYXVsdC9hY3RpdmUKeyJjaGFubmVsIjoic3RhYmxlIiwiZXhwaXJlc19hdCI6IjIwMjYtMTItMjBUMDA6MDA6MDBaIiwiaXNzdWVkX2F0IjoiMjAyNi0xMi0wNlQwMDowMDowMFoiLCJwYWNrcyI6W3siYXJ0aWZhY3QiOnsiZW5jcnlwdGVkIjpmYWxzZSwiZm9ybWF0IjoianNvbiIsInBhdGgiOiJhcnRpZmFjdHMvZmlyc3QuanNvbiIsInNoYTI1NiI6ImE0N2NkMzEwNGM4YmM1ZWJiOWU2NTMxODIwMTBkMDc1ZTIyYmM3MTUwNzI4YmE1OTJlNzE4NDk2OGYwZWI1ZjEiLCJzaXplX2J5dGVzIjoxOX0sImNvbXBhdF9yYW5nZSI6Ij49MC4yLjAgPDEuMC4wIiwiZXhwaXJlc19hdCI6IjIwMjctMDEtMDVUMDA6MDA6MDBaIiwiaWQiOiJhY21lL3Byb21wdHMtY29yZSIsImlzc3VlZF9hdCI6IjIwMjYtMTItMDZUMDA6MDA6MDBaIiwia2luZCI6InByb21wdC1wYWNrIiwicGVybWlzc2lvbnMiOltdLCJwdWJsaXNoZXJfaWQiOiJhY21lIiwic2VxdWVuY2UiOjEwLCJ2ZXJzaW9uIjoiMS4wLjAifV0sInNjaGVtYV92ZXJzaW9uIjoiMS4wIiwic2VxdWVuY2UiOjIwLCJzb3VyY2VfaWQiOiJvZmZpY2lhbCJ9"
+    },
+    {
+      "id": "tampered_data",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 21,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "wrong_scope",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {
+        "scope": "other"
+      },
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "wrong_role",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "pack",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "wrong_purpose",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {
+        "purpose_prefix": "another-prefix"
+      },
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "unknown_key",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "untrusted",
+          "sig": "P254cUxDnY/FYvnTeNrsmkzbnj0Hyg5GJnqQvOdlXoCTAyR4GMx9zkYLktK5YhRyp0ycOFFMUmlGwv9376f2DA=="
+        }
+      },
+      "expected_error": "PACK_KEY_UNKNOWN"
+    },
+    {
+      "id": "revoked_key_in_public_set",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "revoked",
+          "sig": "rZjcOv0CU4NVWw8mwtDJSTaJ8b0iRPH8eUHYo5Mw72min9oGpl0U5v7kcCNRYy+pAMH3VBn4y/zM7PwidAwfBA=="
+        }
+      },
+      "expected_error": "PACK_KEY_REVOKED"
+    },
+    {
+      "id": "private_jwk",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {
+        "public_keys": [
+          {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "dlFbwqhwiWvWbUrhwsN6og5SVllu77eriurMLEDSQXg",
+            "alg": "Ed25519",
+            "kid": "active",
+            "d": "XON1uKwzFmBxKoOmAliO3n6vtx29-o1P-bln846mdec"
+          }
+        ]
+      },
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "wrong_alg",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed448",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "bad_key_bytes",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {
+        "public_keys": [
+          {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "AA",
+            "alg": "Ed25519",
+            "kid": "active"
+          }
+        ]
+      },
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "unpadded_signature",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg"
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "wrong_signature_length",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "base64_nonzero_padding_bits",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAh=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    },
+    {
+      "id": "base64_whitespace",
+      "requirements": [
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "role": "catalog",
+      "source_overrides": {},
+      "envelope": {
+        "schema_version": "1.0",
+        "source_id": "official",
+        "channel": "stable",
+        "scope": "global",
+        "sequence": 20,
+        "issued_at": "2026-12-06T00:00:00Z",
+        "expires_at": "2026-12-20T00:00:00Z",
+        "packs": [
+          {
+            "id": "acme/prompts-core",
+            "publisher_id": "acme",
+            "kind": "prompt-pack",
+            "version": "1.0.0",
+            "sequence": 10,
+            "compat_range": ">=0.2.0 <1.0.0",
+            "issued_at": "2026-12-06T00:00:00Z",
+            "expires_at": "2027-01-05T00:00:00Z",
+            "artifact": {
+              "format": "json",
+              "path": "artifacts/first.json",
+              "sha256": "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1",
+              "size_bytes": 19,
+              "encrypted": false
+            },
+            "permissions": []
+          }
+        ],
+        "signature": {
+          "alg": "Ed25519",
+          "key_id": "active",
+          "sig": "7\nhIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg=="
+        }
+      },
+      "expected_error": "PACK_SIGNATURE_INVALID"
+    }
+  ]
+}

@@ -1,0 +1,599 @@
+{
+  "version": "1.0.0",
+  "title": "CLI SKILL.md sync planning, safety and results",
+  "defaults": {
+    "scope": "project",
+    "agent_ids": [
+      "codex"
+    ],
+    "skill_name": "hello",
+    "content_utf8": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n",
+    "force": false
+  },
+  "cases": [
+    {
+      "id": "initial_write_exact_utf8_lf",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1,
+            "plan": [
+              {
+                "path": ".agents/skills/hello/SKILL.md",
+                "action": "create",
+                "agent_ids": [
+                  "codex"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "identical_bytes_noop",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {
+        "files_utf8": {
+          ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+        }
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 0,
+            "plan": [
+              {
+                "path": ".agents/skills/hello/SKILL.md",
+                "action": "unchanged",
+                "agent_ids": [
+                  "codex"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "conflicting_contents_without_force",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {
+        "files_utf8": {
+          ".agents/skills/hello/SKILL.md": "previous contents\n"
+        }
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "error": "SKILL_CONFLICT",
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "previous contents\n"
+            },
+            "writes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "force_replaces_conflicting_contents",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {
+        "files_utf8": {
+          ".agents/skills/hello/SKILL.md": "previous contents\n"
+        }
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "force": true,
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "crlf_file_is_not_byte_identical",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {
+        "files_utf8": {
+          ".agents/skills/hello/SKILL.md": "---\r\nname: hello\r\ndescription: Hello fixture\r\n---\r\n# Hello\r\n"
+        }
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "error": "SKILL_CONFLICT",
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\r\nname: hello\r\ndescription: Hello fixture\r\n---\r\n# Hello\r\n"
+            },
+            "writes": 0
+          }
+        },
+        {
+          "op": "sync",
+          "force": true,
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "shared_destination_is_coalesced",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "codex",
+            "gemini"
+          ],
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1,
+            "plan": [
+              {
+                "path": ".agents/skills/hello/SKILL.md",
+                "action": "create",
+                "agent_ids": [
+                  "codex",
+                  "gemini"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "extension_target_project_path",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "test-agent"
+          ],
+          "extra_targets": [
+            {
+              "agent_id": "test-agent",
+              "project_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path_by_os": {
+                "win32": "AppData/Local/test-agent/<skill_name>",
+                "darwin": "Library/Application Support/test-agent/<skill_name>"
+              }
+            }
+          ],
+          "expect": {
+            "files_utf8": {
+              ".test-agent/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "user_path_default_on_linux",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "platforms": [
+        "linux"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "test-agent"
+          ],
+          "extra_targets": [
+            {
+              "agent_id": "test-agent",
+              "project_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path_by_os": {
+                "win32": "AppData/Local/test-agent/<skill_name>",
+                "darwin": "Library/Application Support/test-agent/<skill_name>"
+              }
+            }
+          ],
+          "scope": "user",
+          "expect": {
+            "files_utf8": {
+              ".test-agent/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "user_path_override_on_macos",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "platforms": [
+        "darwin"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "test-agent"
+          ],
+          "extra_targets": [
+            {
+              "agent_id": "test-agent",
+              "project_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path_by_os": {
+                "win32": "AppData/Local/test-agent/<skill_name>",
+                "darwin": "Library/Application Support/test-agent/<skill_name>"
+              }
+            }
+          ],
+          "scope": "user",
+          "expect": {
+            "files_utf8": {
+              "Library/Application Support/test-agent/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "user_path_override_on_windows",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "platforms": [
+        "win32"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "test-agent"
+          ],
+          "extra_targets": [
+            {
+              "agent_id": "test-agent",
+              "project_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path_by_os": {
+                "win32": "AppData/Local/test-agent/<skill_name>",
+                "darwin": "Library/Application Support/test-agent/<skill_name>"
+              }
+            }
+          ],
+          "scope": "user",
+          "expect": {
+            "files_utf8": {
+              "AppData/Local/test-agent/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "parent_symlink_refused",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "platforms": [
+        "linux",
+        "darwin"
+      ],
+      "initial": {
+        "links": [
+          {
+            "path": ".agents/skills",
+            "kind": "directory_symlink",
+            "target": "fixture-target"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "error": "SKILL_SYMLINK_REFUSED",
+            "files_utf8": {},
+            "writes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "destination_symlink_refused",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "platforms": [
+        "linux",
+        "darwin"
+      ],
+      "initial": {
+        "links": [
+          {
+            "path": ".agents/skills/hello/SKILL.md",
+            "kind": "file_symlink",
+            "target": "fixture-target"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "error": "SKILL_SYMLINK_REFUSED",
+            "files_utf8": {},
+            "writes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "windows_parent_junction_refused",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "platforms": [
+        "win32"
+      ],
+      "initial": {
+        "links": [
+          {
+            "path": ".agents/skills",
+            "kind": "junction",
+            "target": "fixture-target"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "error": "SKILL_SYMLINK_REFUSED",
+            "files_utf8": {},
+            "writes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "preflight_rejects_entire_batch",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {
+        "files_utf8": {
+          ".claude/skills/hello/SKILL.md": "previous contents\n"
+        }
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "codex",
+            "claude"
+          ],
+          "expect": {
+            "error": "SKILL_CONFLICT",
+            "files_utf8": {
+              ".claude/skills/hello/SKILL.md": "previous contents\n"
+            },
+            "writes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "dry_run_reports_plan_without_writing",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "dry_run": true,
+          "expect": {
+            "files_utf8": {},
+            "writes": 0,
+            "plan": [
+              {
+                "path": ".agents/skills/hello/SKILL.md",
+                "action": "create",
+                "agent_ids": [
+                  "codex"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "remove_keeps_unrelated_sibling",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {
+        "files_utf8": {
+          ".agents/skills/hello/notes.txt": "previous contents\n"
+        }
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n",
+              ".agents/skills/hello/notes.txt": "previous contents\n"
+            },
+            "writes": 1
+          }
+        },
+        {
+          "op": "remove",
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/notes.txt": "previous contents\n"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "list_reports_installed_skill",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1
+          }
+        },
+        {
+          "op": "list",
+          "expect": {
+            "installed_paths": [
+              ".agents/skills/hello/SKILL.md"
+            ],
+            "writes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "apply_stops_at_first_failure",
+      "requirements": [
+        "FR-SKILL-001",
+        "FR-SKILL-002",
+        "FR-SKILL-003"
+      ],
+      "initial": {},
+      "steps": [
+        {
+          "op": "sync",
+          "agent_ids": [
+            "codex",
+            "claude",
+            "test-agent"
+          ],
+          "extra_targets": [
+            {
+              "agent_id": "test-agent",
+              "project_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path": ".test-agent/skills/<skill_name>",
+              "user_rel_path_by_os": {
+                "win32": "AppData/Local/test-agent/<skill_name>",
+                "darwin": "Library/Application Support/test-agent/<skill_name>"
+              }
+            }
+          ],
+          "fail_before_replace": ".claude/skills/hello/SKILL.md",
+          "expect": {
+            "files_utf8": {
+              ".agents/skills/hello/SKILL.md": "---\nname: hello\ndescription: Hello fixture\n---\n# Hello\n"
+            },
+            "writes": 1,
+            "completed_paths": [
+              ".agents/skills/hello/SKILL.md"
+            ],
+            "failed_path": ".claude/skills/hello/SKILL.md",
+            "unattempted_paths": [
+              ".test-agent/skills/hello/SKILL.md"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

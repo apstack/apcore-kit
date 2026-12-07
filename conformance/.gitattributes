@@ -1,0 +1,5 @@
+# Frozen Packs fixtures must preserve their LF bytes on every checkout.
+packs/phase0.sha256 text eol=lf
+packs/fixtures/*.json text eol=lf
+toolkit/fixtures/remote_routing.json text eol=lf
+cli/fixtures/skill_sync.json text eol=lf

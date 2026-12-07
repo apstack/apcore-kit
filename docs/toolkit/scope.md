@@ -83,6 +83,12 @@ consume" — rather than beside it. It remains **not** a general OAuth library
 (see [`features/device-auth.md`](features/device-auth.md) Non-Goals) and **not**
 an authorization server.
 
+### Not a Stateful Asset or Pack Distribution Engine
+
+The Toolkit's boundary is deliberately frozen to stateless metadata extraction, formatting, and thin adapters (such as `BindingLoader`, `HTTPProxyRegistryWriter`, and remote capability routing). Capabilities that require independent persistent state machines, cryptographic verification, local digest-addressed storage, or process locks — such as signed pure-data pack distribution — live in dedicated opt-in capability sub-packages (Track C) rather than the base Toolkit.
+
+See [Packs Scope & Boundaries](../packs/scope.md) for the three-track sub-package governance rules and how `packs` composes with `toolkit`'s `BindingLoader`.
+
 ## Relationship to Other Projects
 
 ```

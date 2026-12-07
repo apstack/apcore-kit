@@ -1,0 +1,896 @@
+{
+  "version": "1.0.0",
+  "title": "Packs catalog policy and acceptance windows",
+  "now_utc": "2026-12-07T12:00:00Z",
+  "host_api_version": "0.2.0",
+  "sources": [
+    {
+      "source_id": "official",
+      "catalog_url": "https://packs.example.test/stable/catalog.json",
+      "public_keys": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "dlFbwqhwiWvWbUrhwsN6og5SVllu77eriurMLEDSQXg",
+          "alg": "Ed25519",
+          "kid": "active"
+        },
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "MtqDMTf5CeIuMBdFQGKCb1yWiDsd8wiI11Dj_dMkqbY",
+          "alg": "Ed25519",
+          "kid": "rotation"
+        },
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "vpCfV1cBzHtdfSPm0xN97zzM4b2pPn8JRDL284zi1zs",
+          "alg": "Ed25519",
+          "kid": "revoked"
+        }
+      ],
+      "revoked_key_ids": [
+        "revoked"
+      ],
+      "channel": "stable",
+      "scope": "global"
+    },
+    {
+      "source_id": "partner",
+      "catalog_url": "https://partner.example.test/stable/catalog.json",
+      "public_keys": [
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "dlFbwqhwiWvWbUrhwsN6og5SVllu77eriurMLEDSQXg",
+          "alg": "Ed25519",
+          "kid": "active"
+        },
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "MtqDMTf5CeIuMBdFQGKCb1yWiDsd8wiI11Dj_dMkqbY",
+          "alg": "Ed25519",
+          "kid": "rotation"
+        },
+        {
+          "kty": "OKP",
+          "crv": "Ed25519",
+          "x": "vpCfV1cBzHtdfSPm0xN97zzM4b2pPn8JRDL284zi1zs",
+          "alg": "Ed25519",
+          "kid": "revoked"
+        }
+      ],
+      "revoked_key_ids": [
+        "revoked"
+      ],
+      "channel": "stable",
+      "scope": "global"
+    }
+  ],
+  "catalog_json": {
+    "base": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"7hIabmaTjZ34qdU26v4Y32SFicD59DbrwFv8tFQ8tB7ZbM4/aM0vb+34iDWzhWdtZANeg0R9l85wCqW2E1xVAg==\"}}",
+    "base_resigned": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"rotation\",\"sig\":\"EhrBgy5/DYL4b5QjvpYYjSiEQ9z8PAefVvIY+H9LB2lUkYEJAze0Mx60ASJiLUTmA6rpt95UNtyzhD4c9/4EAQ==\"}}",
+    "next": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.1.0\",\"sequence\":11,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/second.json\",\"sha256\":\"299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3\",\"size_bytes\":20,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"2GD9tHDRZgRIkuwzNeY6bkQBC+u9Njg/h9W6hKdkd/vTzFBMgYR+vbYmfjJnmElIQmKxS8/OO9mMkV+GekWVCA==\"}}",
+    "next_same_digest": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.1.0\",\"sequence\":11,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"rnD0PRLifM5G3A9/kvPpdrWVaeHDPDswarbMZ5edIAru1nLoGW7MBAy9DIT3DpCACyhHuCu3y+SjK9qy5REkBQ==\"}}",
+    "same_catalog_sequence_changed": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-21T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"YJFDijD0sBjjMjry5ou7WuWo1RYohkOS5FNXvIukYL5QrvoVmuRdbYI/itqIwCExtPEJiK6QHYKZdKQDGaXPAA==\"}}",
+    "same_entry_sequence_changed": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[\"workspace:read\"]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"wKUt7r4kopjnZqq11bxLuzjnjEpHvJtOd8j2gfL5OYavnm7tuleHrjrPZy2cJH3zbdtZ+F5HxB19F0xyH0NHAw==\"}}",
+    "lower_catalog": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":19,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"sQY9WE8Yp/mjNNQ1iuec94lDMemXtdT6arE+dbDhEp/mWWPCw997rjZGGGaUHoLYavC4fq/QZo/BpD4AWCWaAA==\"}}",
+    "lower_entry": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":9,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"dQZmocr+cbsAX/j1lgEtsYP7PWUcFS3AWT+EXEJKw78FqrOVpvwbNKw9iORZe6d1FCuZgiRvxDB/y/TRKumjCg==\"}}",
+    "omits_entry": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"RvwfTMPi6+fn1jLrJBUujgq7FvKKId5OZrynQKiPyGX1mMG7Rs8eYRDnBqMc7sqbxaMUhpv1AFJXlmsjQeTsAg==\"}}",
+    "revokes_base": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[],\"revoked_packs\":[{\"id\":\"acme/prompts-core\",\"version\":\"1.0.0\",\"reason\":\"Fixture retirement\",\"revoked_at\":\"2026-12-07T12:00:00Z\"}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"aa1B1qg6pOG/FsaTEbrB5VSoiMF4TIIIIJrwRVIGdsNa/RfuhRrkH0hQws10qTJDb+QTrBF/+SUZKcIXcHE4Ag==\"}}",
+    "revokes_other_digest": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[],\"revoked_packs\":[{\"id\":\"acme/prompts-core\",\"version\":\"1.0.0\",\"reason\":\"Fixture retirement\",\"revoked_at\":\"2026-12-07T12:00:00Z\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"uOTvJFyUVM+hnVasobp0H4vNOHJYQ8E9zMPK97PqdwwqLc0Gj+rEvlV0E6xvVv0mYGtA+awySbnIv6+oAktiAw==\"}}",
+    "revokes_base_and_offers_next": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.1.0\",\"sequence\":11,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/second.json\",\"sha256\":\"299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3\",\"size_bytes\":20,\"encrypted\":false},\"permissions\":[]}],\"revoked_packs\":[{\"id\":\"acme/prompts-core\",\"version\":\"1.0.0\",\"reason\":\"Fixture retirement\",\"revoked_at\":\"2026-12-07T12:00:00Z\"}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"K661g/tYCx5ofFYbSbCC4BYklsmmeHWsSdEZqROlSJbcRBKlEG2z3bOjBRFcLuh+77zcqZRzoluBE8ZQBPIRDA==\"}}",
+    "after_revocation_omits_entry": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":22,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"rJG0NIk96tbfsyfCtjsQoUwCxhzWKB8vhOFKwlVAz9NGHowoTroEwq+bRnE3fPMtMP/alOTu0poIj8YTN/qEDA==\"}}",
+    "base_requires_consent": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[\"workspace:read\"]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"OeSxSdqMEQq9GWLXR6uBycHLh36L7IjsvzuwH/zV2UajWrH3QP3hbTiXFeSCAEu4a2zTBbIufJTL6/2u1kD5Cw==\"}}",
+    "incompatible": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":21,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=2.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"pk0Td1iw4yx2NvjnzbqLEkxUcfOo97lUoYpo01OCLKCymlRs7hMpNcJJ//7r9g/kQn7lZbxvfFsxXTHehHFNDg==\"}}",
+    "prerelease_comparator": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0-rc.1 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"BXqxfyUrCebrSgdQhuLPWN9lzS7JOwJMgK7XFR9KFjcWWbGVJcyScbuWKg/Yr1r5kZHiy+hJ54pmWTv51KDrAg==\"}}",
+    "catalog_invalid_window": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-07T12:00:00Z\",\"expires_at\":\"2026-12-07T12:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"ndwfzG12quaiAZl9aYmx0dorsytXBjiV7qtOqYnxtRC8v8pzTi5hSqH5UNTk5EbrXU33GVVpOhkqudHRVsvqDw==\"}}",
+    "entry_expired": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-07T11:58:59Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"HddpgzQrL73sbEECNi5I7DOi6rXAaWdJwK4+TAfWxPskqkK80nQIKQBO809qgy4yg2uv/eK35Jlomypslh/wAA==\"}}",
+    "entry_future": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-07T12:01:01Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"9I3kYML5SNwyTJ8p18AWU8OExsPE+L8DL+g29RiQk+ow0sSdb2wg1fgYiwrdAKd5J80O4SuMggXTjBhR02mmDA==\"}}",
+    "other_source": "{\"schema_version\":\"1.0\",\"source_id\":\"partner\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"fo2xHkm2QZ3T7Gdpr+EicvQIneJNItXj0S0Kg1egKa1fBxtEcYhU8UGHokB6fu4XkyqsIx/86WedbEHc7T+8AA==\"}}",
+    "preview": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"preview\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"EoFs+XCcEVUpNmKxjr2tD/AlHsdazUT18rAsMGd0+tSRo0Wy+7OqaQTfSxlt4CvPQ14ZGfNKS3RLbLCrRoeMAQ==\"}}",
+    "other_scope": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"other\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"WF/7+SHYR7HV+y/RuVpWzL+xsZF/IEfr5nyglmOH75B9271Mbmyd5lmLQvuLr2GhMff58CUBXGyZ1aB9E03/DQ==\"}}",
+    "namespace_mismatch": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"other\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"2s0ZO6MkaLB2ku2taPfbbbhFenQwfHvG8YWlJh8aplsLyTg6E+EW6Nbta89AEP6dyu9ThdVQHUUTTfmjQL7vBA==\"}}",
+    "duplicate_pack_id": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]},{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.1.0\",\"sequence\":11,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/second.json\",\"sha256\":\"299c728fcda4403d2e7b0c98d2af314bb3be325e517f3446b32a617c218842b3\",\"size_bytes\":20,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"y12/e0bLqLOOJqKCX+3NRlHaaKeim5fgm1lkY5/p7yw5FSUkck/iJUYwMFBw7OaboBtyaegEsrXCAdmxZx9eDw==\"}}",
+    "unknown_field": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"unexpected\":true,\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"gLTZYRMfVqMG28q3XugkjOfNv6OW1qO3G2Kx3VkKKzLAodgN52ZbasCkgCuCr7xWuYmxM3qbTSH+dz7Ct1thDw==\"}}",
+    "max_sequence": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":9007199254740991,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":0,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"GE6j9MLc6drXX3wCxSZg13A8hHJ+XlJECMd1f5n3MrDyL14dijRSrHAyn+ArZnc7PywNc0wqMZ7okAAPTJpFBA==\"}}",
+    "missing_plaintext_digest": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":true},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"u00C+XT7KcZ48I2VA7X1X1aHrnOEH1Y5TQgqhShU6JOYCJkEj2tEI4DTlMmnLMpJ3BUnz0iFE/MHRecIzbNbDw==\"}}",
+    "catalog_fraction_rounded": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":1.0000000000000001,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"AxigS/HAPYrZAu6tZCegygTgEerCXxeLi9QDBdjlt+/Y7GQAsObo7fVbFl5lCqRyZJPPxWliw+vcq7ZjsPE6Bw==\"}}",
+    "pack_fraction_rounded": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":1.0000000000000001,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":19,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"X6MP+5MwRs+ElF2XMlMMkOneOdpMvG9/WtQbAuM8MG56L7xhwPY8r1e7yCNaNODi+85ZbYYtCEQLDAaxTKyhDg==\"}}",
+    "catalog_unsafe_integer": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":9007199254740993,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"GPdWYJeqT0EpOol7s6t1xgb/YCPBeeWX+gtP5iQ0oThEIntRYu38LblX9Pnc1Ot2MU+wY3txzQdlQraRptt8BA==\"}}",
+    "size_fraction_rounded": "{\"schema_version\":\"1.0\",\"source_id\":\"official\",\"channel\":\"stable\",\"scope\":\"global\",\"sequence\":20,\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2026-12-20T00:00:00Z\",\"packs\":[{\"id\":\"acme/prompts-core\",\"publisher_id\":\"acme\",\"kind\":\"prompt-pack\",\"version\":\"1.0.0\",\"sequence\":10,\"compat_range\":\">=0.2.0 <1.0.0\",\"issued_at\":\"2026-12-06T00:00:00Z\",\"expires_at\":\"2027-01-05T00:00:00Z\",\"artifact\":{\"format\":\"json\",\"path\":\"artifacts/first.json\",\"sha256\":\"a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1\",\"size_bytes\":1e-400,\"encrypted\":false},\"permissions\":[]}],\"signature\":{\"alg\":\"Ed25519\",\"key_id\":\"active\",\"sig\":\"t2PPnr+gv+85WWeLKzkDg9C6lCj4LmN2QWWWjXP4Str/KsT64gP/wBKqZYvyYzfDxVu4FLp8Eny2bt5Y+mTIAw==\"}}"
+  },
+  "artifacts_utf8": {
+    "artifacts/first.json": "{\"prompt\":\"first\"}\n",
+    "artifacts/second.json": "{\"prompt\":\"second\"}\n"
+  },
+  "cases": [
+    {
+      "id": "commit_verified_catalog_and_entry",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "candidate_sequence": 10,
+            "candidate_action": "install",
+            "catalog_sequence": 20,
+            "catalog_unsigned_sha256": "24cf285cdd3d19b6dacc9803232671f8e4f43ecc2b23de374e7cf6f7f7c0b1e7",
+            "entry_sequence": 10,
+            "entry_sha256": "f7bb21325c509e6d574024f3fdd622bb363e621a7299213e607ccb76ba48982e"
+          }
+        }
+      ]
+    },
+    {
+      "id": "same_catalog_is_idempotent",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "candidate_sequence": 10,
+            "watermarks_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "resigning_same_catalog_is_idempotent",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base_resigned",
+          "expect": {
+            "candidate_sequence": 10,
+            "watermarks_unchanged": true,
+            "catalog_unsigned_sha256": "24cf285cdd3d19b6dacc9803232671f8e4f43ecc2b23de374e7cf6f7f7c0b1e7"
+          }
+        }
+      ]
+    },
+    {
+      "id": "higher_catalog_and_pack",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "expect": {
+            "catalog_sequence": 21,
+            "entry_sequence": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "lower_catalog_rejected",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "lower_catalog",
+          "expect": {
+            "error": "PACK_ROLLBACK_DETECTED",
+            "index_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lower_pack_rejects_catalog_commit",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "lower_entry",
+          "expect": {
+            "error": "PACK_ROLLBACK_DETECTED",
+            "index_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_equivocation",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "same_catalog_sequence_changed",
+          "expect": {
+            "error": "PACK_SEQUENCE_CONFLICT",
+            "index_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "entry_permissions_equivocation",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "same_entry_sequence_changed",
+          "expect": {
+            "error": "PACK_SEQUENCE_CONFLICT",
+            "index_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "omitting_pack_preserves_watermark",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "omits_entry",
+          "expect": {
+            "candidate_count": 0,
+            "entry_sequence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "different_source_context",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "other_source",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stable_rejects_preview_catalog",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "preview",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "different_scope_context",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "other_scope",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "publisher_id_namespace_mismatch",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "namespace_mismatch",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "publisher_allowlist",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "source_overrides": {
+        "allowed_namespaces": [
+          "another"
+        ]
+      },
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "candidate_count": 0,
+            "diagnostic_error": "PACK_NAMESPACE_DENIED",
+            "catalog_sequence": 20
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_duplicate_pack_id",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "duplicate_pack_id",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_unknown_field",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "unknown_field",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_invalid_window",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "catalog_invalid_window",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_before_issued_boundary",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "set_clock",
+          "now_utc": "2026-12-05T23:58:59Z"
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "error": "PACK_MANIFEST_EXPIRED"
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_issued_boundary_inclusive",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "set_clock",
+          "now_utc": "2026-12-05T23:59:00Z"
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_expiry_boundary_inclusive",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "set_clock",
+          "now_utc": "2026-12-20T00:01:00Z"
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_after_expiry_boundary",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "set_clock",
+          "now_utc": "2026-12-20T00:01:01Z"
+        },
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "error": "PACK_MANIFEST_EXPIRED"
+          }
+        }
+      ]
+    },
+    {
+      "id": "out_of_window_entry_still_advances_watermark",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "entry_expired",
+          "expect": {
+            "entry_sequence": 10,
+            "candidate_count": 0,
+            "diagnostic_error": "PACK_MANIFEST_EXPIRED"
+          }
+        }
+      ]
+    },
+    {
+      "id": "entry_not_yet_valid",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "entry_future",
+          "expect": {
+            "candidate_count": 0,
+            "diagnostic_error": "PACK_MANIFEST_EXPIRED"
+          }
+        }
+      ]
+    },
+    {
+      "id": "incompatible_host_still_advances_watermark",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "incompatible",
+          "expect": {
+            "catalog_sequence": 21,
+            "entry_sequence": 10,
+            "candidate_count": 0,
+            "diagnostic_error": "PACK_INCOMPATIBLE_HOST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "prerelease_requires_explicit_same_tuple",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "manager_options": {
+        "host_api_version": "0.2.0-rc.2"
+      },
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "expect": {
+            "candidate_count": 0,
+            "diagnostic_error": "PACK_INCOMPATIBLE_HOST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "prerelease_allowed_by_comparator",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "manager_options": {
+        "host_api_version": "0.2.0-rc.2"
+      },
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "prerelease_comparator",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "exact_maximum_sequence_and_zero_sequence",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "max_sequence",
+          "expect": {
+            "catalog_sequence": 9007199254740991,
+            "candidate_sequence": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_unsafe_integer",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "catalog_unsafe_integer",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "catalog_fraction_rounded",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "catalog_fraction_rounded",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pack_fraction_rounded",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "pack_fraction_rounded",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "size_fraction_rounded",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "size_fraction_rounded",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "missing_plaintext_digest",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "missing_plaintext_digest",
+          "expect": {
+            "error": "PACK_INVALID_MANIFEST"
+          }
+        }
+      ]
+    },
+    {
+      "id": "first_install_requires_consent",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base_requires_consent",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_requires_consent": true,
+            "added_permissions": [
+              "workspace:read"
+            ]
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "error": "PACK_CONSENT_REQUIRED"
+          }
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "consent_granted": true,
+          "expect": {
+            "selected_sequence": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "rollback_rechecks_permission_diff",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base_requires_consent",
+          "save_candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "consent_granted": true,
+          "expect": {}
+        },
+        {
+          "op": "check",
+          "catalog_ref": "next",
+          "save_candidate": "next",
+          "expect": {
+            "candidate_sequence": 11
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "next",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 11,
+          "expect": {}
+        },
+        {
+          "op": "rollback",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "error": "PACK_CONSENT_REQUIRED"
+          }
+        },
+        {
+          "op": "rollback",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "consent_granted": true,
+          "expect": {
+            "selected_sequence": 10,
+            "entry_sequence": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "source_pin_survives_disable_and_prune",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-003"
+      ],
+      "steps": [
+        {
+          "op": "check",
+          "catalog_ref": "base",
+          "save_candidate": "first",
+          "expect": {
+            "candidate_sequence": 10
+          }
+        },
+        {
+          "op": "stage",
+          "candidate": "first",
+          "expect": {}
+        },
+        {
+          "op": "activate",
+          "pack_id": "acme/prompts-core",
+          "sequence": 10,
+          "expect": {
+            "selected_sequence": 10
+          }
+        },
+        {
+          "op": "disable",
+          "pack_id": "acme/prompts-core",
+          "expect": {}
+        },
+        {
+          "op": "prune",
+          "expect": {
+            "absent_digests": [
+              "a47cd3104c8bc5ebb9e653182010d075e22bc7150728ba592e7184968f0eb5f1"
+            ]
+          }
+        },
+        {
+          "op": "check",
+          "catalog_ref": "other_source",
+          "source_id": "partner",
+          "expect": {
+            "candidate_count": 0,
+            "diagnostic_error": "PACK_SOURCE_CONFLICT"
+          }
+        }
+      ]
+    }
+  ]
+}

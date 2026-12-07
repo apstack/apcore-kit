@@ -1,0 +1,236 @@
+{
+  "version": "1.0.0",
+  "title": "Strict JSON and RFC 8785 canonical bytes",
+  "cases": [
+    {
+      "id": "ascii_object",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"z\":2,\"a\":\"hello\"}",
+      "expected_canonical": "{\"a\":\"hello\",\"z\":2}"
+    },
+    {
+      "id": "utf16_key_order",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"\":3,\"😀\":2,\"A\":1}",
+      "expected_canonical": "{\"A\":1,\"😀\":2,\"\":3}"
+    },
+    {
+      "id": "unicode_preserved",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"text\":\"éé😀\"}",
+      "expected_canonical": "{\"text\":\"éé😀\"}"
+    },
+    {
+      "id": "escaped_controls",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[\"\\u0000\",\"\\b\",\"\\t\",\"\\n\",\"\\f\",\"\\r\",\"\\u001f\",\"\\/\",\"\\\\\",\"\\\"\"]",
+      "expected_canonical": "[\"\\u0000\",\"\\b\",\"\\t\",\"\\n\",\"\\f\",\"\\r\",\"\\u001f\",\"/\",\"\\\\\",\"\\\"\"]"
+    },
+    {
+      "id": "nested",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": " { \"y\": [null, true, {\"b\":1,\"a\":0}], \"x\":false } ",
+      "expected_canonical": "{\"x\":false,\"y\":[null,true,{\"a\":0,\"b\":1}]}"
+    },
+    {
+      "id": "numeric_keys",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"2\":2,\"10\":10,\"1\":1}",
+      "expected_canonical": "{\"1\":1,\"10\":10,\"2\":2}"
+    },
+    {
+      "id": "negative_zero",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[-0,-0.0,0e10]",
+      "expected_canonical": "[0,0,0]"
+    },
+    {
+      "id": "ordinary_rounding",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[333333333.33333329,4.50,2e-3]",
+      "expected_canonical": "[333333333.3333333,4.5,0.002]"
+    },
+    {
+      "id": "decimal_thresholds",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[1e-7,1e-6,1e20,1000000000000000000000]",
+      "expected_canonical": "[1e-7,0.000001,100000000000000000000,1e+21]"
+    },
+    {
+      "id": "binary64_extremes",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[5e-324,1.7976931348623157e308]",
+      "expected_canonical": "[5e-324,1.7976931348623157e+308]"
+    },
+    {
+      "id": "binary64_rounding",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[9007199254740991,9007199254740992,9007199254740993]",
+      "expected_canonical": "[9007199254740991,9007199254740992,9007199254740992]"
+    },
+    {
+      "id": "depth_64",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "expected_canonical": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    },
+    {
+      "id": "literal",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "null",
+      "expected_canonical": "null"
+    },
+    {
+      "id": "duplicate_key",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"a\":1,\"a\":2}",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "escaped_duplicate_key",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"a\":1,\"\\u0061\":2}",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "nested_duplicate_key",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"x\":[{\"a\":1,\"a\":2}]}",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "lone_high_surrogate",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "\"\\ud800\"",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "lone_low_surrogate_key",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "{\"\\udfff\":0}",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "nan",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[NaN]",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "infinity",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[Infinity]",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "numeric_overflow",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[1e309]",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "trailing_comma",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[1,]",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    },
+    {
+      "id": "depth_65",
+      "requirements": [
+        "FR-PACK-001",
+        "FR-PACK-002",
+        "NFR-PACK-004"
+      ],
+      "raw_json": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "expected_error": "PACK_INVALID_MANIFEST"
+    }
+  ]
+}
