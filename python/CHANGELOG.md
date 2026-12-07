@@ -1,5 +1,10 @@
 # Python SDK changelog
 
+## 0.2.1
+
+- Fix the Prometheus listener on Windows so a second listener on the same address and port fails at bind time.
+- Verify the Python SDK on Windows with Python 3.11 and 3.12, including wheel installation and the MCP, A2A, and CLI entry points.
+
 ## 0.2.0
 
 - Rename the distribution from `apcore-surfaces` to `apcore-kit` and the import package from `apcore_surfaces` to `apcore_kit`. Component paths, extras, and the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` commands keep their names.
