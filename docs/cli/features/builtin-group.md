@@ -1126,7 +1126,7 @@ For **v0.7.x**, apcore-cli emits a deprecation warning when a root-level built-i
 ```
 $ apcore-cli list
 WARNING: 'list' as a root-level command is deprecated. Use 'apcore-cli apcli list' instead.
-         Will be removed in v0.8. See: https://kit.apstack.org/cli/features/builtin-group/#11-migration
+         Will be removed in v0.8. See: https://apcore-kit.apstack.org/cli/features/builtin-group/#11-migration
 ```
 
 The command still executes. In **v0.8.0**, root-level aliases are removed entirely.

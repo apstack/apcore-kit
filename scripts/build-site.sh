@@ -61,7 +61,7 @@ for component in ('toolkit', 'mcp', 'a2a', 'cli'):
     blocks = [f'# APCore Kit {component.upper()} documentation']
     for page in pages:
         relative = page.relative_to(root).with_suffix('')
-        url = f'https://kit.apstack.org/{component}/'
+        url = f'https://apcore-kit.apstack.org/{component}/'
         if relative.name != 'index':
             url += relative.as_posix() + '/'
         elif relative.parent != Path('.'):

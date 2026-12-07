@@ -6,53 +6,53 @@ The `apcore-mcp` command and the `apcore_kit.mcp` library project a registry int
 
 ## Start Here
 
-- [Overview](https://kit.apstack.org/mcp/): What the bridge does and when to use it.
-- [Quickstart](https://kit.apstack.org/mcp/getting-started/): Stand up a server in front of your modules and connect a client.
-- [Configuration](https://kit.apstack.org/mcp/configuration/): Transports, exposure, authentication, and bridge behaviour.
-- [Choose your surface](https://kit.apstack.org/choose-surface/): MCP versus A2A versus CLI.
+- [Overview](https://apcore-kit.apstack.org/mcp/): What the bridge does and when to use it.
+- [Quickstart](https://apcore-kit.apstack.org/mcp/getting-started/): Stand up a server in front of your modules and connect a client.
+- [Configuration](https://apcore-kit.apstack.org/mcp/configuration/): Transports, exposure, authentication, and bridge behaviour.
+- [Choose your surface](https://apcore-kit.apstack.org/choose-surface/): MCP versus A2A versus CLI.
 
 ## Features
 
-- [Feature Map](https://kit.apstack.org/mcp/features/overview/): Map of bridge components from schema conversion to transport.
-- [Schema Converter](https://kit.apstack.org/mcp/features/schema-converter/): APCore schemas into MCP input schemas.
-- [Annotation Mapper](https://kit.apstack.org/mcp/features/annotation-mapper/): Behaviour annotations onto MCP tool metadata.
-- [Execution Router](https://kit.apstack.org/mcp/features/execution-router/): Tool calls back to the Core executor.
-- [Error Mapper](https://kit.apstack.org/mcp/features/error-mapper/): Core errors into MCP error responses with AI guidance.
-- [MCP Server Factory](https://kit.apstack.org/mcp/features/mcp-server-factory/): Builds a ready-to-run server, including multi-round input.
-- [OpenAI Converter](https://kit.apstack.org/mcp/features/openai-converter/): OpenAI-compatible tool definitions from the same modules.
-- [Extension Bridge](https://kit.apstack.org/mcp/features/extension-bridge/): Injection points for replacing built-in converters.
-- [Transport Manager](https://kit.apstack.org/mcp/features/transport-manager/): stdio, Streamable HTTP, and SSE.
-- [Registry Listener](https://kit.apstack.org/mcp/features/registry-listener/): Keeps the tool list in step with registry changes.
-- [JWT Authenticator](https://kit.apstack.org/mcp/features/jwt-authenticator/): Bearer token authentication bridged to APCore identity.
-- [Approval Handler](https://kit.apstack.org/mcp/features/approval-handler/): MCP elicitation to the Core approval gate.
-- [Approval Handler (Phase B)](https://kit.apstack.org/mcp/features/approval-phase-b/): Storage-backed out-of-band decisions.
-- [Async Task Bridge](https://kit.apstack.org/mcp/features/async-task-bridge/): Long-running modules as submit/status/cancel meta-tools.
-- [Explorer UI](https://kit.apstack.org/mcp/features/explorer-ui/): Browser UI to inspect and test tools.
-- [Markdown Descriptions](https://kit.apstack.org/mcp/features/markdown/): Rich tool descriptions from apcore-toolkit.
-- [System Management Extension](https://kit.apstack.org/mcp/features/system-management-extension/): Advertises the `system.*` surface via `org.apstack/management`.
-- [ACL Builder](https://kit.apstack.org/mcp/features/acl-builder/): `mcp.acl` configuration into an APCore ACL.
-- [OpenAPI Backend](https://kit.apstack.org/mcp/features/openapi-backend/): Serve an OpenAPI 3.0/3.1 document as MCP tools proxied over HTTP.
+- [Feature Map](https://apcore-kit.apstack.org/mcp/features/overview/): Map of bridge components from schema conversion to transport.
+- [Schema Converter](https://apcore-kit.apstack.org/mcp/features/schema-converter/): APCore schemas into MCP input schemas.
+- [Annotation Mapper](https://apcore-kit.apstack.org/mcp/features/annotation-mapper/): Behaviour annotations onto MCP tool metadata.
+- [Execution Router](https://apcore-kit.apstack.org/mcp/features/execution-router/): Tool calls back to the Core executor.
+- [Error Mapper](https://apcore-kit.apstack.org/mcp/features/error-mapper/): Core errors into MCP error responses with AI guidance.
+- [MCP Server Factory](https://apcore-kit.apstack.org/mcp/features/mcp-server-factory/): Builds a ready-to-run server, including multi-round input.
+- [OpenAI Converter](https://apcore-kit.apstack.org/mcp/features/openai-converter/): OpenAI-compatible tool definitions from the same modules.
+- [Extension Bridge](https://apcore-kit.apstack.org/mcp/features/extension-bridge/): Injection points for replacing built-in converters.
+- [Transport Manager](https://apcore-kit.apstack.org/mcp/features/transport-manager/): stdio, Streamable HTTP, and SSE.
+- [Registry Listener](https://apcore-kit.apstack.org/mcp/features/registry-listener/): Keeps the tool list in step with registry changes.
+- [JWT Authenticator](https://apcore-kit.apstack.org/mcp/features/jwt-authenticator/): Bearer token authentication bridged to APCore identity.
+- [Approval Handler](https://apcore-kit.apstack.org/mcp/features/approval-handler/): MCP elicitation to the Core approval gate.
+- [Approval Handler (Phase B)](https://apcore-kit.apstack.org/mcp/features/approval-phase-b/): Storage-backed out-of-band decisions.
+- [Async Task Bridge](https://apcore-kit.apstack.org/mcp/features/async-task-bridge/): Long-running modules as submit/status/cancel meta-tools.
+- [Explorer UI](https://apcore-kit.apstack.org/mcp/features/explorer-ui/): Browser UI to inspect and test tools.
+- [Markdown Descriptions](https://apcore-kit.apstack.org/mcp/features/markdown/): Rich tool descriptions from apcore-toolkit.
+- [System Management Extension](https://apcore-kit.apstack.org/mcp/features/system-management-extension/): Advertises the `system.*` surface via `org.apstack/management`.
+- [ACL Builder](https://apcore-kit.apstack.org/mcp/features/acl-builder/): `mcp.acl` configuration into an APCore ACL.
+- [OpenAPI Backend](https://apcore-kit.apstack.org/mcp/features/openapi-backend/): Serve an OpenAPI 3.0/3.1 document as MCP tools proxied over HTTP.
 
 ## Specifications
 
-- [Product Requirements](https://kit.apstack.org/mcp/prd-apcore-mcp/): Goals, scope, and requirements.
-- [Software Requirements](https://kit.apstack.org/mcp/srs-apcore-mcp/): Functional and non-functional requirements.
-- [Technical Design](https://kit.apstack.org/mcp/tech-design-apcore-mcp/): Architecture and component design.
-- [Test Plan](https://kit.apstack.org/mcp/test-plan-apcore-mcp/): Test strategy and per-requirement cases.
-- [Examples Standard](https://kit.apstack.org/mcp/examples-spec/): Normative cross-language example layout.
+- [Product Requirements](https://apcore-kit.apstack.org/mcp/prd-apcore-mcp/): Goals, scope, and requirements.
+- [Software Requirements](https://apcore-kit.apstack.org/mcp/srs-apcore-mcp/): Functional and non-functional requirements.
+- [Technical Design](https://apcore-kit.apstack.org/mcp/tech-design-apcore-mcp/): Architecture and component design.
+- [Test Plan](https://apcore-kit.apstack.org/mcp/test-plan-apcore-mcp/): Test strategy and per-requirement cases.
+- [Examples Standard](https://apcore-kit.apstack.org/mcp/examples-spec/): Normative cross-language example layout.
 
 ## Reference
 
-- [Packages and imports](https://kit.apstack.org/reference/packages/): Extras, features, and entry points.
-- [Troubleshooting & FAQ](https://kit.apstack.org/troubleshooting/): Zero tools, client connection, and approval problems.
-- [Upgrade to the unified SDK](https://kit.apstack.org/migration/unified-sdk/): Protocol SDK versions and multi-round input changes.
+- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Extras, features, and entry points.
+- [Troubleshooting & FAQ](https://apcore-kit.apstack.org/troubleshooting/): Zero tools, client connection, and approval problems.
+- [Upgrade to the unified SDK](https://apcore-kit.apstack.org/migration/unified-sdk/): Protocol SDK versions and multi-round input changes.
 
 ## Ecosystem
 
 - [apcore](https://apcore.apstack.org/): The runtime this bridge exposes.
-- [A2A](https://kit.apstack.org/a2a/): A2A protocol adapter for the same modules.
-- [CLI](https://kit.apstack.org/cli/): Modules as command-line tools.
-- [Toolkit](https://kit.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
+- [A2A](https://apcore-kit.apstack.org/a2a/): A2A protocol adapter for the same modules.
+- [CLI](https://apcore-kit.apstack.org/cli/): Modules as command-line tools.
+- [Toolkit](https://apcore-kit.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
 - [APStack](https://www.apstack.org/): Ecosystem hub.
 
 ## Key Facts

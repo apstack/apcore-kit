@@ -66,7 +66,7 @@ apcore-cli = "apcore_kit._commands:cli"
 [project.urls]
 Homepage = "https://apstack.org"
 Repository = "https://github.com/apstack/apcore-kit"
-Documentation = "https://kit.apstack.org/"
+Documentation = "https://apcore-kit.apstack.org/"
 Issues = "https://github.com/apstack/apcore-kit/issues"
 
 [dependency-groups]

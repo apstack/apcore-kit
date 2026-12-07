@@ -6,17 +6,17 @@ The Kit re-exports Core, so one install is enough for an application. Core stays
 
 **Define a capability once in APCore; expose it to AI clients (MCP), other agents (A2A), and terminals (CLI) with identical governance.**
 
-[Install and first run](docs/getting-started.md) · [Documentation](https://kit.apstack.org/) · [Choose your surface](docs/choose-surface.md) · [Rename guide](docs/migration/rename-to-apcore-kit.md) · [Changelog](CHANGELOG.md)
+[Install and first run](docs/getting-started.md) · [Documentation](https://apcore-kit.apstack.org/) · [Choose your surface](docs/choose-surface.md) · [Rename guide](docs/migration/rename-to-apcore-kit.md) · [Changelog](CHANGELOG.md)
 
 ## What's in here
 
 | Surface | What it does | Documentation | Shared conformance |
 | --- | --- | --- | --- |
 | Core (`core`) | Re-exports `apcore` / `apcore-js` so one dependency reaches the runtime | [Packages and imports](docs/reference/packages.md#core-through-the-kit) | [Core conformance](https://github.com/apstack/apcore/tree/main/conformance) |
-| Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://kit.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |
-| MCP | Serves modules as Model Context Protocol tools and OpenAI functions | [MCP](https://kit.apstack.org/mcp/) | [Fixtures](conformance/mcp/) |
-| A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://kit.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
-| CLI | Projects modules into typed commands with approval gates and exit codes | [CLI](https://kit.apstack.org/cli/) | [Fixtures](conformance/cli/) |
+| Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://apcore-kit.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |
+| MCP | Serves modules as Model Context Protocol tools and OpenAI functions | [MCP](https://apcore-kit.apstack.org/mcp/) | [Fixtures](conformance/mcp/) |
+| A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://apcore-kit.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
+| CLI | Projects modules into typed commands with approval gates and exit codes | [CLI](https://apcore-kit.apstack.org/cli/) | [Fixtures](conformance/cli/) |
 
 New to the project? Read [how APCore Kit works](docs/concepts.md) for the mental model, or [install and run](docs/getting-started.md) in five minutes.
 

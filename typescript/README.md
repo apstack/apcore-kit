@@ -8,4 +8,4 @@ Import Core from `apcore-kit/core`, the Toolkit from `apcore-kit/toolkit` or the
 
 The package installs the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` commands. The CLI's keyring-based device login requires a separate `keytar` installation. To use file-based login storage, set `auth.device.token_storage` to `file`.
 
-[APCore Kit documentation](https://kit.apstack.org/)
+[APCore Kit documentation](https://apcore-kit.apstack.org/)

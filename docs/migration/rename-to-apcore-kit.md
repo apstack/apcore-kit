@@ -22,7 +22,7 @@ published so existing lockfiles keep resolving; new work should move to `apcore-
 | TypeScript subpaths | `apcore-surfaces/toolkit`, `/mcp`, `/a2a`, `/cli` | `apcore-kit/toolkit`, `/mcp`, `/a2a`, `/cli` |
 | Rust crate | `apcore-surfaces` | `apcore-kit` |
 | Commands | `apcore-mcp`, `apcore-a2a`, `apcore-cli` | unchanged |
-| Docs | `surfaces.apstack.org` | `kit.apstack.org` |
+| Docs | `surfaces.apstack.org` | `apcore-kit.apstack.org` |
 | Extras and features | `mcp`, `a2a`, `cli`, … | unchanged, plus `core-*` |
 | Core dependency | exact `==0.34.1` | compatible range `>=0.34.1,<0.35` |
 

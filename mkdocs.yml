@@ -1,6 +1,6 @@
 site_name: APCore Kit
 site_description: Core re-export plus Toolkit, MCP, A2A, and CLI integrations for the APCore runtime — Python, TypeScript, and Rust.
-site_url: https://kit.apstack.org/
+site_url: https://apcore-kit.apstack.org/
 repo_url: https://github.com/apstack/apcore-kit
 repo_name: apstack/apcore-kit
 edit_uri: edit/main/docs/

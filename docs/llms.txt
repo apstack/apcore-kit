@@ -4,32 +4,32 @@
 
 ## Start Here
 
-- [Install and first run](https://kit.apstack.org/getting-started/): Install `apcore-kit` in Python, TypeScript, or Rust and verify the commands.
-- [How APCore Kit works](https://kit.apstack.org/concepts/): Modules, registries, executors, surfaces, and why governance stays in Core.
-- [Choose your surface](https://kit.apstack.org/choose-surface/): MCP for AI clients, A2A for agents, CLI for terminals, Toolkit for adapter authors.
-- [Glossary](https://kit.apstack.org/glossary/): Every protocol and runtime term used in these docs.
-- [Packages and imports](https://kit.apstack.org/reference/packages/): Package names, Core re-export, extras, Cargo features, subpath exports, and entry points.
-- [Rename to APCore Kit](https://kit.apstack.org/migration/rename-to-apcore-kit/): Migrate from `apcore-surfaces`, update imports, and keep one Core in the dependency graph.
-- [Troubleshooting & FAQ](https://kit.apstack.org/troubleshooting/): Install, discovery, approval, connection, and build problems.
+- [Install and first run](https://apcore-kit.apstack.org/getting-started/): Install `apcore-kit` in Python, TypeScript, or Rust and verify the commands.
+- [How APCore Kit works](https://apcore-kit.apstack.org/concepts/): Modules, registries, executors, surfaces, and why governance stays in Core.
+- [Choose your surface](https://apcore-kit.apstack.org/choose-surface/): MCP for AI clients, A2A for agents, CLI for terminals, Toolkit for adapter authors.
+- [Glossary](https://apcore-kit.apstack.org/glossary/): Every protocol and runtime term used in these docs.
+- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Package names, Core re-export, extras, Cargo features, subpath exports, and entry points.
+- [Rename to APCore Kit](https://apcore-kit.apstack.org/migration/rename-to-apcore-kit/): Migrate from `apcore-surfaces`, update imports, and keep one Core in the dependency graph.
+- [Troubleshooting & FAQ](https://apcore-kit.apstack.org/troubleshooting/): Install, discovery, approval, connection, and build problems.
 
 ## Surface Documentation
 
-- [Toolkit](https://kit.apstack.org/toolkit/): Shared scanner, schema extraction, display overlay, AI enhancement, and portable formatting pipeline.
-- [MCP](https://kit.apstack.org/mcp/): MCP server (`stdio`, Streamable HTTP, SSE) and OpenAI tools bridge for APCore modules.
-- [A2A](https://kit.apstack.org/a2a/): A2A 1.0 agent server, Agent Card generation, task lifecycle streaming, and client.
-- [CLI](https://kit.apstack.org/cli/): CLI adapter projecting APCore modules into typed commands with approval gates and shell completions.
+- [Toolkit](https://apcore-kit.apstack.org/toolkit/): Shared scanner, schema extraction, display overlay, AI enhancement, and portable formatting pipeline.
+- [MCP](https://apcore-kit.apstack.org/mcp/): MCP server (`stdio`, Streamable HTTP, SSE) and OpenAI tools bridge for APCore modules.
+- [A2A](https://apcore-kit.apstack.org/a2a/): A2A 1.0 agent server, Agent Card generation, task lifecycle streaming, and client.
+- [CLI](https://apcore-kit.apstack.org/cli/): CLI adapter projecting APCore modules into typed commands with approval gates and shell completions.
 
 ## Per-Surface LLM Indexes
 
-- [Toolkit llms.txt](https://kit.apstack.org/toolkit/llms.txt) · [Toolkit llms-full.txt](https://kit.apstack.org/toolkit/llms-full.txt)
-- [MCP llms.txt](https://kit.apstack.org/mcp/llms.txt) · [MCP llms-full.txt](https://kit.apstack.org/mcp/llms-full.txt)
-- [A2A llms.txt](https://kit.apstack.org/a2a/llms.txt) · [A2A llms-full.txt](https://kit.apstack.org/a2a/llms-full.txt)
-- [CLI llms.txt](https://kit.apstack.org/cli/llms.txt) · [CLI llms-full.txt](https://kit.apstack.org/cli/llms-full.txt)
+- [Toolkit llms.txt](https://apcore-kit.apstack.org/toolkit/llms.txt) · [Toolkit llms-full.txt](https://apcore-kit.apstack.org/toolkit/llms-full.txt)
+- [MCP llms.txt](https://apcore-kit.apstack.org/mcp/llms.txt) · [MCP llms-full.txt](https://apcore-kit.apstack.org/mcp/llms-full.txt)
+- [A2A llms.txt](https://apcore-kit.apstack.org/a2a/llms.txt) · [A2A llms-full.txt](https://apcore-kit.apstack.org/a2a/llms-full.txt)
+- [CLI llms.txt](https://apcore-kit.apstack.org/cli/llms.txt) · [CLI llms-full.txt](https://apcore-kit.apstack.org/cli/llms-full.txt)
 
 ## Upgrading
 
-- [Upgrade to the unified SDK](https://kit.apstack.org/migration/unified-sdk/): Replace the separate `apcore-toolkit`, `apcore-mcp`, `apcore-a2a`, and `apcore-cli` packages.
-- [Release the SDKs](https://kit.apstack.org/migration/releasing/): Single-language and coordinated release process.
+- [Upgrade to the unified SDK](https://apcore-kit.apstack.org/migration/unified-sdk/): Replace the separate `apcore-toolkit`, `apcore-mcp`, `apcore-a2a`, and `apcore-cli` packages.
+- [Release the SDKs](https://apcore-kit.apstack.org/migration/releasing/): Single-language and coordinated release process.
 
 ## Related
 

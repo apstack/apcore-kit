@@ -81,7 +81,7 @@
     "url": "https://github.com/apstack/apcore-kit.git",
     "directory": "typescript"
   },
-  "homepage": "https://kit.apstack.org/",
+  "homepage": "https://apcore-kit.apstack.org/",
   "bugs": "https://github.com/apstack/apcore-kit/issues",
   "scripts": {
     "build": "tsc && node scripts/copy-explorer.mjs",

@@ -10,4 +10,4 @@ uv run --no-sync python -m pytest
 uv build
 ```
 
-[APCore Kit documentation](https://kit.apstack.org/)
+[APCore Kit documentation](https://apcore-kit.apstack.org/)

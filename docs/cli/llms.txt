@@ -6,48 +6,48 @@ The `apcore-cli` command and the `apcore_kit.cli` library project a module regis
 
 ## Start Here
 
-- [Overview](https://kit.apstack.org/cli/): What the CLI does, when to use it, and how to embed it.
-- [Quickstart](https://kit.apstack.org/cli/getting-started/): Run, inspect, and write modules.
-- [Command Reference](https://kit.apstack.org/cli/reference/): Global options, `apcli` commands, execution flags, exit codes, configuration.
-- [Choose your surface](https://kit.apstack.org/choose-surface/): CLI versus MCP versus A2A.
+- [Overview](https://apcore-kit.apstack.org/cli/): What the CLI does, when to use it, and how to embed it.
+- [Quickstart](https://apcore-kit.apstack.org/cli/getting-started/): Run, inspect, and write modules.
+- [Command Reference](https://apcore-kit.apstack.org/cli/reference/): Global options, `apcli` commands, execution flags, exit codes, configuration.
+- [Choose your surface](https://apcore-kit.apstack.org/choose-surface/): CLI versus MCP versus A2A.
 
 ## Features
 
-- [Feature Map](https://kit.apstack.org/cli/features/overview/): Map of the dispatcher, parser, discovery, and security components.
-- [Core Dispatcher](https://kit.apstack.org/cli/features/core-dispatcher/): Routing parsed commands to the executor.
-- [Schema Parser](https://kit.apstack.org/cli/features/schema-parser/): JSON Schema into typed options, including `$ref` and composition.
-- [Grouped Commands](https://kit.apstack.org/cli/features/grouped-commands/): Nested subcommands from dotted module IDs.
-- [Built-in Command Group](https://kit.apstack.org/cli/features/builtin-group/): The reserved `apcli` group and its visibility modes.
-- [Init Command](https://kit.apstack.org/cli/features/init-command/): Module scaffolding.
-- [Discovery](https://kit.apstack.org/cli/features/discovery/): `list`, `describe`, and `validate`.
-- [Output Formatter](https://kit.apstack.org/cli/features/output-formatter/): `json`, `table`, `csv`, `yaml`, `jsonl`, `markdown`, `skill`.
-- [Shell Integration](https://kit.apstack.org/cli/features/shell-integration/): Completions and man pages.
-- [Approval Gate](https://kit.apstack.org/cli/features/approval-gate/): TTY-aware approval with bypass and timeout.
-- [Security Manager](https://kit.apstack.org/cli/features/security/): Auth, encryption, audit, sandbox.
-- [Exposure Filtering](https://kit.apstack.org/cli/features/exposure-filtering/): Which modules appear as commands.
-- [ACL Governance](https://kit.apstack.org/cli/features/acl-governance/): ACL loading and audit at the command boundary.
-- [Config Resolver](https://kit.apstack.org/cli/features/config-resolver/): 4-tier configuration precedence.
-- [OpenAPI Import](https://kit.apstack.org/cli/features/openapi-import/): Scan and generate binding artifacts from an OpenAPI document.
-- [Usability Enhancements](https://kit.apstack.org/cli/features/usability-enhancements/): Help, truncation, and ergonomics.
+- [Feature Map](https://apcore-kit.apstack.org/cli/features/overview/): Map of the dispatcher, parser, discovery, and security components.
+- [Core Dispatcher](https://apcore-kit.apstack.org/cli/features/core-dispatcher/): Routing parsed commands to the executor.
+- [Schema Parser](https://apcore-kit.apstack.org/cli/features/schema-parser/): JSON Schema into typed options, including `$ref` and composition.
+- [Grouped Commands](https://apcore-kit.apstack.org/cli/features/grouped-commands/): Nested subcommands from dotted module IDs.
+- [Built-in Command Group](https://apcore-kit.apstack.org/cli/features/builtin-group/): The reserved `apcli` group and its visibility modes.
+- [Init Command](https://apcore-kit.apstack.org/cli/features/init-command/): Module scaffolding.
+- [Discovery](https://apcore-kit.apstack.org/cli/features/discovery/): `list`, `describe`, and `validate`.
+- [Output Formatter](https://apcore-kit.apstack.org/cli/features/output-formatter/): `json`, `table`, `csv`, `yaml`, `jsonl`, `markdown`, `skill`.
+- [Shell Integration](https://apcore-kit.apstack.org/cli/features/shell-integration/): Completions and man pages.
+- [Approval Gate](https://apcore-kit.apstack.org/cli/features/approval-gate/): TTY-aware approval with bypass and timeout.
+- [Security Manager](https://apcore-kit.apstack.org/cli/features/security/): Auth, encryption, audit, sandbox.
+- [Exposure Filtering](https://apcore-kit.apstack.org/cli/features/exposure-filtering/): Which modules appear as commands.
+- [ACL Governance](https://apcore-kit.apstack.org/cli/features/acl-governance/): ACL loading and audit at the command boundary.
+- [Config Resolver](https://apcore-kit.apstack.org/cli/features/config-resolver/): 4-tier configuration precedence.
+- [OpenAPI Import](https://apcore-kit.apstack.org/cli/features/openapi-import/): Scan and generate binding artifacts from an OpenAPI document.
+- [Usability Enhancements](https://apcore-kit.apstack.org/cli/features/usability-enhancements/): Help, truncation, and ergonomics.
 
 ## Specifications
 
-- [Project Manifest](https://kit.apstack.org/cli/project-apcore-cli/): Scope and manifest.
-- [Software Requirements](https://kit.apstack.org/cli/srs/): Functional and non-functional requirements.
-- [Technical Design](https://kit.apstack.org/cli/tech-design/): Architecture and design decisions.
+- [Project Manifest](https://apcore-kit.apstack.org/cli/project-apcore-cli/): Scope and manifest.
+- [Software Requirements](https://apcore-kit.apstack.org/cli/srs/): Functional and non-functional requirements.
+- [Technical Design](https://apcore-kit.apstack.org/cli/tech-design/): Architecture and design decisions.
 
 ## Reference
 
-- [Packages and imports](https://kit.apstack.org/reference/packages/): Extras, features, and entry points.
-- [Troubleshooting & FAQ](https://kit.apstack.org/troubleshooting/): Exit codes, missing modules, approval behaviour.
-- [Upgrade to the unified SDK](https://kit.apstack.org/migration/unified-sdk/): Package and feature migration.
+- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Extras, features, and entry points.
+- [Troubleshooting & FAQ](https://apcore-kit.apstack.org/troubleshooting/): Exit codes, missing modules, approval behaviour.
+- [Upgrade to the unified SDK](https://apcore-kit.apstack.org/migration/unified-sdk/): Package and feature migration.
 
 ## Ecosystem
 
 - [apcore](https://apcore.apstack.org/): The runtime the CLI projects.
-- [MCP](https://kit.apstack.org/mcp/): MCP server and OpenAI tools bridge.
-- [A2A](https://kit.apstack.org/a2a/): Agent-to-Agent protocol adapter.
-- [Toolkit](https://kit.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
+- [MCP](https://apcore-kit.apstack.org/mcp/): MCP server and OpenAI tools bridge.
+- [A2A](https://apcore-kit.apstack.org/a2a/): Agent-to-Agent protocol adapter.
+- [Toolkit](https://apcore-kit.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
 - [APStack](https://www.apstack.org/): Ecosystem hub.
 
 ## Key Facts

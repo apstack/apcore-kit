@@ -27,4 +27,4 @@ The published crate contains the staged fixtures and page. To run the packaged t
 
 Most integration tests share the `rust/tests/it.rs` target. Run a protocol suite with `cargo test --locked --all-features --test it mcp_` or `cargo test --locked --all-features --test it a2a_`. Tests that change the process environment or launch their own test executable by exact name have individual targets in `Cargo.toml`. Run `cargo test --locked --all-features` to include those targets and the unit tests.
 
-See the [Kit documentation](https://kit.apstack.org/) for setup and component guides.
+See the [Kit documentation](https://apcore-kit.apstack.org/) for setup and component guides.
