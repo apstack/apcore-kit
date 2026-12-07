@@ -10,8 +10,8 @@ import jwt as pyjwt
 import pytest
 from apcore import Identity
 
-from apcore_surfaces.mcp.auth.jwt import JWTAuthenticator
-from apcore_surfaces.mcp.auth.middleware import (
+from apcore_kit.mcp.auth.jwt import JWTAuthenticator
+from apcore_kit.mcp.auth.middleware import (
     AuthMiddleware,
     auth_identity_var,
     extract_headers,
@@ -330,7 +330,7 @@ class TestAuditLogging:
         async def capture_send(message: dict) -> None:
             sent.append(message)
 
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.auth.middleware"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.auth.middleware"):
             await mw(_build_scope(path="/api/data"), AsyncMock(), capture_send)
 
         assert sent[0]["status"] == 401
@@ -348,7 +348,7 @@ class TestAuditLogging:
             sent.append(message)
 
         scope = _build_scope(path="/mcp", headers=_build_auth_header("bad.token"))
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.auth.middleware"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.auth.middleware"):
             await mw(scope, AsyncMock(), capture_send)
 
         assert sent[0]["status"] == 401
@@ -363,7 +363,7 @@ class TestAuditLogging:
 
         token = _make_token({"sub": "user-1"})
         scope = _build_scope(headers=_build_auth_header(token))
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.auth.middleware"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.auth.middleware"):
             await mw(scope, AsyncMock(), AsyncMock())
 
         assert not any("Authentication failed" in r.message for r in caplog.records)
@@ -375,7 +375,7 @@ class TestAuditLogging:
         auth = JWTAuthenticator(key=SECRET)
         mw = AuthMiddleware(app, auth, require_auth=False)
 
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.auth.middleware"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.auth.middleware"):
             await mw(_build_scope(), AsyncMock(), AsyncMock())
 
         assert not any("Authentication failed" in r.message for r in caplog.records)

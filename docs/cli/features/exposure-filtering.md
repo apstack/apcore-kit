@@ -42,13 +42,13 @@ Filtering is applied at CLI command registration time, **after** discovery but *
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/exposure.py` (new module)
+`python/src/apcore_kit/cli/exposure.py` (new module)
 
 Integration points:
-- `python/src/apcore_surfaces/cli/cli.py` — `GroupedModuleGroup._build_group_map()` calls `ExposureFilter.is_exposed()`
-- `python/src/apcore_surfaces/cli/discovery.py` — `list` command applies exposure filter
-- `python/src/apcore_surfaces/cli/config.py` — `ConfigResolver` gains `expose.*` keys
-- `python/src/apcore_surfaces/cli/__main__.py` — `create_cli()` accepts `expose` config
+- `python/src/apcore_kit/cli/cli.py` — `GroupedModuleGroup._build_group_map()` calls `ExposureFilter.is_exposed()`
+- `python/src/apcore_kit/cli/discovery.py` — `list` command applies exposure filter
+- `python/src/apcore_kit/cli/config.py` — `ConfigResolver` gains `expose.*` keys
+- `python/src/apcore_kit/cli/__main__.py` — `create_cli()` accepts `expose` config
 
 ---
 
@@ -167,7 +167,7 @@ expose:
 
 ### 4.2 Class: `ExposureFilter`
 
-**File**: `python/src/apcore_surfaces/cli/exposure.py`
+**File**: `python/src/apcore_kit/cli/exposure.py`
 
 ```python
 class ExposureFilter:
@@ -264,7 +264,7 @@ Logic steps:
 
 ### 4.7 Integration: `GroupedModuleGroup._build_group_map()`
 
-**File**: `python/src/apcore_surfaces/cli/cli.py`
+**File**: `python/src/apcore_kit/cli/cli.py`
 
 Modify `_build_group_map()` to apply exposure filtering before building groups:
 
@@ -294,7 +294,7 @@ The `_exposure_filter` is passed via `GroupedModuleGroup.__init__()` as a new pa
 
 ### 4.8 Integration: `create_cli()` Update
 
-**File**: `python/src/apcore_surfaces/cli/__main__.py`
+**File**: `python/src/apcore_kit/cli/__main__.py`
 
 Add exposure filter construction to `create_cli()`:
 
@@ -342,7 +342,7 @@ def create_cli(
 
 ### 4.10 Integration: `list` Command Enhancement
 
-**File**: `python/src/apcore_surfaces/cli/discovery.py`
+**File**: `python/src/apcore_kit/cli/discovery.py`
 
 Add `--exposure` option to the enhanced `list` command:
 
@@ -546,7 +546,7 @@ expose:
 
 ```python
 # In django-apcore or flask-apcore
-from apcore_surfaces.cli import create_cli, ExposureFilter
+from apcore_kit.cli import create_cli, ExposureFilter
 
 cli = create_cli(
     registry=my_registry,

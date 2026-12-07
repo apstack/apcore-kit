@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { Command } from "commander";
-import { BindingLoader } from "apcore-surfaces/toolkit";
+import { BindingLoader } from "apcore-kit/toolkit";
 import { registerInitCommand } from "../../src/cli/init-cmd.js";
 
 // ---------------------------------------------------------------------------

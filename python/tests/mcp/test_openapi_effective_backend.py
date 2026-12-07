@@ -8,7 +8,7 @@ import httpx
 import pytest
 from apcore import Registry
 
-from apcore_surfaces.mcp.openapi_backend import openapi_backend
+from apcore_kit.mcp.openapi_backend import openapi_backend
 
 _DOCUMENT = {
     "openapi": "3.1.0",

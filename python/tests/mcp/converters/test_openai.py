@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.mcp import AnthropicConverter
-from apcore_surfaces.mcp.converters.openai import OpenAIConverter
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp import AnthropicConverter
+from apcore_kit.mcp.converters.openai import OpenAIConverter
+from apcore_kit.mcp.server.factory import MCPServerFactory
 from tests.mcp.conformance_fixtures import load_fixture
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor, ModuleExample
 
@@ -673,7 +673,7 @@ class TestRichDescription:
         monkeypatch,
     ):
         """When apcore-toolkit is unavailable, fall back to plain description with WARN."""
-        from apcore_surfaces.mcp.converters import openai as openai_mod
+        from apcore_kit.mcp.converters import openai as openai_mod
 
         monkeypatch.setattr(openai_mod._markdown, "is_available", lambda: False)
         converter = OpenAIConverter()

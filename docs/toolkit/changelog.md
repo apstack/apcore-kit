@@ -9,7 +9,7 @@ Coordinated release across Python, TypeScript, and Rust supporting Core `0.33.0`
 ### Added
 
 - Add a standalone Prometheus HTTP listener (`create_prometheus_server` in Python, `createPrometheusServer` in TypeScript, `PrometheusServer` behind the `prometheus-server` Cargo feature in Rust) serving `/metrics`, `/healthz`, and `/readyz`, isolated from Core text rendering.
-- Export `normalize_module_id` / `legality_warning` (`normalizeModuleId` / `legalityWarning` in TypeScript) for adapters that share the OpenAPI scanner's dotted-ID policy. [Issue #117](https://github.com/apstack/apcore-surfaces/issues/117)
+- Export `normalize_module_id` / `legality_warning` (`normalizeModuleId` / `legalityWarning` in TypeScript) for adapters that share the OpenAPI scanner's dotted-ID policy. [Issue #117](https://github.com/apstack/apcore-kit/issues/117)
 - Export delegated JWT verification in TypeScript for host adapters binding caller delegation to a verified transport identity.
 
 ### Changed

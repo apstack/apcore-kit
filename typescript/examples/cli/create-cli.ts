@@ -1,6 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import { APCore } from "apcore-js";
-import { createCli, GroupedModuleGroup } from "apcore-surfaces/cli";
+import { createCli, GroupedModuleGroup } from "apcore-kit/cli";
 import { CommanderError } from "commander";
 
 const core = new APCore();

@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.conformance.assert_annotations_preserved."""
+"""Tests for apcore_kit.toolkit.conformance.assert_annotations_preserved."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import pytest
 from apcore import Executor, ModuleAnnotations, ModuleError, Registry
 from apcore.approval import AlwaysDenyHandler, AutoApproveHandler
 
-from apcore_surfaces.toolkit.conformance import assert_annotations_preserved
-from apcore_surfaces.toolkit.output.registry_writer import RegistryWriter
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.conformance import assert_annotations_preserved
+from apcore_kit.toolkit.output.registry_writer import RegistryWriter
+from apcore_kit.toolkit.types import ScannedModule
 
 
 def _handler(user_id: int) -> dict:
@@ -39,7 +39,7 @@ class _DroppingWriter(RegistryWriter):
 
         # Reference the module-level names so the test's patch of
         # ``registry_writer.resolve_target`` applies here too.
-        from apcore_surfaces.toolkit.output import registry_writer as rw
+        from apcore_kit.toolkit.output import registry_writer as rw
 
         func = rw.flatten_pydantic_params(rw.resolve_target(mod.target, allowed_prefixes=allowed_prefixes))
         return FunctionModule(func=func, module_id=mod.module_id, description=mod.description)
@@ -48,12 +48,12 @@ class _DroppingWriter(RegistryWriter):
 class TestAssertAnnotationsPreserved:
     def test_passes_for_correct_writer(self) -> None:
         mod = _module(ModuleAnnotations(destructive=True, requires_approval=True))
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=_handler):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=_handler):
             assert_annotations_preserved(RegistryWriter(), mod, Registry())
 
     def test_raises_for_writer_that_drops_annotations(self) -> None:
         mod = _module(ModuleAnnotations(requires_approval=True))
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=_handler):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=_handler):
             with pytest.raises(AssertionError, match="requires_approval"):
                 assert_annotations_preserved(_DroppingWriter(), mod, Registry())
 
@@ -63,7 +63,7 @@ class TestAssertAnnotationsPreserved:
 
     def test_custom_fields(self) -> None:
         mod = _module(ModuleAnnotations(readonly=True))
-        with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=_handler):
+        with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=_handler):
             assert_annotations_preserved(RegistryWriter(), mod, Registry(), fields=("readonly",))
 
 
@@ -77,7 +77,7 @@ def test_registered_annotation_controls_real_execution() -> None:
 
     module = _module(ModuleAnnotations(destructive=True, requires_approval=True))
     registry = Registry()
-    with patch("apcore_surfaces.toolkit.output.registry_writer.resolve_target", return_value=handler):
+    with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=handler):
         assert_annotations_preserved(RegistryWriter(), module, registry)
 
     denied = Executor(registry=registry, approval_handler=AlwaysDenyHandler())

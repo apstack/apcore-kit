@@ -24,7 +24,7 @@ Python and TypeScript delegate delivery to their A2A SDKs. On Rust, `PushConfigS
 === "Rust library"
 
     ```rust
-    use apcore_surfaces::a2a::{APCoreA2AConfig, PushNotificationPolicy};
+    use apcore_kit::a2a::{APCoreA2AConfig, PushNotificationPolicy};
 
     let config = APCoreA2AConfig {
         push_notifications: Some(PushNotificationPolicy::new(["https://webhooks.example.org"])?),

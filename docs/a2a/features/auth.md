@@ -368,7 +368,7 @@ ASGI middleware that validates credentials and bridges `Identity` to downstream 
 === "Python"
 
     ```python
-    from apcore_surfaces.a2a.auth.middleware import auth_identity_var
+    from apcore_kit.a2a.auth.middleware import auth_identity_var
 
     # Inside any async route handler:
     identity = auth_identity_var.get()  # Returns Identity or None
@@ -377,7 +377,7 @@ ASGI middleware that validates credentials and bridges `Identity` to downstream 
 === "TypeScript"
 
     ```typescript
-    import { getAuthIdentity } from "apcore-surfaces/a2a";
+    import { getAuthIdentity } from "apcore-kit/a2a";
 
     // Inside any request handler (within the AsyncLocalStorage scope):
     const identity = getAuthIdentity();  // Returns Identity or null
@@ -386,7 +386,7 @@ ASGI middleware that validates credentials and bridges `Identity` to downstream 
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::AUTH_IDENTITY;
+    use apcore_kit::a2a::AUTH_IDENTITY;
 
     // Inside an axum handler, read the identity from request extensions:
     let identity = req.extensions().get::<Identity>();  // Option<&Identity>
@@ -421,7 +421,7 @@ the served card carries:
 ## File Structure
 
 ```
-python/src/apcore_surfaces/a2a/auth/
+python/src/apcore_kit/a2a/auth/
     __init__.py      # exports: Authenticator, JWTAuthenticator, ClaimMapping, AuthMiddleware,
                      #          auth_identity_var
     protocol.py      # Authenticator Protocol

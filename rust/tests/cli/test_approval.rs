@@ -1,7 +1,7 @@
 // apcore-cli — Integration tests for check_approval().
 // Protocol spec: FE-05
 
-use apcore_surfaces::cli::approval::{check_approval, ApprovalError};
+use apcore_kit::cli::approval::{check_approval, ApprovalError};
 use serde_json::json;
 
 #[tokio::test]
@@ -49,7 +49,7 @@ async fn test_check_approval_denied_returns_error() {
     });
     // With is_tty=false and auto_approve=false, expect NonInteractive (not Denied).
     let result =
-        apcore_surfaces::cli::approval::check_approval_with_tty(&module_def, false, false).await;
+        apcore_kit::cli::approval::check_approval_with_tty(&module_def, false, false).await;
     assert!(
         matches!(result, Err(ApprovalError::NonInteractive { .. })),
         "expected NonInteractive error, got {:?}",

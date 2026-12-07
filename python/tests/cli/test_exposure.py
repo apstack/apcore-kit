@@ -7,7 +7,7 @@ import logging
 import click
 import pytest
 
-from apcore_surfaces.cli.exposure import ExposureFilter, _glob_match
+from apcore_kit.cli.exposure import ExposureFilter, _glob_match
 
 # --- Task 1: _glob_match tests ---
 
@@ -129,19 +129,19 @@ class TestExposureFilterFromConfig:
             ExposureFilter.from_config({"expose": {"mode": "whitelist"}})
 
     def test_from_config_expose_not_dict_warns(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.exposure"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.exposure"):
             f = ExposureFilter.from_config({"expose": "invalid"})
         assert f._mode == "all"
         assert "expected dict" in caplog.text
 
     def test_from_config_include_not_list_warns(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.exposure"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.exposure"):
             f = ExposureFilter.from_config({"expose": {"mode": "include", "include": "admin.*"}})
         assert f._mode == "include"
         assert "expected list" in caplog.text
 
     def test_from_config_empty_string_in_list_warns(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.exposure"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.exposure"):
             f = ExposureFilter.from_config({"expose": {"mode": "include", "include": ["admin.*", ""]}})
         assert f.is_exposed("admin.users") is True
         assert "Empty pattern" in caplog.text
@@ -160,7 +160,7 @@ class TestUnknownModeClamp:
     """
 
     def test_unknown_mode_clamps_to_none(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.exposure"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.exposure"):
             f = ExposureFilter(mode="bogus")
         assert f._mode == "none"
         assert "Unknown ExposureFilter mode 'bogus'" in caplog.text
@@ -175,6 +175,6 @@ class TestUnknownModeClamp:
             assert f._mode == mode
 
     def test_empty_string_mode_clamps(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.exposure"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.exposure"):
             f = ExposureFilter(mode="")
         assert f._mode == "none"

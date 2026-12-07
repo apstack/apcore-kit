@@ -7,7 +7,7 @@
 **Expose your APCore modules to AI clients as Model Context Protocol tools — and to
 OpenAI-compatible function callers from the same registry.**
 
-The MCP surface in `apcore-surfaces` reads what your modules already declare (schemas, descriptions, annotations)
+The MCP surface in `apcore-kit` reads what your modules already declare (schemas, descriptions, annotations)
 and serves it as a standards-compliant MCP server: `stdio` for desktop clients,
 Streamable HTTP or SSE for remote ones. No changes to your modules, and no second copy of
 your validation or approval logic.
@@ -41,7 +41,7 @@ your own agent loop — that manages its own conversation and approval UX. Compa
 === "Python"
 
     ```bash
-    pip install 'apcore-surfaces[mcp]'
+    pip install 'apcore-kit[mcp]'
     ```
 
     Requires Python 3.11+ and Core 0.34.1.
@@ -49,7 +49,7 @@ your own agent loop — that manages its own conversation and approval UX. Compa
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     ```
 
     Requires Node.js 20.10+ and Core 0.34.1.
@@ -57,9 +57,9 @@ your own agent loop — that manages its own conversation and approval UX. Compa
 === "Rust"
 
     ```bash
-    cargo add apcore-surfaces --features mcp
+    cargo add apcore-kit --features mcp
     # or install the server binary
-    cargo install apcore-surfaces --locked --features mcp --bin apcore-mcp
+    cargo install apcore-kit --locked --features mcp --bin apcore-mcp
     ```
 
     Requires Rust 1.88+ and Core 0.34.1.
@@ -105,7 +105,7 @@ The `APCoreMCP` object is one entry point for serving, exporting, and configurin
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import APCoreMCP
+    from apcore_kit.mcp import APCoreMCP
 
     mcp = APCoreMCP("./extensions")        # discovers modules automatically
 
@@ -118,7 +118,7 @@ The `APCoreMCP` object is one entry point for serving, exporting, and configurin
 === "TypeScript"
 
     ```typescript
-    import { APCoreMCP } from "apcore-surfaces/mcp";
+    import { APCoreMCP } from "apcore-kit/mcp";
 
     const mcp = new APCoreMCP("./extensions");
 
@@ -131,7 +131,7 @@ The `APCoreMCP` object is one entry point for serving, exporting, and configurin
 === "Rust"
 
     ```rust
-    use apcore_surfaces::mcp::APCoreMCP;
+    use apcore_kit::mcp::APCoreMCP;
 
     let mcp = APCoreMCP::builder()
         .backend(executor)                 // Arc<Executor> from your APCore instance
@@ -220,4 +220,4 @@ The full feature list is in the [Feature Map](features/overview.md).
 
 ## License
 
-Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-surfaces/blob/main/LICENSE).
+Apache-2.0. See the [LICENSE](https://github.com/apstack/apcore-kit/blob/main/LICENSE).

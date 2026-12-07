@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { formatModule, formatModules, type ScannedModule } from "apcore-surfaces/toolkit";
+import { formatModule, formatModules, type ScannedModule } from "apcore-kit/toolkit";
 import { formatModuleList, formatModuleDetail } from "../../src/cli/output.js";
 import type { ModuleDescriptor } from "../../src/cli/cli.js";
 

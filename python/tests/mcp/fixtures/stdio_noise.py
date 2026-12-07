@@ -11,7 +11,7 @@ from apcore.events.emitter import ApCoreEvent
 from apcore.events.subscribers import StdoutSubscriber
 from apcore.observability.tracing import Span, StdoutExporter
 
-from apcore_surfaces.mcp import APCoreMCP, serve
+from apcore_kit.mcp import APCoreMCP, serve
 from tests.mcp.conftest import ModuleDescriptor
 from tests.mcp.test_serve_params import StubRegistry
 

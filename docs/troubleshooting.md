@@ -1,5 +1,5 @@
 ---
-description: "Troubleshooting and FAQ for APCore Surfaces: module discovery, schema validation, approval and ACL denials, MCP client connection, A2A Agent Cards, Rust features, TypeScript keytar, and documentation builds."
+description: "Troubleshooting and FAQ for APCore Kit: module discovery, schema validation, approval and ACL denials, MCP client connection, A2A Agent Cards, Rust features, TypeScript keytar, and documentation builds."
 ---
 
 # Troubleshooting & FAQ
@@ -9,49 +9,55 @@ problem usually appears.
 
 ## Installation and versions
 
-??? question "`ModuleNotFoundError: No module named 'apcore_surfaces.mcp'`"
+??? question "`ModuleNotFoundError: No module named 'apcore_kit.mcp'`"
 
     The base Python install contains only the Toolkit. Install the extra for the adapter:
 
     ```bash
-    pip install 'apcore-surfaces[mcp]'
+    pip install 'apcore-kit[mcp]'
     ```
 
-    The same applies to `apcore_surfaces.a2a` and `apcore_surfaces.cli`. See
+    The same applies to `apcore_kit.a2a` and `apcore_kit.cli`. See
     [Packages and imports](reference/packages.md#python-extras).
 
-??? question "Rust: `unresolved import apcore_surfaces::mcp` (or `a2a`, `cli`)"
+??? question "Rust: `unresolved import apcore_kit::mcp` (or `a2a`, `cli`)"
 
     Adapters are behind Cargo features. Add the feature for each module you use:
 
     ```toml
-    apcore-surfaces = { version = "0.1", features = ["mcp"] }
+    apcore-kit = { version = "0.1", features = ["mcp"] }
     ```
 
     `features = ["all"]` enables everything. If `HTTPProxyRegistryWriter`,
     `DeviceAuthClient`, or `PrometheusServer` is missing, enable `http-proxy`,
     `device-auth`, or `prometheus-server` — the unified crate leaves them off by default.
 
-??? question "TypeScript: cannot resolve `apcore-surfaces/mcp`"
+??? question "TypeScript: cannot resolve `apcore-kit/mcp`"
 
     Server and CLI entry points are separate subpaths, not part of the root export:
 
     ```typescript
-    import { serve } from "apcore-surfaces/mcp";   // not from "apcore-surfaces"
+    import { serve } from "apcore-kit/mcp";   // not from "apcore-kit"
     ```
 
     The root export is the Toolkit. Browser and worker code should use
-    `apcore-surfaces/toolkit/browser`, which never imports Node-only modules.
+    `apcore-kit/toolkit/browser`, which never imports Node-only modules.
 
 ??? question "Two versions of Core are installed"
 
-    Surfaces pins a Core version. If your project declares Core directly, align the two:
+    `apcore-kit` accepts Core `>=0.34.1,<0.35`. If your project also declares Core, align
+    the ranges. pip rejects incompatible requirements; npm or Cargo may resolve two
+    copies, causing types or runtime state to diverge.
 
     ```bash
-    pip install 'apcore==0.34.1' 'apcore-surfaces[mcp]==0.1.0'
-    npm install apcore-js@0.34.1 apcore-surfaces@0.1.0
-    cargo add 'apcore@=0.34.1' 'apcore-surfaces@=0.1.0' --features mcp
+    pip install 'apcore>=0.34.1,<0.35' 'apcore-kit[mcp]>=0.2,<0.3'
+    npm install 'apcore-js@^0.34.1' 'apcore-kit@^0.2.0'
+    cargo add 'apcore@0.34.1'
+    cargo add 'apcore-kit@0.2' --features mcp
     ```
+
+    Check the resolved graph with `pip check`, `npm ls apcore-js`, or
+    `cargo tree -d -i apcore`.
 
 ??? question "The old `apcore-mcp`, `apcore-a2a`, or `apcore-cli` package is still installed"
 
@@ -76,7 +82,7 @@ problem usually appears.
 
 ??? question "The module runs from code but no surface finds it"
 
-    Surfaces read the **registry**, not your imports. Register the module, or point the
+    The adapters read the **registry**, not your imports. Register the module, or point the
     adapter at the directory that discovery scans:
 
     ```python
@@ -264,5 +270,5 @@ problem usually appears.
 
 - [Choose your surface](choose-surface.md) — confirm you are using the right component.
 - [Glossary](glossary.md) — decode a term in an error message.
-- [GitHub issues](https://github.com/apstack/apcore-surfaces/issues) — search before
+- [GitHub issues](https://github.com/apstack/apcore-kit/issues) — search before
   filing; include the SDK version, Core version, and the exact command.

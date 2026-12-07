@@ -27,7 +27,7 @@ All three SDKs expose the same HTTP contract:
     from threading import Event, Thread
 
     from apcore.observability import MetricsCollector, UsageCollector, render_prometheus_metrics
-    from apcore_surfaces.toolkit import create_prometheus_server
+    from apcore_kit.toolkit import create_prometheus_server
 
     metrics = MetricsCollector()
     usage = UsageCollector()
@@ -52,7 +52,7 @@ All three SDKs expose the same HTTP contract:
     ```typescript
     import { once } from "node:events";
     import { MetricsCollector, UsageCollector, renderPrometheusMetrics } from "apcore-js/observability";
-    import { createPrometheusServer } from "apcore-surfaces/toolkit";
+    import { createPrometheusServer } from "apcore-kit/toolkit";
 
     const metrics = new MetricsCollector();
     const usage = new UsageCollector();
@@ -73,13 +73,13 @@ All three SDKs expose the same HTTP contract:
 
 === "Rust"
 
-    Enable the optional `prometheus-server` Cargo feature on `apcore-surfaces`:
+    Enable the optional `prometheus-server` Cargo feature on `apcore-kit`:
 
     ```rust
     use std::{io, net::SocketAddr};
 
     use apcore::{render_prometheus_metrics, MetricsCollector, UsageCollector};
-    use apcore_surfaces::toolkit::{PrometheusServer, PrometheusServerHandle};
+    use apcore_kit::toolkit::{PrometheusServer, PrometheusServerHandle};
 
     async fn listen_for_scrapes(
         address: SocketAddr,

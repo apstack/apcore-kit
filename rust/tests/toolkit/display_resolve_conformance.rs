@@ -7,17 +7,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use apcore_surfaces::toolkit::display::DisplayResolver;
-use apcore_surfaces::toolkit::ScannedModule;
+use apcore_kit::toolkit::display::DisplayResolver;
+use apcore_kit::toolkit::ScannedModule;
 use serde_json::{json, Map, Value};
 
 fn fixture_path() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES")
         .map_or_else(
-            || {
-                PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT"))
-                    .join("conformance/toolkit/fixtures")
-            },
+            || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
             PathBuf::from,
         )
         .join("display_resolve.json")

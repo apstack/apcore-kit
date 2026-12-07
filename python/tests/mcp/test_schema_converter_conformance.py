@@ -23,7 +23,7 @@ from __future__ import annotations
 import pytest
 from apcore import ModuleDescriptor
 
-from apcore_surfaces.mcp.adapters.schema import SchemaConverter
+from apcore_kit.mcp.adapters.schema import SchemaConverter
 from tests.mcp.conformance_fixtures import load_fixture
 
 _FIXTURE = load_fixture("schema_converter.json")

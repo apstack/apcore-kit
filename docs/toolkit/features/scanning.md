@@ -109,7 +109,7 @@ When implementing a custom scanner, you inherit from `BaseScanner`:
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import BaseScanner, ScannedModule
+    from apcore_kit.toolkit import BaseScanner, ScannedModule
 
     class MyScanner(BaseScanner):
         def scan(self, **kwargs) -> list[ScannedModule]:
@@ -141,7 +141,7 @@ When implementing a custom scanner, you inherit from `BaseScanner`:
 === "TypeScript"
 
     ```typescript
-    import { BaseScanner, ScannedModule, createScannedModule } from "apcore-surfaces/toolkit";
+    import { BaseScanner, ScannedModule, createScannedModule } from "apcore-kit/toolkit";
 
     class MyScanner extends BaseScanner {
       scan(options?: { include?: string }): ScannedModule[] {
@@ -403,7 +403,7 @@ N/A — data classes are not called and do not return values.
 - None raised
 
 ### Returns
-- On success: `dict[str, Any]` / `Record<string, unknown>` with snake_case keys suitable for YAML/JSON serialization. **Every field is always present in the output — `None`/`null` fields are never omitted.** Verified against all three SDKs (`python/src/apcore_surfaces/toolkit/serializers.py:53-68`, `rust/src/toolkit/serializers.rs:35-60`, `typescript/src/toolkit/serializers.ts:37-58`): each emits the same fixed key set on every call, using `null`/`None` for any optional field that is unset (e.g. `documentation`, `display`) rather than dropping the key. This is deliberate, not an oversight — Rust's own implementation comment notes it exists to produce a **stable cross-SDK wire format** with a predictable key set, unlike `serde_json::to_value(&module)`, which (via `#[serde(skip_serializing_if = "Option::is_none")]`) would omit unset optionals and vary the key set between records. `annotations` is serialized via `annotations_to_dict` (itself `None`/`null` when the module carries no annotations).
+- On success: `dict[str, Any]` / `Record<string, unknown>` with snake_case keys suitable for YAML/JSON serialization. **Every field is always present in the output — `None`/`null` fields are never omitted.** Verified against all three SDKs (`python/src/apcore_kit/toolkit/serializers.py:53-68`, `rust/src/toolkit/serializers.rs:35-60`, `typescript/src/toolkit/serializers.ts:37-58`): each emits the same fixed key set on every call, using `null`/`None` for any optional field that is unset (e.g. `documentation`, `display`) rather than dropping the key. This is deliberate, not an oversight — Rust's own implementation comment notes it exists to produce a **stable cross-SDK wire format** with a predictable key set, unlike `serde_json::to_value(&module)`, which (via `#[serde(skip_serializing_if = "Option::is_none")]`) would omit unset optionals and vary the key set between records. `annotations` is serialized via `annotations_to_dict` (itself `None`/`null` when the module carries no annotations).
 
 ### Properties
 - pure: true

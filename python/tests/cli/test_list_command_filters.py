@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import click
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.discovery import register_list_command
+from apcore_kit.cli.discovery import register_list_command
 
 # mix_stderr was removed in Click 8.2; from that version stderr is always separate.
 _RUNNER_KWARGS: dict = {"mix_stderr": False} if "mix_stderr" in inspect.signature(CliRunner.__init__).parameters else {}
@@ -123,7 +123,7 @@ class TestListFilters:
         # Issue #17: when audit log has no entries in the period window the
         # discovery layer falls back to id-sort and emits a user-visible note
         # to stderr (not a buried logger.warning, which most users miss).
-        from apcore_surfaces.cli.security.audit import AuditLogger
+        from apcore_kit.cli.security.audit import AuditLogger
 
         # Force the system_usage reader to look at an empty file.
         monkeypatch.setattr(AuditLogger, "DEFAULT_PATH", tmp_path / "audit.jsonl")
@@ -143,7 +143,7 @@ class TestListFilters:
 
     def test_exposure_all_column(self):
         """--exposure all produces the exposed column and shows every module."""
-        from apcore_surfaces.cli.exposure import ExposureFilter
+        from apcore_kit.cli.exposure import ExposureFilter
 
         mods = [_Mod("admin.users"), _Mod("public.search")]
         registry = MagicMock()

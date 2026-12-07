@@ -24,11 +24,11 @@ from mcp.server.lowlevel import Server
 from mcp.shared import jsonrpc_dispatcher
 from starlette.responses import JSONResponse
 
-from apcore_surfaces.mcp import APCoreMCP
-from apcore_surfaces.mcp.adapters.approval import _CORE_SCOPED_APPROVAL
-from apcore_surfaces.mcp.approval_store import InMemoryApprovalStore
-from apcore_surfaces.mcp.server.approval_bridge import _ApprovalLogMiddleware, _protect_sdk_approval_logs
-from apcore_surfaces.mcp import auth as mcp_auth
+from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp.adapters.approval import _CORE_SCOPED_APPROVAL
+from apcore_kit.mcp.approval_store import InMemoryApprovalStore
+from apcore_kit.mcp.server.approval_bridge import _ApprovalLogMiddleware, _protect_sdk_approval_logs
+from apcore_kit.mcp import auth as mcp_auth
 from tests._delegation import delegated_authenticator, delegated_token
 from tests.mcp.server.test_versioned_tool_wire import connected_client
 

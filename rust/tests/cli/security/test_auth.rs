@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use apcore_surfaces::cli::config::ConfigResolver;
-use apcore_surfaces::cli::security::auth::{AuthProvider, AuthenticationError};
+use apcore_kit::cli::config::ConfigResolver;
+use apcore_kit::cli::security::auth::{AuthProvider, AuthenticationError};
 
 /// Serialize all tests that touch APCORE_AUTH_API_KEY to prevent data races
 /// when tests run in parallel.

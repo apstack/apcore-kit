@@ -3,7 +3,7 @@
 # apcore-cli examples
 #
 # Usage:
-#   cd /path/to/apcore-surfaces/rust
+#   cd /path/to/apcore-kit/rust
 #   bash examples/cli/run_examples.sh
 #
 # Prerequisites:

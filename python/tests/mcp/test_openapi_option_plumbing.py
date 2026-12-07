@@ -26,7 +26,7 @@ from unittest.mock import patch
 
 import pytest
 
-from apcore_surfaces.mcp.openapi_backend import build_openapi_backend_from_config, openapi_backend
+from apcore_kit.mcp.openapi_backend import build_openapi_backend_from_config, openapi_backend
 
 _PETSTORE: dict[str, Any] = {
     "openapi": "3.0.3",

@@ -17,7 +17,7 @@ from tests._paths import shared_fixtures
 from apcore.events import ApCoreEvent, EventEmitter, EventRetryConfig, SubscriberRegistry
 from apcore.full import APCore, Config
 
-from apcore_surfaces.a2a import A2AEventSubscriber, register_a2a_subscriber
+from apcore_kit.a2a import A2AEventSubscriber, register_a2a_subscriber
 
 _FIXTURE = json.loads((shared_fixtures("a2a") / "event_subscriber.json").read_text())
 _DELIVERY_EVENTS = ("apcore.event.delivery_failed", "apcore.subscriber.circuit_opened")

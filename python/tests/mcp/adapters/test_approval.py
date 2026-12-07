@@ -10,8 +10,8 @@ from apcore import Context
 from apcore.approval import ApprovalRequest
 from apcore.module import ModuleAnnotations
 
-from apcore_surfaces.mcp.adapters.approval import ElicitationApprovalHandler
-from apcore_surfaces.mcp.helpers import MCP_ELICIT_KEY
+from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler
+from apcore_kit.mcp.helpers import MCP_ELICIT_KEY
 
 _DEFAULT_ANNOTATIONS = ModuleAnnotations(requires_approval=True)
 
@@ -177,8 +177,8 @@ async def test_storage_approval_binds_current_delegated_authority() -> None:
     from apcore import Context, Identity, ModuleAnnotations
     from apcore.approval import ApprovalRequest
 
-    from apcore_surfaces.mcp.adapters.approval import StorageBackedApprovalHandler
-    from apcore_surfaces.mcp.approval_store import InMemoryApprovalStore
+    from apcore_kit.mcp.adapters.approval import StorageBackedApprovalHandler
+    from apcore_kit.mcp.approval_store import InMemoryApprovalStore
 
     store = InMemoryApprovalStore()
     handler = StorageBackedApprovalHandler(store)

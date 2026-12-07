@@ -8,7 +8,7 @@
 
 use crate::mcp_common as common;
 
-use apcore_surfaces::mcp::middleware_builder::build_middleware_from_config;
+use apcore_kit::mcp::middleware_builder::build_middleware_from_config;
 use serde::Deserialize;
 use serde_json::Value;
 

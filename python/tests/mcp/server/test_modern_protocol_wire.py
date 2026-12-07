@@ -16,7 +16,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from mcp_types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY, SERVER_INFO_META_KEY
 
-from apcore_surfaces.mcp import APCoreMCP
+from apcore_kit.mcp import APCoreMCP
 
 
 async def test_modern_discovery_and_two_independent_streamable_http_requests() -> None:
@@ -94,8 +94,8 @@ async def live_server(mcp: APCoreMCP):
 
 
 async def test_live_multi_round_tool_and_resource_with_single_use_authority_bound_state(monkeypatch):
-    from apcore_surfaces.mcp import MultiRound, MultiRoundComplete, MultiRoundInput
-    from apcore_surfaces.mcp import multi_round as continuation_module
+    from apcore_kit.mcp import MultiRound, MultiRoundComplete, MultiRoundInput
+    from apcore_kit.mcp import multi_round as continuation_module
 
     clock = 10.0
     monkeypatch.setattr(continuation_module, "time", SimpleNamespace(monotonic=lambda: clock))

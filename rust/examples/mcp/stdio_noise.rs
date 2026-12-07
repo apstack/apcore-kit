@@ -11,11 +11,11 @@ use apcore::events::{ApCoreEvent, EventSubscriber, StdoutSubscriber};
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::{ModuleDescriptor, Registry};
-use apcore_surfaces::mcp::approval_store::{
+use apcore_kit::mcp::approval_store::{
     ApprovalPrincipal, ApprovalRecord, ApprovalScope, ApprovalStore, ApprovalVerifier,
     InMemoryApprovalStore, StoreResult,
 };
-use apcore_surfaces::mcp::{APCoreMCP, ServeOptions};
+use apcore_kit::mcp::{APCoreMCP, ServeOptions};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -226,7 +226,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if mode == "cancel" {
             println!("stdio-restored-after-cancel");
         }
-        Ok::<_, apcore_surfaces::mcp::APCoreMCPError>(())
+        Ok::<_, apcore_kit::mcp::APCoreMCPError>(())
     })?;
     Ok(())
 }

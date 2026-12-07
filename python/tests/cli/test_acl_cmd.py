@@ -17,9 +17,9 @@ import pytest
 from apcore import ACL, Executor, Registry, module
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.acl_cmd import register_acl_command
-from apcore_surfaces.cli.acl_loader import build_identity, set_cli_identity
-from apcore_surfaces.cli.factory import create_cli
+from apcore_kit.cli.acl_cmd import register_acl_command
+from apcore_kit.cli.acl_loader import build_identity, set_cli_identity
+from apcore_kit.cli.factory import create_cli
 
 
 def _leading_json(output: str) -> dict:
@@ -347,7 +347,7 @@ rules:
 
     def test_merge_helper_is_per_field(self):
         """Unit-level statement of the same rule."""
-        from apcore_surfaces.cli.acl_loader import merge_identity
+        from apcore_kit.cli.acl_loader import merge_identity
 
         base = build_identity("root-id", "service", ("guest",))
         merged = merge_identity(base, None, None, ("admin",))
@@ -557,7 +557,7 @@ def denied_executor(tmp_path):
 class TestAclDenialReachesDispatch:
     def test_exec_denied_exits_77(self, denied_executor):
         """T-ACL-22: the previously-inert acl_check step now denies."""
-        from apcore_surfaces.cli.discovery import register_exec_command
+        from apcore_kit.cli.discovery import register_exec_command
 
         registry, executor = denied_executor
 
@@ -572,7 +572,7 @@ class TestAclDenialReachesDispatch:
 
     def test_validate_dry_run_reports_failed_acl_row(self, denied_executor):
         """T-ACL-23: the `acl` preflight row reports a real verdict."""
-        from apcore_surfaces.cli.discovery import register_validate_command
+        from apcore_kit.cli.discovery import register_validate_command
 
         registry, executor = denied_executor
 
@@ -695,7 +695,7 @@ class TestSandboxPathIsAclGated:
     def _spy_spawn(monkeypatch):
         """Spy on the real spawn point, so 'never spawned' is asserted on the
         process creation itself rather than inferred from an exit code."""
-        import apcore_surfaces.cli.security.sandbox as sandbox_mod
+        import apcore_kit.cli.security.sandbox as sandbox_mod
 
         spawns: list[Any] = []
 
@@ -710,7 +710,7 @@ class TestSandboxPathIsAclGated:
     def _stub_sandboxed_run(monkeypatch):
         """Replace the subprocess body with a spy, so an *allowed* call can be
         observed reaching the sandbox without paying for a real interpreter."""
-        import apcore_surfaces.cli.security.sandbox as sandbox_mod
+        import apcore_kit.cli.security.sandbox as sandbox_mod
 
         calls: list[str] = []
 
@@ -801,8 +801,8 @@ class TestSandboxPathIsAclGated:
     def test_sandbox_execute_gates_direct_api_callers(self, tmp_path):
         """The guard lives in `Sandbox.execute`, so a downstream embedder
         calling it directly is covered too — not only the CLI's dispatch."""
-        from apcore_surfaces.cli.acl_loader import set_cli_acl
-        from apcore_surfaces.cli.security.sandbox import Sandbox
+        from apcore_kit.cli.acl_loader import set_cli_acl
+        from apcore_kit.cli.security.sandbox import Sandbox
 
         acl, _source = _acl_from(tmp_path, _SANDBOX_DENY)
         set_cli_acl(acl)
@@ -915,7 +915,7 @@ class TestDelegatedGateAlwaysSuppliesContext:
 
     def test_delegated_context_is_never_none(self):
         """Unit-level statement of the rule."""
-        from apcore_surfaces.cli.acl_loader import build_context, delegated_context
+        from apcore_kit.cli.acl_loader import build_context, delegated_context
 
         assert build_context(None) is None  # correct for `acl check`
         ctx = delegated_context(None, None)  # never for the gate
@@ -924,7 +924,7 @@ class TestDelegatedGateAlwaysSuppliesContext:
         assert ctx.caller_id is None
 
     def test_delegated_context_carries_identity_and_projection(self):
-        from apcore_surfaces.cli.acl_loader import build_context, delegated_context
+        from apcore_kit.cli.acl_loader import build_context, delegated_context
 
         identity = build_identity("alice", "service", ("admin",))
         source = build_context(identity)

@@ -11,9 +11,9 @@ import pytest
 from apcore import ACL, ACLRule, Executor, Registry
 from mcp import ClientSession
 
-from apcore_surfaces.mcp import APCoreMCP
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import TransportManager
+from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import TransportManager
 
 _MODULE = "fixture.versioned"
 

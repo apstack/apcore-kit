@@ -3,7 +3,7 @@
 //! complement the in-file unit tests; exercises the four-tier resolution
 //! contract through the public surface that downstream embedders consume.
 
-use apcore_surfaces::cli::{
+use apcore_kit::cli::{
     ApcliConfig, ApcliGroup, ApcliGroupError, ApcliMode, APCLI_SUBCOMMAND_NAMES,
     RESERVED_GROUP_NAMES,
 };
@@ -139,7 +139,7 @@ fn try_from_yaml_rejects_non_string_mode() {
 // FE-13: built-in group rename (D11-001)
 // -----------------------------------------------------------------------------
 
-use apcore_surfaces::cli::{
+use apcore_kit::cli::{
     effective_reserved_group_names, is_reserved_group_name, set_reserved_group_names,
     validate_builtin_group_name, DEFAULT_BUILTIN_GROUP_NAME,
 };

@@ -36,7 +36,7 @@ importers:
         specifier: ^8.17.1
         version: 8.20.0
       apcore-js:
-        specifier: 0.34.1
+        specifier: ^0.34.1
         version: 0.34.1(typescript@5.9.3)
       commander:
         specifier: ^12.0.0

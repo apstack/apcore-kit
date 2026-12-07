@@ -1,50 +1,50 @@
 # A2A
 
-> The A2A surface of `apcore-surfaces`: an A2A 1.0 protocol adapter for APCore — exposes a module registry as a discoverable agent with skills, task streaming, push notifications, auth, and a client.
+> The A2A surface of `apcore-kit`: an A2A 1.0 protocol adapter for APCore — exposes a module registry as a discoverable agent with skills, task streaming, push notifications, auth, and a client.
 
-The `apcore-a2a` command and the `apcore_surfaces.a2a` library project APCore metadata into an A2A Agent Card and skills, runs the full task lifecycle, and routes every call through the Core executor so validation, ACL, and approval are unchanged.
+The `apcore-a2a` command and the `apcore_kit.a2a` library project APCore metadata into an A2A Agent Card and skills, runs the full task lifecycle, and routes every call through the Core executor so validation, ACL, and approval are unchanged.
 
 ## Start Here
 
-- [Overview](https://surfaces.apstack.org/a2a/): What the adapter does and when to use it.
-- [Quickstart](https://surfaces.apstack.org/a2a/getting-started/): Serve an agent, call it, and secure it.
-- [Choose your surface](https://surfaces.apstack.org/choose-surface/): A2A versus MCP versus CLI.
+- [Overview](https://kit.apstack.org/a2a/): What the adapter does and when to use it.
+- [Quickstart](https://kit.apstack.org/a2a/getting-started/): Serve an agent, call it, and secure it.
+- [Choose your surface](https://kit.apstack.org/choose-surface/): A2A versus MCP versus CLI.
 
 ## Features
 
-- [Feature Map](https://surfaces.apstack.org/a2a/features/overview/): Map of adapter, server, streaming, and client components.
-- [Adapters](https://surfaces.apstack.org/a2a/features/adapters/): Modules into skills, and Agent Card visibility rules.
-- [Public API](https://surfaces.apstack.org/a2a/features/public-api/): The stable surface of the adapter.
-- [Server Core](https://surfaces.apstack.org/a2a/features/server-core/): Request handling and the task lifecycle.
-- [Storage](https://surfaces.apstack.org/a2a/features/storage/): The `TaskStore` protocol and pluggable backends.
-- [Ops](https://surfaces.apstack.org/a2a/features/ops/): `/health`, `/metrics`, and logging.
-- [Streaming](https://surfaces.apstack.org/a2a/features/streaming/): SSE status and artifact updates.
-- [Push Notifications](https://surfaces.apstack.org/a2a/features/push-notifications/): Webhook task updates with retry.
-- [Auth](https://surfaces.apstack.org/a2a/features/auth/): JWT/Bearer authentication bridged to APCore ACL.
-- [Client](https://surfaces.apstack.org/a2a/features/client/): Call A2A agents from your application.
-- [Explorer](https://surfaces.apstack.org/a2a/features/explorer/): Browser UI for discovering and testing skills.
-- [Command Line](https://surfaces.apstack.org/a2a/features/cli/): Run the server without writing code.
-- [OpenAPI Backend](https://surfaces.apstack.org/a2a/features/openapi-backend/): Serve an OpenAPI document as skills.
+- [Feature Map](https://kit.apstack.org/a2a/features/overview/): Map of adapter, server, streaming, and client components.
+- [Adapters](https://kit.apstack.org/a2a/features/adapters/): Modules into skills, and Agent Card visibility rules.
+- [Public API](https://kit.apstack.org/a2a/features/public-api/): The stable surface of the adapter.
+- [Server Core](https://kit.apstack.org/a2a/features/server-core/): Request handling and the task lifecycle.
+- [Storage](https://kit.apstack.org/a2a/features/storage/): The `TaskStore` protocol and pluggable backends.
+- [Ops](https://kit.apstack.org/a2a/features/ops/): `/health`, `/metrics`, and logging.
+- [Streaming](https://kit.apstack.org/a2a/features/streaming/): SSE status and artifact updates.
+- [Push Notifications](https://kit.apstack.org/a2a/features/push-notifications/): Webhook task updates with retry.
+- [Auth](https://kit.apstack.org/a2a/features/auth/): JWT/Bearer authentication bridged to APCore ACL.
+- [Client](https://kit.apstack.org/a2a/features/client/): Call A2A agents from your application.
+- [Explorer](https://kit.apstack.org/a2a/features/explorer/): Browser UI for discovering and testing skills.
+- [Command Line](https://kit.apstack.org/a2a/features/cli/): Run the server without writing code.
+- [OpenAPI Backend](https://kit.apstack.org/a2a/features/openapi-backend/): Serve an OpenAPI document as skills.
 
 ## Specifications
 
-- [Product Requirements (PRD)](https://surfaces.apstack.org/a2a/spec/prd/): Goals, scope, and requirements.
-- [Technical Design](https://surfaces.apstack.org/a2a/spec/tech-design/): Architecture and component design.
-- [Software Requirements (SRS)](https://surfaces.apstack.org/a2a/spec/srs/): Functional and non-functional requirements.
-- [Test Plan](https://surfaces.apstack.org/a2a/spec/test-plan/): Test strategy and coverage.
+- [Product Requirements (PRD)](https://kit.apstack.org/a2a/spec/prd/): Goals, scope, and requirements.
+- [Technical Design](https://kit.apstack.org/a2a/spec/tech-design/): Architecture and component design.
+- [Software Requirements (SRS)](https://kit.apstack.org/a2a/spec/srs/): Functional and non-functional requirements.
+- [Test Plan](https://kit.apstack.org/a2a/spec/test-plan/): Test strategy and coverage.
 
 ## Reference
 
-- [Packages and imports](https://surfaces.apstack.org/reference/packages/): Extras, features, and entry points.
-- [Troubleshooting & FAQ](https://surfaces.apstack.org/troubleshooting/): Agent Card, streaming, and authentication problems.
-- [Changelog](https://surfaces.apstack.org/a2a/changelog/): Notable changes across releases.
+- [Packages and imports](https://kit.apstack.org/reference/packages/): Extras, features, and entry points.
+- [Troubleshooting & FAQ](https://kit.apstack.org/troubleshooting/): Agent Card, streaming, and authentication problems.
+- [Changelog](https://kit.apstack.org/a2a/changelog/): Notable changes across releases.
 
 ## Ecosystem
 
 - [apcore](https://apcore.apstack.org/): The runtime exposed over A2A.
-- [MCP](https://surfaces.apstack.org/mcp/): MCP server and OpenAI tools bridge.
-- [CLI](https://surfaces.apstack.org/cli/): Modules as command-line tools.
-- [Toolkit](https://surfaces.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
+- [MCP](https://kit.apstack.org/mcp/): MCP server and OpenAI tools bridge.
+- [CLI](https://kit.apstack.org/cli/): Modules as command-line tools.
+- [Toolkit](https://kit.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
 - [APStack](https://www.apstack.org/): Ecosystem hub.
 
 ## Key Facts
@@ -53,4 +53,4 @@ The `apcore-a2a` command and the `apcore_surfaces.a2a` library project APCore me
 - Full task state machine, SSE streaming, cancellation, and webhook push notifications.
 - Includes a server, a client, an Explorer UI, and an OpenAPI backend.
 - Governance is inherited from Core; the public card only advertises skills an anonymous caller may invoke.
-- Source: `python/src/apcore_surfaces/a2a`, `typescript/src/a2a`, `rust/src/a2a` in https://github.com/apstack/apcore-surfaces.
+- Source: `python/src/apcore_kit/a2a`, `typescript/src/a2a`, `rust/src/a2a` in https://github.com/apstack/apcore-kit.

@@ -20,7 +20,7 @@ from apcore import Registry
 from apcore.decorator import module as apcore_module
 from apcore.executor import Executor
 
-from apcore_surfaces.a2a.server.factory import A2AServerFactory
+from apcore_kit.a2a.server.factory import A2AServerFactory
 
 
 @pytest.fixture
@@ -79,7 +79,7 @@ def test_no_warning_when_no_control_surface_is_registered(registry_with_a_user_m
     surface, so the single opt-in must stay quiet."""
     registry = registry_with_a_user_module
     executor = Executor(registry)
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.a2a.server.factory"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
         _create(registry, executor, sys_modules=True)
     assert "system.control" not in caplog.text
 
@@ -93,7 +93,7 @@ def test_an_executor_without_the_accessor_is_tolerated(registry_with_a_user_modu
             return None
 
     registry = registry_with_a_user_module
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.a2a.server.factory"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
         _create(registry, _NoAccessor())
     assert "system.control" not in caplog.text
 
@@ -124,7 +124,7 @@ def test_warns_when_the_control_surface_is_unprotected(registry_with_a_user_modu
     )
     assert executor.governance_state().unprotected_control_surface is True, "precondition"
 
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.a2a.server.factory"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
         _, card = _create(registry, executor)
 
     assert "system.control" in caplog.text

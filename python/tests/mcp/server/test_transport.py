@@ -12,7 +12,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.models import InitializationOptions
 from mcp.types import ServerCapabilities
 
-from apcore_surfaces.mcp.server.transport import TransportManager
+from apcore_kit.mcp.server.transport import TransportManager
 
 
 async def test_http_initialization_uses_the_transport_options() -> None:
@@ -256,7 +256,7 @@ class TestTM4CancellationForwarding:
     @pytest.mark.asyncio
     async def test_scoped_session_sets_and_resets_contextvar(self) -> None:
         """The contextvar holds the active session id only inside the block."""
-        from apcore_surfaces.mcp.server.transport import transport_session_var
+        from apcore_kit.mcp.server.transport import transport_session_var
 
         tm = TransportManager()
         assert transport_session_var.get() is None
@@ -304,7 +304,7 @@ class TestTM4CancellationForwarding:
     @pytest.mark.asyncio
     async def test_session_key_visible_during_scope(self) -> None:
         """A nested call (simulating factory.handle_call_tool) must see the id."""
-        from apcore_surfaces.mcp.server.transport import transport_session_var
+        from apcore_kit.mcp.server.transport import transport_session_var
 
         tm = TransportManager()
         captured: list[str | None] = []
@@ -333,7 +333,7 @@ class TestTM4TransportIntegration:
     @pytest.mark.asyncio
     async def test_run_scoped_sets_var_during_server_run(self) -> None:
         """_run_scoped publishes the session id for server.run's lifetime."""
-        from apcore_surfaces.mcp.server.transport import transport_session_var
+        from apcore_kit.mcp.server.transport import transport_session_var
 
         tm = TransportManager()
         seen: list[str | None] = []
@@ -377,7 +377,7 @@ class TestTM4TransportIntegration:
             yield (object(), object())
 
         with (
-            patch("apcore_surfaces.mcp.server.transport.stdio_server", fake_stdio),
+            patch("apcore_kit.mcp.server.transport.stdio_server", fake_stdio),
             patch.object(tm, "_run_scoped", new=AsyncMock()) as mock_scoped,
         ):
             await tm.run_stdio(server, make_mock_init_options())

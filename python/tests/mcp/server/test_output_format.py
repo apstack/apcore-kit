@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.router import ExecutionRouter
 
 
 @pytest.mark.asyncio

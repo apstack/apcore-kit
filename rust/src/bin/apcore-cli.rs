@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use apcore_surfaces::cli::EXIT_CONFIG_NOT_FOUND;
+use apcore_kit::cli::EXIT_CONFIG_NOT_FOUND;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{reload, EnvFilter};
 
@@ -255,7 +255,7 @@ fn build_cli_command(
     if validate {
         if let Err(msg) = validate_extensions_dir(&ext_dir) {
             eprintln!("Error: {msg}");
-            apcore_surfaces::cli::exit::exit_with(EXIT_CONFIG_NOT_FOUND);
+            apcore_kit::cli::exit::exit_with(EXIT_CONFIG_NOT_FOUND);
         }
     }
 
@@ -328,7 +328,7 @@ fn build_cli_command(
     // dispatch, which an embedded host needs just as much as the binary does.
     // They are unauthenticated argv assertions; `Context::caller_id` is never
     // settable and a real execution always presents `@external`.
-    cmd = apcore_surfaces::cli::acl_cmd::apply_identity_flags(cmd);
+    cmd = apcore_kit::cli::acl_cmd::apply_identity_flags(cmd);
 
     // ----------------------------------------------------------------------
     // FE-13: Build the `apcli` subcommand group.
@@ -338,7 +338,7 @@ fn build_cli_command(
     // malformed — so this is safe to call unconditionally.
     let yaml_val = if Path::new("apcore.yaml").exists() {
         let resolver =
-            apcore_surfaces::cli::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")));
+            apcore_kit::cli::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")));
         resolver.resolve_object("apcli")
     } else {
         None
@@ -355,7 +355,7 @@ fn build_cli_command(
     // silently violate the auto-detect contract once embedding is
     // reintroduced.
     let apcli_cfg =
-        apcore_surfaces::cli::ApcliGroup::from_yaml(yaml_val, /*registry_injected*/ false);
+        apcore_kit::cli::ApcliGroup::from_yaml(yaml_val, /*registry_injected*/ false);
 
     // Update the live reserved-group set so collision checks in
     // `cli.rs::build_module_command_with_limit` see the resolved built-in
@@ -365,18 +365,17 @@ fn build_cli_command(
         use std::collections::HashSet;
         let mut reserved: HashSet<String> = HashSet::new();
         reserved.insert(apcli_cfg.name().to_string());
-        apcore_surfaces::cli::set_reserved_group_names(reserved);
+        apcore_kit::cli::set_reserved_group_names(reserved);
     }
 
     let apcli_group = clap::Command::new(apcli_cfg.name().to_string())
         .about("Built-in commands.")
         .hide(!apcli_cfg.is_group_visible());
-    let apcli_group =
-        apcore_surfaces::cli::register_apcli_subcommands(apcli_group, &apcli_cfg, &name);
+    let apcli_group = apcore_kit::cli::register_apcli_subcommands(apcli_group, &apcli_cfg, &name);
     cmd = cmd.subcommand(apcli_group);
 
     // `man` stays at root as a meta command (FE-13 spec §4.1).
-    cmd = apcore_surfaces::cli::shell::register_man_command(cmd);
+    cmd = apcore_kit::cli::shell::register_man_command(cmd);
 
     cmd
 }
@@ -478,7 +477,7 @@ pub fn create_cli_with(
 /// Shared `list` handler used by `apcli list`.
 fn handle_list(
     sub_m: &clap::ArgMatches,
-    registry_provider: &std::sync::Arc<dyn apcore_surfaces::cli::discovery::RegistryProvider>,
+    registry_provider: &std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider>,
 ) {
     let tags: Vec<&str> = sub_m
         .get_many::<String>("tag")
@@ -503,8 +502,8 @@ fn handle_list(
     // into `ctx.obj`. This makes `--exposure`/the Exposure column fully
     // functional using the existing, independently-tested `ExposureFilter`
     // rather than leaving the flag unimplemented.
-    let exposure_filter = apcore_surfaces::cli::ExposureFilter::default();
-    let opts = apcore_surfaces::cli::discovery::ListOptions {
+    let exposure_filter = apcore_kit::cli::ExposureFilter::default();
+    let opts = apcore_kit::cli::discovery::ListOptions {
         tags: &tags,
         explicit_format: format,
         search,
@@ -517,14 +516,14 @@ fn handle_list(
         exposure,
         exposure_filter: Some(&exposure_filter),
     };
-    match apcore_surfaces::cli::discovery::cmd_list_enhanced(registry_provider.as_ref(), &opts) {
+    match apcore_kit::cli::discovery::cmd_list_enhanced(registry_provider.as_ref(), &opts) {
         Ok(output) => {
             println!("{output}");
-            apcore_surfaces::cli::exit::exit_with(0);
+            apcore_kit::cli::exit::exit_with(0);
         }
         Err(e) => {
             eprintln!("Error: {e}");
-            apcore_surfaces::cli::exit::exit_with(2);
+            apcore_kit::cli::exit::exit_with(2);
         }
     }
 }
@@ -532,31 +531,27 @@ fn handle_list(
 /// Shared `describe` handler used by `apcli describe`.
 fn handle_describe(
     sub_m: &clap::ArgMatches,
-    registry_provider: &std::sync::Arc<dyn apcore_surfaces::cli::discovery::RegistryProvider>,
+    registry_provider: &std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider>,
 ) {
     let module_id = sub_m
         .get_one::<String>("module_id")
         .expect("module_id is required");
     let format = sub_m.get_one::<String>("format").map(|s| s.as_str());
-    match apcore_surfaces::cli::discovery::cmd_describe(
-        registry_provider.as_ref(),
-        module_id,
-        format,
-    ) {
+    match apcore_kit::cli::discovery::cmd_describe(registry_provider.as_ref(), module_id, format) {
         Ok(output) => {
             println!("{output}");
-            apcore_surfaces::cli::exit::exit_with(0);
+            apcore_kit::cli::exit::exit_with(0);
         }
-        Err(apcore_surfaces::cli::discovery::DiscoveryError::ModuleNotFound(_)) => {
+        Err(apcore_kit::cli::discovery::DiscoveryError::ModuleNotFound(_)) => {
             eprintln!(
                 "Error: {}",
-                apcore_surfaces::cli::discovery::DiscoveryError::ModuleNotFound(module_id.clone())
+                apcore_kit::cli::discovery::DiscoveryError::ModuleNotFound(module_id.clone())
             );
-            apcore_surfaces::cli::exit::exit_with(apcore_surfaces::cli::EXIT_MODULE_NOT_FOUND);
+            apcore_kit::cli::exit::exit_with(apcore_kit::cli::EXIT_MODULE_NOT_FOUND);
         }
         Err(e) => {
             eprintln!("Error: {e}");
-            apcore_surfaces::cli::exit::exit_with(2);
+            apcore_kit::cli::exit::exit_with(2);
         }
     }
 }
@@ -564,19 +559,14 @@ fn handle_describe(
 /// Shared `exec` handler used by `apcli exec`.
 async fn handle_exec(
     sub_m: &clap::ArgMatches,
-    registry_provider: &std::sync::Arc<dyn apcore_surfaces::cli::discovery::RegistryProvider>,
+    registry_provider: &std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider>,
     apcore_executor: &apcore::Executor,
 ) {
     let module_id = sub_m
         .get_one::<String>("module_id")
         .expect("module_id is required");
-    apcore_surfaces::cli::cli::dispatch_module(
-        module_id,
-        sub_m,
-        registry_provider,
-        apcore_executor,
-    )
-    .await;
+    apcore_kit::cli::cli::dispatch_module(module_id, sub_m, registry_provider, apcore_executor)
+        .await;
 }
 
 /// Resolve, load and attach the ACL (FE-14 §4.1-§4.2), wiring the §4.8 audit
@@ -596,21 +586,20 @@ async fn handle_exec(
 fn attach_acl(
     executor: &mut apcore::Executor,
     raw_args: &[String],
-    audit_logger: Option<apcore_surfaces::cli::AuditLogger>,
+    audit_logger: Option<apcore_kit::cli::AuditLogger>,
 ) -> Option<String> {
     let acl_flag = extract_acl_path(&raw_args[1..]);
     let resolver = if Path::new("apcore.yaml").exists() {
-        apcore_surfaces::cli::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")))
+        apcore_kit::cli::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")))
     } else {
-        apcore_surfaces::cli::ConfigResolver::new(None, None)
+        apcore_kit::cli::ConfigResolver::new(None, None)
     };
 
-    let root = apcore_surfaces::cli::acl_loader::resolve_acl_root(&resolver, acl_flag.as_deref())?;
-    let source = apcore_surfaces::cli::acl_loader::resolve_acl_file(&root)
+    let root = apcore_kit::cli::acl_loader::resolve_acl_root(&resolver, acl_flag.as_deref())?;
+    let source = apcore_kit::cli::acl_loader::resolve_acl_file(&root)
         .map(|p| p.to_string_lossy().to_string());
 
-    match apcore_surfaces::cli::acl_loader::load_cli_acl_with_audit(&root, &resolver, audit_logger)
-    {
+    match apcore_kit::cli::acl_loader::load_cli_acl_with_audit(&root, &resolver, audit_logger) {
         Ok(Some(acl)) => {
             log_info(format_args!(
                 "ACL attached from {}",
@@ -629,9 +618,9 @@ fn attach_acl(
         Err(e) => {
             eprintln!(
                 "Error: {}",
-                apcore_surfaces::cli::acl_loader::describe_load_error(&root, &e)
+                apcore_kit::cli::acl_loader::describe_load_error(&root, &e)
             );
-            apcore_surfaces::cli::exit::exit_with(apcore_surfaces::cli::EXIT_ACL_RULE_ERROR);
+            apcore_kit::cli::exit::exit_with(apcore_kit::cli::EXIT_ACL_RULE_ERROR);
         }
     }
 }
@@ -642,9 +631,9 @@ fn handle_completion(sub_m: &clap::ArgMatches, prog_name: &str) {
         .get_one::<clap_complete::Shell>("shell")
         .expect("shell is required");
     let mut cmd = build_cli_command(None, Some(prog_name.to_string()), false, None, None);
-    let output = apcore_surfaces::cli::shell::cmd_completion(shell, prog_name, &mut cmd);
+    let output = apcore_kit::cli::shell::cmd_completion(shell, prog_name, &mut cmd);
     print!("{output}");
-    apcore_surfaces::cli::exit::exit_with(0);
+    apcore_kit::cli::exit::exit_with(0);
 }
 
 // ---------------------------------------------------------------------------
@@ -657,20 +646,20 @@ async fn main() {
     // This must happen first so clap does not reject the unknown flag.
     let raw_args: Vec<String> = std::env::args().collect();
     if raw_args.get(1).map(String::as_str) == Some("--internal-sandbox-runner") {
-        if let Err(e) = apcore_surfaces::cli::sandbox_runner::run_sandbox_subprocess().await {
+        if let Err(e) = apcore_kit::cli::sandbox_runner::run_sandbox_subprocess().await {
             eprintln!("{e}");
-            apcore_surfaces::cli::exit::exit_with(1);
+            apcore_kit::cli::exit::exit_with(1);
         }
         return;
     }
 
     // Intercept --help --man: generate full program man page and exit.
-    if apcore_surfaces::cli::shell::has_man_flag(&raw_args)
+    if apcore_kit::cli::shell::has_man_flag(&raw_args)
         && raw_args.iter().any(|a| a == "--help" || a == "-h")
     {
         let name = resolve_prog_name(None);
         let cmd = build_cli_command(None, Some(name.clone()), false, None, None);
-        let roff = apcore_surfaces::cli::shell::build_program_man_page(
+        let roff = apcore_kit::cli::shell::build_program_man_page(
             &cmd,
             &name,
             env!("CARGO_PKG_VERSION"),
@@ -678,7 +667,7 @@ async fn main() {
             None,
         );
         render_man_page(&roff);
-        apcore_surfaces::cli::exit::exit_with(0);
+        apcore_kit::cli::exit::exit_with(0);
     }
 
     // Intercept --version before validating the extensions directory.
@@ -686,13 +675,13 @@ async fn main() {
     if raw_args.len() > 1 && raw_args[1..].iter().any(|a| a == "--version" || a == "-V") {
         let name = resolve_prog_name(None);
         println!("{}, version {}", name, env!("CARGO_PKG_VERSION"));
-        apcore_surfaces::cli::exit::exit_with(0);
+        apcore_kit::cli::exit::exit_with(0);
     }
 
     // Pre-parse --all-options before clap sees argv (must happen before
     // create_cli, since clap renders help during parsing).
     let all_options = has_all_options_flag(&raw_args);
-    apcore_surfaces::cli::cli::set_all_options_help(all_options);
+    apcore_kit::cli::cli::set_all_options_help(all_options);
 
     // Pre-parse --extensions-dir before clap sees argv.
     let extensions_dir = extract_extensions_dir(&raw_args[1..]);
@@ -727,7 +716,7 @@ async fn main() {
 
     // Discover modules once — share the single registry for both provider and executor.
     let registry = apcore::Registry::new();
-    let discoverer = apcore_surfaces::cli::FsDiscoverer::new(&extensions_dir_for_discovery);
+    let discoverer = apcore_kit::cli::FsDiscoverer::new(&extensions_dir_for_discovery);
     if let Err(e) = registry.discover(&discoverer).await {
         log_warn(format_args!("Module discovery failed: {e}"));
     }
@@ -735,7 +724,7 @@ async fn main() {
     let discovered_names: Vec<String> = registry.list(None, None, None);
 
     // Store discovered executables in the global map for dispatch_module.
-    apcore_surfaces::cli::set_executables(discoverer.executables_snapshot());
+    apcore_kit::cli::set_executables(discoverer.executables_snapshot());
 
     let descriptions = discoverer.load_descriptions();
 
@@ -750,7 +739,7 @@ async fn main() {
         .ok()
         .flatten()
         .is_some();
-    apcore_surfaces::cli::set_system_modules_available(system_modules_available);
+    apcore_kit::cli::set_system_modules_available(system_modules_available);
 
     // Parse the configured command tree before requiring a module directory.
     // The device login command requires only auth.device configuration.
@@ -764,23 +753,23 @@ async fn main() {
     let matches = cmd.get_matches();
     if let Some(login) = matches
         .subcommand()
-        .filter(|(name, _)| apcore_surfaces::cli::builtin_group::is_reserved_group_name(name))
+        .filter(|(name, _)| apcore_kit::cli::builtin_group::is_reserved_group_name(name))
         .and_then(|(_, group)| group.subcommand_matches("login"))
     {
-        apcore_surfaces::cli::exit::exit_with(
-            apcore_surfaces::cli::security::device_login::dispatch_login(login).await,
+        apcore_kit::cli::exit::exit_with(
+            apcore_kit::cli::security::device_login::dispatch_login(login).await,
         );
     }
     if let Err(error) = validate_extensions_dir(&extensions_dir_for_discovery) {
         eprintln!("Error: {error}");
-        apcore_surfaces::cli::exit::exit_with(EXIT_CONFIG_NOT_FOUND);
+        apcore_kit::cli::exit::exit_with(EXIT_CONFIG_NOT_FOUND);
     }
 
     // FE-14 §4.3: publish the identity assertion before any dispatch path
     // builds a Context. Empty assertions clear the cell, so a run with no
     // identity flag behaves exactly as it did pre-FE-14.
-    apcore_surfaces::cli::acl_cmd::set_cli_identity(Some(
-        apcore_surfaces::cli::acl_cmd::identity_from_matches(&matches),
+    apcore_kit::cli::acl_cmd::set_cli_identity(Some(
+        apcore_kit::cli::acl_cmd::identity_from_matches(&matches),
     ));
 
     // Optionally reload log filter from --log-level flag.
@@ -814,7 +803,7 @@ async fn main() {
         }
 
         if let Some(ref bp) = binding_path {
-            let _resolver = apcore_surfaces::toolkit::DisplayResolver::new();
+            let _resolver = apcore_kit::toolkit::DisplayResolver::new();
             // DisplayResolver works on ScannedModule, not registry modules
             // directly. This will be fully wired when ConventionScanner
             // is available in the Rust toolkit.
@@ -839,9 +828,9 @@ async fn main() {
     // `auto_approve` is `false` here because the apcore-side handler runs
     // under module dispatch, where the `--yes` bypass has already been
     // honoured by the direct path before the executor is invoked.
-    apcore_executor.set_approval_handler(Box::new(apcore_surfaces::cli::CliApprovalHandler::new(
+    apcore_executor.set_approval_handler(Box::new(apcore_kit::cli::CliApprovalHandler::new(
         false,
-        apcore_surfaces::cli::approval::DEFAULT_APPROVAL_TIMEOUT_SECS,
+        apcore_kit::cli::approval::DEFAULT_APPROVAL_TIMEOUT_SECS,
     )));
 
     // Build the audit logger for the production dispatch path. dispatch_module
@@ -857,7 +846,7 @@ async fn main() {
     let audit_disabled = std::env::var("APCORE_CLI_AUDIT_DISABLE")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let audit_logger = (!audit_disabled).then(|| apcore_surfaces::cli::AuditLogger::new(None));
+    let audit_logger = (!audit_disabled).then(|| apcore_kit::cli::AuditLogger::new(None));
 
     // ----- FE-14: attach the ACL, when one is configured -----
     //
@@ -876,18 +865,17 @@ async fn main() {
     if let Err(e) = provider_registry.discover(&discoverer).await {
         log_warn(format_args!("Provider registry discovery failed: {e}"));
     }
-    let mut provider =
-        apcore_surfaces::cli::discovery::ApCoreRegistryProvider::new(provider_registry);
+    let mut provider = apcore_kit::cli::discovery::ApCoreRegistryProvider::new(provider_registry);
     provider.set_discovered_names(discovered_names);
     provider.set_descriptions(descriptions);
-    let registry_provider: std::sync::Arc<dyn apcore_surfaces::cli::discovery::RegistryProvider> =
+    let registry_provider: std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider> =
         std::sync::Arc::new(provider);
     // ModuleExecutor trait + ApCoreExecutorAdapter were deleted per audit
     // D9-001..004. dispatch_module now takes the concrete apcore::Executor
     // directly via apcore_executor below.
 
     // Wire the audit logger built above into the global module-dispatch slot.
-    apcore_surfaces::cli::cli::set_audit_logger(audit_logger);
+    apcore_kit::cli::cli::set_audit_logger(audit_logger);
 
     let prog_name = resolve_prog_name(None);
 
@@ -909,7 +897,7 @@ async fn main() {
                 handle_exec(sub_m, &registry_provider, &apcore_executor).await;
             }
             Some(("validate", sub_m)) => {
-                apcore_surfaces::cli::validate::dispatch_validate(
+                apcore_kit::cli::validate::dispatch_validate(
                     sub_m,
                     &registry_provider,
                     &apcore_executor,
@@ -917,37 +905,37 @@ async fn main() {
                 .await;
             }
             Some(("init", sub_m)) => {
-                apcore_surfaces::cli::init_cmd::handle_init(sub_m);
-                apcore_surfaces::cli::exit::exit_with(0);
+                apcore_kit::cli::init_cmd::handle_init(sub_m);
+                apcore_kit::cli::exit::exit_with(0);
             }
             Some(("health", sub_m)) => {
-                apcore_surfaces::cli::system_cmd::dispatch_health(sub_m, &apcore_executor);
+                apcore_kit::cli::system_cmd::dispatch_health(sub_m, &apcore_executor);
             }
             Some(("usage", sub_m)) => {
-                apcore_surfaces::cli::system_cmd::dispatch_usage(sub_m, &apcore_executor);
+                apcore_kit::cli::system_cmd::dispatch_usage(sub_m, &apcore_executor);
             }
             Some(("enable", sub_m)) => {
-                apcore_surfaces::cli::system_cmd::dispatch_enable(sub_m, &apcore_executor);
+                apcore_kit::cli::system_cmd::dispatch_enable(sub_m, &apcore_executor);
             }
             Some(("disable", sub_m)) => {
-                apcore_surfaces::cli::system_cmd::dispatch_disable(sub_m, &apcore_executor);
+                apcore_kit::cli::system_cmd::dispatch_disable(sub_m, &apcore_executor);
             }
             Some(("reload", sub_m)) => {
-                apcore_surfaces::cli::system_cmd::dispatch_reload(sub_m, &apcore_executor);
+                apcore_kit::cli::system_cmd::dispatch_reload(sub_m, &apcore_executor);
             }
             Some(("config", sub_m)) => {
-                apcore_surfaces::cli::system_cmd::dispatch_config(sub_m, &apcore_executor);
+                apcore_kit::cli::system_cmd::dispatch_config(sub_m, &apcore_executor);
             }
             Some(("completion", sub_m)) => {
                 handle_completion(sub_m, &prog_name);
             }
             Some(("describe-pipeline", sub_m)) => {
-                apcore_surfaces::cli::strategy::dispatch_describe_pipeline(sub_m);
+                apcore_kit::cli::strategy::dispatch_describe_pipeline(sub_m);
             }
             // FE-14: the ACL itself is read back off the executor, so `list`
             // and `status` cannot disagree about what is attached.
             Some(("acl", sub_m)) => {
-                apcore_surfaces::cli::acl_cmd::dispatch_acl(
+                apcore_kit::cli::acl_cmd::dispatch_acl(
                     sub_m,
                     &apcore_executor,
                     acl_source.as_deref(),
@@ -956,13 +944,13 @@ async fn main() {
             // FE-15a: neither `scan` nor `generate` touches the registry or
             // the executor.
             Some(("openapi", sub_m)) => {
-                apcore_surfaces::cli::openapi_cmd::dispatch_openapi(sub_m).await;
+                apcore_kit::cli::openapi_cmd::dispatch_openapi(sub_m).await;
             }
             _ => {
                 let _ = build_cli_command(None, Some(prog_name.clone()), false, None, None)
                     .print_help();
                 println!();
-                apcore_surfaces::cli::exit::exit_with(0);
+                apcore_kit::cli::exit::exit_with(0);
             }
         },
         // ----- Root-level meta commands (stay at root per FE-13 §4.1) -----
@@ -971,7 +959,7 @@ async fn main() {
                 .get_one::<String>("command")
                 .expect("command is required");
             let cmd = build_cli_command(None, Some(prog_name.clone()), false, None, None);
-            match apcore_surfaces::cli::shell::cmd_man(
+            match apcore_kit::cli::shell::cmd_man(
                 command_name,
                 &cmd,
                 &prog_name,
@@ -979,11 +967,11 @@ async fn main() {
             ) {
                 Ok(output) => {
                     println!("{output}");
-                    apcore_surfaces::cli::exit::exit_with(0);
+                    apcore_kit::cli::exit::exit_with(0);
                 }
                 Err(e) => {
                     eprintln!("Error: {e}");
-                    apcore_surfaces::cli::exit::exit_with(2);
+                    apcore_kit::cli::exit::exit_with(2);
                 }
             }
         }
@@ -1010,18 +998,18 @@ async fn main() {
             // If not found, use basic dispatch flags (dispatch_module will exit 44).
             let temp_cmd = match registry_provider.get_module_descriptor(&external) {
                 Some(descriptor) => {
-                    match apcore_surfaces::cli::cli::build_standalone_module_command(&descriptor) {
+                    match apcore_kit::cli::cli::build_standalone_module_command(&descriptor) {
                         Ok(cmd) => cmd.no_binary_name(true),
                         Err((exit_code, message)) => {
                             // Surface schema-resolution failures with the
                             // protocol-spec exit code rather than degrading
                             // silently to an empty command (review #8).
                             eprintln!("Error: {message}");
-                            apcore_surfaces::cli::exit::exit_with(exit_code);
+                            apcore_kit::cli::exit::exit_with(exit_code);
                         }
                     }
                 }
-                None => apcore_surfaces::cli::cli::add_dispatch_flags(
+                None => apcore_kit::cli::cli::add_dispatch_flags(
                     clap::Command::new(&external).no_binary_name(true),
                 ),
             };
@@ -1030,10 +1018,10 @@ async fn main() {
                 .try_get_matches_from(&trailing)
                 .unwrap_or_else(|e| {
                     eprintln!("{e}");
-                    apcore_surfaces::cli::exit::exit_with(2);
+                    apcore_kit::cli::exit::exit_with(2);
                 });
 
-            apcore_surfaces::cli::cli::dispatch_module(
+            apcore_kit::cli::cli::dispatch_module(
                 &external,
                 &ext_matches,
                 &registry_provider,
@@ -1046,7 +1034,7 @@ async fn main() {
             let _ =
                 build_cli_command(None, Some(prog_name.clone()), false, None, None).print_help();
             println!();
-            apcore_surfaces::cli::exit::exit_with(0);
+            apcore_kit::cli::exit::exit_with(0);
         }
     }
 }

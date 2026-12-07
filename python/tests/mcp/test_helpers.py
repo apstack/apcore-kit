@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock
 
-from apcore_surfaces.mcp.helpers import (
+from apcore_kit.mcp.helpers import (
     MCP_ELICIT_KEY,
     MCP_PROGRESS_KEY,
     elicit,

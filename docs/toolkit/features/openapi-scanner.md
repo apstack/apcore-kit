@@ -5,7 +5,7 @@ description: "OpenAPIScanner lifting a whole OpenAPI document into ScannedModule
 # OpenAPI Scanner — V1
 
 !!! success "Status: IMPLEMENTED"
-    Ships in `apcore-surfaces`: `derive_module_id`,
+    Ships in `apcore-kit`: `derive_module_id`,
     `OpenAPIScanner`, and `load_spec`, asserted byte-/structurally-identical
     across all three SDKs by the shared conformance corpus below. The two
     blocking `HTTPProxyRegistryWriter` defects (W1, W2 — see
@@ -761,7 +761,7 @@ and they meet at exactly one point: `HTTPProxyRegistryWriter`'s existing
 `auth_header_factory` hook.
 
 ```python
-from apcore_surfaces.toolkit import (
+from apcore_kit.toolkit import (
     HTTPProxyRegistryWriter,
     OpenAPIScanner,
     load_spec,
@@ -794,7 +794,7 @@ and can ship in either order.
 ### Python
 
 ```python
-from apcore_surfaces.toolkit import OpenAPIScanner, load_spec
+from apcore_kit.toolkit import OpenAPIScanner, load_spec
 
 spec = load_spec("https://api.example.com/openapi.json")   # or a local path
 # or: spec = json.load(open("openapi.json"))               # loader is optional
@@ -812,7 +812,7 @@ modules = scanner.scan(
 ### TypeScript
 
 ```typescript
-import { OpenAPIScanner, loadSpec } from "apcore-surfaces/toolkit";
+import { OpenAPIScanner, loadSpec } from "apcore-kit/toolkit";
 
 const spec = await loadSpec("https://api.example.com/openapi.json");
 
@@ -828,7 +828,7 @@ const modules = scanner.scan(spec, {
 ### Rust
 
 ```rust
-use apcore_surfaces::toolkit::{OpenAPIScanner, ScanOptions, load_spec};
+use apcore_kit::toolkit::{OpenAPIScanner, ScanOptions, load_spec};
 
 let spec = load_spec("https://api.example.com/openapi.json").await?;
 

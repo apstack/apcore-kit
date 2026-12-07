@@ -13,8 +13,8 @@ import pytest
 from apcore import Executor, Registry, module
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.cli import LazyModuleGroup, build_module_command, set_audit_logger
-from apcore_surfaces.cli.discovery import register_discovery_commands
+from apcore_kit.cli.cli import LazyModuleGroup, build_module_command, set_audit_logger
+from apcore_kit.cli.discovery import register_discovery_commands
 
 from .shell_test_utils import register_shell_commands
 
@@ -390,7 +390,7 @@ class TestRealAuditLog:
     """Verify audit log entries are written on real execution."""
 
     def test_audit_log_written_on_success(self, real_cli, tmp_path):
-        from apcore_surfaces.cli.security.audit import AuditLogger
+        from apcore_kit.cli.security.audit import AuditLogger
 
         log_path = tmp_path / "audit.jsonl"
         audit = AuditLogger(path=log_path)
@@ -456,7 +456,7 @@ class TestSubprocessInvocation:
 
     def test_python_m_apcore_cli_help(self, tmp_path):
         result = subprocess.run(
-            [sys.executable, "-m", "apcore_surfaces.cli", "--extensions-dir", str(tmp_path), "--help"],
+            [sys.executable, "-m", "apcore_kit.cli", "--extensions-dir", str(tmp_path), "--help"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -466,12 +466,12 @@ class TestSubprocessInvocation:
 
     def test_python_m_apcore_cli_version(self, tmp_path):
         result = subprocess.run(
-            [sys.executable, "-m", "apcore_surfaces.cli", "--extensions-dir", str(tmp_path), "--version"],
+            [sys.executable, "-m", "apcore_kit.cli", "--extensions-dir", str(tmp_path), "--version"],
             capture_output=True,
             text=True,
             timeout=10,
         )
-        from apcore_surfaces.cli import __version__
+        from apcore_kit.cli import __version__
 
         assert result.returncode == 0
         assert __version__ in result.stdout

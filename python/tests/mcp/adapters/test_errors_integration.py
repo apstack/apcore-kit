@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+from apcore_kit.mcp.adapters.errors import ErrorMapper
 
 # Add apcore to path if available
 apcore_path = Path("/Users/tercel/WorkSpace/apstack/apcore-python/src")

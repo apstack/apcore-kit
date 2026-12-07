@@ -1,4 +1,4 @@
-name: Verify Surfaces release
+name: Verify Kit release
 
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ on:
         default: false
 
 concurrency:
-  group: surfaces-registry-release
+  group: kit-registry-release
   queue: max
 
 permissions:
@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   artifacts:
-    if: github.repository == 'apstack/apcore-surfaces' && github.ref == 'refs/heads/main'
+    if: github.repository == 'apstack/apcore-kit' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
@@ -55,7 +55,7 @@ jobs:
             all(to_entries[];
               (.key == "python" or .key == "rust" or .key == "typescript") and
               (.value | type == "string") and
-              (. as $sdk | .value | test("\\Asurfaces/" + $sdk.key + "/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-rc\\.[1-9][0-9]*)?\\z")))
+              (. as $sdk | .value | test("\\Akit/" + $sdk.key + "/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-rc\\.[1-9][0-9]*)?\\z")))
             then to_entries[0].value else error("Invalid SDK release tags") end
           ' <<< "$RELEASE_TAGS")
           printf 'ref=refs/tags/%s\n' "$first_tag" >> "$GITHUB_OUTPUT"
@@ -121,14 +121,14 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.artifact_run_id }}
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: inputs.verify_registry
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.artifact_run_id }}
-          name: surfaces-candidate-receipt
+          name: kit-candidate-receipt
           path: preparation
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).typescript != null
@@ -158,11 +158,11 @@ jobs:
         run: |
           cargo test --manifest-path rust/Cargo.toml --locked --all-features
           staged_rust="$RUNNER_TEMP/staged-rust"
-          rust_target="$RUNNER_TEMP/surfaces-package-target"
+          rust_target="$RUNNER_TEMP/kit-package-target"
           python scripts/stage-rust-release.py "$staged_rust"
           CARGO_TARGET_DIR="$rust_target" cargo package --manifest-path "$staged_rust/Cargo.toml" --locked --all-features
           mkdir -p dist
-          cp "$rust_target/package/apcore-surfaces-$RUST_VERSION.crate" dist/
+          cp "$rust_target/package/apcore-kit-$RUST_VERSION.crate" dist/
       - name: Build the TypeScript distribution
         if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).typescript != null
         shell: bash
@@ -193,7 +193,7 @@ jobs:
       - run: git diff --exit-code HEAD
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist/
           if-no-files-found: error
 
@@ -202,7 +202,7 @@ jobs:
     if: ${{ !inputs.verify_registry && inputs.downstream_refs != '' }}
     uses: ./.github/workflows/downstream.yml
     with:
-      surfaces_ref: ${{ needs.artifacts.outputs.commit }}
+      kit_ref: ${{ needs.artifacts.outputs.commit }}
       versions: ${{ needs.artifacts.outputs.versions }}
       downstream_refs: ${{ inputs.downstream_refs }}
     secrets:
@@ -214,7 +214,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - name: Record the tested downstream commits and artifacts
         env:
@@ -223,7 +223,7 @@ jobs:
           jq --argjson downstream "$DOWNSTREAM_REFS" '. + {downstream: $downstream}' dist/manifest.json > candidate-receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: surfaces-candidate-receipt
+          name: kit-candidate-receipt
           path: candidate-receipt.json
           if-no-files-found: error
 
@@ -245,7 +245,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - name: Select unpublished files
         id: files
@@ -280,7 +280,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - name: Select the unpublished tarball
         id: archive
@@ -326,7 +326,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - name: Select the unpublished crate
         id: archive
@@ -352,9 +352,9 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH=$(git -C release-source log -1 --format=%ct)
           python release-source/scripts/stage-rust-release.py "$RUNNER_TEMP/staged-rust"
-          CARGO_TARGET_DIR="$RUNNER_TEMP/surfaces-package-target" cargo package \
+          CARGO_TARGET_DIR="$RUNNER_TEMP/kit-package-target" cargo package \
             --manifest-path "$RUNNER_TEMP/staged-rust/Cargo.toml" --locked --all-features --no-verify
-          cmp "$RUNNER_TEMP/surfaces-package-target/package/$ARCHIVE" "dist/$ARCHIVE"
+          cmp "$RUNNER_TEMP/kit-package-target/package/$ARCHIVE" "dist/$ARCHIVE"
       - uses: rust-lang/crates-io-auth-action@v1
         if: steps.archive.outputs.file != ''
         id: auth
@@ -365,7 +365,7 @@ jobs:
         shell: bash
         run: |
           export SOURCE_DATE_EPOCH=$(git -C release-source log -1 --format=%ct)
-          CARGO_TARGET_DIR="$RUNNER_TEMP/surfaces-package-target" cargo publish \
+          CARGO_TARGET_DIR="$RUNNER_TEMP/kit-package-target" cargo publish \
             --manifest-path "$RUNNER_TEMP/staged-rust/Cargo.toml" --locked --all-features --no-verify
 
   verify:
@@ -390,7 +390,7 @@ jobs:
           toolchain: '1.88.0'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - run: python scripts/release.py verify dist/manifest.json dist/receipt.json --wait
       - name: Install and smoke test published Python commands
@@ -403,7 +403,7 @@ jobs:
           cd "$(mktemp -d)"
           mkdir extensions
           uv venv python
-          uv pip install --python python/bin/python "apcore-surfaces[all]==${SDK_VERSION/-rc./rc}"
+          uv pip install --python python/bin/python "apcore-kit[all]==${SDK_VERSION/-rc./rc}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "python/bin/$command" --help
           done
@@ -414,7 +414,7 @@ jobs:
           SDK_VERSION: ${{ fromJSON(needs.artifacts.outputs.versions).rust }}
         run: |
           cd "$(mktemp -d)"
-          cargo install apcore-surfaces --locked --version "=$SDK_VERSION" --root "$PWD/cargo" --features mcp,a2a,cli --bins
+          cargo install apcore-kit --locked --version "=$SDK_VERSION" --root "$PWD/cargo" --features mcp,a2a,cli --bins
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "cargo/bin/$command" --help
           done
@@ -426,13 +426,13 @@ jobs:
         run: |
           cd "$(mktemp -d)"
           mkdir extensions
-          npm install --prefix npm --no-audit --no-fund "apcore-surfaces@$SDK_VERSION"
+          npm install --prefix npm --no-audit --no-fund "apcore-kit@$SDK_VERSION"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "npm/node_modules/.bin/$command" --help
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: surfaces-registry-receipt
+          name: kit-registry-receipt
           path: dist/receipt.json
           if-no-files-found: error
 
@@ -441,7 +441,7 @@ jobs:
     if: inputs.verify_registry && needs.artifacts.outputs.stable == 'true'
     uses: ./.github/workflows/downstream.yml
     with:
-      surfaces_ref: ${{ needs.artifacts.outputs.commit }}
+      kit_ref: ${{ needs.artifacts.outputs.commit }}
       versions: ${{ needs.artifacts.outputs.versions }}
       downstream_refs: ${{ inputs.downstream_refs }}
       install_mode: registry
@@ -454,7 +454,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: surfaces-registry-receipt
+          name: kit-registry-receipt
           path: dist
       - name: Record the verified downstream lockfile commits
         env:
@@ -463,7 +463,7 @@ jobs:
           jq --argjson downstream "$DOWNSTREAM_REFS" '. + {downstream: $downstream}' dist/receipt.json > receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: surfaces-verified-receipt
+          name: kit-verified-receipt
           path: receipt.json
           if-no-files-found: error
 
@@ -496,7 +496,7 @@ jobs:
         shell: bash
         run: |
           python scripts/release.py check-latest "$SDK_VERSION"
-          npm dist-tag add "apcore-surfaces@$SDK_VERSION" latest
+          npm dist-tag add "apcore-kit@$SDK_VERSION" latest
 
   request-pages:
     needs: [cutover-receipt, promote-npm]
@@ -508,6 +508,6 @@ jobs:
       - run: printf '%s\n' "$GITHUB_RUN_ID" > release-run.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: surfaces-pages-request
+          name: kit-pages-request
           path: release-run.txt
           if-no-files-found: error

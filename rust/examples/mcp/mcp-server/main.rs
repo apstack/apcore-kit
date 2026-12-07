@@ -29,7 +29,7 @@ use apcore::config::Config;
 use apcore::executor::Executor;
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::{ModuleDescriptor, Registry};
-use apcore_surfaces::mcp::{APCoreMCP, ExplorerOptions, JWTAuthenticator, ServeOptions};
+use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, JWTAuthenticator, ServeOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tracing (respects RUST_LOG env var)

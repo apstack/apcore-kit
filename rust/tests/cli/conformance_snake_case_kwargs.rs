@@ -12,8 +12,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use apcore_surfaces::cli::cli::reconcile_bool_pairs;
-use apcore_surfaces::cli::schema_to_clap_args;
+use apcore_kit::cli::cli::reconcile_bool_pairs;
+use apcore_kit::cli::schema_to_clap_args;
 use clap::Command;
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ fn spec_repo_root() -> PathBuf {
     if let Ok(p) = std::env::var("APCORE_CLI_SPEC_REPO") {
         return PathBuf::from(p);
     }
-    PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT"))
+    PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
 }
 
 fn fixture_path() -> PathBuf {

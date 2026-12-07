@@ -17,14 +17,14 @@ use std::process::{Command, Output};
 use apcore::acl::{ACLRule, ApprovalRequirement, ACL};
 use apcore::module::Module;
 use apcore::{Config, Executor, ModuleAnnotations, Registry};
-use apcore_surfaces::cli::acl_cmd::{
+use apcore_kit::cli::acl_cmd::{
     check_exit_code, status_exit_code, validate_exit_code, warn_if_strategy_bypasses_acl,
 };
-use apcore_surfaces::cli::acl_loader::{
+use apcore_kit::cli::acl_loader::{
     acl_audit_enabled, acl_audit_include_denied, install_acl_audit_logger, load_cli_acl,
     load_cli_acl_with_audit, resolve_acl_file, resolve_acl_root, ACL_AUDIT_FIELDS, ACL_ROOT_ENV,
 };
-use apcore_surfaces::cli::{AuditLogger, ConfigResolver};
+use apcore_kit::cli::{AuditLogger, ConfigResolver};
 use serde_json::{json, Value};
 
 // ---------------------------------------------------------------------------
@@ -643,8 +643,8 @@ fn roles_only_invocation_uses_the_pinned_identity_sentinel() {
     // Cross-SDK pin: `@cli`. apcore's Identity requires an id while spec 4.3
     // permits the roles-only form, so the CLI supplies one -- and it must be
     // the same literal in every SDK, since it is observable in Identity.id.
-    assert_eq!(apcore_surfaces::cli::DEFAULT_IDENTITY_ID, "@cli");
-    let identity = apcore_surfaces::cli::CliIdentity {
+    assert_eq!(apcore_kit::cli::DEFAULT_IDENTITY_ID, "@cli");
+    let identity = apcore_kit::cli::CliIdentity {
         id: None,
         identity_type: None,
         roles: vec!["admin".to_string()],
@@ -1056,7 +1056,7 @@ async fn t_acl_23_preflight_reports_a_failed_acl_check_row() {
         first_failed.check,
         "acl",
         "the acl row must be the first failure, so the cascade reports {}",
-        apcore_surfaces::cli::EXIT_ACL_DENIED
+        apcore_kit::cli::EXIT_ACL_DENIED
     );
 }
 
@@ -1232,7 +1232,7 @@ fn t_acl_32_sandboxed_allowed_script_rejects_without_running() {
     let out = project.run_touch(&sentinel, &["demo.touch", "--x", "1", "--sandbox"]);
     assert_eq!(
         out.status.code(),
-        Some(apcore_surfaces::cli::EXIT_INVALID_INPUT),
+        Some(apcore_kit::cli::EXIT_INVALID_INPUT),
         "stdout: {}\nstderr: {}",
         stdout(&out),
         stderr(&out)
@@ -1586,11 +1586,11 @@ fn exit_code_helpers_match_the_spec_table() {
 fn acl_rule_error_maps_to_47_not_77() {
     // T-ACL-30's Rust half: the exit map carries ACL_RULE_ERROR, and it is
     // distinct from the ACL_DENIED code.
-    assert_eq!(apcore_surfaces::cli::EXIT_ACL_RULE_ERROR, 47);
-    assert_eq!(apcore_surfaces::cli::EXIT_ACL_DENIED, 77);
+    assert_eq!(apcore_kit::cli::EXIT_ACL_RULE_ERROR, 47);
+    assert_eq!(apcore_kit::cli::EXIT_ACL_DENIED, 77);
     assert_ne!(
-        apcore_surfaces::cli::EXIT_ACL_RULE_ERROR,
-        apcore_surfaces::cli::EXIT_ACL_DENIED
+        apcore_kit::cli::EXIT_ACL_RULE_ERROR,
+        apcore_kit::cli::EXIT_ACL_DENIED
     );
 }
 
@@ -1600,9 +1600,9 @@ fn acl_rule_error_maps_to_47_not_77() {
 
 #[test]
 fn acl_is_registered_under_the_apcli_group() {
-    let group = apcore_surfaces::cli::register_apcli_subcommands(
+    let group = apcore_kit::cli::register_apcli_subcommands(
         clap::Command::new("apcli"),
-        &apcore_surfaces::cli::ApcliGroup::from_yaml(None, /*registry_injected*/ false),
+        &apcore_kit::cli::ApcliGroup::from_yaml(None, /*registry_injected*/ false),
         "apcore-cli",
     );
     let acl = group
@@ -1619,15 +1619,15 @@ fn acl_is_registered_under_the_apcli_group() {
 fn acl_is_not_always_registered() {
     // Spec 4.10: `acl` is NOT in _ALWAYS_REGISTERED; under `mode: include` it
     // registers only when explicitly listed.
-    assert!(!apcore_surfaces::cli::APCLI_ALWAYS_REGISTERED.contains(&"acl"));
-    let cfg = apcore_surfaces::cli::ApcliGroup::from_cli_config(
-        Some(apcore_surfaces::cli::ApcliConfig {
-            mode: apcore_surfaces::cli::ApcliMode::Include(vec!["list".to_string()]),
+    assert!(!apcore_kit::cli::APCLI_ALWAYS_REGISTERED.contains(&"acl"));
+    let cfg = apcore_kit::cli::ApcliGroup::from_cli_config(
+        Some(apcore_kit::cli::ApcliConfig {
+            mode: apcore_kit::cli::ApcliMode::Include(vec!["list".to_string()]),
             disable_env: true,
         }),
         /*registry_injected*/ false,
     );
-    let group = apcore_surfaces::cli::register_apcli_subcommands(
+    let group = apcore_kit::cli::register_apcli_subcommands(
         clap::Command::new("apcli"),
         &cfg,
         "apcore-cli",
@@ -1635,14 +1635,14 @@ fn acl_is_not_always_registered() {
     let names: Vec<&str> = group.get_subcommands().map(|c| c.get_name()).collect();
     assert!(!names.contains(&"acl"), "got {names:?}");
 
-    let listed_cfg = apcore_surfaces::cli::ApcliGroup::from_cli_config(
-        Some(apcore_surfaces::cli::ApcliConfig {
-            mode: apcore_surfaces::cli::ApcliMode::Include(vec!["acl".to_string()]),
+    let listed_cfg = apcore_kit::cli::ApcliGroup::from_cli_config(
+        Some(apcore_kit::cli::ApcliConfig {
+            mode: apcore_kit::cli::ApcliMode::Include(vec!["acl".to_string()]),
             disable_env: true,
         }),
         /*registry_injected*/ false,
     );
-    let listed = apcore_surfaces::cli::register_apcli_subcommands(
+    let listed = apcore_kit::cli::register_apcli_subcommands(
         clap::Command::new("apcli"),
         &listed_cfg,
         "apcore-cli",

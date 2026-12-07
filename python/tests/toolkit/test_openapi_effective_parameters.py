@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from apcore_surfaces.toolkit import OpenAPIScanner, OpenApiProxyInputs
+from apcore_kit.toolkit import OpenAPIScanner, OpenApiProxyInputs
 
 
 def test_effective_parameters_drive_schema_and_locations():

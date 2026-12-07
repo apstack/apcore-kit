@@ -11,7 +11,7 @@ use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{ChunkStream, Module};
 use apcore::registry::registry::Registry;
-use apcore_surfaces::a2a::{build_app, APCoreA2AConfig, BackendSource};
+use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
@@ -478,10 +478,10 @@ async fn agent_card_is_a2a_1_0_shape() {
 
 #[tokio::test]
 async fn agent_card_version_tracks_crate_version() {
-    // The card's default version comes from `apcore_surfaces::a2a::VERSION`, which is
+    // The card's default version comes from `apcore_kit::a2a::VERSION`, which is
     // derived from Cargo.toml. A hand-maintained literal silently drifts and
     // makes the served card advertise a release the binary is not.
-    assert_eq!(apcore_surfaces::a2a::VERSION, env!("CARGO_PKG_VERSION"));
+    assert_eq!(apcore_kit::a2a::VERSION, env!("CARGO_PKG_VERSION"));
 
     let req = Request::builder()
         .uri("/.well-known/agent-card.json")
@@ -1070,7 +1070,7 @@ async fn non_json_content_type_is_unsupported_media_type() {
 struct TestAuth;
 
 #[async_trait]
-impl apcore_surfaces::a2a::Authenticator for TestAuth {
+impl apcore_kit::a2a::Authenticator for TestAuth {
     async fn authenticate(
         &self,
         headers: &std::collections::HashMap<String, String>,
@@ -1096,7 +1096,7 @@ impl apcore_surfaces::a2a::Authenticator for TestAuth {
 }
 
 async fn build_with_auth() -> axum::Router {
-    let (router, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (router, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(echo_registry()),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -1238,15 +1238,13 @@ struct RecordingArtifactResolver {
 }
 
 #[async_trait]
-impl apcore_surfaces::a2a::ArtifactResolver for RecordingArtifactResolver {
+impl apcore_kit::a2a::ArtifactResolver for RecordingArtifactResolver {
     async fn resolve(
         &self,
         identifier: &str,
         identity: &apcore::Identity,
-    ) -> Result<
-        Option<apcore_surfaces::a2a::HostedArtifact>,
-        Box<dyn std::error::Error + Send + Sync>,
-    > {
+    ) -> Result<Option<apcore_kit::a2a::HostedArtifact>, Box<dyn std::error::Error + Send + Sync>>
+    {
         self.calls
             .lock()
             .unwrap()
@@ -1262,7 +1260,7 @@ impl apcore_surfaces::a2a::ArtifactResolver for RecordingArtifactResolver {
                 .reinstate_internal(ARTIFACT_SKILL, module, descriptor)
                 .unwrap();
         }
-        Ok(Some(apcore_surfaces::a2a::HostedArtifact {
+        Ok(Some(apcore_kit::a2a::HostedArtifact {
             url: "https://downloads.example/report?signature=test".to_owned(),
             filename: "report.csv".to_owned(),
             media_type: "text/csv".to_owned(),
@@ -1297,15 +1295,15 @@ async fn artifact_server(
     });
     let config = APCoreA2AConfig {
         artifact_links: enable_links.then(|| {
-            apcore_surfaces::a2a::ArtifactLinkPolicy::new(resolver.clone(), ["downloads.example"])
+            apcore_kit::a2a::ArtifactLinkPolicy::new(resolver.clone(), ["downloads.example"])
                 .unwrap()
         }),
         ..Default::default()
     };
-    let (app, _) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Executor(Arc::new(backend)),
         config,
-        authenticated.then(|| Arc::new(TestAuth) as Arc<dyn apcore_surfaces::a2a::Authenticator>),
+        authenticated.then(|| Arc::new(TestAuth) as Arc<dyn apcore_kit::a2a::Authenticator>),
     )
     .await
     .unwrap();
@@ -1493,15 +1491,12 @@ async fn hosted_artifact_links_require_the_core_acl_and_approval_steps() {
         let resolver = Arc::new(RecordingArtifactResolver::default());
         let config = APCoreA2AConfig {
             artifact_links: Some(
-                apcore_surfaces::a2a::ArtifactLinkPolicy::new(
-                    resolver.clone(),
-                    ["downloads.example"],
-                )
-                .unwrap(),
+                apcore_kit::a2a::ArtifactLinkPolicy::new(resolver.clone(), ["downloads.example"])
+                    .unwrap(),
             ),
             ..Default::default()
         };
-        let (app, _) = apcore_surfaces::a2a::build_app_with_auth(
+        let (app, _) = apcore_kit::a2a::build_app_with_auth(
             BackendSource::Executor(Arc::new(backend)),
             config,
             Some(Arc::new(TestAuth)),
@@ -1847,7 +1842,7 @@ async fn a2a_v1_wire_runs_and_paginates_owned_tasks() {
 
 #[tokio::test]
 async fn a2a_v1_wire_background_send_completes_and_approval_is_enforced() {
-    let (app, _) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(gated_registry()),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -2075,7 +2070,7 @@ async fn delegated_jwt_rechecks_current_skill_access_for_cards_and_task_operatio
     use apcore::acl::{ACLRule, ACL};
     use apcore::config::Config;
     use apcore::executor::Executor;
-    use apcore_surfaces::a2a::{
+    use apcore_kit::a2a::{
         A2AServerFactory, ApCoreAgentExecutor, CreateOptions, DelegatedClaims,
         InMemoryPushConfigStore, InMemoryTaskStore, JWTAuthenticator, PartConverter,
         SchemaConverter,
@@ -2286,7 +2281,7 @@ async fn agent_card_filter_and_acl_enforcement_agree_for_the_same_principal() {
     let mut executor = Executor::new(echo_registry(), Config::default());
     executor.set_acl(acl);
 
-    let (app, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -2361,7 +2356,7 @@ async fn an_acl_approval_gate_hides_a_skill_from_the_public_card_only() {
     let mut executor = Executor::new(echo_registry(), Config::default());
     executor.set_acl(acl);
 
-    let (app, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -2502,7 +2497,7 @@ async fn public_card_excludes_the_system_namespace_with_no_acl() {
     let (registry, executor) = system_namespace_executor(None);
     assert!(!system_ids(&registry).is_empty(), "precondition");
 
-    let (app, _card) = apcore_surfaces::a2a::build_app(
+    let (app, _card) = apcore_kit::a2a::build_app(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
     )
@@ -2518,7 +2513,7 @@ async fn public_card_excludes_the_system_namespace_even_when_the_acl_allows_it()
     // them: an ACL that explicitly allows everything must not put them back.
     let (_registry, executor) = system_namespace_executor(Some(allow_all_acl("*", "allow")));
 
-    let (app, _card) = apcore_surfaces::a2a::build_app(
+    let (app, _card) = apcore_kit::a2a::build_app(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
     )
@@ -2539,7 +2534,7 @@ async fn extended_card_keeps_the_system_namespace() {
     let (registry, executor) = system_namespace_executor(None);
     let registered = system_ids(&registry);
 
-    let (app, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -2575,7 +2570,7 @@ async fn an_unprotected_control_surface_warns_without_refusing_to_start() {
         "precondition: control modules registered with no gate engaging"
     );
 
-    let (built, logged) = captured_logs(apcore_surfaces::a2a::build_app(
+    let (built, logged) = captured_logs(apcore_kit::a2a::build_app(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
     ))
@@ -2604,7 +2599,7 @@ async fn a_gated_control_surface_does_not_warn() {
         "precondition: an ACL is attached and the gate is wired"
     );
 
-    let (built, logged) = captured_logs(apcore_surfaces::a2a::build_app(
+    let (built, logged) = captured_logs(apcore_kit::a2a::build_app(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
     ))
@@ -2623,7 +2618,7 @@ async fn the_system_namespace_is_still_subject_to_the_acl_on_the_extended_card()
     // on the surface where the ACL does apply.
     let (_registry, executor) = system_namespace_executor(Some(allow_all_acl("system.*", "deny")));
 
-    let (app, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -2651,7 +2646,7 @@ async fn sys_modules_true_actually_registers_the_system_modules() {
         ..Default::default()
     };
     let (app, _card) =
-        apcore_surfaces::a2a::build_app(BackendSource::Registry(registry.clone()), config)
+        apcore_kit::a2a::build_app(BackendSource::Registry(registry.clone()), config)
             .await
             .expect("build app");
 
@@ -2678,7 +2673,7 @@ async fn sys_modules_false_registers_nothing() {
     // "broken". The public card cannot carry this assertion — the namespace rule
     // would hide a leaked module anyway — so it is made against the registry.
     let registry = echo_registry();
-    let (_app, _card) = apcore_surfaces::a2a::build_app(
+    let (_app, _card) = apcore_kit::a2a::build_app(
         BackendSource::Registry(registry.clone()),
         APCoreA2AConfig::default(),
     )
@@ -2910,7 +2905,7 @@ async fn explorer_serves_html_and_card() {
 
 #[tokio::test]
 async fn explorer_card_points_to_the_rpc_route_under_a_nested_mount() {
-    use apcore_surfaces::a2a::{
+    use apcore_kit::a2a::{
         A2AServerFactory, ApCoreAgentExecutor, CreateOptions, PartConverter, SchemaConverter,
     };
 
@@ -3141,7 +3136,7 @@ async fn push_notification_delivered_to_webhook() {
 
 #[tokio::test]
 async fn a2a_v1_webhooks_deliver_authenticated_stream_responses() {
-    use apcore_surfaces::a2a::PushNotificationPolicy;
+    use apcore_kit::a2a::PushNotificationPolicy;
     use axum::{http::HeaderMap, routing::post};
 
     let (events, mut received) = tokio::sync::mpsc::channel(20);
@@ -3163,7 +3158,7 @@ async fn a2a_v1_webhooks_deliver_authenticated_stream_responses() {
         push_notifications: Some(PushNotificationPolicy::new([&origin]).unwrap()),
         ..Default::default()
     };
-    let (app, _) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(echo_registry()),
         config,
         Some(Arc::new(TestAuth)),
@@ -3280,13 +3275,13 @@ async fn a2a_v1_webhooks_deliver_authenticated_stream_responses() {
 
 #[tokio::test]
 async fn a2a_v1_webhook_configs_paginate_and_delete_idempotently() {
-    use apcore_surfaces::a2a::PushNotificationPolicy;
+    use apcore_kit::a2a::PushNotificationPolicy;
 
     let config = APCoreA2AConfig {
         push_notifications: Some(PushNotificationPolicy::new(["https://hooks.example"]).unwrap()),
         ..Default::default()
     };
-    let (app, _) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(echo_registry()),
         config,
         Some(Arc::new(TestAuth)),
@@ -3386,7 +3381,7 @@ async fn a2a_v1_webhook_configs_paginate_and_delete_idempotently() {
 
 #[tokio::test]
 async fn a2a_v1_webhook_redirect_and_stale_retry_are_suppressed() {
-    use apcore_surfaces::a2a::PushNotificationPolicy;
+    use apcore_kit::a2a::PushNotificationPolicy;
     use axum::{http::header, routing::post};
 
     let (observed, mut observed_rx) = tokio::sync::mpsc::channel(10);
@@ -3433,7 +3428,7 @@ async fn a2a_v1_webhook_redirect_and_stale_retry_are_suppressed() {
         push_notifications: Some(PushNotificationPolicy::new([&origin]).unwrap()),
         ..Default::default()
     };
-    let (app, _) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(echo_registry()),
         config,
         Some(Arc::new(TestAuth)),
@@ -3520,20 +3515,20 @@ async fn a2a_v1_webhook_redirect_and_stale_retry_are_suppressed() {
 /// Calling this twice with the same `Arc` stores models a **restart**: the
 /// stores survive, the server around them is rebuilt from scratch.
 async fn build_with_stores(
-    task_store: Arc<dyn apcore_surfaces::a2a::TaskStore>,
-    push_config_store: Arc<dyn apcore_surfaces::a2a::PushConfigStore>,
+    task_store: Arc<dyn apcore_kit::a2a::TaskStore>,
+    push_config_store: Arc<dyn apcore_kit::a2a::PushConfigStore>,
 ) -> axum::Router {
     let registry = echo_registry();
     let executor = Arc::new(apcore::executor::Executor::new(
         registry.clone(),
         apcore::config::Config::default(),
     ));
-    let agent_executor = Arc::new(apcore_surfaces::a2a::ApCoreAgentExecutor::new(
+    let agent_executor = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
         executor,
-        apcore_surfaces::a2a::PartConverter::new(apcore_surfaces::a2a::SchemaConverter::new()),
+        apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
         300,
     ));
-    let opts = apcore_surfaces::a2a::CreateOptions::new(
+    let opts = apcore_kit::a2a::CreateOptions::new(
         agent_executor,
         "test-agent",
         "test agent",
@@ -3543,7 +3538,7 @@ async fn build_with_stores(
     .with_task_store(task_store)
     .with_push_config_store(push_config_store)
     .with_auth(Arc::new(TestAuth));
-    let (router, _card) = apcore_surfaces::a2a::A2AServerFactory::new().create(&registry, opts);
+    let (router, _card) = apcore_kit::a2a::A2AServerFactory::new().create(&registry, opts);
     router
 }
 
@@ -3576,10 +3571,10 @@ async fn a_persistent_store_keeps_task_isolation_across_a_restart() {
     // genuine owner (`tasks/get` -32001, `ListTasks` []). Owner now lives in
     // the store, so a restart preserves both halves: the owner still reaches
     // its tasks, and nobody else does.
-    let tasks: Arc<dyn apcore_surfaces::a2a::TaskStore> =
-        Arc::new(apcore_surfaces::a2a::InMemoryTaskStore::new());
-    let push: Arc<dyn apcore_surfaces::a2a::PushConfigStore> =
-        Arc::new(apcore_surfaces::a2a::InMemoryPushConfigStore::new());
+    let tasks: Arc<dyn apcore_kit::a2a::TaskStore> =
+        Arc::new(apcore_kit::a2a::InMemoryTaskStore::new());
+    let push: Arc<dyn apcore_kit::a2a::PushConfigStore> =
+        Arc::new(apcore_kit::a2a::InMemoryPushConfigStore::new());
 
     let task_id = send_as(build_with_stores(tasks.clone(), push.clone()).await, "good").await;
 
@@ -3636,10 +3631,10 @@ async fn a_persistent_push_config_store_keeps_its_scoping_across_a_restart() {
     // TaskStore restored tasks after a restart while their delivery targets
     // evaporated. A separate PushConfigStore lets both come back together —
     // still scoped to their owner.
-    let tasks: Arc<dyn apcore_surfaces::a2a::TaskStore> =
-        Arc::new(apcore_surfaces::a2a::InMemoryTaskStore::new());
-    let push: Arc<dyn apcore_surfaces::a2a::PushConfigStore> =
-        Arc::new(apcore_surfaces::a2a::InMemoryPushConfigStore::new());
+    let tasks: Arc<dyn apcore_kit::a2a::TaskStore> =
+        Arc::new(apcore_kit::a2a::InMemoryTaskStore::new());
+    let push: Arc<dyn apcore_kit::a2a::PushConfigStore> =
+        Arc::new(apcore_kit::a2a::InMemoryPushConfigStore::new());
 
     let task_id = send_as(build_with_stores(tasks.clone(), push.clone()).await, "good").await;
     let set = post_rpc_as(
@@ -3728,7 +3723,7 @@ async fn public_card_withholds_approval_gated_skills_even_without_an_acl() {
     // human decides each of these", which is not something to advertise to
     // anonymous callers — and withholding it is what leaves the extended card
     // with something to carry.
-    let (app, _card) = apcore_surfaces::a2a::build_app(
+    let (app, _card) = apcore_kit::a2a::build_app(
         BackendSource::Registry(gated_registry()),
         APCoreA2AConfig::default(),
     )
@@ -3743,7 +3738,7 @@ async fn extended_card_restores_approval_gated_skills_for_an_authenticated_calle
     // srs FR-AGC-004 criterion 2 and criterion 9: the extended card is not a
     // copy of the public one. Python used to return `CopyFrom(base_card)` and
     // this crate did not route the endpoint at all.
-    let (app, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(gated_registry()),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -3767,7 +3762,7 @@ async fn extended_card_capability_and_endpoint_agree() {
     // srs FR-AGC-006. Advertising a capability this crate does not serve is
     // worse than not advertising it: a client cannot tell "no extra skills
     // exist" from "this server is broken".
-    let (app, card) = apcore_surfaces::a2a::build_app(
+    let (app, card) = apcore_kit::a2a::build_app(
         BackendSource::Registry(gated_registry()),
         APCoreA2AConfig::default(),
     )
@@ -3792,7 +3787,7 @@ async fn extended_card_capability_and_endpoint_agree() {
     .await;
     assert_eq!(rpc["error"]["code"], json!(-32007));
 
-    let (app, card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(gated_registry()),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -3816,7 +3811,7 @@ async fn behavioral_annotations_reach_the_agent_card_as_namespaced_tags() {
     // srs FR-SKL-004. Before this, a caller could construct a call to
     // `admin.users.delete` from the card and had nothing on the card telling it
     // the call was destructive.
-    let (app, _card) = apcore_surfaces::a2a::build_app_with_auth(
+    let (app, _card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(gated_registry()),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
@@ -3863,10 +3858,9 @@ async fn the_agent_card_url_is_derived_from_host_and_port_when_unset() {
         url: String::new(),
         ..Default::default()
     };
-    let (_app, card) =
-        apcore_surfaces::a2a::build_app(BackendSource::Registry(echo_registry()), config)
-            .await
-            .expect("build app");
+    let (_app, card) = apcore_kit::a2a::build_app(BackendSource::Registry(echo_registry()), config)
+        .await
+        .expect("build app");
     assert_eq!(
         card.supported_interfaces[0].url, "http://127.0.0.1:18999",
         "the published endpoint must be resolvable"
@@ -3886,7 +3880,7 @@ async fn a_loopback_bind_is_never_widened_to_every_interface() {
         url: "127.0.0.1:18999".to_string(),
         ..Default::default()
     };
-    let addr: String = apcore_surfaces::a2a::bind_addr(&config).expect("bind address");
+    let addr: String = apcore_kit::a2a::bind_addr(&config).expect("bind address");
     assert_eq!(addr, "127.0.0.1:18999");
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind");
     let bound = listener.local_addr().unwrap();

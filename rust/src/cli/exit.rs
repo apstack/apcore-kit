@@ -7,7 +7,7 @@
 //! still calls `process::exit`, so the standalone binary is unchanged.
 //!
 //! ```no_run
-//! apcore_surfaces::cli::set_exit_handler(Some(std::sync::Arc::new(|code| {
+//! apcore_kit::cli::set_exit_handler(Some(std::sync::Arc::new(|code| {
 //!     // record the code, unwind, or map it to the host's own exit path
 //!     std::process::exit(code)
 //! })));

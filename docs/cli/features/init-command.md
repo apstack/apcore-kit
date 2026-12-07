@@ -36,8 +36,8 @@ The Init Command feature provides a scaffolding subcommand (`apcore-cli init mod
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/init_cmd.py` (function: `register_init_command`)
-`python/src/apcore_surfaces/cli/__main__.py` (function: `create_cli`, `--commands-dir` integration)
+`python/src/apcore_kit/cli/init_cmd.py` (function: `register_init_command`)
+`python/src/apcore_kit/cli/__main__.py` (function: `create_cli`, `--commands-dir` integration)
 
 ---
 
@@ -172,7 +172,7 @@ The paired inline schemas describe the no-argument scaffold and its `{status: "o
 
 ### 4.7 `--commands-dir` on `create_cli()`
 
-**File**: `python/src/apcore_surfaces/cli/__main__.py`
+**File**: `python/src/apcore_kit/cli/__main__.py`
 
 `create_cli()` accepts an optional `commands_dir: str | None` parameter. When set:
 
@@ -185,8 +185,8 @@ The paired inline schemas describe the no-argument scaffold and its `{status: "o
 ```python
 if commands_dir is not None:
     try:
-        from apcore_surfaces.toolkit.convention_scanner import ConventionScanner
-        from apcore_surfaces.toolkit import RegistryWriter
+        from apcore_kit.toolkit.convention_scanner import ConventionScanner
+        from apcore_kit.toolkit import RegistryWriter
 
         conv_scanner = ConventionScanner()
         conv_modules = conv_scanner.scan(commands_dir)
@@ -211,7 +211,7 @@ At the `main()` entry point, the value is extracted from `sys.argv` before Click
 
 ### 4.8 Graceful `ImportError` Handling
 
-The Toolkit ships inside `apcore-surfaces`, so the convention scanner is normally present. If the toolkit import fails:
+The Toolkit ships inside `apcore-kit`, so the convention scanner is normally present. If the toolkit import fails:
 
 - The `ImportError` is caught and a WARNING is logged: `"toolkit unavailable — convention module scanning unavailable"`.
 - The CLI continues to function normally with only decorator-based and binding-based modules.

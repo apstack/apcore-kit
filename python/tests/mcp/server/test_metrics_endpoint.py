@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from apcore_surfaces.mcp.server.transport import TransportManager
+from apcore_kit.mcp.server.transport import TransportManager
 
 PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 

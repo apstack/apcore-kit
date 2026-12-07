@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from apcore_surfaces.cli.config import ConfigResolver
+from apcore_kit.cli.config import ConfigResolver
 
 
 class TestConfigResolverSkeleton:
@@ -127,7 +127,7 @@ class TestConfigFileLoading:
     def test_load_config_file_malformed_yaml(self, tmp_path, caplog):
         config_file = tmp_path / "apcore.yaml"
         config_file.write_text(":\n  :\n    - [invalid{yaml")
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.config"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.config"):
             resolver = ConfigResolver(config_path=str(config_file))
         assert resolver._config_file is None
         assert "malformed" in caplog.text
@@ -135,7 +135,7 @@ class TestConfigFileLoading:
     def test_load_config_file_not_dict(self, tmp_path, caplog):
         config_file = tmp_path / "apcore.yaml"
         config_file.write_text("- item1\n- item2\n")
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.config"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.config"):
             resolver = ConfigResolver(config_path=str(config_file))
         assert resolver._config_file is None
         assert "malformed" in caplog.text
@@ -148,7 +148,7 @@ class TestConfigFileLoading:
         contract. Cross-SDK parity: TS/Rust both fall back to defaults for
         every non-missing read error.
         """
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.config"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.config"):
             resolver = ConfigResolver(config_path=str(tmp_path))
         assert resolver._config_file is None
         assert "could not be read" in caplog.text
@@ -160,7 +160,7 @@ class TestConfigFileLoading:
         try:
             if os.access(str(config_file), os.R_OK):
                 pytest.skip("running as a user that bypasses file permissions (e.g. root)")
-            with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.config"):
+            with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.config"):
                 resolver = ConfigResolver(config_path=str(config_file))
             assert resolver._config_file is None
             assert "could not be read" in caplog.text
@@ -185,7 +185,7 @@ class TestNamespaceAwareConfigResolution:
         # Audit D9 (config cleanup, v0.6.x): the apcore-cli.* alias entries
         # were removed from DEFAULTS because resolve() never reads them via
         # the DEFAULTS dict — namespace lookup is handled by the Config Bus
-        # registration in apcore_surfaces.cli/__init__.py and by the bidirectional
+        # registration in apcore_kit.cli/__init__.py and by the bidirectional
         # _NAMESPACE_TO_LEGACY map at file-lookup time. The cross-key file
         # resolution still works (verified by the tests below).
         resolver = ConfigResolver()
@@ -258,7 +258,7 @@ class TestNoUnusedNamespaceDefaults:
     def test_no_unused_namespace_defaults(self):
         from apcore.config import _GLOBAL_NS_REGISTRY
 
-        import apcore_surfaces.cli  # noqa: F401
+        import apcore_kit.cli  # noqa: F401
 
         reg = _GLOBAL_NS_REGISTRY.get("apcore-cli")
         assert reg is not None, "apcore-cli namespace should be registered"
@@ -270,7 +270,7 @@ class TestNoUnusedNamespaceDefaults:
     def test_consumed_defaults_still_present(self):
         from apcore.config import _GLOBAL_NS_REGISTRY
 
-        import apcore_surfaces.cli  # noqa: F401
+        import apcore_kit.cli  # noqa: F401
 
         reg = _GLOBAL_NS_REGISTRY.get("apcore-cli")
         assert reg is not None

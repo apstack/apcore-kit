@@ -13,8 +13,8 @@ from __future__ import annotations
 import pytest
 from mcp import types as mcp_types
 
-from apcore_surfaces.mcp import to_openai_tools
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp import to_openai_tools
+from apcore_kit.mcp.server.factory import MCPServerFactory
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------

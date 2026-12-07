@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.binding_loader — BindingLoader."""
+"""Tests for apcore_kit.toolkit.binding_loader — BindingLoader."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import pytest
 import yaml
 from apcore import ModuleAnnotations
 
-from apcore_surfaces.toolkit import YAMLWriter
-from apcore_surfaces.toolkit.binding_loader import BindingLoader, BindingLoadError, _select_files
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit import YAMLWriter
+from apcore_kit.toolkit.binding_loader import BindingLoader, BindingLoadError, _select_files
+from apcore_kit.toolkit.types import ScannedModule
 
 
 @pytest.fixture
@@ -136,7 +136,7 @@ class TestLoadData:
             "output_schema": "not a dict",
             "tags": "single-string-not-a-list",
         }
-        with caplog.at_level("WARNING", logger="apcore_surfaces.toolkit"):
+        with caplog.at_level("WARNING", logger="apcore_kit.toolkit"):
             modules = loader.load_data({"bindings": [entry]})
         assert len(modules) == 1
         assert modules[0].input_schema == {}
@@ -192,7 +192,7 @@ class TestLoadData:
                 "safe_key": "kept",
             },
         }
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             m = loader.load_data({"bindings": [entry]})[0]
         assert m.metadata == {"safe_key": "kept"}
         assert "__proto__" in caplog.text
@@ -251,7 +251,7 @@ class TestLoadData:
 
     def test_annotations_wrong_type_logs_warning(self, loader: BindingLoader, caplog: pytest.LogCaptureFixture) -> None:
         entry = {"module_id": "x", "target": "p:f", "annotations": "readonly"}
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             m = loader.load_data({"bindings": [entry]})[0]
         assert m.annotations is None
         assert any("annotations" in r.message for r in caplog.records)
@@ -267,7 +267,7 @@ class TestLoadData:
     def test_display_wrong_type_logs_warning(self, loader: BindingLoader, caplog: pytest.LogCaptureFixture) -> None:
         """Malformed display (not a dict) is dropped — must warn, not silently ignore."""
         entry = {"module_id": "x", "target": "p:f", "display": "not-a-dict"}
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             m = loader.load_data({"bindings": [entry]})[0]
         assert m.display is None
         assert any("display" in r.message and "x" in r.message for r in caplog.records)
@@ -292,7 +292,7 @@ class TestLoadData:
             "target": "p:f",
             "examples": [{"title": "ok", "inputs": {}, "output": {}}, "bad", {"unknown_field": 1}],
         }
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             m = loader.load_data({"bindings": [entry]})[0]
         assert len(m.examples) == 1
         assert m.examples[0].title == "ok"
@@ -300,17 +300,17 @@ class TestLoadData:
 
 class TestSpecVersion:
     def test_missing_spec_version_warns(self, loader: BindingLoader, caplog: pytest.LogCaptureFixture) -> None:
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             loader.load_data({"bindings": [{"module_id": "x", "target": "p:f"}]})
         assert any("spec_version" in r.message for r in caplog.records)
 
     def test_unsupported_spec_version_warns(self, loader: BindingLoader, caplog: pytest.LogCaptureFixture) -> None:
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             loader.load_data({"spec_version": "2.0", "bindings": [{"module_id": "x", "target": "p:f"}]})
         assert any("newer than supported" in r.message for r in caplog.records)
 
     def test_supported_spec_version_silent(self, loader: BindingLoader, caplog: pytest.LogCaptureFixture) -> None:
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             loader.load_data({"spec_version": "1.0", "bindings": [{"module_id": "x", "target": "p:f"}]})
         assert not any("spec_version" in r.message for r in caplog.records)
 
@@ -515,7 +515,7 @@ class TestBindingLoaderLimits:
     def test_file_too_large_raises_binding_load_error(self, loader: BindingLoader, tmp_path: Path) -> None:
         """A file whose size exceeds _MAX_BINDING_FILE_SIZE must raise BindingLoadError."""
         from unittest.mock import patch
-        from apcore_surfaces.toolkit.binding_loader import _MAX_BINDING_FILE_SIZE
+        from apcore_kit.toolkit.binding_loader import _MAX_BINDING_FILE_SIZE
 
         # Write a minimal valid binding file
         binding_file = tmp_path / "big.binding.yaml"
@@ -541,8 +541,8 @@ class TestBindingLoaderLimits:
         """More than _MAX_BINDING_FILES_PER_DIR files in a dir must raise BindingLoadError."""
         from unittest.mock import patch
 
-        from apcore_surfaces.toolkit import binding_loader as _bl
-        from apcore_surfaces.toolkit.binding_loader import _MAX_BINDING_FILES_PER_DIR
+        from apcore_kit.toolkit import binding_loader as _bl
+        from apcore_kit.toolkit.binding_loader import _MAX_BINDING_FILES_PER_DIR
 
         # Create one real file so the directory exists and is valid
         (tmp_path / "real.binding.yaml").write_text(
@@ -608,7 +608,7 @@ class TestMatchName:
         ],
     )
     def test_match_name(self, pattern: str, name: str, expected: bool) -> None:
-        from apcore_surfaces.toolkit.binding_loader import _match_name
+        from apcore_kit.toolkit.binding_loader import _match_name
 
         assert _match_name(pattern, name) is expected
 
@@ -619,7 +619,7 @@ class TestMatchName:
         match U+1F600 and two must not. Asserting only the positive direction
         would still pass an implementation that is wrong the other way.
         """
-        from apcore_surfaces.toolkit.binding_loader import _match_name
+        from apcore_kit.toolkit.binding_loader import _match_name
 
         assert _match_name("?.binding.yaml", "é.binding.yaml") is True
         assert _match_name("?.binding.yaml", "\U0001f600.binding.yaml") is True
@@ -631,7 +631,7 @@ class TestMatchName:
         """NFC and NFD spellings of the same grapheme are not equal here."""
         import unicodedata
 
-        from apcore_surfaces.toolkit.binding_loader import _match_name
+        from apcore_kit.toolkit.binding_loader import _match_name
 
         nfc = unicodedata.normalize("NFC", "é.binding.yaml")
         nfd = unicodedata.normalize("NFD", "é.binding.yaml")
@@ -729,7 +729,7 @@ class TestLoadPattern:
         """An OS error listing the root surfaces as BindingLoadError, not a bare OSError."""
         from unittest.mock import patch
 
-        from apcore_surfaces.toolkit import binding_loader as _bl
+        from apcore_kit.toolkit import binding_loader as _bl
 
         def boom(root: Path, *, recursive: bool):  # type: ignore[no-untyped-def]
             raise PermissionError(13, "Permission denied")

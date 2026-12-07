@@ -19,7 +19,7 @@ from pathlib import Path
 
 from apcore import BindingLoader, Registry
 
-from apcore_surfaces.mcp import JWTAuthenticator, serve
+from apcore_kit.mcp import JWTAuthenticator, serve
 
 # 1. Discover class-based modules from extensions/
 examples = Path(__file__).resolve().parent

@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.types — ScannedModule dataclass."""
+"""Tests for apcore_kit.toolkit.types — ScannedModule dataclass."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from apcore import ModuleAnnotations, ModuleExample
 
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.types import ScannedModule
 
 
 class TestScannedModuleDefaults:

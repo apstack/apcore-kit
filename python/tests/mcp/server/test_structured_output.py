@@ -13,10 +13,10 @@ from mcp import types
 from mcp.server.context import ServerRequestContext
 from starlette.requests import Request
 
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server._request_context import request_context as request_ctx
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import _protocol_source_var
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server._request_context import request_context as request_ctx
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import _protocol_source_var
 from tests.mcp.conftest import ModuleDescriptor
 
 
@@ -227,7 +227,7 @@ async def test_wire_initialize_list_and_call_use_negotiated_session_version(vers
 
 
 async def test_sse_uses_negotiated_session_even_when_http_post_has_no_version_header():
-    from apcore_surfaces.mcp.server.transport import _protocol_source_var
+    from apcore_kit.mcp.server.transport import _protocol_source_var
 
     token = _protocol_source_var.set("session")
     try:
@@ -240,7 +240,7 @@ async def test_sse_uses_negotiated_session_even_when_http_post_has_no_version_he
 
 
 async def test_empty_success_with_advertised_schema_returns_payload_free_error():
-    from apcore_surfaces.mcp.server.factory import _build_call_result
+    from apcore_kit.mcp.server.factory import _build_call_result
 
     with request_context():
         result = _build_call_result([], False, {"type": "object"})
@@ -273,7 +273,7 @@ async def test_trace_mode_preserves_extra_text_and_primary_json_object():
 
 @pytest.mark.parametrize("streamable_http,expected_source", [(False, "session"), (True, "http")])
 async def test_transport_protocol_source_is_owned_by_transport_and_resets_after_run(streamable_http, expected_source):
-    from apcore_surfaces.mcp.server.transport import TransportManager, _protocol_source_var
+    from apcore_kit.mcp.server.transport import TransportManager, _protocol_source_var
 
     class Server:
         async def run(self, read_stream, write_stream, init_options):

@@ -81,7 +81,7 @@ pub struct AppState {
 }
 
 /// Embedded Explorer UI (served at the explorer prefix).
-const EXPLORER_HTML: &str = include_str!(env!("APCORE_SURFACES_EXPLORER"));
+const EXPLORER_HTML: &str = include_str!(env!("APCORE_KIT_EXPLORER"));
 
 /// Serve the Explorer single-page UI.
 pub async fn explorer_html() -> Html<&'static str> {

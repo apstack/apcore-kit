@@ -4,7 +4,7 @@
 //! coverage. Real verification requires a live apcore::Executor with system
 //! modules registered.
 
-use apcore_surfaces::cli::SYSTEM_COMMANDS;
+use apcore_kit::cli::SYSTEM_COMMANDS;
 
 #[test]
 fn system_commands_constant_is_nonempty() {

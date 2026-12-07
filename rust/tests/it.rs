@@ -269,3 +269,10 @@ mod cli_test_system_cmd;
 #[cfg(feature = "cli")]
 #[path = "cli/test_validate.rs"]
 mod cli_test_validate;
+
+// The Kit re-exports Core, so a project that depends only on this crate must be
+// able to register a module through `apcore_kit::core` — with the macro's
+// default `::apcore` path unavailable.
+#[cfg(feature = "core-macros")]
+#[path = "core_reexport.rs"]
+mod core_reexport;

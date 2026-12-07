@@ -36,10 +36,10 @@ from mcp import types as mcp_types
 from mcp.server.lowlevel import Server
 from pydantic import BaseModel
 
-from apcore_surfaces.mcp import APCoreMCP
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import TransportManager
+from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import TransportManager
 
 
 class _Inputs(BaseModel):

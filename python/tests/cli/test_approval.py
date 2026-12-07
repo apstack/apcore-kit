@@ -6,52 +6,52 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.cli.approval import ApprovalDeniedError, ApprovalTimeoutError, check_approval
+from apcore_kit.cli.approval import ApprovalDeniedError, ApprovalTimeoutError, check_approval
 
 
 def test_check_approval_is_exported_at_package_root():
-    """D1-002: check_approval must be importable from apcore_surfaces.cli (cross-SDK parity).
+    """D1-002: check_approval must be importable from apcore_kit.cli (cross-SDK parity).
 
     Rust src/lib.rs:141 and TS src/index.ts:23 expose check_approval at the
     crate / package root; Python previously only re-exported the handler and
     error classes. Import path parity matters because cross-language docs
-    and examples reference apcore_surfaces.cli.check_approval directly.
+    and examples reference apcore_kit.cli.check_approval directly.
     """
-    import apcore_surfaces.cli
+    import apcore_kit.cli
 
     assert (
-        apcore_surfaces.cli.check_approval is check_approval
-    ), "apcore_surfaces.cli.check_approval must alias apcore_surfaces.cli.approval.check_approval"
+        apcore_kit.cli.check_approval is check_approval
+    ), "apcore_kit.cli.check_approval must alias apcore_kit.cli.approval.check_approval"
     assert (
-        "check_approval" in apcore_surfaces.cli.__all__
-    ), "check_approval must be in apcore_surfaces.cli.__all__ for `from apcore_surfaces.cli import *`"
+        "check_approval" in apcore_kit.cli.__all__
+    ), "check_approval must be in apcore_kit.cli.__all__ for `from apcore_kit.cli import *`"
 
 
 def test_module_not_found_error_exports_with_deprecated_alias():
-    """D1-002: apcore_surfaces.cli re-exports ModuleNotFoundError (cross-SDK parity)
+    """D1-002: apcore_kit.cli re-exports ModuleNotFoundError (cross-SDK parity)
     and keeps CliModuleNotFoundError as a deprecated alias.
 
     TypeScript exports ``ModuleNotFoundError`` from src/index.ts and Rust
     surfaces an equivalent ``DiscoveryError::ModuleNotFound`` — Python
     aligned in v0.8.x by renaming back to ``ModuleNotFoundError``. Importers
     that still pull the old name continue to work because
-    :data:`apcore_surfaces.cli.security.sandbox.CliModuleNotFoundError` is kept as
+    :data:`apcore_kit.cli.security.sandbox.CliModuleNotFoundError` is kept as
     an alias to the renamed class until v0.10.0.
 
-    Per-language note: ``from apcore_surfaces.cli import *`` would shadow
+    Per-language note: ``from apcore_kit.cli import *`` would shadow
     :class:`builtins.ModuleNotFoundError`. Importers should prefer
-    ``import apcore_surfaces.cli`` and access ``apcore_surfaces.cli.ModuleNotFoundError``,
+    ``import apcore_kit.cli`` and access ``apcore_kit.cli.ModuleNotFoundError``,
     or import the qualified path
-    ``from apcore_surfaces.cli.security.sandbox import ModuleNotFoundError``.
+    ``from apcore_kit.cli.security.sandbox import ModuleNotFoundError``.
     """
-    import apcore_surfaces.cli
+    import apcore_kit.cli
 
-    assert hasattr(apcore_surfaces.cli, "ModuleNotFoundError")
-    assert "ModuleNotFoundError" in apcore_surfaces.cli.__all__
+    assert hasattr(apcore_kit.cli, "ModuleNotFoundError")
+    assert "ModuleNotFoundError" in apcore_kit.cli.__all__
     # Deprecated alias still resolves to the same class.
-    assert hasattr(apcore_surfaces.cli, "CliModuleNotFoundError")
-    assert "CliModuleNotFoundError" in apcore_surfaces.cli.__all__
-    assert apcore_surfaces.cli.CliModuleNotFoundError is apcore_surfaces.cli.ModuleNotFoundError
+    assert hasattr(apcore_kit.cli, "CliModuleNotFoundError")
+    assert "CliModuleNotFoundError" in apcore_kit.cli.__all__
+    assert apcore_kit.cli.CliModuleNotFoundError is apcore_kit.cli.ModuleNotFoundError
 
 
 def _make_module(requires_approval=None, approval_message=None):
@@ -91,7 +91,7 @@ class TestCheckApprovalBypass:
 
     def test_bypass_yes_flag(self, caplog):
         m = _make_module(requires_approval=True)
-        with caplog.at_level(logging.INFO, logger="apcore_surfaces.cli.approval"):
+        with caplog.at_level(logging.INFO, logger="apcore_kit.cli.approval"):
             check_approval(m, auto_approve=True)
         assert "bypassed via --yes flag" in caplog.text
 
@@ -99,7 +99,7 @@ class TestCheckApprovalBypass:
         monkeypatch.setenv("APCORE_CLI_AUTO_APPROVE", "1")
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         m = _make_module(requires_approval=True)
-        with caplog.at_level(logging.INFO, logger="apcore_surfaces.cli.approval"):
+        with caplog.at_level(logging.INFO, logger="apcore_kit.cli.approval"):
             check_approval(m, auto_approve=False)
         assert "bypassed via APCORE_CLI_AUTO_APPROVE" in caplog.text
 
@@ -120,7 +120,7 @@ class TestCheckApprovalBypass:
     def test_yes_flag_priority_over_env(self, monkeypatch, caplog):
         monkeypatch.setenv("APCORE_CLI_AUTO_APPROVE", "1")
         m = _make_module(requires_approval=True)
-        with caplog.at_level(logging.INFO, logger="apcore_surfaces.cli.approval"):
+        with caplog.at_level(logging.INFO, logger="apcore_kit.cli.approval"):
             check_approval(m, auto_approve=True)
         assert "bypassed via --yes flag" in caplog.text
 
@@ -154,8 +154,8 @@ class TestTTYPrompt:
         monkeypatch.delenv("APCORE_CLI_AUTO_APPROVE", raising=False)
         m = _make_module(requires_approval=True)
         with (
-            patch("apcore_surfaces.cli.approval.click.confirm", return_value=True),
-            caplog.at_level(logging.INFO, logger="apcore_surfaces.cli.approval"),
+            patch("apcore_kit.cli.approval.click.confirm", return_value=True),
+            caplog.at_level(logging.INFO, logger="apcore_kit.cli.approval"),
         ):
             check_approval(m, auto_approve=False)
         assert "approved" in caplog.text
@@ -166,7 +166,7 @@ class TestTTYPrompt:
         monkeypatch.delenv("APCORE_CLI_AUTO_APPROVE", raising=False)
         m = _make_module(requires_approval=True)
         with (
-            patch("apcore_surfaces.cli.approval.click.confirm", return_value=False),
+            patch("apcore_kit.cli.approval.click.confirm", return_value=False),
             pytest.raises(ApprovalDeniedError) as exc_info,
         ):
             check_approval(m, auto_approve=False)
@@ -179,7 +179,7 @@ class TestTTYPrompt:
         m = _make_module(requires_approval=True)
         with (
             patch(
-                "apcore_surfaces.cli.approval.click.confirm",
+                "apcore_kit.cli.approval.click.confirm",
                 side_effect=ApprovalTimeoutError(),
             ),
             pytest.raises(ApprovalTimeoutError) as exc_info,
@@ -194,7 +194,7 @@ class TestTTYPrompt:
             requires_approval=True,
             approval_message="DANGER: This will delete everything!",
         )
-        with patch("apcore_surfaces.cli.approval.click.confirm", return_value=True):
+        with patch("apcore_kit.cli.approval.click.confirm", return_value=True):
             check_approval(m, auto_approve=False)
         err = capsys.readouterr().err
         assert "DANGER: This will delete everything!" in err
@@ -203,7 +203,7 @@ class TestTTYPrompt:
         monkeypatch.setattr("sys.stdin.isatty", lambda: True)
         monkeypatch.delenv("APCORE_CLI_AUTO_APPROVE", raising=False)
         m = _make_module(requires_approval=True)
-        with patch("apcore_surfaces.cli.approval.click.confirm", return_value=True):
+        with patch("apcore_kit.cli.approval.click.confirm", return_value=True):
             check_approval(m, auto_approve=False)
         err = capsys.readouterr().err
         assert "requires approval to execute" in err
@@ -226,7 +226,7 @@ class TestApprovalDeniedError:
         assert isinstance(ApprovalDeniedError("denied"), Exception)
 
     def test_approval_denied_error_re_exported_from_package(self):
-        from apcore_surfaces.cli import ApprovalDeniedError as ReExported
+        from apcore_kit.cli import ApprovalDeniedError as ReExported
 
         assert ReExported is ApprovalDeniedError
 
@@ -267,7 +267,7 @@ class TestCheckApprovalRaisesTypedErrors:
         monkeypatch.setattr("sys.stdin.isatty", lambda: True)
         monkeypatch.delenv("APCORE_CLI_AUTO_APPROVE", raising=False)
         m = _make_module(requires_approval=True)
-        with patch("apcore_surfaces.cli.approval.click.confirm", return_value=False), pytest.raises(ApprovalDeniedError):
+        with patch("apcore_kit.cli.approval.click.confirm", return_value=False), pytest.raises(ApprovalDeniedError):
             check_approval(m, auto_approve=False)
 
     def test_tty_timeout_raises_approval_timeout_error(self, monkeypatch):
@@ -277,7 +277,7 @@ class TestCheckApprovalRaisesTypedErrors:
         m = _make_module(requires_approval=True)
         with (
             patch(
-                "apcore_surfaces.cli.approval.click.confirm",
+                "apcore_kit.cli.approval.click.confirm",
                 side_effect=ApprovalTimeoutError(),
             ),
             pytest.raises(ApprovalTimeoutError),
@@ -303,7 +303,7 @@ class TestCheckApprovalRaisesTypedErrors:
         and ApprovalTimeoutError ``code='APPROVAL_TIMEOUT'`` so they resolve to
         exit code 46.
         """
-        from apcore_surfaces.cli.cli import _ERROR_CODE_MAP
+        from apcore_kit.cli.cli import _ERROR_CODE_MAP
 
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.delenv("APCORE_CLI_AUTO_APPROVE", raising=False)
@@ -320,14 +320,14 @@ class TestCheckApprovalRaisesTypedErrors:
 
 def test_validate_module_import_path():
     """D9-005: format_preflight_result and first_failed_exit_code now live in
-    apcore_surfaces.cli.validate (mirrors apcore-cli-rust/src/validate.rs split). The
-    legacy import path ``from apcore_surfaces.cli.cli import format_preflight_result``
+    apcore_kit.cli.validate (mirrors apcore-cli-rust/src/validate.rs split). The
+    legacy import path ``from apcore_kit.cli.cli import format_preflight_result``
     is preserved as a re-export shim for back-compat.
     """
-    from apcore_surfaces.cli.cli import _first_failed_exit_code as legacy_efc
-    from apcore_surfaces.cli.cli import format_preflight_result as legacy_fp
-    from apcore_surfaces.cli.validate import first_failed_exit_code as new_efc
-    from apcore_surfaces.cli.validate import format_preflight_result as new_fp
+    from apcore_kit.cli.cli import _first_failed_exit_code as legacy_efc
+    from apcore_kit.cli.cli import format_preflight_result as legacy_fp
+    from apcore_kit.cli.validate import first_failed_exit_code as new_efc
+    from apcore_kit.cli.validate import format_preflight_result as new_fp
 
     # Same callable behind both names.
     assert legacy_fp is new_fp
@@ -351,7 +351,7 @@ class TestApprovalHandlerProtocolResult:
     # supported" wherever pytest-asyncio is not installed.
 
     def test_request_approval_returns_attribute_addressable_result(self):
-        from apcore_surfaces.cli.approval import CliApprovalHandler
+        from apcore_kit.cli.approval import CliApprovalHandler
 
         handler = CliApprovalHandler(auto_approve=True)
         result = asyncio.run(handler.request_approval(MagicMock(module_id="m.x", module_def=None)))
@@ -360,7 +360,7 @@ class TestApprovalHandlerProtocolResult:
         assert result.approved_by == "auto_approve"
 
     def test_check_approval_returns_attribute_addressable_result(self):
-        from apcore_surfaces.cli.approval import CliApprovalHandler
+        from apcore_kit.cli.approval import CliApprovalHandler
 
         result = asyncio.run(CliApprovalHandler().check_approval("approval-123"))
 
@@ -371,7 +371,7 @@ class TestApprovalHandlerProtocolResult:
         """Not merely duck-typed: the gate's audit path constructs from it."""
         from apcore.approval import ApprovalResult
 
-        from apcore_surfaces.cli.approval import CliApprovalHandler
+        from apcore_kit.cli.approval import CliApprovalHandler
 
         result = asyncio.run(
             CliApprovalHandler(auto_approve=True).request_approval(MagicMock(module_id="m.x", module_def=None))
@@ -393,7 +393,7 @@ class TestApprovalGateEndToEnd:
         """
         from apcore import APCore
 
-        from apcore_surfaces.cli.approval import CliApprovalHandler
+        from apcore_kit.cli.approval import CliApprovalHandler
 
         app = APCore()
 
@@ -559,11 +559,11 @@ def test_custom_approval_message_from_extra(handler, annotation_type, monkeypatc
 
     from apcore import ModuleAnnotations
 
-    from apcore_surfaces.cli.approval import CliApprovalHandler
+    from apcore_kit.cli.approval import CliApprovalHandler
 
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.delenv("APCORE_CLI_AUTO_APPROVE", raising=False)
-    monkeypatch.setattr("apcore_surfaces.cli.approval._tty_prompt", lambda *_args: True)
+    monkeypatch.setattr("apcore_kit.cli.approval._tty_prompt", lambda *_args: True)
     extra = {"approval_message": "Confirm the remote change."}
     expected = extra["approval_message"]
     if annotation_type == "native":

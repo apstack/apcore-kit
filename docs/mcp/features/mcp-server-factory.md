@@ -352,7 +352,7 @@ uses a custom output formatter.
 The capability depends on the preview tool and its Core validation handler. It applies to servers
 with or without management resources, and conveys no information about the loaded ACL or the
 caller's permissions. Ordinary MCP clients can continue calling tools without using the extension.
-See [issue #114](https://github.com/apstack/apcore-surfaces/issues/114).
+See [issue #114](https://github.com/apstack/apcore-kit/issues/114).
 
 ## Error Handling
 
@@ -616,7 +616,7 @@ It is applied verbatim — not sanitized, not length-capped. See tech design ADR
 - Toolkit import errors are caught and logged at WARNING; subsequent `buildTool` calls fall back to raw description
 
 ### Returns
-- On success: Promise<void> — resolves once the dynamic `import("apcore-surfaces/toolkit/markdown")` has completed and the markdown module is cached
+- On success: Promise<void> — resolves once the dynamic `import("apcore-kit/toolkit/markdown")` has completed and the markdown module is cached
 - On failure: never rejects (silently swallows toolkit-load errors per fallback policy)
 
 ### Properties

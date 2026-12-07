@@ -30,8 +30,8 @@ use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::Executor;
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::{ModuleDescriptor, Registry};
-use apcore_surfaces::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
-use apcore_surfaces::toolkit::BindingLoader;
+use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
+use apcore_kit::toolkit::BindingLoader;
 
 // ---------------------------------------------------------------------------
 // Module wrappers — delegate to plain `myapp` functions

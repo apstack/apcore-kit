@@ -1,4 +1,4 @@
-"""Tests for :func:`apcore_surfaces.cli.factory._apply_toolkit_integration` (SDK parity).
+"""Tests for :func:`apcore_kit.cli.factory._apply_toolkit_integration` (SDK parity).
 
 Covers the three fixes that brought the Python CLI up to
 ``../apcore-cli-typescript/src/main.ts::loadBindingDisplayOverlay``:
@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.cli.factory import _apply_toolkit_integration
+from apcore_kit.cli.factory import _apply_toolkit_integration
 
 
 @pytest.fixture(autouse=True)
@@ -61,9 +61,9 @@ class TestApplyToolkitIntegration:
         fake_writer_cls = MagicMock(return_value=fake_writer)
 
         with (
-            patch("apcore_surfaces.cli.factory.BindingLoader", fake_loader_cls),
-            patch("apcore_surfaces.cli.factory.DisplayResolver", fake_resolver_cls),
-            patch("apcore_surfaces.cli.factory.RegistryWriter", fake_writer_cls),
+            patch("apcore_kit.cli.factory.BindingLoader", fake_loader_cls),
+            patch("apcore_kit.cli.factory.DisplayResolver", fake_resolver_cls),
+            patch("apcore_kit.cli.factory.RegistryWriter", fake_writer_cls),
         ):
             registry = MagicMock()
             _apply_toolkit_integration(
@@ -92,9 +92,9 @@ class TestApplyToolkitIntegration:
         fake_writer.write.return_value = []
 
         with (
-            patch("apcore_surfaces.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_surfaces.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
-            patch("apcore_surfaces.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
+            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -121,10 +121,10 @@ class TestApplyToolkitIntegration:
         fake_writer.write.return_value = []
 
         with (
-            patch("apcore_surfaces.cli.factory.ConventionScanner", fake_scanner_cls),
-            patch("apcore_surfaces.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_surfaces.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
-            patch("apcore_surfaces.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.cli.factory.ConventionScanner", fake_scanner_cls),
+            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
+            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -161,10 +161,10 @@ class TestApplyToolkitIntegration:
         fake_loader.load.side_effect = BoomError("malformed yaml")
 
         with (
-            caplog.at_level(pylogging.WARNING, logger="apcore_surfaces.cli"),
-            patch("apcore_surfaces.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_surfaces.cli.factory.DisplayResolver", MagicMock()),
-            patch("apcore_surfaces.cli.factory.RegistryWriter", MagicMock()),
+            caplog.at_level(pylogging.WARNING, logger="apcore_kit.cli"),
+            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock()),
+            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock()),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -182,9 +182,9 @@ class TestApplyToolkitIntegration:
         fake_writer = MagicMock()
 
         with (
-            patch("apcore_surfaces.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_surfaces.cli.factory.DisplayResolver", MagicMock()),
-            patch("apcore_surfaces.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock()),
+            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -202,13 +202,13 @@ class TestApplyToolkitIntegration:
 
 class TestAllowedPrefixFlag:
     def test_flag_registered_in_standalone(self, tmp_path):
-        from apcore_surfaces.cli.factory import create_cli
+        from apcore_kit.cli.factory import create_cli
 
         cli = create_cli(extensions_dir=str(tmp_path), prog_name="apcore-cli")
         assert "allowed_prefix_opt" in [p.name for p in cli.params]
 
     def test_flag_absent_in_embedded(self):
-        from apcore_surfaces.cli.factory import create_cli
+        from apcore_kit.cli.factory import create_cli
 
         cli = create_cli(registry=MagicMock(), executor=MagicMock(), prog_name="branded")
         assert "allowed_prefix_opt" not in [p.name for p in cli.params]
@@ -224,7 +224,7 @@ class TestPaginatedAnnotationFilter:
         import click
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.discovery import register_list_command
+        from apcore_kit.cli.discovery import register_list_command
 
         registry = MagicMock()
 
@@ -272,7 +272,7 @@ class TestBindingPathStandaloneE2E:
         """End-to-end: create_cli + `--binding path` with NO --commands-dir
         invokes BindingLoader and writes resolved modules to the registry.
         Pre-fix #1 this path was a silent no-op."""
-        from apcore_surfaces.cli.factory import create_cli
+        from apcore_kit.cli.factory import create_cli
 
         # Patch at the toolkit symbols the factory helper imports.
         scanned = MagicMock(module_id="e2e.mod")
@@ -283,9 +283,9 @@ class TestBindingPathStandaloneE2E:
         fake_writer.write.return_value = []
 
         with (
-            patch("apcore_surfaces.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_surfaces.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
-            patch("apcore_surfaces.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
+            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             cli = create_cli(
                 extensions_dir=str(tmp_path),
@@ -300,10 +300,10 @@ class TestBindingPathStandaloneE2E:
         assert fake_writer.write.call_args.kwargs["allowed_prefixes"] == ["sandbox"]
 
     def test_standalone_rejects_failed_binding_registration(self, tmp_path, monkeypatch, capsys):
-        from apcore_surfaces.toolkit import ScannedModule
+        from apcore_kit.toolkit import ScannedModule
 
-        from apcore_surfaces.cli.__main__ import main
-        from apcore_surfaces.cli.exit_codes import EXIT_CONFIG_NOT_FOUND
+        from apcore_kit.cli.__main__ import main
+        from apcore_kit.cli.exit_codes import EXIT_CONFIG_NOT_FOUND
 
         binding = tmp_path / "bad.binding.yaml"
         scanned = ScannedModule(
@@ -320,8 +320,8 @@ class TestBindingPathStandaloneE2E:
             ["apcore-cli", "--extensions-dir", str(tmp_path), "--binding", str(binding), "apcli", "list"],
         )
         with (
-            patch("apcore_surfaces.cli.factory.BindingLoader") as loader,
-            patch("apcore_surfaces.cli.factory.DisplayResolver") as resolver,
+            patch("apcore_kit.cli.factory.BindingLoader") as loader,
+            patch("apcore_kit.cli.factory.DisplayResolver") as resolver,
         ):
             loader.return_value.load.return_value = [scanned]
             resolver.return_value.resolve.return_value = [scanned]
@@ -375,7 +375,7 @@ class TestCommandsDirReadmeExampleE2E:
     def test_commands_dir_convention_module_is_invocable(self, tmp_path):
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.factory import create_cli
+        from apcore_kit.cli.factory import create_cli
 
         commands_dir = tmp_path / "commands"
         commands_dir.mkdir()

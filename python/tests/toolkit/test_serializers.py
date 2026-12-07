@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.serializers — dict conversion utilities."""
+"""Tests for apcore_kit.toolkit.serializers — dict conversion utilities."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import logging
 import pytest
 from apcore import ModuleAnnotations, ModuleExample
 
-from apcore_surfaces.toolkit.serializers import annotations_to_dict, module_to_dict, modules_to_dicts
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.serializers import annotations_to_dict, module_to_dict, modules_to_dicts
+from apcore_kit.toolkit.types import ScannedModule
 
 
 class TestAnnotationsToDict:
@@ -30,7 +30,7 @@ class TestAnnotationsToDict:
         assert annotations_to_dict(42) is None
 
     def test_unrecognised_type_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             annotations_to_dict("not-valid")
         assert any("not-valid" in r.message for r in caplog.records)
 

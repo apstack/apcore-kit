@@ -69,7 +69,7 @@ describe("examples dependency declarations", () => {
     const specs = bareSpecifiers(readFileSync(file, "utf8"));
     for (const spec of specs) {
       // Own package name — examples import the built entry point by name.
-      if (spec === "apcore-surfaces" || spec.startsWith("apcore-surfaces/")) continue;
+      if (spec === "apcore-kit" || spec.startsWith("apcore-kit/")) continue;
       expect(resolvesInNode(spec, file), `${spec} (in ${file})`).toBe(true);
     }
   });

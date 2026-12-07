@@ -10,9 +10,9 @@ example entry point differ.
 
 | Language | Install | Example modules |
 | --- | --- | --- |
-| Python | `pip install 'apcore-surfaces[cli]'` | `python/examples/cli/extensions` |
-| TypeScript | `npm install apcore-surfaces`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
-| Rust | `cargo install apcore-surfaces --locked --features cli --bin apcore-cli` | `rust/examples/cli/extensions` |
+| Python | `pip install 'apcore-kit[cli]'` | `python/examples/cli/extensions` |
+| TypeScript | `npm install apcore-kit`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
+| Rust | `cargo install apcore-kit --locked --features cli --bin apcore-cli` | `rust/examples/cli/extensions` |
 
 See [Packages and imports](../reference/packages.md) for every entry point.
 
@@ -29,7 +29,7 @@ example modules from this repository
 ## Install
 
 ```bash
-pip install 'apcore-surfaces[cli]'
+pip install 'apcore-kit[cli]'
 ```
 
 Verify the installation:
@@ -45,8 +45,8 @@ apcore-cli --version
 The Python SDK ships with 8 example modules you can use immediately:
 
 ```bash
-git clone https://github.com/apstack/apcore-surfaces.git
-cd apcore-surfaces
+git clone https://github.com/apstack/apcore-kit.git
+cd apcore-kit
 pip install -e './python[cli]'
 
 export APCORE_EXTENSIONS_ROOT=python/examples/cli/extensions

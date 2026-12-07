@@ -1,4 +1,4 @@
-"""Coverage tests for :func:`apcore_surfaces.cli.output.format_exec_result` formatters.
+"""Coverage tests for :func:`apcore_kit.cli.output.format_exec_result` formatters.
 
 Covers the CSV / YAML / JSONL / field-selection / table-dict branches that
 are not exercised by existing unit tests (``output.py`` was at 73% coverage
@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from apcore_surfaces.cli.output import format_exec_result
+from apcore_kit.cli.output import format_exec_result
 
 
 class TestFormatExecResultBranches:

@@ -20,8 +20,8 @@ Unlike `apcore.BindingLoader` (which `import_module`s the `target` and registers
 ## `BindingLoader`
 
 **Python module**: `apcore_toolkit.binding_loader` (also re-exported from `apcore_toolkit`)
-**TypeScript module**: `apcore-surfaces`
-**Rust module**: `apcore_surfaces::toolkit::binding_loader` (also re-exported from `apcore_toolkit`)
+**TypeScript module**: `apcore-kit`
+**Rust module**: `apcore_kit::toolkit::binding_loader` (also re-exported from `apcore_toolkit`)
 
 ### Methods
 
@@ -378,7 +378,7 @@ Python and TypeScript loaders do not currently enforce these caps. Callers in th
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import BindingLoader, BindingLoadError
+    from apcore_kit.toolkit import BindingLoader, BindingLoadError
 
     loader = BindingLoader()
 
@@ -408,7 +408,7 @@ Python and TypeScript loaders do not currently enforce these caps. Callers in th
 === "TypeScript"
 
     ```typescript
-    import { BindingLoader, BindingLoadError } from "apcore-surfaces/toolkit";
+    import { BindingLoader, BindingLoadError } from "apcore-kit/toolkit";
 
     const loader = new BindingLoader();
 
@@ -435,7 +435,7 @@ Python and TypeScript loaders do not currently enforce these caps. Callers in th
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::{BindingLoader, BindingLoadError};
+    use apcore_kit::toolkit::{BindingLoader, BindingLoadError};
     use std::path::Path;
 
     let loader = BindingLoader::new();
@@ -623,14 +623,14 @@ A standalone function wrapping `BindingParser.loadData` for callers that don't n
 
 ### Browser / Edge Runtime Subpath
 
-The package exports a `apcore-surfaces/toolkit/browser` subpath that includes only:
+The package exports a `apcore-kit/toolkit/browser` subpath that includes only:
 - `BindingParser` and `parseBindingDocument` (filesystem-free)
 - All verifiers, formatters, and display utilities that have no Node.js dependencies
 
 Import from the browser subpath in edge runtimes:
 
 ```typescript
-import { BindingParser } from 'apcore-surfaces/toolkit/browser';
+import { BindingParser } from 'apcore-kit/toolkit/browser';
 ```
 
 Python and Rust do not have an equivalent browser/edge runtime entry point — these are platform-specific concerns only relevant in the TypeScript/JavaScript ecosystem.

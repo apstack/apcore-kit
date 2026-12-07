@@ -1,51 +1,101 @@
 ---
-description: "Reference for APCore Surfaces packages: registry names, versions, Python extras, Rust features, TypeScript subpaths, import paths, and CLI entry points."
+description: "Reference for APCore Kit packages: registry names, versions, Python extras, Rust features, TypeScript subpaths, import paths, and CLI entry points."
 ---
 
 # Packages and imports
 
-One package name per language (`apcore-surfaces`) contains the Toolkit and all three
-adapters. What you can import depends on the extras, features, or subpaths you select.
+One package name per language (`apcore-kit`) contains the Toolkit, the MCP, A2A, and CLI
+adapters, and a `core` entry point that re-exports APCore itself. What you can import
+depends on the extras, features, or subpaths you select.
 
 ## Packages and versions
 
 | Language | Package | Registry | Runtime floor | Core package |
 | --- | --- | --- | --- | --- |
-| Python | `apcore-surfaces` | PyPI | Python 3.11+ | `apcore` |
-| TypeScript | `apcore-surfaces` | npm | Node.js 20.10+ | `apcore-js` |
-| Rust | `apcore-surfaces` | crates.io | Rust 1.88+ (edition 2021) | `apcore` |
+| Python | `apcore-kit` | PyPI | Python 3.11+ | `apcore` |
+| TypeScript | `apcore-kit` | npm | Node.js 20.10+ | `apcore-js` |
+| Rust | `apcore-kit` | crates.io | Rust 1.88+ (edition 2021) | `apcore` |
 
-All three SDKs pair with Core `0.34.1` in the current release. Each language SDK has its
-own version number and release cadence; see the
+All three packages accept Core `0.34.1` or any later `0.34.x` release. Each language
+package is versioned independently of Core and of the other two languages; see the
 [migration guide](../migration/unified-sdk.md) and the per-language changelogs.
 
-Surfaces declares Core as a dependency, so installing Surfaces installs a compatible
-Core. If your own code imports Core directly, declare it in your project dependencies as
-well — that keeps the version you compile against explicit.
+APCore Kit depends on Core, so installing it installs a compatible Core. Declare Core in
+your own project only when your code imports it directly. Use overlapping ranges and
+verify the resolved graph: pip rejects incompatible requirements; npm or Cargo may
+resolve separate Core copies. Your lockfile records the exact version you build against.
 
 ## Import paths
 
 | Component | Python | TypeScript | Rust |
 | --- | --- | --- | --- |
-| Toolkit | `apcore_surfaces.toolkit` | `apcore-surfaces` or `apcore-surfaces/toolkit` | `apcore_surfaces::toolkit` |
-| Toolkit (browser/worker) | — | `apcore-surfaces/toolkit/browser` | — |
-| MCP | `apcore_surfaces.mcp` | `apcore-surfaces/mcp` | `apcore_surfaces::mcp` |
-| A2A | `apcore_surfaces.a2a` | `apcore-surfaces/a2a` | `apcore_surfaces::a2a` |
-| CLI | `apcore_surfaces.cli` | `apcore-surfaces/cli` | `apcore_surfaces::cli` |
+| Core (re-export) | `apcore_kit.core` | `apcore-kit/core` | `apcore_kit::core` |
+| Core submodule | `apcore_kit.core.registry` | `apcore-kit/core/discovery` | `apcore_kit::core::registry` |
+| Toolkit | `apcore_kit.toolkit` | `apcore-kit` or `apcore-kit/toolkit` | `apcore_kit::toolkit` |
+| Toolkit (browser/worker) | — | `apcore-kit/toolkit/browser` | — |
+| MCP | `apcore_kit.mcp` | `apcore-kit/mcp` | `apcore_kit::mcp` |
+| A2A | `apcore_kit.a2a` | `apcore-kit/a2a` | `apcore_kit::a2a` |
+| CLI | `apcore_kit.cli` | `apcore-kit/cli` | `apcore_kit::cli` |
 
 The TypeScript package root re-exports the Toolkit, so `import { OpenAPIScanner } from
-"apcore-surfaces"` works without the subpath. Server and command-line entry points are
+"apcore-kit"` works without the subpath. Server and command-line entry points are
 kept out of the root so browser bundles never pull in Node-only code.
 
 Python and Rust do not import optional adapter modules unless you enable them — see the
-next two sections.
+next sections.
+
+## Core through the Kit
+
+`core` is the same Core, re-exported: classes, functions, exceptions, and process-wide
+state are shared with `apcore`, `apcore-js`, and `apcore_kit::core`. Nothing requires you
+to switch — importing `apcore` directly keeps working, including in a project that also
+depends on the Kit.
+
+| Language | Example |
+| --- | --- |
+| Python | `from apcore_kit.core import APCore, Registry`<br>`from apcore_kit.core.registry import Registry` |
+| TypeScript | `import { APCore } from "apcore-kit/core"`<br>`import { Config } from "apcore-kit/core/config"` |
+| Rust | `use apcore_kit::core::{APCore, Registry};` |
+
+Three limits are deliberate:
+
+- **Python forwards Core's public module tree**, including deep imports such as
+  `apcore_kit.core.registry.registry`. The forwarding packages have their own import
+  paths but export the original Core objects. The tree is generated from the locked
+  Core by `scripts/gen-core-forwarders.py`; private paths such as `apcore._sync_bridge`
+  are not mirrored.
+- **TypeScript mirrors Core's export map.** `apcore-kit/core` is the portable entry;
+  `apcore-kit/core/full`, `/config`, `/discovery`, `/sys-modules`, `/events`, and
+  `/compiler` keep Core's `node`-only condition, so a browser bundle fails at build time
+  rather than at runtime. `/core/observability` and `/core/context-keys` stay portable.
+- **Rust re-exports the crate** as `apcore_kit::core`, so `apcore_kit::core::…` is
+  literally `apcore::…`. Cargo resolves features per crate: enable the `core-*` features
+  below to switch on Core capabilities, because a crate that does not depend on `apcore`
+  cannot enable them itself.
+
+!!! warning "Rust's `#[module]` macro still defaults to `::apcore`"
+    The upstream attribute macro expands to `::apcore::…`. In a crate without a direct
+    `apcore` dependency, pass the path explicitly:
+
+    ```rust
+    #[apcore_kit::core::module(id = "app.echo", description = "Echo a string", crate = ::apcore_kit::core)]
+    async fn echo(input: String) -> Result<String, apcore_kit::core::ModuleError> { Ok(input) }
+    ```
+
+    Adding `apcore` to the crate and keeping the default path also works.
 
 ## Python extras
 
-The base install contains the Toolkit. Add an extra for each adapter you use.
+The base install contains Core and the Toolkit. Add an extra for each adapter or Core
+capability you use.
 
 | Extra | Adds |
 | --- | --- |
+| `core-config` | Core configuration (`apcore[config]`) |
+| `core-discovery` | Core discovery (`apcore[discovery]`) |
+| `core-events` | Core event subscribers (`apcore[events]`) |
+| `core-observability` | Core OpenTelemetry exporters (`apcore[observability]`) |
+| `core-full` | Every Core extra (`apcore[all]`) |
 | `mcp` | MCP server (`mcp`), schema validation, embedded UI, Starlette/uvicorn, PyJWT |
 | `a2a` | A2A server and client (`a2a-sdk[http-server]`), Starlette/uvicorn, httpx, PyJWT |
 | `cli` | CLI runtime (Click, Rich), schema validation, keyring, cryptography, httpx |
@@ -56,10 +106,11 @@ The base install contains the Toolkit. Add an extra for each adapter you use.
 | `all` | Every extra above |
 
 ```bash
-pip install apcore-surfaces                     # Toolkit only
-pip install 'apcore-surfaces[mcp]'              # + MCP
-pip install 'apcore-surfaces[mcp,a2a,cli]'      # + all adapters
-pip install 'apcore-surfaces[all]'              # everything
+pip install apcore-kit                     # Core + Toolkit
+pip install 'apcore-kit[mcp]'              # + MCP
+pip install 'apcore-kit[core-discovery]'   # + Core discovery
+pip install 'apcore-kit[mcp,a2a,cli]'      # + all adapters
+pip install 'apcore-kit[all]'              # everything
 ```
 
 In Python, the MCP, A2A, and CLI extras declare `apcore[config,discovery]` because they use
@@ -67,11 +118,19 @@ Core's configuration and discovery features.
 
 ## Rust features
 
-The base crate contains the Toolkit. Features enable adapters, binaries, and optional
-Toolkit services.
+The base crate contains the Toolkit and re-exports Core. Features enable adapters,
+binaries, optional Toolkit services, and Core capabilities.
 
 | Feature | Enables |
 | --- | --- |
+| `core-config` | Core configuration (`apcore/config`) |
+| `core-discovery` | Core discovery (`apcore/discovery`) |
+| `core-events` | Core events (`apcore/events`) |
+| `core-events-file` | Core's file event subscriber (`apcore/events-file`) |
+| `core-macros` | Core's `#[module]` attribute macro (`apcore/macros`) |
+| `core-observability` | Core OpenTelemetry support (`apcore/observability`) |
+| `core-sys-modules` | Core system modules (`apcore/sys-modules`) |
+| `core-full` | Core's `full` profile (`apcore/full`); enable `core-macros` separately |
 | `mcp` | MCP adapter and the `apcore-mcp` binary |
 | `a2a` | A2A adapter, client, and the `apcore-a2a` binary |
 | `cli` | CLI adapter and the `apcore-cli` binary |
@@ -85,9 +144,10 @@ The base crate leaves `http-proxy`, `device-auth`, and `prometheus-server` off. 
 them explicitly when porting code from the pre-unification Toolkit crates.
 
 ```sh
-cargo add apcore-surfaces --features mcp
-cargo add apcore-surfaces --features mcp,a2a,cli,openapi
-cargo install apcore-surfaces --locked --features mcp,a2a,cli --bins
+cargo add apcore-kit --features mcp
+cargo add apcore-kit --features mcp,a2a,cli,openapi
+cargo add apcore-kit --features core-macros
+cargo install apcore-kit --locked --features mcp,a2a,cli --bins
 ```
 
 ## Command-line entry points
@@ -104,14 +164,14 @@ install or a binary target in your build.
 
 ```sh
 # Python — installed with the matching extra
-pip install 'apcore-surfaces[mcp,a2a,cli]'
+pip install 'apcore-kit[mcp,a2a,cli]'
 apcore-mcp --help
 
 # TypeScript — run without a global install
 npm exec -- apcore-mcp --help
 
 # Rust — install all three binaries
-cargo install apcore-surfaces --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp,a2a,cli --bins
 ```
 
 !!! note "Rust `apcore-mcp` serves OpenAPI backends"
@@ -123,13 +183,13 @@ cargo install apcore-surfaces --locked --features mcp,a2a,cli --bins
 
 | Path | Contents |
 | --- | --- |
-| [`python/`](https://github.com/apstack/apcore-surfaces/tree/main/python) | Python SDK: `pyproject.toml`, `src/apcore_surfaces/{toolkit,mcp,a2a,cli}`, tests, examples |
-| [`typescript/`](https://github.com/apstack/apcore-surfaces/tree/main/typescript) | TypeScript SDK: `package.json`, `src/{toolkit,mcp,a2a,cli}`, tests, examples |
-| [`rust/`](https://github.com/apstack/apcore-surfaces/tree/main/rust) | Rust SDK: `Cargo.toml`, `src/{toolkit,mcp,a2a,cli}`, binaries, tests, examples |
-| [`conformance/`](https://github.com/apstack/apcore-surfaces/tree/main/conformance) | Shared fixtures per surface, consumed by all three test suites |
-| [`docs/`](https://github.com/apstack/apcore-surfaces/tree/main/docs) | This documentation site |
-| [`scripts/`](https://github.com/apstack/apcore-surfaces/tree/main/scripts) | Release, staging, site-build, and downstream verification tooling |
-| [`migration/`](https://github.com/apstack/apcore-surfaces/tree/main/migration) | Pre-unification repository map for historical lookups |
+| [`python/`](https://github.com/apstack/apcore-kit/tree/main/python) | Python SDK: `pyproject.toml`, `src/apcore_kit/{core,toolkit,mcp,a2a,cli}`, tests, examples |
+| [`typescript/`](https://github.com/apstack/apcore-kit/tree/main/typescript) | TypeScript SDK: `package.json`, `src/{toolkit,mcp,a2a,cli}`, tests, examples |
+| [`rust/`](https://github.com/apstack/apcore-kit/tree/main/rust) | Rust SDK: `Cargo.toml`, `src/{toolkit,mcp,a2a,cli}`, binaries (`core` is a re-export), tests, examples |
+| [`conformance/`](https://github.com/apstack/apcore-kit/tree/main/conformance) | Shared fixtures per surface, consumed by all three test suites |
+| [`docs/`](https://github.com/apstack/apcore-kit/tree/main/docs) | This documentation site |
+| [`scripts/`](https://github.com/apstack/apcore-kit/tree/main/scripts) | Release, staging, site-build, and downstream verification tooling |
+| [`migration/`](https://github.com/apstack/apcore-kit/tree/main/migration) | Pre-unification repository map for historical lookups |
 
 Examples for each surface live in `python/examples`, `typescript/examples`, and
 `rust/examples`, each with a `cli`, `mcp`, and `a2a` directory.
@@ -145,7 +205,7 @@ Run these from the repository root; each SDK directory owns its manifest and loc
 | Rust | `cargo test --manifest-path rust/Cargo.toml --locked --all-features` | `scripts/stage-rust-release.py` then `cargo package` |
 
 The Rust crate stages shared fixtures and the A2A Explorer page before packaging; see
-[Rust README](https://github.com/apstack/apcore-surfaces/blob/main/rust/README.md) and
+[Rust README](https://github.com/apstack/apcore-kit/blob/main/rust/README.md) and
 [Release the SDKs](../migration/releasing.md).
 
 Source trees in all three SDKs must pass `apdev-rs check-chars`, which allows ASCII

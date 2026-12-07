@@ -7,8 +7,8 @@ from a2a.types import Artifact, Part
 from google.protobuf import struct_pb2
 from google.protobuf.json_format import MessageToDict, ParseDict
 
-from apcore_surfaces.a2a.adapters.parts import PartConverter
-from apcore_surfaces.a2a.adapters.schema import SchemaConverter
+from apcore_kit.a2a.adapters.parts import PartConverter
+from apcore_kit.a2a.adapters.schema import SchemaConverter
 
 
 @pytest.fixture

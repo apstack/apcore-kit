@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use apcore::context::Context;
 use apcore::Registry;
-use apcore_surfaces::toolkit::{
+use apcore_kit::toolkit::{
     detect_effective_proxy_hazards, EffectiveProxyHazardKind, HTTPProxyRegistryWriter,
     OpenAPIScanner, OpenApiParameterProblem, ScanOptions, ScannedModule,
 };

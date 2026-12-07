@@ -10,7 +10,7 @@ import pytest
 from apcore import ACL, ACLRule, Executor, Identity, Registry
 from apcore.middleware import Middleware
 
-from apcore_surfaces.mcp import APCoreMCP, MCPArtifactStore
+from apcore_kit.mcp import APCoreMCP, MCPArtifactStore
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession
 
 

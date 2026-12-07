@@ -30,7 +30,7 @@ Shell Integration provides the `apcli completion <shell>` subcommand for generat
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/shell.py`
+`python/src/apcore_kit/cli/shell.py`
 
 ---
 
@@ -305,12 +305,12 @@ Logic steps:
 **Usage for downstream projects:**
 ```typescript
 // TypeScript
-import { configureManHelp } from 'apcore-surfaces/cli';
+import { configureManHelp } from 'apcore-kit/cli';
 configureManHelp(program, 'reach', '0.2.0', 'ReachForge: The Social Influence Engine', 'https://reachforge.dev/docs');
 ```
 ```python
 # Python
-from apcore_surfaces.cli.shell import configure_man_help
+from apcore_kit.cli.shell import configure_man_help
 configure_man_help(cli, "reach", "0.2.0", "ReachForge: The Social Influence Engine", "https://reachforge.dev/docs")
 ```
 

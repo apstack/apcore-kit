@@ -32,7 +32,7 @@ The Discovery component provides `apcore-cli list` and `apcore-cli describe` sub
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/discovery.py`
+`python/src/apcore_kit/cli/discovery.py`
 
 ---
 

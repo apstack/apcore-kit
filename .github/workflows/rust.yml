@@ -71,24 +71,28 @@ jobs:
           staged_rust="$temporary/staged-rust"
           python3 scripts/stage-rust-release.py "$staged_rust"
           CARGO_TARGET_DIR="$temporary/package-target" cargo package --manifest-path "$staged_rust/Cargo.toml" --locked --all-features
-          tar -xf "$temporary/package-target/package/apcore-surfaces-$version.crate" -C "$temporary"
-          package="$temporary/apcore-surfaces-$version"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/surfaces-minimum-check"
-          for variant in base mcp a2a cli all; do
+          tar -xf "$temporary/package-target/package/apcore-kit-$version.crate" -C "$temporary"
+          package="$temporary/apcore-kit-$version"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/kit-minimum-check"
+          for variant in base mcp a2a cli all core-discovery core-full core-macros; do
             consumer="$temporary/$variant"
             mkdir -p "$consumer/src"
-            printf 'pub use apcore_surfaces::toolkit;\n' > "$consumer/src/lib.rs"
+            printf 'pub use apcore_kit::{core, toolkit};\n' > "$consumer/src/lib.rs"
             features='[]'
             if [[ "$variant" != base ]]; then features="[\"$variant\"]"; fi
             cat > "$consumer/Cargo.toml" <<TOML
           [package]
-          name = "surfaces-consumer"
+          name = "kit-consumer"
           version = "0.0.0"
           edition = "2021"
           rust-version = "1.88"
           [dependencies]
-          apcore-surfaces = { path = "$package", default-features = false, features = $features }
+          apcore-kit = { path = "$package", default-features = false, features = $features }
           TOML
-            cargo check --manifest-path "$consumer/Cargo.toml"
+            if [[ "$variant" == core-macros ]]; then
+              mkdir -p "$consumer/tests"
+              cp "$package/tests/core_reexport.rs" "$consumer/tests/"
+            fi
+            cargo check --manifest-path "$consumer/Cargo.toml" --all-targets
           done
           cargo test --locked --manifest-path "$package/Cargo.toml" --test it toolkit_tabular_conformance

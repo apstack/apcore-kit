@@ -77,7 +77,7 @@ const defaultMonotonicClock: MonotonicClock = () => performance.now();
 /**
  * @example
  * ```ts
- * import { DeviceAuthClient, FileTokenStore } from 'apcore-surfaces/toolkit';
+ * import { DeviceAuthClient, FileTokenStore } from 'apcore-kit/toolkit';
  *
  * const client = new DeviceAuthClient({
  *   deviceAuthorizationEndpoint: 'https://auth.example.com/device/code',

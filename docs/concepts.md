@@ -1,8 +1,8 @@
 ---
-description: "Mental model for APCore Surfaces: how modules, the runtime, the metadata toolkit, and the MCP, A2A, and CLI adapters fit together."
+description: "Mental model for APCore Kit: how modules, the runtime, the metadata toolkit, and the MCP, A2A, and CLI adapters fit together."
 ---
 
-# How APCore Surfaces works
+# How APCore Kit works
 
 Read this page once before you start coding. It explains the vocabulary the rest of
 the documentation uses, and the one rule that explains most design decisions in this
@@ -10,8 +10,8 @@ project: **every surface projects the same module metadata, and every call still
 through the runtime.**
 
 If you already know [apcore Core Concepts](https://apcore.apstack.org/concepts/), the
-short version is: Core defines and governs capabilities; Surfaces describe those
-capabilities to a protocol and route calls back into Core.
+short version is: Core defines and governs capabilities; the Kit's surfaces describe
+those capabilities to a protocol and route calls back into Core.
 
 ## The three layers
 
@@ -22,7 +22,7 @@ capabilities to a protocol and route calls back into Core.
 └───────────────┬──────────────────────┬──────────────────────┘
                 │  protocol            │  argv
 ┌───────────────▼──────────────────────▼──────────────────────┐
-│  Surfaces — this repository                                 │
+│  APCore Kit — this repository                               │
 │  MCP · A2A · CLI                                            │
 │  (projection + transport + protocol error mapping)          │
 └───────────────┬─────────────────────────────────────────────┘

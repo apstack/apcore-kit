@@ -57,7 +57,7 @@ use crate::toolkit::types::ScannedModule;
 /// shared helpers' errors into it:
 ///
 /// ```
-/// use apcore_surfaces::toolkit::{deduplicate_ids, filter_modules, BaseScanner, ScannedModule};
+/// use apcore_kit::toolkit::{deduplicate_ids, filter_modules, BaseScanner, ScannedModule};
 /// use async_trait::async_trait;
 /// use serde_json::json;
 ///

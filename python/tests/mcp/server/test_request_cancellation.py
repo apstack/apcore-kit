@@ -15,11 +15,11 @@ from apcore.async_task import AsyncTaskManager, TaskStatus
 from mcp.server.stdio import stdio_server
 from pydantic import BaseModel
 
-from apcore_surfaces.mcp.auth.middleware import AuthMiddleware
-from apcore_surfaces.mcp.server.async_task_bridge import AsyncTaskBridge
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import TransportManager, transport_session_var
+from apcore_kit.mcp.auth.middleware import AuthMiddleware
+from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import TransportManager, transport_session_var
 from tests.mcp.conformance_fixtures import load_fixture
 
 
@@ -95,7 +95,7 @@ async def test_stdio_wire_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # Replace only the OS streams. The SDK still parses and emits real JSON-RPC lines.
     monkeypatch.setattr(
-        "apcore_surfaces.mcp.server.transport.stdio_server",
+        "apcore_kit.mcp.server.transport.stdio_server",
         lambda **_: stdio_server(stdin=read_server, stdout=ProtocolOutput()),
     )
 

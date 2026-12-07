@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from apcore import ModuleAnnotations, ModuleDescriptor
 
-from apcore_surfaces.mcp.converters.openai import OpenAIConverter
+from apcore_kit.mcp.converters.openai import OpenAIConverter
 from tests.mcp.conformance_fixtures import load_fixture
 
 _FIXTURE = load_fixture("openai_tool_mapping.json")

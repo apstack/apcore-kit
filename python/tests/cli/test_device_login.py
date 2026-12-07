@@ -4,11 +4,11 @@ import time
 from threading import Event
 
 import pytest
-from apcore_surfaces.toolkit.auth import ConfigurationError, FileTokenStore, HttpResponse, TokenSet
+from apcore_kit.toolkit.auth import ConfigurationError, FileTokenStore, HttpResponse, TokenSet
 
-from apcore_surfaces.cli.__main__ import main
-from apcore_surfaces.cli.config import ConfigResolver
-from apcore_surfaces.cli.security.auth import AuthProvider
+from apcore_kit.cli.__main__ import main
+from apcore_kit.cli.config import ConfigResolver
+from apcore_kit.cli.security.auth import AuthProvider
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ def device_config(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("root_options", [[], ["--log-level", "WARNING", "--extensions-dir=missing"]])
 def test_login_displays_instructions_without_printing_tokens(device_config, monkeypatch, capsys, root_options):
-    from apcore_surfaces.cli.security import device_login
+    from apcore_kit.cli.security import device_login
 
     opened = []
     monkeypatch.setattr(device_login.webbrowser, "open", opened.append)
@@ -65,7 +65,7 @@ def test_login_displays_instructions_without_printing_tokens(device_config, monk
 
 
 def test_auth_provider_uses_refreshed_token(device_config, monkeypatch, tmp_path):
-    from apcore_surfaces.cli.security import device_login
+    from apcore_kit.cli.security import device_login
 
     store = FileTokenStore(tmp_path / "credentials.json")
     monkeypatch.setattr(device_login, "FileTokenStore", lambda: store)
@@ -79,7 +79,7 @@ def test_auth_provider_uses_refreshed_token(device_config, monkeypatch, tmp_path
             "access_token": "fresh", "expires_in": 3600, "refresh_token": "rotated",
         }), "application/json")
 
-    monkeypatch.setattr("apcore_surfaces.toolkit.auth.transport.HttpxTransport.send", send)
+    monkeypatch.setattr("apcore_kit.toolkit.auth.transport.HttpxTransport.send", send)
     provider = AuthProvider(ConfigResolver(config_path=str(device_config)))
     assert provider.authenticate_request({}) == {"Authorization": "Bearer fresh"}
     assert provider.authenticate_request({}) == {"Authorization": "Bearer fresh"}
@@ -88,7 +88,7 @@ def test_auth_provider_uses_refreshed_token(device_config, monkeypatch, tmp_path
 
 
 def test_unsafe_verification_address_fails_before_polling(device_config, monkeypatch):
-    from apcore_surfaces.cli.security.device_login import create_device_auth_client
+    from apcore_kit.cli.security.device_login import create_device_auth_client
 
     requests = []
 
@@ -100,7 +100,7 @@ def test_unsafe_verification_address_fails_before_polling(device_config, monkeyp
             "application/json",
         )
 
-    monkeypatch.setattr("apcore_surfaces.toolkit.auth.transport.HttpxTransport.send", send)
+    monkeypatch.setattr("apcore_kit.toolkit.auth.transport.HttpxTransport.send", send)
     client = create_device_auth_client(ConfigResolver(config_path=str(device_config)))
     assert client is not None
     with pytest.raises(ConfigurationError, match="unsafe device login instructions"):
@@ -118,7 +118,7 @@ def test_login_rejects_an_invalid_endpoint_port(device_config, monkeypatch, caps
 
 
 def test_browser_launcher_does_not_hold_up_polling(device_config, monkeypatch):
-    from apcore_surfaces.cli.security import device_login
+    from apcore_kit.cli.security import device_login
 
     opened, release, returned = Event(), Event(), Event()
 
@@ -150,7 +150,7 @@ def test_browser_launcher_does_not_hold_up_polling(device_config, monkeypatch):
 
 
 def test_default_keyring_storage_isolated_by_client(device_config, monkeypatch):
-    from apcore_surfaces.cli.security import device_login
+    from apcore_kit.cli.security import device_login
 
     device_config.write_text(device_config.read_text().replace("    token_storage: file\n", ""))
     records: dict[tuple[str, str], str] = {}

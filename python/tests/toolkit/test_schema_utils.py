@@ -1,10 +1,10 @@
-"""Tests for apcore_surfaces.toolkit.schema_utils — enrich_schema_descriptions()."""
+"""Tests for apcore_kit.toolkit.schema_utils — enrich_schema_descriptions()."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from apcore_surfaces.toolkit.schema_utils import enrich_schema_descriptions
+from apcore_kit.toolkit.schema_utils import enrich_schema_descriptions
 
 
 def _make_schema(**props: Any) -> dict[str, Any]:
@@ -69,6 +69,6 @@ class TestEnrichSchemaDescriptions:
 
 class TestTopLevelImport:
     def test_import_from_package(self) -> None:
-        from apcore_surfaces.toolkit import enrich_schema_descriptions as esd
+        from apcore_kit.toolkit import enrich_schema_descriptions as esd
 
         assert esd is enrich_schema_descriptions

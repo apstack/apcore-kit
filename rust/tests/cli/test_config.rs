@@ -6,7 +6,7 @@ mod common;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use apcore_surfaces::cli::config::ConfigResolver;
+use apcore_kit::cli::config::ConfigResolver;
 use tempfile::tempdir;
 
 #[test]

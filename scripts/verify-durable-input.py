@@ -30,7 +30,7 @@ from apcore import (
     prepare_input_resume,
 )
 from apcore.policy import PolicyEvaluationRequest, PolicyVerdict
-from apcore_surfaces.mcp import APCoreMCP, InMemoryApprovalStore
+from apcore_kit.mcp import APCoreMCP, InMemoryApprovalStore
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel

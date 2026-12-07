@@ -1,8 +1,8 @@
-"""Tests for apcore_surfaces.cli.exit_codes (D1-003 — cross-SDK parity)."""
+"""Tests for apcore_kit.cli.exit_codes (D1-003 — cross-SDK parity)."""
 
 from __future__ import annotations
 
-from apcore_surfaces.cli.exit_codes import (
+from apcore_kit.cli.exit_codes import (
     EXIT_APPROVAL_DENIED,
     EXIT_APPROVAL_TIMEOUT,
     EXIT_CODES,
@@ -11,7 +11,7 @@ from apcore_surfaces.cli.exit_codes import (
     EXIT_SUCCESS,
     exit_code_for_error,
 )
-from apcore_surfaces.cli.security.sandbox import ModuleExecutionError, ModuleNotFoundError
+from apcore_kit.cli.security.sandbox import ModuleExecutionError, ModuleNotFoundError
 
 
 def test_exit_success_is_zero() -> None:
@@ -21,7 +21,7 @@ def test_exit_success_is_zero() -> None:
 
 def test_all_exit_constants_are_integers() -> None:
     """Every EXIT_* constant exposed by the module must be an int."""
-    import apcore_surfaces.cli.exit_codes as ec
+    import apcore_kit.cli.exit_codes as ec
 
     # EXIT_CODES is the dict mapping; the scalar constants all start with EXIT_
     # but we filter that one out by name.
@@ -106,7 +106,7 @@ class TestApcoreWireCodeFallback:
         must stay reserved for an actual access decision, or a script branching
         on it would misreport a broken config as a permissions problem.
         """
-        from apcore_surfaces.cli.exit_codes import APCORE_ERROR_CODE_MAP
+        from apcore_kit.cli.exit_codes import APCORE_ERROR_CODE_MAP
 
         assert APCORE_ERROR_CODE_MAP["ACL_RULE_ERROR"] == 47
         assert APCORE_ERROR_CODE_MAP["ACL_DENIED"] == 77
@@ -127,8 +127,8 @@ class TestApcoreWireCodeFallback:
     def test_cli_error_code_map_is_the_shared_map(self) -> None:
         """Two copies of a value set are two things that drift — cli.py's
         ``_ERROR_CODE_MAP`` and the fallback must be the same object."""
-        from apcore_surfaces.cli.cli import _ERROR_CODE_MAP
-        from apcore_surfaces.cli.exit_codes import APCORE_ERROR_CODE_MAP
+        from apcore_kit.cli.cli import _ERROR_CODE_MAP
+        from apcore_kit.cli.exit_codes import APCORE_ERROR_CODE_MAP
 
         assert _ERROR_CODE_MAP is APCORE_ERROR_CODE_MAP
 
@@ -148,7 +148,7 @@ def test_policy_diagnostics_mask_protected_message_and_guidance() -> None:
     import json
     from io import StringIO
 
-    from apcore_surfaces.cli.module_errors import emit_error_json, emit_error_tty
+    from apcore_kit.cli.module_errors import emit_error_json, emit_error_tty
 
     for code, exit_code, message, retryable in (
         ("POLICY_DENIED", 77, "Policy denied the validated invocation", False),

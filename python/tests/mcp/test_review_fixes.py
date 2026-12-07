@@ -30,7 +30,7 @@ class TestConfigBusStrategyFix:
 
     def test_string_strategy_accepted(self) -> None:
         """Known string strategies still pass validation."""
-        from apcore_surfaces.mcp._utils import resolve_executor
+        from apcore_kit.mcp._utils import resolve_executor
 
         mock_registry = self._make_registry()
         with patch("apcore.executor.Executor") as mock_exec_cls:
@@ -40,7 +40,7 @@ class TestConfigBusStrategyFix:
 
     def test_unknown_string_strategy_rejected(self) -> None:
         """Unknown string strategy must still raise ValueError."""
-        from apcore_surfaces.mcp._utils import resolve_executor
+        from apcore_kit.mcp._utils import resolve_executor
 
         mock_registry = self._make_registry()
         with pytest.raises(ValueError, match="Unknown strategy"):
@@ -53,7 +53,7 @@ class TestConfigBusStrategyFix:
         ValueError because ``strategy not in _VALID_STRATEGIES`` is always True
         for objects.
         """
-        from apcore_surfaces.mcp._utils import resolve_executor
+        from apcore_kit.mcp._utils import resolve_executor
 
         mock_registry = self._make_registry()
         strategy_object = object()  # simulates an ExecutionStrategy instance
@@ -75,7 +75,7 @@ class TestStreamChunkRedaction:
     """C1 — each streaming chunk must be redacted before being sent as a notification."""
 
     async def test_chunk_is_redacted_before_notification(self) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         sensitive_chunk = {"result": "secret_value", "metadata": "ok"}
         redacted_chunk = {"result": "[REDACTED]", "metadata": "ok"}
@@ -106,7 +106,7 @@ class TestStreamChunkRedaction:
         async def capture_notification(n: dict) -> None:
             notifications.append(n)
 
-        with patch("apcore_surfaces.mcp.server.router.ExecutionRouter._maybe_redact") as mock_redact:
+        with patch("apcore_kit.mcp.server.router.ExecutionRouter._maybe_redact") as mock_redact:
             # First call for chunk redaction, second for accumulated
             mock_redact.side_effect = [redacted_chunk, redacted_chunk]
             await router._handle_stream(
@@ -132,7 +132,7 @@ class TestStreamNonDictChunk:
     """C2 — a non-dict chunk from executor.stream must raise TypeError immediately."""
 
     async def test_non_dict_chunk_raises_type_error(self) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
 
@@ -154,7 +154,7 @@ class TestStreamNonDictChunk:
         assert "TypeError" in content[0]["text"] or len(content) > 0
 
     async def test_dict_chunk_still_works(self) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
 
@@ -181,7 +181,7 @@ class TestErrorPathTraceId:
     """W8 — error responses must carry trace_id and attempt traceparent attachment."""
 
     async def test_handle_call_async_error_carries_trace_id(self) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
         mock_executor.call_async = AsyncMock(side_effect=RuntimeError("boom"))
@@ -197,7 +197,7 @@ class TestErrorPathTraceId:
         assert trace_id == "trace-abc-123"
 
     async def test_handle_stream_error_carries_trace_id(self) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
 
@@ -229,7 +229,7 @@ class TestValidateToolErrorMapper:
     """W11 — validate_tool exceptions must be sanitized through ErrorMapper."""
 
     def test_validate_tool_uses_error_mapper_for_exceptions(self) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         class FakeACLError(Exception):
             """Simulates an apcore ACLDeniedError with sensitive data."""
@@ -263,7 +263,7 @@ class TestValidateInputsLogLevel:
     """W13 — a validate_inputs crash (not a validation failure) should log at WARNING."""
 
     async def test_validate_inputs_crash_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore_surfaces.mcp.server.router import ExecutionRouter
+        from apcore_kit.mcp.server.router import ExecutionRouter
 
         mock_executor = MagicMock()
         mock_executor.validate = MagicMock(side_effect=RuntimeError("internal validate error"))
@@ -271,7 +271,7 @@ class TestValidateInputsLogLevel:
 
         router = ExecutionRouter(mock_executor, validate_inputs=True)
 
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.server.router"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.server.router"):
             await router.handle_call("my.tool", {})
 
         warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
@@ -290,7 +290,7 @@ class TestMCPServerStartedSignaling:
 
     def test_unknown_transport_raises_from_start(self) -> None:
         """Unknown transport should raise immediately, not silently fail."""
-        from apcore_surfaces.mcp.server.server import MCPServer
+        from apcore_kit.mcp.server.server import MCPServer
 
         # After fix: invalid transport raises on construction or start()
         with pytest.raises((ValueError, RuntimeError), match="(?i)transport|unknown"):
@@ -309,16 +309,16 @@ class TestOutputSchemaMapParity:
         """APCoreMCP._build_server_components must pass a non-None output_schema_map to ExecutionRouter.
 
         After the D9-001 refactor, _build_server_components resolves
-        ``MCPServerFactory``/``ExecutionRouter`` via the ``apcore_surfaces.mcp`` package
-        namespace (so that test patches at ``apcore_surfaces.mcp.MCPServerFactory`` work
+        ``MCPServerFactory``/``ExecutionRouter`` via the ``apcore_kit.mcp`` package
+        namespace (so that test patches at ``apcore_kit.mcp.MCPServerFactory`` work
         for both module-level serve() and APCoreMCP.serve()).
         """
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         # Patch the package-level bindings — APCoreMCP looks them up there.
         with (
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.ExecutionRouter") as mock_router_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.ExecutionRouter") as mock_router_cls,
         ):
             mock_factory = MagicMock()
             mock_factory_cls.return_value = mock_factory
@@ -377,15 +377,15 @@ class TestConfigBusExceptionNarrowing:
         """ImportError (apcore not installed) should still be silently swallowed.
 
         After the D9-001/D9-002 refactor, the Config Bus block lives in the
-        shared helper :func:`apcore_surfaces.mcp.apcore_mcp._load_config_bus_overrides`.
-        The module-level :func:`apcore_surfaces.mcp.serve` delegates to
+        shared helper :func:`apcore_kit.mcp.apcore_mcp._load_config_bus_overrides`.
+        The module-level :func:`apcore_kit.mcp.serve` delegates to
         :class:`APCoreMCP`, which is the canonical consumer of the helper.
         """
 
         import inspect
 
-        import apcore_surfaces.mcp.__init__ as init_mod
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+        import apcore_kit.mcp.__init__ as init_mod
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         # The helper owns the narrowed except clause post-refactor.
         helper_src = inspect.getsource(init_mod._load_config_bus_overrides)
@@ -401,13 +401,13 @@ class TestConfigBusExceptionNarrowing:
         """APCoreMCP.__init__ Config Bus block should catch ImportError only.
 
         After the D9-001 refactor, Config Bus loading lives in the shared
-        helper :func:`apcore_surfaces.mcp.apcore_mcp._load_config_bus_overrides`, which
+        helper :func:`apcore_kit.mcp.apcore_mcp._load_config_bus_overrides`, which
         is invoked from ``APCoreMCP.__init__``. The narrowed ``except ImportError``
         clause lives in the helper.
         """
         import inspect
 
-        from apcore_surfaces.mcp.apcore_mcp import APCoreMCP, _load_config_bus_overrides
+        from apcore_kit.mcp.apcore_mcp import APCoreMCP, _load_config_bus_overrides
 
         helper_src = inspect.getsource(_load_config_bus_overrides)
         assert "except ImportError" in helper_src, (
@@ -428,7 +428,7 @@ class TestEnsureObjectTypeFix:
     """W4 — schemas with type: ['object', 'null'] must not be downgraded to 'object'."""
 
     def test_list_type_with_null_preserved(self) -> None:
-        from apcore_surfaces.mcp.adapters.schema import SchemaConverter
+        from apcore_kit.mcp.adapters.schema import SchemaConverter
 
         converter = SchemaConverter(strict=False)
         schema = {
@@ -441,7 +441,7 @@ class TestEnsureObjectTypeFix:
         assert result["type"] == ["object", "null"], f"List type should be preserved, got: {result['type']!r}"
 
     def test_plain_object_type_still_works(self) -> None:
-        from apcore_surfaces.mcp.adapters.schema import SchemaConverter
+        from apcore_kit.mcp.adapters.schema import SchemaConverter
 
         converter = SchemaConverter(strict=False)
         schema = {"properties": {"x": {"type": "string"}}}
@@ -449,7 +449,7 @@ class TestEnsureObjectTypeFix:
         assert result["type"] == "object"
 
     def test_no_type_gets_object(self) -> None:
-        from apcore_surfaces.mcp.adapters.schema import SchemaConverter
+        from apcore_kit.mcp.adapters.schema import SchemaConverter
 
         converter = SchemaConverter(strict=False)
         schema: dict = {}
@@ -469,7 +469,7 @@ class TestJWTAuthenticatorRequireAuthRemoved:
         """JWTAuthenticator should NOT accept require_auth as a parameter."""
         import inspect
 
-        from apcore_surfaces.mcp.auth.jwt import JWTAuthenticator
+        from apcore_kit.mcp.auth.jwt import JWTAuthenticator
 
         sig = inspect.signature(JWTAuthenticator.__init__)
         assert (
@@ -477,7 +477,7 @@ class TestJWTAuthenticatorRequireAuthRemoved:
         ), "require_auth was removed; AuthMiddleware is the correct owner of this policy"
 
     def test_require_auth_property_not_present(self) -> None:
-        from apcore_surfaces.mcp.auth.jwt import JWTAuthenticator
+        from apcore_kit.mcp.auth.jwt import JWTAuthenticator
 
         auth = JWTAuthenticator(key="secret")
         assert not hasattr(auth, "require_auth"), "require_auth property should be removed from JWTAuthenticator"
@@ -492,7 +492,7 @@ class TestAuthMiddlewareExemptPathLogging:
     """W6 — authenticator exceptions on exempt paths must be logged at WARNING."""
 
     async def test_authenticator_exception_on_exempt_path_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore_surfaces.mcp.auth.middleware import AuthMiddleware
+        from apcore_kit.mcp.auth.middleware import AuthMiddleware
 
         class BoomAuthenticator:
             def authenticate(self, headers: dict) -> None:
@@ -511,7 +511,7 @@ class TestAuthMiddlewareExemptPathLogging:
 
         scope = {"type": "http", "path": "/health", "headers": []}
 
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.mcp.auth.middleware"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.auth.middleware"):
             await middleware(scope, None, None)
 
         # App should still be called (exempt path is non-blocking)
@@ -533,7 +533,7 @@ class TestCreateServerVersionDoc:
     """W9 — create_server docstring should clarify version flows through build_init_options."""
 
     def test_create_server_docstring_mentions_init_options(self) -> None:
-        from apcore_surfaces.mcp.server.factory import MCPServerFactory
+        from apcore_kit.mcp.server.factory import MCPServerFactory
 
         doc = MCPServerFactory.create_server.__doc__ or ""
         # After fix: docstring must clarify version is used via build_init_options
@@ -551,8 +551,8 @@ class TestBuildToolsReservedPrefixRaises:
     """W10 — a reserved-prefix module_id must raise ValueError from build_tools."""
 
     def test_reserved_prefix_raises_from_build_tools(self) -> None:
-        from apcore_surfaces.mcp.server.async_task_bridge import RESERVED_PREFIX
-        from apcore_surfaces.mcp.server.factory import MCPServerFactory
+        from apcore_kit.mcp.server.async_task_bridge import RESERVED_PREFIX
+        from apcore_kit.mcp.server.factory import MCPServerFactory
 
         factory = MCPServerFactory()
 
@@ -581,7 +581,7 @@ class TestFactoryDoesNotAccessBridgePrivateErrorMapper:
 
     def test_register_handlers_error_uses_factory_error_mapper(self) -> None:
         """MCPServerFactory must have its own ErrorMapper, not borrow the bridge's."""
-        from apcore_surfaces.mcp.server.factory import MCPServerFactory
+        from apcore_kit.mcp.server.factory import MCPServerFactory
 
         factory = MCPServerFactory()
         # After fix: factory should have its own _error_mapper
@@ -621,9 +621,9 @@ class TestPyC3ConfigBusPortStringConversion:
         with (
             patch("apcore.config.Config") as mock_config_cls,
             patch("apcore.pipeline_config.build_strategy_from_config", return_value=None),
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_fac,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_fac,
+            patch("apcore_kit.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
         ):
             mock_config_cls.load.return_value = mock_config
             mock_fac.return_value.create_server.return_value = MagicMock()
@@ -638,7 +638,7 @@ class TestPyC3ConfigBusPortStringConversion:
 
             mock_tm.run_streamable_http = MagicMock(side_effect=lambda *a, **kw: capture_http(*a, **kw))
 
-            from apcore_surfaces.mcp import serve
+            from apcore_kit.mcp import serve
 
             serve(mock_registry, transport="streamable-http")
 
@@ -663,9 +663,9 @@ class TestPyC3ConfigBusPortStringConversion:
         with (
             patch("apcore.config.Config") as mock_config_cls,
             patch("apcore.pipeline_config.build_strategy_from_config", return_value=None),
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_fac,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_fac,
+            patch("apcore_kit.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
         ):
             mock_config_cls.load.return_value = mock_config
             mock_fac.return_value.create_server.return_value = MagicMock()
@@ -680,7 +680,7 @@ class TestPyC3ConfigBusPortStringConversion:
 
             mock_tm.run_streamable_http = MagicMock(side_effect=lambda *a, **kw: capture_http(*a, **kw))
 
-            from apcore_surfaces.mcp import serve
+            from apcore_kit.mcp import serve
 
             # Must not raise; must fall back to default 8000
             serve(mock_registry, transport="streamable-http")
@@ -743,9 +743,9 @@ class TestPyW1AsyncServeConfigBusParity:
 
         with (
             patch("apcore.config.Config") as mock_config_cls,
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_fac,
-            patch("apcore_surfaces.mcp.ExecutionRouter"),
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_fac,
+            patch("apcore_kit.mcp.ExecutionRouter"),
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
         ):
             mock_config_cls.load.return_value = mock_config
 
@@ -766,7 +766,7 @@ class TestPyW1AsyncServeConfigBusParity:
             mock_tm.build_streamable_http_app = fake_build
             mock_tm.set_module_count = MagicMock()
 
-            from apcore_surfaces.mcp import async_serve
+            from apcore_kit.mcp import async_serve
 
             mock_registry = MagicMock()
             mock_registry.list.return_value = []

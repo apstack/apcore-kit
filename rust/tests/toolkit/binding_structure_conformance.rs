@@ -1,13 +1,13 @@
 //! Shared binding-structure cases exercise both public loader entry points.
 
-use apcore_surfaces::toolkit::BindingLoader;
+use apcore_kit::toolkit::BindingLoader;
 use serde_json::Value;
 
 #[test]
 fn binding_structure_conformance() {
     let directory = std::env::var_os("CONFORMANCE_FIXTURES").map_or_else(
         || {
-            std::path::Path::new(env!("APCORE_SURFACES_FIXTURE_ROOT"))
+            std::path::Path::new(env!("APCORE_KIT_FIXTURE_ROOT"))
                 .join("conformance/toolkit/fixtures")
         },
         std::path::PathBuf::from,

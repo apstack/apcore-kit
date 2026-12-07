@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 from starlette.applications import Starlette
 
-from apcore_surfaces.mcp import async_serve
+from apcore_kit.mcp import async_serve
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ class TestBuildStreamableHttpApp:
         """Start the application with its SDK session manager."""
         from mcp.server.lowlevel import Server
 
-        from apcore_surfaces.mcp.server.transport import TransportManager
+        from apcore_kit.mcp.server.transport import TransportManager
 
         server = Server("test")
         init_options = server.create_initialization_options()
@@ -136,7 +136,7 @@ class TestBuildStreamableHttpApp:
 
     def test_build_streamable_http_app_is_async(self) -> None:
         """build_streamable_http_app returns an async context manager."""
-        from apcore_surfaces.mcp.server.transport import TransportManager
+        from apcore_kit.mcp.server.transport import TransportManager
 
         tm = TransportManager()
         server = MagicMock(spec=["run"])

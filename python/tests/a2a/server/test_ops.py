@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from starlette.testclient import TestClient
 
-from apcore_surfaces.a2a.server.factory import A2AServerFactory
+from apcore_kit.a2a.server.factory import A2AServerFactory
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -101,7 +101,7 @@ def test_health_exempt_paths_in_factory_source():
     """The factory source references /health and exempt_paths."""
     import inspect
 
-    import apcore_surfaces.a2a.server.factory as factory_module
+    import apcore_kit.a2a.server.factory as factory_module
 
     source = inspect.getsource(factory_module)
     assert '"/health"' in source or "'/health'" in source
@@ -208,7 +208,7 @@ def test_register_module_logs_info(caplog):
     factory = A2AServerFactory()
     reg = make_registry()
     factory.create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
-    with caplog.at_level(logging.INFO, logger="apcore_surfaces.a2a.server.factory"):
+    with caplog.at_level(logging.INFO, logger="apcore_kit.a2a.server.factory"):
         factory.register_module("log.test", _make_descriptor("log.test"))
     assert any("log.test" in r.message for r in caplog.records)
 

@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from apcore_surfaces.mcp.adapters.id_normalizer import ModuleIDNormalizer
+from apcore_kit.mcp.adapters.id_normalizer import ModuleIDNormalizer
 
 
 class TestModuleIDNormalizer:

@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.mcp._utils import resolve_executor
-from apcore_surfaces.mcp.acl_builder import build_acl_from_config
+from apcore_kit.mcp._utils import resolve_executor
+from apcore_kit.mcp.acl_builder import build_acl_from_config
 
 # ---------------------------------------------------------------------------
 # build_acl_from_config — unit tests
@@ -165,7 +165,7 @@ def test_resolve_executor_errors_when_executor_has_no_set_acl():
 def test_apcore_mcp_reads_acl_from_config_bus():
     from apcore import ACL, Registry
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
     fake_config = MagicMock()
@@ -195,7 +195,7 @@ def test_apcore_mcp_reads_acl_from_config_bus():
 def test_apcore_mcp_caller_acl_overrides_config_bus():
     from apcore import ACL, ACLRule, Registry
 
-    from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
 

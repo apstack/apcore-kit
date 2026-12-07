@@ -35,7 +35,7 @@ from typing import Any
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit.binding_loader import (
+from apcore_kit.toolkit.binding_loader import (
     BindingLoader,
     _match_name,
     _select_files,

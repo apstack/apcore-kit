@@ -1,7 +1,7 @@
 # System Management Extension reference
 
 This stand-alone stdio example validates part of
-[#113](https://github.com/apstack/apcore-surfaces/issues/113) using the official MCP Python SDK
+[#113](https://github.com/apstack/apcore-kit/issues/113) using the official MCP Python SDK
 2.3.0 and the Core 0.34.1 candidate. See the
 [extension contract](../../../docs/mcp/features/system-management-extension.md).
 
@@ -48,4 +48,4 @@ The SDK serves `server/discover` and owns the legacy handshake. SDK 2.3.0 remove
 preserve the Phase A entry on the legacy response. Both resource and tool invocations use the same
 Core Executor and the identity selected at server startup.
 
-The example lives in Surfaces. Phase C requires a reference in an official MCP SDK codebase.
+The example lives in the Kit repository. Phase C requires a reference in an official MCP SDK codebase.

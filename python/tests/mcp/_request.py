@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from mcp.server.context import ServerRequestContext
 
-from apcore_surfaces.mcp.server._request_context import request_context
+from apcore_kit.mcp.server._request_context import request_context
 
 
 def request_handler(server, request_type):

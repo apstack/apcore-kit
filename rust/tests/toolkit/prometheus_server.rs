@@ -1,6 +1,6 @@
 #![cfg(feature = "prometheus-server")]
 
-use apcore_surfaces::toolkit::PrometheusServer;
+use apcore_kit::toolkit::PrometheusServer;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};

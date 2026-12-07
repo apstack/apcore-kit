@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::Arc;
 
 use apcore::registry::registry::{DiscoveredModule, Discoverer};
-use apcore_surfaces::cli::FsDiscoverer;
+use apcore_kit::cli::FsDiscoverer;
 use tempfile::TempDir;
 
 #[test]

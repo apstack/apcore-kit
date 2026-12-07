@@ -10,7 +10,7 @@
 // `set_system_modules_available(false)` cannot race the default-true
 // expectations in `apcli_integration.rs` (each tests/*.rs is a separate process).
 
-use apcore_surfaces::cli::{register_apcli_subcommands, set_system_modules_available, ApcliGroup};
+use apcore_kit::cli::{register_apcli_subcommands, set_system_modules_available, ApcliGroup};
 use clap::Command;
 
 const SYSTEM_COMMANDS: [&str; 6] = ["health", "usage", "enable", "disable", "reload", "config"];

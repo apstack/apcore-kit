@@ -67,15 +67,15 @@ Hiding is an output filter; registered subcommands remain reachable via `<cli> a
 
 ## 3. Module Path
 
-- `python/src/apcore_surfaces/cli/builtin_group.py` (new module — `ApcliGroup` class, visibility resolution)
-- `python/src/apcore_surfaces/cli/__main__.py` — `create_cli()` refactored to register under `apcli` group; discovery flags gated on standalone mode
-- `python/src/apcore_surfaces/cli/cli.py` — `GroupedModuleGroup` reserves `apcli` as a protected name; retires `BUILTIN_COMMANDS` constant; introduces `RESERVED_GROUP_NAMES`
-- `python/src/apcore_surfaces/cli/discovery.py` — `register_discovery_commands()` split into `register_list_command()`, `register_describe_command()`, `register_exec_command()`, `register_validate_command()` for per-subcommand registration control
-- `python/src/apcore_surfaces/cli/init_cmd.py` — `register_init_command()` attaches to `apcli` group
-- `python/src/apcore_surfaces/cli/system_cmd.py` — `register_system_commands()` split into `register_health_command()`, `register_usage_command()`, `register_enable_command()`, `register_disable_command()`, `register_reload_command()`, `register_config_command()` for per-subcommand registration control
-- `python/src/apcore_surfaces/cli/shell.py` — `register_shell_commands()` split into `register_completion_command()`; attaches to `apcli` group
-- `python/src/apcore_surfaces/cli/strategy.py` — `register_pipeline_command()` attaches to `apcli` group
-- `python/src/apcore_surfaces/cli/config.py` — `ConfigResolver` gains `apcli.*` keys
+- `python/src/apcore_kit/cli/builtin_group.py` (new module — `ApcliGroup` class, visibility resolution)
+- `python/src/apcore_kit/cli/__main__.py` — `create_cli()` refactored to register under `apcli` group; discovery flags gated on standalone mode
+- `python/src/apcore_kit/cli/cli.py` — `GroupedModuleGroup` reserves `apcli` as a protected name; retires `BUILTIN_COMMANDS` constant; introduces `RESERVED_GROUP_NAMES`
+- `python/src/apcore_kit/cli/discovery.py` — `register_discovery_commands()` split into `register_list_command()`, `register_describe_command()`, `register_exec_command()`, `register_validate_command()` for per-subcommand registration control
+- `python/src/apcore_kit/cli/init_cmd.py` — `register_init_command()` attaches to `apcli` group
+- `python/src/apcore_kit/cli/system_cmd.py` — `register_system_commands()` split into `register_health_command()`, `register_usage_command()`, `register_enable_command()`, `register_disable_command()`, `register_reload_command()`, `register_config_command()` for per-subcommand registration control
+- `python/src/apcore_kit/cli/shell.py` — `register_shell_commands()` split into `register_completion_command()`; attaches to `apcli` group
+- `python/src/apcore_kit/cli/strategy.py` — `register_pipeline_command()` attaches to `apcli` group
+- `python/src/apcore_kit/cli/config.py` — `ConfigResolver` gains `apcli.*` keys
 
 ---
 
@@ -379,7 +379,7 @@ resolve_visibility(self):
 
 ### 4.3 Class: `ApcliGroup`
 
-**File**: `python/src/apcore_surfaces/cli/builtin_group.py` (new)
+**File**: `python/src/apcore_kit/cli/builtin_group.py` (new)
 
 ```python
 class ApcliGroup:
@@ -506,7 +506,7 @@ Note: when `mode == "include"` with an empty list, `is_group_visible()` returns 
 
 ### 4.8 Integration: `create_cli()` Update
 
-**File**: `python/src/apcore_surfaces/cli/__main__.py`
+**File**: `python/src/apcore_kit/cli/__main__.py`
 
 The `create_cli()` signature gains an `apcli` parameter. See tech-design §8.2.7 for the full canonical signature; this feature adds:
 
@@ -643,7 +643,7 @@ def _register_apcli_subcommands(
 
 ### 4.10 Reserved Name Enforcement
 
-**File**: `python/src/apcore_surfaces/cli/cli.py` — `GroupedModuleGroup._build_group_map()`
+**File**: `python/src/apcore_kit/cli/cli.py` — `GroupedModuleGroup._build_group_map()`
 
 Extends the existing validation to reject `apcli` as any user-controlled command identifier:
 
@@ -938,7 +938,7 @@ The env var controls **group-level visibility only** (all-or-nothing). It cannot
 
 ```typescript
 // aisee/src/cli.ts
-import { createCli } from "apcore-surfaces/cli";
+import { createCli } from "apcore-kit/cli";
 import { app } from "./app.js";
 
 const cli = createCli({
@@ -1066,7 +1066,7 @@ If the integrator locked down with `disable_env: true` or passed programmatic co
 ### 10.6 Rust
 
 ```rust
-use apcore_surfaces::cli::{create_cli, CliConfig, ApcliConfig, ApcliMode};
+use apcore_kit::cli::{create_cli, CliConfig, ApcliConfig, ApcliMode};
 
 let cli = create_cli(CliConfig {
     registry: Some(app.registry),
@@ -1126,7 +1126,7 @@ For **v0.7.x**, apcore-cli emits a deprecation warning when a root-level built-i
 ```
 $ apcore-cli list
 WARNING: 'list' as a root-level command is deprecated. Use 'apcore-cli apcli list' instead.
-         Will be removed in v0.8. See: https://surfaces.apstack.org/cli/features/builtin-group/#11-migration
+         Will be removed in v0.8. See: https://kit.apstack.org/cli/features/builtin-group/#11-migration
 ```
 
 The command still executes. In **v0.8.0**, root-level aliases are removed entirely.
@@ -1143,7 +1143,7 @@ The deprecation wrapper is implemented by registering thin shim commands at the 
 
 ### 11.4 Retiring `BUILTIN_COMMANDS`
 
-The `BUILTIN_COMMANDS` constant in `python/src/apcore_surfaces/cli/cli.py` (and equivalents in the other-language implementations) is **retired** in v0.7.0. It is replaced by:
+The `BUILTIN_COMMANDS` constant in `python/src/apcore_kit/cli/cli.py` (and equivalents in the other-language implementations) is **retired** in v0.7.0. It is replaced by:
 
 - `RESERVED_GROUP_NAMES = frozenset({"apcli"})` — one-element set covering group names, auto-grouped prefixes, and top-level command names
 - Removal of the per-command collision check in `GroupedModuleGroup._build_group_map()` (was: warn + drop module on collision)

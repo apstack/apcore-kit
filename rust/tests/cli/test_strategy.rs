@@ -4,7 +4,7 @@
 //! exit path, so it's tested via subprocess in tests/test_e2e.rs and via the
 //! parse layer here. Review #28 expanded this from a single smoke test.
 
-use apcore_surfaces::cli::strategy::describe_pipeline_command;
+use apcore_kit::cli::strategy::describe_pipeline_command;
 
 #[test]
 fn strategy_module_describe_pipeline_command_constructible() {

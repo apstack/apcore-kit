@@ -14,7 +14,7 @@ from typing import Any
 import jwt as pyjwt
 import pytest
 
-from apcore_surfaces.a2a.auth.jwt import JWTAuthenticator
+from apcore_kit.a2a.auth.jwt import JWTAuthenticator
 
 from ._spec import load_fixture
 

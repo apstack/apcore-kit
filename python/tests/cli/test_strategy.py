@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.strategy import _PRESET_STEPS, _render_pipeline_table, register_pipeline_command
+from apcore_kit.cli.strategy import _PRESET_STEPS, _render_pipeline_table, register_pipeline_command
 
 
 def _make_step(name: str, pure: bool = False, removable: bool = True, timeout_ms: int | None = None) -> MagicMock:
@@ -207,7 +207,7 @@ class TestRenderPipelineTableHelper:
         output = StringIO()
         with (
             patch("click.echo", side_effect=lambda s, **kw: output.write(str(s) + "\n")),
-            patch("apcore_surfaces.cli.strategy.sys.stdout") as mock_stdout,
+            patch("apcore_kit.cli.strategy.sys.stdout") as mock_stdout,
         ):
             # Fake isatty to return True so TTY branch would be taken if format were "table"
             mock_stdout.isatty.return_value = True
@@ -225,7 +225,7 @@ class TestRenderPipelineTableHelper:
         output_lines: list[str] = []
         with (
             patch("click.echo", side_effect=lambda s, **kw: output_lines.append(str(s))),
-            patch("apcore_surfaces.cli.strategy.sys.stdout") as mock_stdout,
+            patch("apcore_kit.cli.strategy.sys.stdout") as mock_stdout,
         ):
             mock_stdout.isatty.return_value = True
             _render_pipeline_table(steps, "table", "standard", 2)
@@ -243,7 +243,7 @@ class TestRenderPipelineTableHelper:
         output_lines: list[str] = []
         with (
             patch("click.echo", side_effect=lambda s, **kw: output_lines.append(str(s))),
-            patch("apcore_surfaces.cli.strategy.sys.stdout") as mock_stdout,
+            patch("apcore_kit.cli.strategy.sys.stdout") as mock_stdout,
         ):
             mock_stdout.isatty.return_value = True
             _render_pipeline_table(steps, "table", "custom", 1)

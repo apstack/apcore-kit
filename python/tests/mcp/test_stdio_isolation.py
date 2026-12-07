@@ -30,7 +30,7 @@ def run_script(script: str) -> subprocess.CompletedProcess[str]:
 def test_fd_isolation_captures_held_handlers_and_raw_writes_and_restores() -> None:
     completed = run_script("""
         import logging, os, sys
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         held = logging.StreamHandler(sys.stdout)
         logger = logging.getLogger('host'); logger.addHandler(held); logger.setLevel(20)
         original = sys.stdout
@@ -54,7 +54,7 @@ def test_fd_isolation_captures_held_handlers_and_raw_writes_and_restores() -> No
 
 
 def test_custom_stream_isolation_and_handler_restore(monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.mcp._stdio import stdio_output
+    from apcore_kit.mcp._stdio import stdio_output
 
     protocol = io.StringIO()
     diagnostics = io.StringIO()
@@ -78,7 +78,7 @@ def test_custom_stream_isolation_and_handler_restore(monkeypatch: pytest.MonkeyP
 
 
 async def test_other_async_task_cannot_acquire_stdio() -> None:
-    from apcore_surfaces.mcp._stdio import stdio_output
+    from apcore_kit.mcp._stdio import stdio_output
 
     ready = asyncio.Event()
     release = asyncio.Event()
@@ -101,7 +101,7 @@ async def test_other_async_task_cannot_acquire_stdio() -> None:
 def test_other_thread_cannot_acquire_stdio() -> None:
     completed = run_script("""
         import threading
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         failures = []
         def competing():
             try:
@@ -119,7 +119,7 @@ def test_other_thread_cannot_acquire_stdio() -> None:
 def test_convenience_serve_guards_constructor_callbacks_and_preparation(transport: str) -> None:
     completed = run_script(f"""
         from unittest.mock import patch
-        from apcore_surfaces.mcp import serve, APCoreMCP
+        from apcore_kit.mcp import serve, APCoreMCP
         async def run(): print('runtime')
         def build(self, **kwargs): print('preparation'); return run
         def construct(self, *args, **kwargs):
@@ -140,13 +140,13 @@ def test_cli_discovery_is_guarded(tmp_path: Path) -> None:
     completed = run_script(f"""
         import sys
         from unittest.mock import patch
-        from apcore_surfaces.mcp.__main__ import main
+        from apcore_kit.mcp.__main__ import main
         class Registry:
             def __init__(self, **kwargs): print('registry constructor')
             def discover(self): print('discovery'); return 1
         sys.argv = ['apcore-mcp', '--extensions-dir', {str(tmp_path)!r}]
         with (patch('apcore.discovery.Registry', Registry),
-              patch('apcore_surfaces.mcp.__main__.serve', lambda *a, **k: print('serve'))):
+              patch('apcore_kit.mcp.__main__.serve', lambda *a, **k: print('serve'))):
             main()
         print('restored')
     """)
@@ -158,7 +158,7 @@ def test_cli_discovery_is_guarded(tmp_path: Path) -> None:
 def test_threaded_server_guards_build_and_runtime() -> None:
     completed = run_script("""
         from unittest.mock import patch
-        from apcore_surfaces.mcp import MCPServer
+        from apcore_kit.mcp import MCPServer
         class App:
             def _build_serve_coro(self, **kwargs):
                 print('thread preparation')
@@ -175,7 +175,7 @@ def test_threaded_server_guards_build_and_runtime() -> None:
 
 
 async def test_second_inherited_transport_is_rejected_and_cancellation_restores() -> None:
-    from apcore_surfaces.mcp._stdio import stdio_output
+    from apcore_kit.mcp._stdio import stdio_output
 
     original_stdout = sys.stdout
     with stdio_output(), stdio_output(transport=True):
@@ -193,7 +193,7 @@ async def test_direct_transport_preserves_protocol_and_restores_after_cancel(mon
     from contextlib import asynccontextmanager
     from unittest.mock import AsyncMock, MagicMock
 
-    from apcore_surfaces.mcp.server.transport import TransportManager
+    from apcore_kit.mcp.server.transport import TransportManager
 
     protocol = io.StringIO()
     diagnostics = io.StringIO()
@@ -216,7 +216,7 @@ async def test_direct_transport_preserves_protocol_and_restores_after_cancel(mon
         await asyncio.Event().wait()
 
     manager = TransportManager()
-    monkeypatch.setattr("apcore_surfaces.mcp.server.transport.stdio_server", fake_stdio)
+    monkeypatch.setattr("apcore_kit.mcp.server.transport.stdio_server", fake_stdio)
     monkeypatch.setattr(manager, "_run_scoped", AsyncMock(side_effect=runtime))
     task = asyncio.create_task(manager.run_stdio(MagicMock(), MagicMock()))
     try:
@@ -236,13 +236,13 @@ def test_failed_fd_acquisition_releases_owner_and_duplicate() -> None:
     completed = run_script("""
         import os
         from unittest.mock import patch
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         original_dup = os.dup
         duplicated = []
         def duplicate(fd):
             result = original_dup(fd); duplicated.append(result); return result
-        with (patch('apcore_surfaces.mcp._stdio.os.dup', duplicate),
-              patch('apcore_surfaces.mcp._stdio.os.dup2', side_effect=OSError('cannot redirect'))):
+        with (patch('apcore_kit.mcp._stdio.os.dup', duplicate),
+              patch('apcore_kit.mcp._stdio.os.dup2', side_effect=OSError('cannot redirect'))):
             try:
                 with stdio_output(): pass
             except OSError: pass
@@ -260,7 +260,7 @@ def test_failed_fd_acquisition_releases_owner_and_duplicate() -> None:
 def test_configuration_bootstrap_diagnostics_are_guarded() -> None:
     completed = run_script("""
         from unittest.mock import patch
-        from apcore_surfaces.mcp import serve, APCoreMCP
+        from apcore_kit.mcp import serve, APCoreMCP
         import apcore
         original_load = apcore.Config.load
         def noisy_load(*args, **kwargs):
@@ -372,7 +372,7 @@ def test_config_bus_transport_override_selects_output_policy(configured: str) ->
     completed = run_script(f"""
         from unittest.mock import patch
         import apcore
-        from apcore_surfaces.mcp import serve, APCoreMCP
+        from apcore_kit.mcp import serve, APCoreMCP
         class Config:
             def get(self, key): return {configured!r} if key == 'mcp.transport' else None
         async def run(): print('selected runtime')
@@ -397,7 +397,7 @@ def test_failed_fd_restoration_poison_rejects_future_owner() -> None:
     completed = run_script("""
         import os, sys
         from unittest.mock import patch
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         saved = os.dup(1)
         original_dup2 = os.dup2
         calls = []
@@ -407,7 +407,7 @@ def test_failed_fd_restoration_poison_rejects_future_owner() -> None:
                 raise OSError('restore failure')
             return original_dup2(source, target)
         try:
-            with patch('apcore_surfaces.mcp._stdio.os.dup2', fail_restore):
+            with patch('apcore_kit.mcp._stdio.os.dup2', fail_restore):
                 try:
                     with stdio_output(): print('diagnostic')
                 except OSError as exc:
@@ -434,7 +434,7 @@ def test_failed_fd_restoration_poison_rejects_future_owner() -> None:
 def test_failed_diagnostic_flush_never_reopens_protocol_stdout() -> None:
     completed = run_script("""
         import os, sys
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         read_fd, write_fd = os.pipe()
         os.close(read_fd)
         diagnostics = os.fdopen(write_fd, 'w', encoding='utf-8')
@@ -472,7 +472,7 @@ def test_failed_diagnostic_flush_never_reopens_protocol_stdout() -> None:
 
 def test_protocol_flush_failure_still_restores_stdout() -> None:
     completed = run_script("""
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         try:
             with stdio_output() as protocol:
                 original_flush = protocol.flush
@@ -497,7 +497,7 @@ def test_protocol_flush_failure_still_restores_stdout() -> None:
 def test_custom_handler_restored_when_diagnostic_flush_fails() -> None:
     completed = run_script("""
         import io, logging, os, sys
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp._stdio import stdio_output
         protocol = io.StringIO()
         read_fd, write_fd = os.pipe(); os.close(read_fd)
         diagnostics = os.fdopen(write_fd, 'w', encoding='utf-8')
@@ -524,8 +524,8 @@ def test_http_serve_coexists_with_other_thread_stdio_owner(transport: str) -> No
     completed = run_script(f"""
         import threading
         from unittest.mock import patch
-        from apcore_surfaces.mcp import serve, APCoreMCP
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp import serve, APCoreMCP
+        from apcore_kit.mcp._stdio import stdio_output
         entered = threading.Event(); release = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
@@ -554,7 +554,7 @@ def test_threaded_server_finalizes_core_background_tasks_before_stdout_restore(s
         import asyncio, threading
         from unittest.mock import patch
         from apcore.async_task import AsyncTaskManager
-        from apcore_surfaces.mcp import MCPServer
+        from apcore_kit.mcp import MCPServer
         started = threading.Event()
         retained = []
         class Executor:
@@ -593,7 +593,7 @@ def test_threaded_server_finalizes_generators_and_executor_before_stdout_restore
     completed = run_script(f"""
         import asyncio, threading, time
         from unittest.mock import patch
-        from apcore_surfaces.mcp import MCPServer
+        from apcore_kit.mcp import MCPServer
         retained = []
         ready = threading.Event()
         release_worker = threading.Event()
@@ -634,7 +634,7 @@ def test_configuration_diagnostics_remain_guarded_after_other_owner_exits() -> N
         import threading
         from unittest.mock import patch
         import apcore
-        from apcore_surfaces.mcp._stdio import configured_output, stdio_output
+        from apcore_kit.mcp._stdio import configured_output, stdio_output
         entered = threading.Event(); release = threading.Event(); exited = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
@@ -668,7 +668,7 @@ def test_config_bus_stdio_override_still_conflicts_with_other_owner() -> None:
         import threading
         from unittest.mock import patch
         import apcore
-        from apcore_surfaces.mcp._stdio import configured_output, stdio_output
+        from apcore_kit.mcp._stdio import configured_output, stdio_output
         entered = threading.Event(); release = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
@@ -699,8 +699,8 @@ def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(
         from mcp import ClientSession
         from mcp.client.sse import sse_client
         from mcp.client.streamable_http import streamable_http_client
-        from apcore_surfaces.mcp import MCPServer
-        from apcore_surfaces.mcp._stdio import stdio_output
+        from apcore_kit.mcp import MCPServer
+        from apcore_kit.mcp._stdio import stdio_output
         from tests.mcp.conftest import ModuleDescriptor
         from tests.mcp.test_serve_params import StubRegistry
 

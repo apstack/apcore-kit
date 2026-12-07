@@ -14,10 +14,10 @@ from apcore.middleware import Middleware
 from click.testing import CliRunner
 from pydantic import BaseModel
 
-from apcore_surfaces.cli.cli import build_module_command
-from apcore_surfaces.cli.discovery import register_exec_command
-from apcore_surfaces.cli.exit_codes import EXIT_INVALID_INPUT, EXIT_SCHEMA_VALIDATION_ERROR
-from apcore_surfaces.cli.security.audit import AuditLogger, get_audit_logger, set_audit_logger
+from apcore_kit.cli.cli import build_module_command
+from apcore_kit.cli.discovery import register_exec_command
+from apcore_kit.cli.exit_codes import EXIT_INVALID_INPUT, EXIT_SCHEMA_VALIDATION_ERROR
+from apcore_kit.cli.security.audit import AuditLogger, get_audit_logger, set_audit_logger
 
 _HAS_COMPLETION = callable(getattr(Executor, "stream_with_completion", None))
 

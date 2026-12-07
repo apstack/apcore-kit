@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apcore_surfaces.mcp.helpers import MCP_ELICIT_KEY, MCP_PROGRESS_KEY
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.helpers import MCP_ELICIT_KEY, MCP_PROGRESS_KEY
+from apcore_kit.mcp.server.router import ExecutionRouter
 
 # ---------------------------------------------------------------------------
 # Stub error classes that mimic apcore error hierarchy for testing.
@@ -901,8 +901,8 @@ class TestOutputFormatter:
 
     async def test_to_markdown_formatter(self) -> None:
         """to_markdown works as a formatter."""
-        pytest.importorskip("apcore_surfaces.toolkit")
-        from apcore_surfaces.toolkit import to_markdown
+        pytest.importorskip("apcore_kit.toolkit")
+        from apcore_kit.toolkit import to_markdown
 
         result_data = {"name": "Alice", "role": "admin"}
         executor = StubExecutor(results={"test.module": result_data})
@@ -1138,7 +1138,7 @@ class TestAsyncBridgeRouterIntegration:
         indexing for direct-router consumers.
         """
 
-        from apcore_surfaces.mcp.server.transport import transport_session_var
+        from apcore_kit.mcp.server.transport import transport_session_var
 
         captured: dict[str, Any] = {}
 
@@ -1231,7 +1231,7 @@ class TestCancellation:
 
     async def test_cancel_tombstone_eviction_bounded(self) -> None:
         """[B-002] Repeated cancel on unknown ids must be bounded."""
-        from apcore_surfaces.mcp.server.router import _CANCEL_TOKENS_MAX
+        from apcore_kit.mcp.server.router import _CANCEL_TOKENS_MAX
 
         router = ExecutionRouter(StubExecutor(results={"m": {}}))
         # Spam tombstones beyond the cap

@@ -15,10 +15,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use apcore::Registry;
-use apcore_surfaces::mcp::openapi_backend::{
+use apcore_kit::mcp::openapi_backend::{
     openapi_backend, openapi_backend_from_spec, resolve_spec_location, OpenAPIBackendOptions,
 };
-use apcore_surfaces::mcp::ModuleIDNormalizer;
+use apcore_kit::mcp::ModuleIDNormalizer;
 use serde::Deserialize;
 use serde_json::Value;
 

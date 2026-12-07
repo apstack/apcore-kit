@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use apcore::module::ModuleAnnotations;
 use apcore::{AlwaysDenyHandler, AutoApproveHandler, Config, ErrorCode, Executor, Registry};
-use apcore_surfaces::toolkit::assert_annotations_preserved;
-use apcore_surfaces::toolkit::types::ScannedModule;
-use apcore_surfaces::toolkit::{HandlerFn, RegistryWriter};
+use apcore_kit::toolkit::assert_annotations_preserved;
+use apcore_kit::toolkit::types::ScannedModule;
+use apcore_kit::toolkit::{HandlerFn, RegistryWriter};
 use serde_json::json;
 
 fn with_required_approval() -> ScannedModule {

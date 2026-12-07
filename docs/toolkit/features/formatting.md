@@ -11,7 +11,7 @@ The Toolkit includes powerful tools for converting complex data structures into 
 The `to_markdown()` function converts an arbitrary dictionary or list into a structured Markdown string.
 
 Python hosts can resolve formatter paths from trusted local configuration with
-`resolve_formatter_target("apcore_surfaces.toolkit.to_markdown")`. Paths
+`resolve_formatter_target("apcore_kit.toolkit.to_markdown")`. Paths
 beginning with `apcore_toolkit.` resolve through the unified namespace, including
 paths into its submodules. Malformed paths raise `ValueError`, unknown modules
 raise `ImportError`, and missing attributes raise `AttributeError`.
@@ -26,7 +26,7 @@ raise `ImportError`, and missing attributes raise `AttributeError`.
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import to_markdown
+    from apcore_kit.toolkit import to_markdown
 
     user_data = {
         "name": "Alice",
@@ -49,7 +49,7 @@ raise `ImportError`, and missing attributes raise `AttributeError`.
 === "TypeScript"
 
     ```typescript
-    import { toMarkdown } from "apcore-surfaces/toolkit";
+    import { toMarkdown } from "apcore-kit/toolkit";
 
     const userData = {
       name: "Alice",
@@ -81,7 +81,7 @@ The `enrich_schema_descriptions()` utility helps bridge the gap when a JSON Sche
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import enrich_schema_descriptions
+    from apcore_kit.toolkit import enrich_schema_descriptions
 
     raw_schema = {
         "type": "object",
@@ -101,7 +101,7 @@ The `enrich_schema_descriptions()` utility helps bridge the gap when a JSON Sche
 === "TypeScript"
 
     ```typescript
-    import { enrichSchemaDescriptions } from "apcore-surfaces/toolkit";
+    import { enrichSchemaDescriptions } from "apcore-kit/toolkit";
 
     const rawSchema = {
       type: "object",
@@ -156,7 +156,7 @@ This three-rule alignment (default-comparison + alphabetical + lowercase bool) i
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import format_module, format_schema, format_modules
+    from apcore_kit.toolkit import format_module, format_schema, format_modules
 
     md_for_llm = format_module(scanned_module, style="markdown")
     skill_text = format_module(scanned_module, style="skill")
@@ -170,7 +170,7 @@ This three-rule alignment (default-comparison + alphabetical + lowercase bool) i
 === "TypeScript"
 
     ```typescript
-    import { formatModule, formatModules, formatSchema } from "apcore-surfaces/toolkit";
+    import { formatModule, formatModules, formatSchema } from "apcore-kit/toolkit";
 
     const mdForLlm = formatModule(scannedModule, { style: "markdown" });
     const skillTxt = formatModule(scannedModule, { style: "skill" });
@@ -184,7 +184,7 @@ This three-rule alignment (default-comparison + alphabetical + lowercase bool) i
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::{format_module, format_modules, format_schema, ModuleStyle, SchemaStyle};
+    use apcore_kit::toolkit::{format_module, format_modules, format_schema, ModuleStyle, SchemaStyle};
 
     let md_for_llm = format_module(&scanned_module, ModuleStyle::Markdown, true);
     let skill_text = format_module(&scanned_module, ModuleStyle::Skill, true);
@@ -225,7 +225,7 @@ This three-rule alignment (default-comparison + alphabetical + lowercase bool) i
 - None raised in the ordinary case — silently skips properties not found in `schema.properties`. TypeScript additionally throws a plain `Error` if `schema` is not cloneable via `structuredClone` (e.g. it contains a function or other non-serializable value).
 
 ### Returns
-- On success: an **enriched schema**, same shape as the input — verified against all three SDKs (`python/src/apcore_surfaces/toolkit/schema_utils.py:45-52`, `rust/src/toolkit/schema_utils.rs:17-46`, `typescript/src/toolkit/schema-utils.ts:26-48`), none of which mutate `schema`. **The input `schema` is never mutated; this function always returns a value, never `None`/`void`.** When at least one description is actually merged in, all three SDKs build and return a **new, independent deep copy** (Python `copy.deepcopy`, Rust `Value::clone`, TypeScript `structuredClone`) with the descriptions applied. As a fast path, when `descriptions` is empty or `schema` has no (non-empty) `"properties"` key, the original `schema` value/reference is returned as-is, unmodified — never copied *and* never edited in place.
+- On success: an **enriched schema**, same shape as the input — verified against all three SDKs (`python/src/apcore_kit/toolkit/schema_utils.py:45-52`, `rust/src/toolkit/schema_utils.rs:17-46`, `typescript/src/toolkit/schema-utils.ts:26-48`), none of which mutate `schema`. **The input `schema` is never mutated; this function always returns a value, never `None`/`void`.** When at least one description is actually merged in, all three SDKs build and return a **new, independent deep copy** (Python `copy.deepcopy`, Rust `Value::clone`, TypeScript `structuredClone`) with the descriptions applied. As a fast path, when `descriptions` is empty or `schema` has no (non-empty) `"properties"` key, the original `schema` value/reference is returned as-is, unmodified — never copied *and* never edited in place.
 
 ### Properties
 - async: false

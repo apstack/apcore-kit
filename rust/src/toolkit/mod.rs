@@ -26,7 +26,7 @@
 //! `scanner` module path — import from the crate root or `http_verb_map`:
 //!
 //! ```
-//! use apcore_surfaces::toolkit::{generate_suggested_alias, has_path_params, resolve_http_verb, SCANNER_VERB_MAP};
+//! use apcore_kit::toolkit::{generate_suggested_alias, has_path_params, resolve_http_verb, SCANNER_VERB_MAP};
 //!
 //! assert_eq!(resolve_http_verb("POST", false), "create");
 //! assert!(has_path_params("/tasks/{id}"));

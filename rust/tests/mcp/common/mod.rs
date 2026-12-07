@@ -52,8 +52,8 @@ pub fn fixtures_dir() -> Option<PathBuf> {
 /// than no report.
 fn candidates() -> Vec<PathBuf> {
     let mut out =
-        vec![PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")).join("conformance/mcp/fixtures")];
-    let mut dir: PathBuf = env!("APCORE_SURFACES_FIXTURE_ROOT").into();
+        vec![PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/mcp/fixtures")];
+    let mut dir: PathBuf = env!("APCORE_KIT_FIXTURE_ROOT").into();
     for _ in 0..=MAX_ASCENT {
         out.push(
             FIXTURE_SUBPATH
@@ -96,7 +96,7 @@ fn search_report(name: &str) -> String {
     out.push_str(&format!(
         "  ancestors of {} searched for {}:
 ",
-        env!("APCORE_SURFACES_FIXTURE_ROOT"),
+        env!("APCORE_KIT_FIXTURE_ROOT"),
         FIXTURE_SUBPATH.join("/"),
     ));
     for candidate in candidates() {

@@ -18,11 +18,11 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.testclient import TestClient
 
-from apcore_surfaces.mcp.auth.jwt import JWTAuthenticator
-from apcore_surfaces.mcp.auth.middleware import AuthMiddleware, auth_identity_var
-from apcore_surfaces.mcp.explorer import create_explorer_mount
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.auth.jwt import JWTAuthenticator
+from apcore_kit.mcp.auth.middleware import AuthMiddleware, auth_identity_var
+from apcore_kit.mcp.explorer import create_explorer_mount
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
 
 from tests._paths import PYTHON_ROOT
 

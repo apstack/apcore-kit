@@ -33,7 +33,7 @@ Open http://127.0.0.1:8000/explorer/ — you should see all 5 tools.
 ## Run class-based modules only
 
 ```bash
-python -m apcore_surfaces.mcp \
+python -m apcore_kit.mcp \
   --extensions-dir ./python/examples/mcp/extensions \
   --transport streamable-http \
   --explorer --allow-execute

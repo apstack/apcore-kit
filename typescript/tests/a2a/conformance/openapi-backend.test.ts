@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "@sinclair/typebox";
 import { ACL, FunctionModule, Registry, createIdentity } from "apcore-js";
-import { cloneModule, type ScannedModule } from "apcore-surfaces/toolkit";
+import { cloneModule, type ScannedModule } from "apcore-kit/toolkit";
 import type { AgentCard } from "@a2a-js/sdk";
 import { AgentCardBuilder } from "../../../src/a2a/adapters/agent-card.js";
 import { SkillMapper } from "../../../src/a2a/adapters/skill-mapper.js";

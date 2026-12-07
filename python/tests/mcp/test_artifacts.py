@@ -3,12 +3,12 @@ from __future__ import annotations
 import pytest
 from apcore import Identity
 
-from apcore_surfaces.mcp.artifacts import ARTIFACT_URI_PREFIX, MCPArtifactStore
+from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX, MCPArtifactStore
 
 
 def test_artifact_scope_expiry_and_bounds(monkeypatch):
     now = 100.0
-    monkeypatch.setattr("apcore_surfaces.mcp.artifacts.monotonic", lambda: now)
+    monkeypatch.setattr("apcore_kit.mcp.artifacts.monotonic", lambda: now)
     owner = Identity("agent", "agent", scopes=("media.read",), issuer="auth")
     narrower = Identity("agent", "agent", scopes=(), issuer="auth")
     peer = Identity("peer", "agent", scopes=("media.read",), issuer="auth")

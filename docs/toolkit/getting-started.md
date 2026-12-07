@@ -1,5 +1,5 @@
 ---
-description: "Install the Toolkit surface of apcore-surfaces (Python/TypeScript/Rust) and build a custom scanner to extract metadata and generate AI-perceivable outputs."
+description: "Install the Toolkit surface of apcore-kit (Python/TypeScript/Rust) and build a custom scanner to extract metadata and generate AI-perceivable outputs."
 ---
 
 # Toolkit quickstart
@@ -33,27 +33,27 @@ package and import names.
 === "Python"
 
     ```bash
-    pip install apcore-surfaces
+    pip install apcore-kit
     ```
 
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     ```
 
 === "Rust"
 
     ```toml
     [dependencies]
-    apcore-surfaces = "0.1"
+    apcore-kit = "0.1"
     ```
 
     Enable `http-proxy` to use `HTTPProxyRegistryWriter`:
 
     ```toml
     [dependencies]
-    apcore-surfaces = { version = "0.1", features = ["http-proxy"] }
+    apcore-kit = { version = "0.1", features = ["http-proxy"] }
     ```
 
 ---
@@ -65,7 +65,7 @@ The `BaseScanner` provides the foundation for extracting metadata from any frame
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import BaseScanner, ScannedModule
+    from apcore_kit.toolkit import BaseScanner, ScannedModule
 
     class MyScanner(BaseScanner):
         def scan(self, **kwargs):
@@ -91,7 +91,7 @@ The `BaseScanner` provides the foundation for extracting metadata from any frame
 === "TypeScript"
 
     ```typescript
-    import { BaseScanner, ScannedModule, createScannedModule } from "apcore-surfaces/toolkit";
+    import { BaseScanner, ScannedModule, createScannedModule } from "apcore-kit/toolkit";
 
     class MyScanner extends BaseScanner {
       scan(): ScannedModule[] {
@@ -156,7 +156,7 @@ Generates `.binding.yaml` files for `apcore.BindingLoader`.
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import YAMLWriter
+    from apcore_kit.toolkit import YAMLWriter
 
     writer = YAMLWriter()
     writer.write(modules, output_dir="./bindings")
@@ -165,7 +165,7 @@ Generates `.binding.yaml` files for `apcore.BindingLoader`.
 === "TypeScript"
 
     ```typescript
-    import { YAMLWriter } from "apcore-surfaces/toolkit";
+    import { YAMLWriter } from "apcore-kit/toolkit";
 
     const writer = new YAMLWriter();
     writer.write(modules, "./bindings");
@@ -178,7 +178,7 @@ Generates decorator-based wrapper files for your language.
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import PythonWriter
+    from apcore_kit.toolkit import PythonWriter
 
     writer = PythonWriter()
     writer.write(modules, output_dir="./generated")
@@ -187,7 +187,7 @@ Generates decorator-based wrapper files for your language.
 === "TypeScript"
 
     ```typescript
-    import { TypeScriptWriter } from "apcore-surfaces/toolkit";
+    import { TypeScriptWriter } from "apcore-kit/toolkit";
 
     const writer = new TypeScriptWriter();
     writer.write(modules, "./generated");
@@ -201,7 +201,7 @@ Registers modules directly into an active `apcore.Registry`.
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.toolkit import RegistryWriter
+    from apcore_kit.toolkit import RegistryWriter
 
     registry = Registry()
     writer = RegistryWriter()
@@ -212,7 +212,7 @@ Registers modules directly into an active `apcore.Registry`.
 
     ```typescript
     import { Registry } from "apcore-js";
-    import { RegistryWriter } from "apcore-surfaces/toolkit";
+    import { RegistryWriter } from "apcore-kit/toolkit";
 
     const registry = new Registry();
     const writer = new RegistryWriter();
@@ -232,7 +232,7 @@ Flatten complex models into scalar keyword arguments, perfect for MCP (Model Con
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import flatten_pydantic_params, resolve_target
+    from apcore_kit.toolkit import flatten_pydantic_params, resolve_target
 
     # Resolve a target string to a callable
     func = resolve_target("myapp.views:create_task")
@@ -244,7 +244,7 @@ Flatten complex models into scalar keyword arguments, perfect for MCP (Model Con
 === "TypeScript"
 
     ```typescript
-    import { resolveTarget } from "apcore-surfaces/toolkit";
+    import { resolveTarget } from "apcore-kit/toolkit";
 
     // Resolve a target string to a callable (resolveTarget is async)
     const func = await resolveTarget("myapp/views:createTask") as (input: Record<string, unknown>) => unknown;
@@ -261,7 +261,7 @@ Extract JSON Schemas directly from OpenAPI operation objects.
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit.openapi import extract_input_schema, extract_output_schema
+    from apcore_kit.toolkit.openapi import extract_input_schema, extract_output_schema
 
     input_schema = extract_input_schema(operation, openapi_doc)
     output_schema = extract_output_schema(operation, openapi_doc)
@@ -270,7 +270,7 @@ Extract JSON Schemas directly from OpenAPI operation objects.
 === "TypeScript"
 
     ```typescript
-    import { extractInputSchema, extractOutputSchema } from "apcore-surfaces/toolkit";
+    import { extractInputSchema, extractOutputSchema } from "apcore-kit/toolkit";
 
     const inputSchema = extractInputSchema(operation, openapiDoc);
     const outputSchema = extractOutputSchema(operation, openapiDoc);
@@ -292,7 +292,7 @@ The toolkit includes a built-in `AIEnhancer` that calls any OpenAI-compatible lo
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import AIEnhancer
+    from apcore_kit.toolkit import AIEnhancer
 
     if AIEnhancer.is_enabled():
         enhancer = AIEnhancer()
@@ -302,7 +302,7 @@ The toolkit includes a built-in `AIEnhancer` that calls any OpenAI-compatible lo
 === "TypeScript"
 
     ```typescript
-    import { AIEnhancer } from "apcore-surfaces/toolkit";
+    import { AIEnhancer } from "apcore-kit/toolkit";
 
     if (AIEnhancer.isEnabled()) {
       const enhancer = new AIEnhancer();

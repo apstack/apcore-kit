@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use apcore_surfaces::toolkit::{
+use apcore_kit::toolkit::{
     extract_path_param_names, generate_suggested_alias, get_writer, has_path_params,
     resolve_http_verb, substitute_path_params, InvalidFormatError, OutputFormat, SCANNER_VERB_MAP,
     VERSION,

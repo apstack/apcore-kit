@@ -152,7 +152,7 @@ export function parseBindingDocument(
  *
  * @example
  * ```ts
- * import { BindingParser } from 'apcore-surfaces/toolkit/browser';
+ * import { BindingParser } from 'apcore-kit/toolkit/browser';
  *
  * const resp = await fetch('/api/bindings.yaml');
  * const doc  = yaml.load(await resp.text());

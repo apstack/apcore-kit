@@ -14,7 +14,7 @@ import release
 
 
 def make_plan(versions, commit="a" * 40):
-    tags = {sdk: f"surfaces/{sdk}/v{version}" for sdk, version in versions.items()}
+    tags = {sdk: f"kit/{sdk}/v{version}" for sdk, version in versions.items()}
     return {"package": release.NAME, "commit": commit, "versions": versions, "tags": tags}
 
 
@@ -37,19 +37,19 @@ class ReleaseVerificationTests(unittest.TestCase):
 
     def test_candidate_filename_follows_each_registry(self):
         names = release.artifact_names("0.1.0-rc.2")
-        self.assertEqual(names["pypi"][0], "apcore_surfaces-0.1.0rc2-py3-none-any.whl")
-        self.assertEqual(names["npm"][0], "apcore-surfaces-0.1.0-rc.2.tgz")
+        self.assertEqual(names["pypi"][0], "apcore_kit-0.1.0rc2-py3-none-any.whl")
+        self.assertEqual(names["npm"][0], "apcore-kit-0.1.0-rc.2.tgz")
 
     def test_candidate_switch_preserves_extras_markers_and_features(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             python = root / "pyproject.toml"
             rust = root / "Cargo.toml"
-            python.write_text('''[project]\ndependencies = ["apcore-surfaces[mcp,a2a]>=0.1.0,<0.2; python_version >= '3.11'"]\n''')
-            rust.write_text('[dependencies]\napcore-surfaces = { version = "0.1", features = ["mcp"] }\n')
+            python.write_text('''[project]\ndependencies = ["apcore-kit[mcp,a2a]>=0.1.0,<0.2; python_version >= '3.11'"]\n''')
+            rust.write_text('[dependencies]\napcore-kit = { version = "0.1", features = ["mcp"] }\n')
             for manifest in (python, rust):
                 release.allow_prerelease(manifest, "0.1.0-rc.2")
-            self.assertIn("apcore-surfaces[mcp,a2a]==0.1.0rc2; python_version", python.read_text())
+            self.assertIn("apcore-kit[mcp,a2a]==0.1.0rc2; python_version", python.read_text())
             self.assertIn('version = "=0.1.0-rc.2", features = ["mcp"]', rust.read_text())
 
     def test_partial_publication_and_retry_are_reported_by_registry(self):
@@ -104,7 +104,7 @@ class ReleaseVerificationTests(unittest.TestCase):
         invalid_manifests = (
             {**manifest, "files": {**manifest["files"], "npm": self.manifest["files"]["npm"]}},
             {**manifest, "versions": {"python": "0.1.0"}},
-            {**manifest, "files": {"pypi": {"apcore_surfaces-0.1.0.tar.gz": "a" * 64}}},
+            {**manifest, "files": {"pypi": {"apcore_kit-0.1.0.tar.gz": "a" * 64}}},
         )
         for invalid in invalid_manifests:
             with self.subTest(invalid=invalid), patch.object(release, "registry_files") as files:
@@ -118,9 +118,9 @@ class ReleasePlanTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(directory)
         self.enterContext(patch.object(release, "ROOT", self.root))
-        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-surfaces"\nversion = "0.1.1"\n')
-        self.write_file("rust/Cargo.toml", '[package]\nname = "apcore-surfaces"\nversion = "0.1.0"\n')
-        self.write_file("typescript/package.json", '{"name":"apcore-surfaces","version":"0.1.0"}\n')
+        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-kit"\nversion = "0.1.1"\n')
+        self.write_file("rust/Cargo.toml", '[package]\nname = "apcore-kit"\nversion = "0.1.0"\n')
+        self.write_file("typescript/package.json", '{"name":"apcore-kit","version":"0.1.0"}\n')
         self.write_file(release.EXPLORER, "canonical Explorer fixture")
         self.git("init", "-q")
         self.git("add", ".")
@@ -144,26 +144,26 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertEqual(release.release_plan(expected["tags"]), expected)
 
     def test_tag_must_match_the_version_in_the_tagged_manifest(self):
-        tag = "surfaces/python/v0.1.2"
+        tag = "kit/python/v0.1.2"
         self.git("tag", tag)
-        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-surfaces"\nversion = "0.1.2"\n')
+        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-kit"\nversion = "0.1.2"\n')
         with self.assertRaisesRegex(ValueError, "pyproject.toml"):
             release.release_plan({"python": tag})
 
     def test_tag_must_resolve_to_the_selected_commit(self):
-        tag = "surfaces/python/v0.1.1"
+        tag = "kit/python/v0.1.1"
         self.git("tag", tag)
         self.git("commit", "--allow-empty", "-qm", "Another commit with the same version")
         with self.assertRaisesRegex(ValueError, "does not resolve to checked-out commit"):
             release.release_plan({"python": tag})
 
     def test_python_candidate_manifest_uses_pep440_and_normalizes_for_tags(self):
-        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-surfaces"\nversion = "0.1.2rc1"\n')
+        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-kit"\nversion = "0.1.2rc1"\n')
         self.assertEqual(release.source_version("python"), "0.1.2-rc.1")
         self.assertEqual(release.source_version("rust"), "0.1.0")
 
     def test_python_patch_records_and_reuses_only_selected_packages(self):
-        tag = "surfaces/python/v0.1.1"
+        tag = "kit/python/v0.1.1"
         self.git("tag", "-am", "Python patch", tag)
         tags = json.dumps({"python": tag})
         directory = self.root / "dist"
@@ -171,7 +171,7 @@ class ReleasePlanTests(unittest.TestCase):
         wheel, sdist = release.artifact_names("0.1.1")["pypi"]
         explorer = (self.root / release.EXPLORER).read_bytes()
         with zipfile.ZipFile(directory / wheel, "w") as archive:
-            archive.writestr("apcore_surfaces/a2a/explorer/index.html", explorer)
+            archive.writestr("apcore_kit/a2a/explorer/index.html", explorer)
         with tarfile.open(directory / sdist, "w:gz") as archive:
             entry = tarfile.TarInfo(f"{sdist.removesuffix('.tar.gz')}/{release.EXPLORER}")
             entry.size = len(explorer)
@@ -186,9 +186,9 @@ class ReleasePlanTests(unittest.TestCase):
         with patch("sys.argv", ["release.py", "verify-local", str(manifest_path), tags]):
             self.assertEqual(release.main(), 0)
 
-        (directory / "apcore-surfaces-0.1.0.crate").write_bytes(b"Unselected distribution")
+        (directory / "apcore-kit-0.1.0.crate").write_bytes(b"Unselected distribution")
         with patch("sys.argv", ["release.py", "verify-local", str(manifest_path)]):
-            with self.assertRaisesRegex(ValueError, "extra:.*apcore-surfaces-0.1.0.crate"):
+            with self.assertRaisesRegex(ValueError, "extra:.*apcore-kit-0.1.0.crate"):
                 release.main()
 
     def test_rust_archive_requires_the_canonical_conformance_files(self):

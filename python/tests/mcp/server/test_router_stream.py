@@ -7,8 +7,8 @@ from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock
 
-from apcore_surfaces.mcp.helpers import MCP_PROGRESS_KEY
-from apcore_surfaces.mcp.server.router import ExecutionRouter, _deep_merge
+from apcore_kit.mcp.helpers import MCP_PROGRESS_KEY
+from apcore_kit.mcp.server.router import ExecutionRouter, _deep_merge
 
 # ---------------------------------------------------------------------------
 # Stub executors

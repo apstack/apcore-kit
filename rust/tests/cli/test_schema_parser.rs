@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use apcore_surfaces::cli::schema_parser::{
+use apcore_kit::cli::schema_parser::{
     reconvert_enum_values, schema_to_clap_args, SchemaParserError,
 };
 use serde_json::{json, Value};

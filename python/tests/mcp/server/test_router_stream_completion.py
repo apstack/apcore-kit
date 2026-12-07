@@ -16,11 +16,11 @@ from mcp import ClientSession
 from mcp.types import CallToolResult
 from pydantic import BaseModel
 
-from apcore_surfaces.mcp import APCoreMCP
-from apcore_surfaces.mcp.helpers import report_progress
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import TransportManager
+from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp.helpers import report_progress
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import TransportManager
 
 _HAS_COMPLETION = callable(getattr(Executor, "stream_with_completion", None))
 

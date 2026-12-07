@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-import apcore_surfaces.mcp
+import apcore_kit.mcp
 
 
 class _FakeRegistry:
@@ -54,7 +54,7 @@ class TestLoadConfigBusOverridesScalars:
 
         with patch("apcore.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=False,
@@ -76,7 +76,7 @@ class TestLoadConfigBusOverridesScalars:
         fake_cfg = _FakeConfig({"mcp.port": "8080"})
         with patch("apcore.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=False,
@@ -87,7 +87,7 @@ class TestLoadConfigBusOverridesScalars:
         fake_cfg = _FakeConfig({"mcp.port": "not-a-number"})
         with patch("apcore.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=False,
@@ -98,7 +98,7 @@ class TestLoadConfigBusOverridesScalars:
         fake_cfg = _FakeConfig({})
         with patch("apcore.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=False,
@@ -120,7 +120,7 @@ class TestLoadConfigBusOverridesScalars:
             return real_import(name, *args, **kwargs)
 
         with patch("builtins.__import__", side_effect=fake_import):
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=True,
@@ -142,7 +142,7 @@ class TestLoadConfigBusOverridesPipelineFlag:
         ):
             mock_cfg_cls.load.return_value = fake_cfg
             mock_build.return_value = "BUILT"
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=False,
@@ -158,7 +158,7 @@ class TestLoadConfigBusOverridesPipelineFlag:
         ):
             mock_cfg_cls.load.return_value = fake_cfg
             mock_build.return_value = "BUILT"
-            result = apcore_surfaces.mcp._load_config_bus_overrides(
+            result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
                 strategy=None,
                 load_pipeline=True,

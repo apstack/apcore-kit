@@ -1,18 +1,18 @@
-use apcore_surfaces::mcp::server::router::{ExecutionRouter, OutputFormat};
+use apcore_kit::mcp::server::router::{ExecutionRouter, OutputFormat};
 use async_trait::async_trait;
 use serde_json::json;
 
 struct MockExecutor;
 
 #[async_trait]
-impl apcore_surfaces::mcp::server::router::Executor for MockExecutor {
+impl apcore_kit::mcp::server::router::Executor for MockExecutor {
     async fn call_async(
         &self,
         _module_id: &str,
         inputs: &serde_json::Value,
         _context: Option<&serde_json::Value>,
         _version_hint: Option<&str>,
-    ) -> Result<serde_json::Value, apcore_surfaces::mcp::server::router::ExecutorError> {
+    ) -> Result<serde_json::Value, apcore_kit::mcp::server::router::ExecutorError> {
         Ok(inputs.clone())
     }
 }

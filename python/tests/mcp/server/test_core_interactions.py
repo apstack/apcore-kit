@@ -8,10 +8,10 @@ from apcore import Context, Executor, Registry
 from mcp import ClientSession, types
 from pydantic import BaseModel
 
-from apcore_surfaces.mcp.server.async_task_bridge import AsyncTaskBridge
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
-from apcore_surfaces.mcp.server.transport import TransportManager
+from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.server.transport import TransportManager
 
 pytestmark = pytest.mark.skipif(
     not hasattr(Context, "with_progress_reporter") or not hasattr(Context, "with_elicitation_handler"),

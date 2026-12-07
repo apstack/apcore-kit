@@ -80,10 +80,10 @@ Semantic verb naming (`POST /tasks` → `tasks create` rather than `tasks.post`)
 === "Python"
 
     ```
-    python/src/apcore_surfaces/cli/openapi_cmd.py    register_openapi_command (new)
-    python/src/apcore_surfaces/cli/openapi_source.py load_openapi_source, detect_proxy_hazards (new)
-    python/src/apcore_surfaces/cli/factory.py        registrar table entry
-    python/src/apcore_surfaces/cli/builtin_group.py  APCLI_SUBCOMMAND_NAMES
+    python/src/apcore_kit/cli/openapi_cmd.py    register_openapi_command (new)
+    python/src/apcore_kit/cli/openapi_source.py load_openapi_source, detect_proxy_hazards (new)
+    python/src/apcore_kit/cli/factory.py        registrar table entry
+    python/src/apcore_kit/cli/builtin_group.py  APCLI_SUBCOMMAND_NAMES
     ```
 
 === "TypeScript"
@@ -371,7 +371,7 @@ Fetching a document over `http(s)://` is an optional dependency upstream, and ea
 | SDK | Upstream gate | Required change |
 |-----|--------------|-----------------|
 | Python | `load_spec` imports `httpx` lazily | The `cli` extra includes `httpx` |
-| TypeScript | `loadSpec` is always exported | Import from `apcore-surfaces/toolkit` |
+| TypeScript | `loadSpec` is always exported | Import from `apcore-kit/toolkit` |
 | Rust | `load_spec` is gated by `http-proxy` | The `cli` feature enables `http-proxy` |
 
 Local-file scanning and both writers need none of this. An SDK that cannot reach the HTTP path MUST fail with an actionable message naming the missing extra or feature, never with a bare `ImportError` or a missing-symbol link error.

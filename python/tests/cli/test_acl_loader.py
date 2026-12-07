@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.acl_loader import (
+from apcore_kit.cli.acl_loader import (
     ACL_AUDIT_ENABLED_ENV_VAR,
     ACL_AUDIT_INCLUDE_DENIED_ENV_VAR,
     ACL_ROOT_ENV_VAR,
@@ -33,10 +33,10 @@ from apcore_surfaces.cli.acl_loader import (
     set_cli_acl,
     set_cli_identity,
 )
-from apcore_surfaces.cli.cli import set_audit_logger
-from apcore_surfaces.cli.config import ConfigResolver
-from apcore_surfaces.cli.factory import create_cli
-from apcore_surfaces.cli.security.audit import ACL_AUDIT_ENTRY_FIELDS, AuditLogger
+from apcore_kit.cli.cli import set_audit_logger
+from apcore_kit.cli.config import ConfigResolver
+from apcore_kit.cli.factory import create_cli
+from apcore_kit.cli.security.audit import ACL_AUDIT_ENTRY_FIELDS, AuditLogger
 
 _VALID_ACL = """\
 default_effect: deny
@@ -416,9 +416,9 @@ class TestFactoryWiring:
         """FE-15a needs neither registry nor executor."""
         import click
 
-        from apcore_surfaces.cli.builtin_group import ApcliGroup
-        from apcore_surfaces.cli.exposure import ExposureFilter
-        from apcore_surfaces.cli.factory import _register_apcli_subcommands
+        from apcore_kit.cli.builtin_group import ApcliGroup
+        from apcore_kit.cli.exposure import ExposureFilter
+        from apcore_kit.cli.factory import _register_apcli_subcommands
 
         group = click.Group(name="apcli")
         _register_apcli_subcommands(
@@ -484,7 +484,7 @@ class TestStrategyBypassWarning:
     @pytest.mark.parametrize("strategy", ["internal", "testing", "minimal"])
     def test_warns_for_acl_dropping_strategies(self, strategy, capsys):
         """T-ACL-25: the warning names the *configured* ACL."""
-        from apcore_surfaces.cli.strategy import warn_if_acl_bypassed
+        from apcore_kit.cli.strategy import warn_if_acl_bypassed
 
         set_cli_acl(object())
         warn_if_acl_bypassed(strategy)
@@ -494,14 +494,14 @@ class TestStrategyBypassWarning:
 
     @pytest.mark.parametrize("strategy", ["standard", "performance", None, ""])
     def test_silent_for_acl_preserving_strategies(self, strategy, capsys):
-        from apcore_surfaces.cli.strategy import warn_if_acl_bypassed
+        from apcore_kit.cli.strategy import warn_if_acl_bypassed
 
         set_cli_acl(object())
         warn_if_acl_bypassed(strategy)
         assert capsys.readouterr().err == ""
 
     def test_silent_when_no_acl_attached(self, capsys):
-        from apcore_surfaces.cli.strategy import warn_if_acl_bypassed
+        from apcore_kit.cli.strategy import warn_if_acl_bypassed
 
         set_cli_acl(None)
         warn_if_acl_bypassed("testing")
@@ -799,7 +799,7 @@ class TestAuditWiring:
         """`log_acl_decision` applies no policy of its own — §4.8's split."""
         from apcore import AuditEntry
 
-        from apcore_surfaces.cli.cli import get_audit_logger
+        from apcore_kit.cli.cli import get_audit_logger
 
         get_audit_logger().log_acl_decision(
             AuditEntry(

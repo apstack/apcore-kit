@@ -122,7 +122,7 @@ The single-file UI provides:
 === "Python"
 
     ```
-    apcore_surfaces/a2a/explorer/index.html  # in the wheel
+    apcore_kit/a2a/explorer/index.html  # in the wheel
     ```
 
 === "TypeScript"
@@ -265,7 +265,7 @@ This means any `GET {explorer_prefix}/*` request bypasses JWT validation.
 === "Python"
 
     ```
-    python/src/apcore_surfaces/a2a/explorer/
+    python/src/apcore_kit/a2a/explorer/
         __init__.py    # create_explorer_mount()
         index.html     # Self-contained Explorer UI
     ```

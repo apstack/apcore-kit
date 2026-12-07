@@ -1,8 +1,8 @@
-"""Tests for apcore_surfaces.toolkit.openapi — OpenAPI utilities."""
+"""Tests for apcore_kit.toolkit.openapi — OpenAPI utilities."""
 
 from __future__ import annotations
 
-from apcore_surfaces.toolkit.openapi import (
+from apcore_kit.toolkit.openapi import (
     _deep_resolve_refs,
     deep_resolve_refs,
     extract_input_schema,
@@ -113,7 +113,7 @@ class TestExtractInputSchemaParametersGuard:
         import logging
 
         operation = {"parameters": {"name": "x", "in": "query"}}  # malformed: object, not list
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             schema = extract_input_schema(operation, openapi_doc=None)
         assert schema == {"type": "object", "properties": {}, "required": []}
         assert "parameters" in caplog.text.lower()
@@ -302,7 +302,7 @@ class TestDeepResolveRefsPublic:
         assert result == {"type": "string", "description": "A simple string"}
 
     def test_importable_from_package(self) -> None:
-        from apcore_surfaces.toolkit import deep_resolve_refs as public_fn
+        from apcore_kit.toolkit import deep_resolve_refs as public_fn
 
         assert callable(public_fn)
 

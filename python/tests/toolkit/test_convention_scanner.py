@@ -5,8 +5,8 @@ import sys
 
 import pytest
 from unittest.mock import patch
-from apcore_surfaces.toolkit.convention_scanner import ConventionScanner
-from apcore_surfaces.toolkit.scanner import BaseScanner
+from apcore_kit.toolkit.convention_scanner import ConventionScanner
+from apcore_kit.toolkit.scanner import BaseScanner
 
 
 @pytest.fixture
@@ -138,7 +138,7 @@ class TestConventionScannerFailureLogging:
 
     def test_import_failure_log_includes_traceback(self, scanner, tmp_path, caplog):
         (tmp_path / "broken.py").write_text("def _bang():\n    raise RuntimeError('kaboom at import')\n\n_bang()\n")
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
             scanner.scan(tmp_path)
 
         failure_records = [r for r in caplog.records if "failed to scan" in r.getMessage()]

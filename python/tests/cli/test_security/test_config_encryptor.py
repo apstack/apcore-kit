@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.cli.security.config_encryptor import ConfigDecryptionError, ConfigEncryptor
+from apcore_kit.cli.security.config_encryptor import ConfigDecryptionError, ConfigEncryptor
 
 
 class TestConfigEncryptor:
@@ -273,7 +273,7 @@ class TestConfigEncryptor:
         enc = ConfigEncryptor()
         with (
             patch.object(enc, "_keyring_available", return_value=False),
-            caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.security"),
+            caplog.at_level(logging.WARNING, logger="apcore_kit.cli.security"),
         ):
             enc.store("auth.api_key", "secret123")
         warning_text = " ".join(rec.getMessage() for rec in caplog.records)

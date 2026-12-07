@@ -11,7 +11,7 @@ This page provides a detailed reference for all configuration options available 
 The CLI launches an MCP server from an extensions directory, an OpenAPI document, or both.
 
 !!! note "Versions in this reference"
-    `apcore-surfaces` `0.1.0` bundles the MCP adapter with Core `0.34.1` and the matching
+    `apcore-kit` `0.2.0` provides the MCP adapter with Core `>=0.34.1,<0.35` and the matching
     Toolkit in each language. The `--from-openapi` flags and the `mcp.openapi` Config Bus
     section are part of that package; the `mcp.acl` pattern-array closure is described in
     the Config Bus table. Module IDs emitted by the OpenAPI scanner are already in apcore's
@@ -103,7 +103,7 @@ The unified entry point — configure once, use everywhere.
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import APCoreMCP
+    from apcore_kit.mcp import APCoreMCP
 
     mcp = APCoreMCP(
         "./extensions",              # path, Registry, or Executor
@@ -123,7 +123,7 @@ The unified entry point — configure once, use everywhere.
         approval_handler=None,       # approval handler
         rich_description=False,      # v0.15+: render Tool.description as
                                      # the Toolkit Markdown when toolkit
-                                     # is installed (`pip install 'apcore-surfaces[mcp]'`).
+                                     # is installed (`pip install 'apcore-kit[mcp]'`).
     )
 
     # Launch as MCP server (blocking)
@@ -151,7 +151,7 @@ The unified entry point — configure once, use everywhere.
 === "TypeScript"
 
     ```typescript
-    import { APCoreMCP } from "apcore-surfaces/mcp";
+    import { APCoreMCP } from "apcore-kit/mcp";
 
     const mcp = new APCoreMCP("./extensions", {
       name: "apcore-mcp",
@@ -190,7 +190,7 @@ The unified entry point — configure once, use everywhere.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::mcp::{APCoreMCP, ServeOptions};
+    use apcore_kit::mcp::{APCoreMCP, ServeOptions};
 
     let mcp = APCoreMCP::builder()
         .backend("./extensions")             // path, Arc<Registry>, or Arc<Executor>
@@ -233,7 +233,7 @@ The function-based API is still fully supported for users who prefer it.
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import serve
+    from apcore_kit.mcp import serve
 
     serve(
         registry_or_executor,
@@ -252,7 +252,7 @@ The function-based API is still fully supported for users who prefer it.
 === "TypeScript"
 
     ```typescript
-    import { serve } from "apcore-surfaces/mcp";
+    import { serve } from "apcore-kit/mcp";
 
     await serve(registryOrExecutor, {
       transport: "stdio",            // "stdio" | "streamable-http" | "sse"
@@ -272,7 +272,7 @@ The function-based API is still fully supported for users who prefer it.
     ```rust
     use std::sync::Arc;
     use apcore::{config::Config, executor::Executor};
-    use apcore_surfaces::mcp::{serve, ServeConfig};
+    use apcore_kit::mcp::{serve, ServeConfig};
 
     // Construct the executor backend (only BackendSource::Executor is functional as of v0.15.0).
     let registry = Registry::new();
@@ -295,7 +295,7 @@ The `async_serve` function returns an embeddable ASGI application (Starlette) fo
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import async_serve
+    from apcore_kit.mcp import async_serve
 
     async with async_serve(
         registry_or_executor,
@@ -313,7 +313,7 @@ The `async_serve` function returns an embeddable ASGI application (Starlette) fo
 === "TypeScript"
 
     ```typescript
-    import { asyncServe } from "apcore-surfaces/mcp";
+    import { asyncServe } from "apcore-kit/mcp";
 
     const { handler, close } = await asyncServe(registryOrExecutor, {
       name: "apcore-mcp",
@@ -336,7 +336,7 @@ an explicit `strict` argument. Set `strict` to false for permissive conversion.
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import to_openai_tools
+    from apcore_kit.mcp import to_openai_tools
 
     tools = to_openai_tools(
         registry_or_executor,
@@ -350,7 +350,7 @@ an explicit `strict` argument. Set `strict` to false for permissive conversion.
 === "TypeScript"
 
     ```typescript
-    import { toOpenaiTools } from "apcore-surfaces/mcp";
+    import { toOpenaiTools } from "apcore-kit/mcp";
 
     const tools = toOpenaiTools(registryOrExecutor, {
       embedAnnotations: false,      // Append annotation hints to descriptions
@@ -363,7 +363,7 @@ an explicit `strict` argument. Set `strict` to false for permissive conversion.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::mcp::{to_openai_tools, OpenAIToolsConfig};
+    use apcore_kit::mcp::{to_openai_tools, OpenAIToolsConfig};
 
     // The free function takes a config struct; strict has no implicit default.
     let tools = to_openai_tools(executor, OpenAIToolsConfig {
@@ -393,8 +393,8 @@ By default, both `APCoreMCP` and the function-based `serve()` API leave tool out
     # Default: raw JSON (no formatter installed)
     mcp = APCoreMCP("./extensions")
 
-    # Opt into Markdown via the Toolkit (bundled in apcore-surfaces)
-    from apcore_surfaces.toolkit import to_markdown
+    # Opt into Markdown via the Toolkit (bundled in apcore-kit)
+    from apcore_kit.toolkit import to_markdown
     mcp = APCoreMCP("./extensions", output_formatter=to_markdown)
 
     # Custom formatter
@@ -417,7 +417,7 @@ By default, both `APCoreMCP` and the function-based `serve()` API leave tool out
     ```
 
 !!! note
-    Pre-0.10.0 builds defaulted `APCoreMCP` to Markdown via the Toolkit auto-wiring. CHANGELOG 0.10.0 changed the default to `None` (raw JSON). The Toolkit now ships inside `apcore-surfaces`, so opting in is just passing `to_markdown`.
+    Pre-0.10.0 builds defaulted `APCoreMCP` to Markdown via the Toolkit auto-wiring. CHANGELOG 0.10.0 changed the default to `None` (raw JSON). The Toolkit now ships inside `apcore-kit`, so opting in is just passing `to_markdown`.
 
     **As of v0.15.0**, Markdown-rendered tool *descriptions* are a first-class
     feature again — opt in via `rich_description=True` (Python),
@@ -435,8 +435,8 @@ For HTTP-based transports, you can secure your endpoints using JWT Bearer tokens
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import APCoreMCP
-    from apcore_surfaces.mcp.auth import JWTAuthenticator
+    from apcore_kit.mcp import APCoreMCP
+    from apcore_kit.mcp.auth import JWTAuthenticator
 
     auth = JWTAuthenticator(key="your-secret-key")
     mcp = APCoreMCP("./extensions", authenticator=auth)
@@ -446,7 +446,7 @@ For HTTP-based transports, you can secure your endpoints using JWT Bearer tokens
 === "TypeScript"
 
     ```typescript
-    import { APCoreMCP, JWTAuthenticator } from "apcore-surfaces/mcp";
+    import { APCoreMCP, JWTAuthenticator } from "apcore-kit/mcp";
 
     const authenticator = new JWTAuthenticator({
       key: "your-secret-key",
@@ -476,8 +476,8 @@ interactive MCP clients.
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import serve
-    from apcore_surfaces.mcp.adapters import ElicitationApprovalHandler
+    from apcore_kit.mcp import serve
+    from apcore_kit.mcp.adapters import ElicitationApprovalHandler
 
     handler = ElicitationApprovalHandler()
     serve(registry, approval_handler=handler)   # serve() is synchronous in Python — do not await it
@@ -486,7 +486,7 @@ interactive MCP clients.
 === "TypeScript"
 
     ```typescript
-    import { serve, ElicitationApprovalHandler } from "apcore-surfaces/mcp";
+    import { serve, ElicitationApprovalHandler } from "apcore-kit/mcp";
 
     const handler = new ElicitationApprovalHandler();
     await serve(registry, { approvalHandler: handler });
@@ -495,7 +495,7 @@ interactive MCP clients.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::mcp::{APCoreMCP, ElicitationApprovalHandler};
+    use apcore_kit::mcp::{APCoreMCP, ElicitationApprovalHandler};
     use std::sync::Arc;
 
     let mcp = APCoreMCP::builder()
@@ -515,7 +515,7 @@ records a decision.
 === "Python"
 
     ```python
-    from apcore_surfaces.mcp import serve, InMemoryApprovalStore
+    from apcore_kit.mcp import serve, InMemoryApprovalStore
 
     store = InMemoryApprovalStore()
 
@@ -529,7 +529,7 @@ records a decision.
 === "TypeScript"
 
     ```typescript
-    import { serve, InMemoryApprovalStore } from "apcore-surfaces/mcp";
+    import { serve, InMemoryApprovalStore } from "apcore-kit/mcp";
 
     const store = new InMemoryApprovalStore();
 
@@ -545,7 +545,7 @@ records a decision.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::mcp::{APCoreMCP, InMemoryApprovalStore};
+    use apcore_kit::mcp::{APCoreMCP, InMemoryApprovalStore};
     use std::sync::Arc;
 
     let mcp = APCoreMCP::builder()

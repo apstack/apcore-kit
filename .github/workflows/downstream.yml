@@ -1,9 +1,9 @@
-name: Test Surfaces release consumers
+name: Test Kit release consumers
 
 on:
   workflow_call:
     inputs:
-      surfaces_ref:
+      kit_ref:
         required: true
         type: string
       versions:
@@ -85,12 +85,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.surfaces_ref }}
+          ref: ${{ inputs.kit_ref }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: inputs.install_mode == 'candidate'
         with:
-          name: surfaces-distributions
+          name: kit-distributions
           path: dist
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -119,14 +119,19 @@ jobs:
           consumers="$RUNNER_TEMP/consumers"
           fetch() {
             local owner=$1 project=$2 repository ref
+            local -a archive_paths=(--strip-components=1)
             repository="$owner/$project"
             case "$project" in
               callpact) repository=apstack/callpact ;;
               flowvane) repository=apstack/flowvane ;;
+              mcp-embedded-ui-python)
+                repository=apstack/mcp-embedded-ui
+                archive_paths=(--strip-components=2 --wildcards '*/python/*')
+                ;;
             esac
             ref=$(jq -er --arg project "$project" '.[$project] | select(type == "string" and test("\\A[0-9a-f]{40}\\z"))' <<< "$DOWNSTREAM_REFS")
             mkdir -p "$consumers/$project"
-            gh api "repos/$repository/tarball/$ref" | tar -xz --strip-components=1 -C "$consumers/$project"
+            gh api "repos/$repository/tarball/$ref" | tar -xz -C "$consumers/$project" "${archive_paths[@]}"
             printf 'Test commit %s for %s\n' "$ref" "$repository"
           }
           fetch apstack "$PROJECT"

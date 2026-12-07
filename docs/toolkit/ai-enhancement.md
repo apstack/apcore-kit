@@ -51,7 +51,7 @@ The toolkit exports a generic `Enhancer` protocol that any enhancement implement
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import Enhancer, ScannedModule
+    from apcore_kit.toolkit import Enhancer, ScannedModule
 
     # Enhancer is defined as:
     class Enhancer(Protocol):
@@ -63,7 +63,7 @@ The toolkit exports a generic `Enhancer` protocol that any enhancement implement
 === "TypeScript"
 
     ```typescript
-    import { Enhancer, ScannedModule } from "apcore-surfaces/toolkit";
+    import { Enhancer, ScannedModule } from "apcore-kit/toolkit";
 
     // Enhancer is defined as:
     interface Enhancer {
@@ -74,7 +74,7 @@ The toolkit exports a generic `Enhancer` protocol that any enhancement implement
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::{Enhancer, ScannedModule};
+    use apcore_kit::toolkit::{Enhancer, ScannedModule};
 
     // Enhancer is defined as:
     pub trait Enhancer: Send + Sync {
@@ -128,7 +128,7 @@ The toolkit exports a generic `Enhancer` protocol that any enhancement implement
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import AIEnhancer
+    from apcore_kit.toolkit import AIEnhancer
 
     scanner = MyFrameworkScanner()
     modules = scanner.scan()
@@ -143,7 +143,7 @@ The toolkit exports a generic `Enhancer` protocol that any enhancement implement
 === "TypeScript"
 
     ```typescript
-    import { AIEnhancer } from "apcore-surfaces/toolkit";
+    import { AIEnhancer } from "apcore-kit/toolkit";
 
     const scanner = new MyFrameworkScanner();
     let modules = scanner.scan();

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 from click.testing import CliRunner
 
-from apcore_surfaces.cli.cli import build_module_command, set_audit_logger
+from apcore_kit.cli.cli import build_module_command, set_audit_logger
 
 
 class TestMED1ExtensionsDirFlag:
@@ -15,7 +15,7 @@ class TestMED1ExtensionsDirFlag:
 
     def test_extensions_dir_flag_overrides_default(self, tmp_path):
         """--extensions-dir should point the registry to a custom path."""
-        from apcore_surfaces.cli.__main__ import _extract_argv_option
+        from apcore_kit.cli.__main__ import _extract_argv_option
 
         # Simulate: apcore-cli --extensions-dir /custom/path list
         result = _extract_argv_option(["--extensions-dir", str(tmp_path), "list"], "--extensions-dir")
@@ -23,14 +23,14 @@ class TestMED1ExtensionsDirFlag:
 
     def test_extensions_dir_flag_not_provided(self):
         """When --extensions-dir is omitted, return None."""
-        from apcore_surfaces.cli.__main__ import _extract_argv_option
+        from apcore_kit.cli.__main__ import _extract_argv_option
 
         result = _extract_argv_option(["list", "--format", "json"], "--extensions-dir")
         assert result is None
 
     def test_extensions_dir_flag_equals_syntax(self, tmp_path):
         """--extensions-dir=/custom/path syntax."""
-        from apcore_surfaces.cli.__main__ import _extract_argv_option
+        from apcore_kit.cli.__main__ import _extract_argv_option
 
         result = _extract_argv_option([f"--extensions-dir={tmp_path}", "list"], "--extensions-dir")
         assert result == str(tmp_path)
@@ -38,7 +38,7 @@ class TestMED1ExtensionsDirFlag:
     def test_extensions_dir_used_by_main(self, tmp_path):
         """Full CLI invocation with --extensions-dir uses the specified path."""
         # Create a valid extensions dir (empty is fine for list)
-        from apcore_surfaces.cli.__main__ import create_cli
+        from apcore_kit.cli.__main__ import create_cli
 
         cli = create_cli(extensions_dir=str(tmp_path))
         runner = CliRunner()
@@ -51,7 +51,7 @@ class TestMED1ExtensionsDirFlag:
             [
                 sys.executable,
                 "-m",
-                "apcore_surfaces.cli",
+                "apcore_kit.cli",
                 "--extensions-dir",
                 str(tmp_path),
                 "apcli",
@@ -129,7 +129,7 @@ class TestLOW2AuditLoggerCleanup:
         """set_audit_logger(None) properly clears the global."""
 
         set_audit_logger(MagicMock())
-        from apcore_surfaces.cli.security import audit as audit_mod
+        from apcore_kit.cli.security import audit as audit_mod
 
         assert audit_mod._audit_logger is not None
 
@@ -138,7 +138,7 @@ class TestLOW2AuditLoggerCleanup:
 
     def test_audit_logger_isolated_between_tests_1(self):
         """First test: logger should be None (not leaked from prior test)."""
-        from apcore_surfaces.cli.security import audit as audit_mod
+        from apcore_kit.cli.security import audit as audit_mod
 
         # If LOW-2 is fixed, this should be None unless explicitly set
         set_audit_logger(None)  # Ensure clean state
@@ -146,6 +146,6 @@ class TestLOW2AuditLoggerCleanup:
 
     def test_audit_logger_isolated_between_tests_2(self):
         """Second test: confirms no leak from test_1."""
-        from apcore_surfaces.cli.security import audit as audit_mod
+        from apcore_kit.cli.security import audit as audit_mod
 
         assert audit_mod._audit_logger is None

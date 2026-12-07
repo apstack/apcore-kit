@@ -38,7 +38,7 @@ The Core Dispatcher is the primary entry point for `apcore-cli`. It provides the
 
 ## 3. Module Path
 
-`python/src/apcore_surfaces/cli/cli.py`
+`python/src/apcore_kit/cli/cli.py`
 
 ---
 
@@ -237,7 +237,7 @@ the invocation. File input includes `@file` on object flags.
 
 ### 4.1 Class: `LazyModuleGroup`
 
-**File**: `python/src/apcore_surfaces/cli/cli.py`
+**File**: `python/src/apcore_kit/cli/cli.py`
 
 ```python
 class LazyModuleGroup(click.Group):
@@ -354,7 +354,7 @@ Logic steps:
 
 This feature spec intentionally does NOT duplicate the signature, logic steps, or cross-language equivalents block — duplicating them previously caused this section to drift two minor versions behind reality (the historical 8-parameter form was retained here long after `apcli`, `version`, `description`, `app`, and `allowed_prefixes` had landed in code). To fix this once, the per-parameter contract lives in §3 above (Contract block) and the procedural steps live in tech-design.md.
 
-**File:** `python/src/apcore_surfaces/cli/factory.py` (split out of `python/src/apcore_surfaces/cli/__main__.py` in v0.5.1+).
+**File:** `python/src/apcore_kit/cli/factory.py` (split out of `python/src/apcore_kit/cli/__main__.py` in v0.5.1+).
 
 **Purpose:** Factory function that assembles and returns the fully configured Click group. Separating construction from invocation enables library users to embed the CLI in a larger application and override settings (including the program name) without touching entry-point code.
 
@@ -364,7 +364,7 @@ This feature spec intentionally does NOT duplicate the signature, logic steps, o
 
 **Signature**: `main(prog_name: str | None = None) -> None`
 
-**File**: `python/src/apcore_surfaces/cli/__main__.py`
+**File**: `python/src/apcore_kit/cli/__main__.py`
 
 **Purpose**: Standard entry-point shim. Pre-extracts `--extensions-dir` from `argv` before Click parses (required because the registry must be instantiated before Click runs), then delegates to `create_cli()`.
 
@@ -454,7 +454,7 @@ This appendix enumerates the public symbols that embedders may rely on, with eac
 
 ### 8.1 `register_*_command` factory family
 
-All three SDKs export the per-subcommand registrar family (e.g. `register_list_command`, `register_describe_command`, `register_exec_command`, `register_validate_command`, `register_health_command`, `register_usage_command`, `register_enable_command`, `register_disable_command`, `register_reload_command`, `register_config_command`, `register_completion_command`, `register_pipeline_command`, `register_init_command`) plus the helper `configure_man_help`, as a public composition API for embedders building their own root command tree. See `features/builtin-group.md` §4.9 for the full split. Python parity with TS / Rust landed in v0.8.0 via `python/src/apcore_surfaces/cli/__init__.py` re-exports (D1-001).
+All three SDKs export the per-subcommand registrar family (e.g. `register_list_command`, `register_describe_command`, `register_exec_command`, `register_validate_command`, `register_health_command`, `register_usage_command`, `register_enable_command`, `register_disable_command`, `register_reload_command`, `register_config_command`, `register_completion_command`, `register_pipeline_command`, `register_init_command`) plus the helper `configure_man_help`, as a public composition API for embedders building their own root command tree. See `features/builtin-group.md` §4.9 for the full split. Python parity with TS / Rust landed in v0.8.0 via `python/src/apcore_kit/cli/__init__.py` re-exports (D1-001).
 
 <!-- Audit D4-W1 (2026-05-12): Six discovery-family registrars listed above ship as public
      composition API in v0.9 without per-symbol Contract blocks. Mirrors the deferral pattern
@@ -488,7 +488,7 @@ Maps to exit code 44.
 
 | Language | Public surface |
 |----------|---------------|
-| Python | `apcore_cli.EXIT_CODES` dict + `apcore_cli.exit_code_for_error(err)` helper (parity with TS `EXIT_CODES` / `exitCodeForError` and Rust `EXIT_*` constants in `src/lib.rs`). 24 `EXIT_*` constants exported from `python/src/apcore_surfaces/cli/exit_codes.py`. (D1-003) |
+| Python | `apcore_cli.EXIT_CODES` dict + `apcore_cli.exit_code_for_error(err)` helper (parity with TS `EXIT_CODES` / `exitCodeForError` and Rust `EXIT_*` constants in `src/lib.rs`). 24 `EXIT_*` constants exported from `python/src/apcore_kit/cli/exit_codes.py`. (D1-003) |
 | TypeScript | `EXIT_CODES` dict + `exitCodeForError(err)` helper exported from `errors.ts`. |
 | Rust | 24 `EXIT_*` constants in `src/lib.rs`; `exit_code_for_error(&Error)` helper. |
 

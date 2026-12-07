@@ -49,7 +49,7 @@ assertions. The resolved inputs also supply the
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit.openapi import extract_input_schema, extract_output_schema
+    from apcore_kit.toolkit.openapi import extract_input_schema, extract_output_schema
 
     # Load an OpenAPI spec
     openapi_spec = { ... }
@@ -72,7 +72,7 @@ assertions. The resolved inputs also supply the
 === "TypeScript"
 
     ```typescript
-    import { extractInputSchema, extractOutputSchema, createScannedModule } from "apcore-surfaces/toolkit";
+    import { extractInputSchema, extractOutputSchema, createScannedModule } from "apcore-kit/toolkit";
 
     // Load an OpenAPI spec
     const openapiSpec = { ... };

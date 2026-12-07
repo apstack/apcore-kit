@@ -8,7 +8,7 @@ import httpx
 import pytest
 from apcore import Registry
 
-from apcore_surfaces.a2a.openapi_backend import openapi_backend
+from apcore_kit.a2a.openapi_backend import openapi_backend
 
 _DOCUMENT = {
     "openapi": "3.1.0",

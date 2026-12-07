@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from apcore import ModuleAnnotations
 
-from apcore_surfaces.toolkit import (
+from apcore_kit.toolkit import (
     ScannedModule,
     format_module,
     format_modules,

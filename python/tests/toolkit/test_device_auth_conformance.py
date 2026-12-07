@@ -43,7 +43,7 @@ from urllib.parse import parse_qsl, unquote_plus
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit.auth import (
+from apcore_kit.toolkit.auth import (
     DeviceAuthClient,
     DeviceAuthConfig,
     DeviceCodeGrant,
@@ -60,7 +60,7 @@ from apcore_surfaces.toolkit.auth import (
     decode_response,
     discovery_candidates,
 )
-from apcore_surfaces.toolkit.auth.errors import (
+from apcore_kit.toolkit.auth.errors import (
     NO_METADATA,
     AuthorizationDeniedError,
     AuthorizationExpiredError,
@@ -445,7 +445,7 @@ def test_device_auth_discovery(case: dict[str, Any], caplog: pytest.LogCaptureFi
     config = DeviceAuthConfig(client_id="cid", **inp["config"])
     transport = _ScriptedTransport(discovery_responses=responses)
 
-    with caplog.at_level(logging.WARNING, logger="apcore_surfaces.toolkit"):
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.toolkit"):
         try:
             discovered = config.discover(transport=transport)
             accepted = True

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.mcp.openapi_backend import openapi_backend, project_module_id  # noqa: E402
+from apcore_kit.mcp.openapi_backend import openapi_backend, project_module_id  # noqa: E402
 
 _OK = {"responses": {"200": {"description": "ok"}}}
 

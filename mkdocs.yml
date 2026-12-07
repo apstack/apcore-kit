@@ -1,13 +1,13 @@
-site_name: APCore Surfaces
-site_description: Toolkit, MCP, A2A, and CLI integrations for the APCore runtime — Python, TypeScript, and Rust.
-site_url: https://surfaces.apstack.org/
-repo_url: https://github.com/apstack/apcore-surfaces
-repo_name: apstack/apcore-surfaces
+site_name: APCore Kit
+site_description: Core re-export plus Toolkit, MCP, A2A, and CLI integrations for the APCore runtime — Python, TypeScript, and Rust.
+site_url: https://kit.apstack.org/
+repo_url: https://github.com/apstack/apcore-kit
+repo_name: apstack/apcore-kit
 edit_uri: edit/main/docs/
 copyright: >-
   Part of the <a href="https://www.apstack.org/" target="_blank" rel="noopener">APStack</a> ecosystem &middot;
   <a href="https://apcore.apstack.org/" target="_blank" rel="noopener">APCore Runtime</a> &middot;
-  Licensed under <a href="https://github.com/apstack/apcore-surfaces/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+  Licensed under <a href="https://github.com/apstack/apcore-kit/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
 
 theme:
   name: material
@@ -52,8 +52,8 @@ exclude_docs: mcp/history/
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/apstack/apcore-surfaces
-      name: APCore Surfaces on GitHub
+      link: https://github.com/apstack/apcore-kit
+      name: APCore Kit on GitHub
     - icon: fontawesome/solid/globe
       link: https://www.apstack.org/
       name: APStack ecosystem
@@ -65,7 +65,7 @@ nav:
 - Home: index.html
 - Start Here:
   - Install and first run: getting-started.md
-  - How APCore Surfaces works: concepts.md
+  - How APCore Kit works: concepts.md
   - Choose your surface: choose-surface.md
   - Glossary: glossary.md
 - Toolkit:
@@ -187,6 +187,7 @@ nav:
   - Cross-SDK Conformance: toolkit/reference/conformance.md
   - Troubleshooting & FAQ: troubleshooting.md
 - Migration:
+  - Rename to APCore Kit: migration/rename-to-apcore-kit.md
   - Upgrade to the unified SDK: migration/unified-sdk.md
   - Release the SDKs: migration/releasing.md
 - Changelog: changelog.md

@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit.tui_view_model import Filter, Sort, ToneRule, TonePalette, format_view_model, modules_to_view_model
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.tui_view_model import Filter, Sort, ToneRule, TonePalette, format_view_model, modules_to_view_model
+from apcore_kit.toolkit.types import ScannedModule
 
 _CONFORMANCE_DIR = shared_fixtures("toolkit")
 

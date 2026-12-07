@@ -1,4 +1,4 @@
-"""Tests for the apcore-toolkit Markdown bridge (apcore_surfaces.mcp.markdown).
+"""Tests for the apcore-toolkit Markdown bridge (apcore_kit.mcp.markdown).
 
 Covers the [A-D-MD-3] never-raises contract, the [A-D-MD-5] memoized
 availability probe, and the [A-D-MD-8] ScannedModule field set.
@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from apcore_surfaces.mcp import markdown as md
+from apcore_kit.mcp import markdown as md
 
 
 @pytest.fixture(autouse=True)
@@ -23,12 +23,12 @@ def _clear_availability_cache() -> Any:
 
 
 def _block_toolkit_import(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make `from apcore_surfaces.toolkit import ...` raise ImportError."""
+    """Make `from apcore_kit.toolkit import ...` raise ImportError."""
     real_import = builtins.__import__
 
     def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "apcore_surfaces.toolkit" or name.startswith("apcore_surfaces.toolkit."):
-            raise ImportError("No module named 'apcore_surfaces.toolkit'")
+        if name == "apcore_kit.toolkit" or name.startswith("apcore_kit.toolkit."):
+            raise ImportError("No module named 'apcore_kit.toolkit'")
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
@@ -60,21 +60,21 @@ class TestADMD3NeverRaises:
     def test_returns_none_when_format_module_raises(
         self, simple_descriptor: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
         def boom(*args: Any, **kwargs: Any) -> str:
             raise RuntimeError("toolkit exploded")
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "format_module", boom)
+        monkeypatch.setattr(apcore_kit.toolkit, "format_module", boom)
 
         assert md.render_module_markdown(simple_descriptor) is None
 
     def test_returns_none_when_format_module_returns_a_non_string(
         self, simple_descriptor: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "format_module", lambda *a, **k: {"style": "json"})
+        monkeypatch.setattr(apcore_kit.toolkit, "format_module", lambda *a, **k: {"style": "json"})
 
         assert md.render_module_markdown(simple_descriptor) is None
 
@@ -98,7 +98,7 @@ class TestADMD5IsAvailable:
         real_import = builtins.__import__
 
         def counting_import(name: str, *args: Any, **kwargs: Any) -> Any:
-            if name == "apcore_surfaces.toolkit":
+            if name == "apcore_kit.toolkit":
                 calls.append(name)
             return real_import(name, *args, **kwargs)
 
@@ -117,9 +117,9 @@ class TestADMD5IsAvailable:
 
     def test_reports_false_when_the_renderer_is_not_callable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A broken install resolves the package but not a usable format_module."""
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "format_module", "not callable")
+        monkeypatch.setattr(apcore_kit.toolkit, "format_module", "not callable")
 
         assert md.is_available() is False
 
@@ -144,9 +144,9 @@ class TestADMD8ScannedModuleFields:
         """A ScannedModule declaring `warnings` with no default must still build."""
         import dataclasses
 
-        import apcore_surfaces.toolkit
+        import apcore_kit.toolkit
 
-        real = apcore_surfaces.toolkit.ScannedModule
+        real = apcore_kit.toolkit.ScannedModule
 
         @dataclasses.dataclass
         class NoDefaults:
@@ -165,11 +165,11 @@ class TestADMD8ScannedModuleFields:
             warnings: list[str]
             display: Any
 
-        monkeypatch.setattr(apcore_surfaces.toolkit, "ScannedModule", NoDefaults)
+        monkeypatch.setattr(apcore_kit.toolkit, "ScannedModule", NoDefaults)
         try:
             scanned = md.descriptor_to_scanned_module(simple_descriptor)
         finally:
-            monkeypatch.setattr(apcore_surfaces.toolkit, "ScannedModule", real)
+            monkeypatch.setattr(apcore_kit.toolkit, "ScannedModule", real)
 
         assert isinstance(scanned, NoDefaults)
         assert scanned.warnings == []

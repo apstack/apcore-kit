@@ -55,8 +55,8 @@ to these files.
 
 ## 3. Module Paths
 
-- `python/src/apcore_surfaces/cli/schema_parser.py` — Type mapping, option generation.
-- `python/src/apcore_surfaces/cli/ref_resolver.py` — `$ref` resolution, `allOf`/`anyOf`/`oneOf` flattening.
+- `python/src/apcore_kit/cli/schema_parser.py` — Type mapping, option generation.
+- `python/src/apcore_kit/cli/ref_resolver.py` — `$ref` resolution, `allOf`/`anyOf`/`oneOf` flattening.
 
 ---
 
@@ -180,7 +180,7 @@ resolve_node(node, defs, depth, max_depth, visited, module_id):
 
 ### 4.1 Function: `schema_to_click_options`
 
-**File**: `python/src/apcore_surfaces/cli/schema_parser.py`
+**File**: `python/src/apcore_kit/cli/schema_parser.py`
 
 **Signature**: `schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[click.Option]`
 
@@ -293,7 +293,7 @@ The `max_length` parameter defaults to 1000 and is configurable via `cli.help_te
 
 ### 4.7 Reference Resolution
 
-**File**: `python/src/apcore_surfaces/cli/ref_resolver.py`
+**File**: `python/src/apcore_kit/cli/ref_resolver.py`
 
 **Function**: `resolve_refs(schema: dict, max_depth: int = 32, module_id: str = "") -> dict`
 

@@ -1,7 +1,7 @@
 // apcore-cli — Integration tests for ConfigEncryptor.
 // Protocol spec: SEC-03
 
-use apcore_surfaces::cli::security::config_encryptor::{ConfigDecryptionError, ConfigEncryptor};
+use apcore_kit::cli::security::config_encryptor::{ConfigDecryptionError, ConfigEncryptor};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 

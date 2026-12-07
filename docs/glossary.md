@@ -1,12 +1,12 @@
 ---
-description: "Single-page glossary of APCore Surfaces terminology — surfaces, modules, tools, skills, commands, display overlay, conformance corpus — cross-linked to the authoritative pages."
+description: "Single-page glossary of APCore Kit terminology — surfaces, modules, tools, skills, commands, display overlay, conformance corpus — cross-linked to the authoritative pages."
 ---
 
 # Glossary
 
 > **Type:** Reference. Runtime terms are defined normatively in the
 > [apcore glossary](https://apcore.apstack.org/glossary/); this page covers the
-> vocabulary that Surfaces adds on top.
+> vocabulary that the Kit adds on top of Core.
 
 ## A
 
@@ -41,7 +41,7 @@ Directory discovery derives it from the file path, so the same layout produces t
 ID in Python, TypeScript, and Rust. See
 [apcore ID normalization](https://apcore.apstack.org/features/id-normalization/).
 
-**Conformance corpus** — The shared fixtures under [`conformance/`](https://github.com/apstack/apcore-surfaces/tree/main/conformance)
+**Conformance corpus** — The shared fixtures under [`conformance/`](https://github.com/apstack/apcore-kit/tree/main/conformance)
 that all three SDKs must satisfy byte-for-byte where output is observable — module ID
 derivation, Agent Cards, formatting, error mapping, and more. See
 [Cross-SDK Conformance](toolkit/reference/conformance.md).
@@ -65,7 +65,7 @@ schemas and invoking tools or skills by hand. Enabled with `--explorer` or
 [A2A Explorer](a2a/features/explorer.md).
 
 **Extension (MCP)** — A namespaced, optional capability advertised during
-initialization. Surfaces uses `org.apstack/management` to describe the
+initialization. The MCP surface uses `org.apstack/management` to describe the
 `system.*` management surface. See
 [System Management Extension](mcp/features/system-management-extension.md).
 
@@ -129,7 +129,7 @@ exit codes.
 
 ## See also
 
-- [How APCore Surfaces works](concepts.md) — the mental model behind these terms.
+- [How APCore Kit works](concepts.md) — the mental model behind these terms.
 - [apcore glossary](https://apcore.apstack.org/glossary/) — runtime terms
   (ACL, approval, context, pipeline steps).
 - [Troubleshooting & FAQ](troubleshooting.md) — when a term turns into an error message.

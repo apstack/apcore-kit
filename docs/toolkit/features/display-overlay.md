@@ -17,12 +17,12 @@ This approach is intentionally **sparse**: a binding file only needs to contain 
 ## `DisplayResolver`
 
 **Class**: `apcore_toolkit.display.DisplayResolver`
-**Module**: `python/src/apcore_surfaces/toolkit/display/resolver.py`
+**Module**: `python/src/apcore_kit/toolkit/display/resolver.py`
 
 ### Method Signature
 
 ```python
-from apcore_surfaces.toolkit.display import DisplayResolver
+from apcore_kit.toolkit.display import DisplayResolver
 
 resolver = DisplayResolver()
 resolved_modules = resolver.resolve(
@@ -201,7 +201,7 @@ a2a:
 ## Code Example
 
 ```python
-from apcore_surfaces.toolkit.display import DisplayResolver
+from apcore_kit.toolkit.display import DisplayResolver
 
 # modules is a list[ScannedModule] from any scanner
 resolver = DisplayResolver()
@@ -292,7 +292,7 @@ When the scanner is configured with `simplify_ids=True`, each `ScannedModule.met
 
 ```python
 from fastapi_apcore import get_scanner
-from apcore_surfaces.toolkit.display import DisplayResolver
+from apcore_kit.toolkit.display import DisplayResolver
 
 scanner = get_scanner(app, simplify_ids=True)
 modules = scanner.scan()

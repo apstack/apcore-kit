@@ -23,7 +23,7 @@ AI agents and protocols like MCP (Model Context Protocol) interact best with fla
 
 ```python
 from pydantic import BaseModel
-from apcore_surfaces.toolkit import flatten_pydantic_params
+from apcore_kit.toolkit import flatten_pydantic_params
 
 class UserCreate(BaseModel):
     username: str
@@ -102,7 +102,7 @@ The `resolve_target()` function resolves a string reference into the actual call
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import resolve_target
+    from apcore_kit.toolkit import resolve_target
 
     # Dynamically load a callable
     view_func = resolve_target("myapp.api.v1.users:create_user")
@@ -112,7 +112,7 @@ The `resolve_target()` function resolves a string reference into the actual call
 === "TypeScript"
 
     ```typescript
-    import { resolveTarget } from "apcore-surfaces/toolkit";
+    import { resolveTarget } from "apcore-kit/toolkit";
 
     // Dynamically load a callable
     const viewFunc = await resolveTarget("myapp/api/v1/users:createUser");

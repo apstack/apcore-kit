@@ -1,4 +1,4 @@
-"""Unit tests for :class:`apcore_surfaces.cli.builtin_group.ApcliGroup` (FE-13).
+"""Unit tests for :class:`apcore_kit.cli.builtin_group.ApcliGroup` (FE-13).
 
 Covers the visibility-resolution algorithm, tier precedence, env var parsing,
 include/exclude filtering, and reserved-name constants. End-to-end CLI
@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from apcore_surfaces.cli.builtin_group import (
+from apcore_kit.cli.builtin_group import (
     APCLI_SUBCOMMAND_NAMES,
     DEFAULT_BUILTIN_GROUP_NAME,
     RESERVED_GROUP_NAMES,
@@ -94,7 +94,7 @@ class TestValidation:
 
     def test_yaml_non_mapping_falls_back_to_auto(self, caplog, monkeypatch):
         monkeypatch.delenv("APCORE_CLI_APCLI", raising=False)
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.builtin_group"):
             g = ApcliGroup.from_yaml(["unexpected"], registry_injected=True)
         assert g.resolve_visibility() == "none"  # auto → embedded default
         assert "must be a bool" in caplog.text
@@ -107,7 +107,7 @@ class TestValidation:
 
 class TestListNormalization:
     def test_unknown_subcommand_warns(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.builtin_group"):
             g = ApcliGroup.from_cli_config(
                 {"mode": "include", "include": ["list", "bogus"]},
                 registry_injected=False,
@@ -118,7 +118,7 @@ class TestListNormalization:
         assert g.is_subcommand_included("init") is False
 
     def test_non_list_include_warns_and_ignores(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.builtin_group"):
             g = ApcliGroup.from_cli_config(
                 {"mode": "include", "include": "list"},
                 registry_injected=False,
@@ -170,7 +170,7 @@ class TestEnvVarParsing:
 
     def test_unknown_value_warns_and_ignored(self, caplog, monkeypatch):
         monkeypatch.setenv("APCORE_CLI_APCLI", "maybe")
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.builtin_group"):
             g = ApcliGroup.from_yaml(True, registry_injected=False)
         assert g.resolve_visibility() == "all"  # yaml wins
         assert "Unknown APCORE_CLI_APCLI" in caplog.text
@@ -289,7 +289,7 @@ class TestDisableEnv:
 
     def test_non_bool_disable_env_warns(self, caplog, monkeypatch):
         monkeypatch.delenv("APCORE_CLI_APCLI", raising=False)
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.builtin_group"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.builtin_group"):
             ApcliGroup.from_yaml(
                 {"mode": "none", "disable_env": "yes"},
                 registry_injected=False,
@@ -389,7 +389,7 @@ class TestReservedNames:
         """Drift guard: every name in the set must have a registrar row."""
         import inspect
 
-        from apcore_surfaces.cli import factory
+        from apcore_kit.cli import factory
 
         source = inspect.getsource(factory._register_apcli_subcommands)
         for name in APCLI_SUBCOMMAND_NAMES:

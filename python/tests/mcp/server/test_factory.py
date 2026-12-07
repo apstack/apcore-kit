@@ -9,7 +9,7 @@ from mcp import types as mcp_types
 from mcp.server.lowlevel import Server
 from mcp.server.models import InitializationOptions
 
-from apcore_surfaces.mcp.server.factory import MCPServerFactory, is_readonly_system_module
+from apcore_kit.mcp.server.factory import MCPServerFactory, is_readonly_system_module
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------
@@ -738,7 +738,7 @@ class TestRichDescription:
         simple_descriptor,
         monkeypatch,
     ):
-        from apcore_surfaces.mcp.server import factory as factory_mod
+        from apcore_kit.mcp.server import factory as factory_mod
 
         monkeypatch.setattr(factory_mod._markdown, "is_available", lambda: False)
         factory = MCPServerFactory(rich_description=True)

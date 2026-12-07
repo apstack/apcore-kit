@@ -6,10 +6,17 @@ const entry = (path: string) => fileURLToPath(new URL(`./src/${path}/index.ts`, 
 export default defineConfig({
   resolve: {
     alias: [
-      { find: /^apcore-surfaces$/, replacement: entry("toolkit") },
-      { find: /^apcore-surfaces\/toolkit\/browser$/, replacement: entry("toolkit/browser") },
+      { find: /^apcore-kit$/, replacement: entry("toolkit") },
+      { find: /^apcore-kit\/toolkit\/browser$/, replacement: entry("toolkit/browser") },
+      { find: /^apcore-kit\/core$/, replacement: entry("core") },
+      ...["full", "config", "discovery", "events", "sys-modules", "observability", "compiler", "context-keys"].map(
+        (name) => ({
+          find: new RegExp(`^apcore-kit/core/${name}$`),
+          replacement: entry(`core/${name}`),
+        }),
+      ),
       ...["toolkit", "mcp", "a2a", "cli"].map((surface) => ({
-        find: new RegExp(`^apcore-surfaces/${surface}$`),
+        find: new RegExp(`^apcore-kit/${surface}$`),
         replacement: entry(surface),
       })),
     ],

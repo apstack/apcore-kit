@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from tests._paths import shared_fixtures
-from apcore_surfaces.toolkit import BindingLoadError, BindingLoader
+from apcore_kit.toolkit import BindingLoadError, BindingLoader
 
 _FIXTURE = shared_fixtures("toolkit") / "binding_structure.json"
 _CASES = json.loads(_FIXTURE.read_text())["test_cases"]

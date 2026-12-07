@@ -7,6 +7,7 @@ on:
       - 'python/**'
       - 'conformance/**'
       - 'assets/**'
+      - 'scripts/gen-core-forwarders.py'
       - 'scripts/release.py'
       - 'scripts/test_release.py'
       - '.github/workflows/python.yml'
@@ -33,6 +34,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install uv
       - run: uv sync --project python --locked --all-extras
+      - run: uv run --project python --no-sync python scripts/gen-core-forwarders.py --check
       - run: uv run --project python --no-sync ruff check python/src python/tests
       - run: uv run --project python --no-sync python -m pytest python/tests
       - run: python -m unittest discover -s scripts -p 'test_release.py'
@@ -40,7 +42,7 @@ jobs:
       - name: Test the packed SDK in independent environments
         shell: bash
         run: |
-          wheel=$(find dist -name 'apcore_surfaces-*.whl' -print -quit)
+          wheel=$(find dist -name 'apcore_kit-*.whl' -print -quit)
           wheel=$(realpath "$wheel")
           temporary=$(mktemp -d)
           mkdir "$temporary/extensions"
@@ -50,23 +52,35 @@ jobs:
             python="$temporary/$extra/bin/python"
             if [[ "$extra" == base ]]; then
               uv pip install --python "$python" "$wheel"
-              "$python" -c 'import apcore_surfaces.toolkit; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("mcp", "a2a", "click"))'
+              "$python" -c 'import apcore_kit.toolkit; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("mcp", "a2a", "click"))'
+              "$python" - <<'PY'
+          from apcore import module as upstream_module
+          from apcore.module import Module as UpstreamModule
+          from apcore.registry.registry import Registry as UpstreamRegistry
+          from apcore_kit.core.module import Module
+          from apcore_kit.core.registry.registry import Registry
+          from apcore_kit.core import module
+
+          assert module is upstream_module and callable(module)
+          assert Module is UpstreamModule
+          assert Registry is UpstreamRegistry
+          PY
               for component in mcp a2a cli; do
                 installed="$temporary/$extra/bin/apcore-$component"
-                "$installed" --help | grep -F "apcore-surfaces[$component]"
+                "$installed" --help | grep -F "apcore-kit[$component]"
                 if "$installed" invalid > missing-extra.log 2>&1; then
                   echo "apcore-$component unexpectedly ran without its extra" >&2
                   exit 1
                 fi
-                grep -F "apcore-surfaces[$component]" missing-extra.log
+                grep -F "apcore-kit[$component]" missing-extra.log
               done
             else
-              uv pip install --python "$python" "apcore-surfaces[$extra] @ file://$wheel"
+              uv pip install --python "$python" "apcore-kit[$extra] @ file://$wheel"
               if [[ "$extra" == all ]]; then
-                "$python" -c 'from apcore_surfaces import mcp, a2a, cli'
+                "$python" -c 'from apcore_kit import mcp, a2a, cli'
                 for command in apcore-mcp apcore-a2a apcore-cli; do "$temporary/$extra/bin/$command" --help; done
               elif [[ "$extra" == mcp || "$extra" == a2a || "$extra" == cli ]]; then
-                "$python" -c 'import importlib, sys; importlib.import_module("apcore_surfaces." + sys.argv[1])' "$extra"
+                "$python" -c 'import importlib, sys; importlib.import_module("apcore_kit." + sys.argv[1])' "$extra"
                 "$temporary/$extra/bin/apcore-$extra" --help
               elif [[ "$extra" == json-schema ]]; then
                 "$python" -c 'import jsonschema'

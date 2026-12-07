@@ -88,7 +88,7 @@ Pluggable task persistence layer. Defines the `TaskStore` protocol and provides 
     ```rust
     use async_trait::async_trait;
     use serde_json::Value;
-    use apcore_surfaces::a2a::{CallContext, ListParams, StoreError};
+    use apcore_kit::a2a::{CallContext, ListParams, StoreError};
 
     #[async_trait]
     pub trait TaskStore: Send + Sync {
@@ -158,7 +158,7 @@ Default implementation using `dict` + `asyncio.Lock`.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{InMemoryPushConfigStore, InMemoryTaskStore};
+    use apcore_kit::a2a::{InMemoryPushConfigStore, InMemoryTaskStore};
 
     // Backed by a Mutex<HashMap<OwnerId, HashMap<String, Value>>> — bucketed by
     // owner, so isolation is a property of the data structure. Both construct
@@ -226,7 +226,7 @@ The storage module delegates entirely to the `a2a-sdk` library. The `storage/__i
 === "Python"
 
     ```python
-    # python/src/apcore_surfaces/a2a/storage/__init__.py
+    # python/src/apcore_kit/a2a/storage/__init__.py
     from a2a.server.tasks import TaskStore, InMemoryTaskStore
 
     __all__ = ["TaskStore", "InMemoryTaskStore"]
@@ -263,7 +263,7 @@ resulting contract is deliberately the same one upstream states.
 ## File Structure
 
 ```
-python/src/apcore_surfaces/a2a/storage/
+python/src/apcore_kit/a2a/storage/
     __init__.py     # re-exports: TaskStore, InMemoryTaskStore from a2a-sdk
 ```
 

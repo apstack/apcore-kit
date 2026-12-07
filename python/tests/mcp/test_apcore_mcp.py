@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apcore_surfaces.mcp.apcore_mcp import APCoreMCP
+from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -63,13 +63,13 @@ def _make_serve_patches():
     """Return patches for the module-level serve() function called by APCoreMCP.serve().
 
     After the D9-001 refactor, APCoreMCP.serve() delegates to the module-level
-    serve() in apcore_surfaces.mcp/__init__.py which uses names already bound at import
+    serve() in apcore_kit.mcp/__init__.py which uses names already bound at import
     time (MCPServerFactory, TransportManager). Patch at those bound locations.
     """
     return (
-        patch("apcore_surfaces.mcp.MCPServerFactory"),
-        patch("apcore_surfaces.mcp.ExecutionRouter"),
-        patch("apcore_surfaces.mcp.TransportManager"),
+        patch("apcore_kit.mcp.MCPServerFactory"),
+        patch("apcore_kit.mcp.ExecutionRouter"),
+        patch("apcore_kit.mcp.TransportManager"),
     )
 
 
@@ -190,7 +190,7 @@ class TestAPCoreMCPInit:
         assert mcp._approval_handler is handler
 
         captured: dict[str, Any] = {}
-        real_factory_pkg = __import__("apcore_surfaces.mcp", fromlist=["MCPServerFactory"])
+        real_factory_pkg = __import__("apcore_kit.mcp", fromlist=["MCPServerFactory"])
         RealFactory = real_factory_pkg.MCPServerFactory  # noqa: N806
 
         class SpyFactory(RealFactory):  # type: ignore[valid-type, misc]
@@ -198,7 +198,7 @@ class TestAPCoreMCPInit:
                 captured["approval_bridge"] = kwargs.get("approval_bridge")
                 return super().register_handlers(*args, **kwargs)
 
-        with patch("apcore_surfaces.mcp.MCPServerFactory", SpyFactory):
+        with patch("apcore_kit.mcp.MCPServerFactory", SpyFactory):
             mcp._build_server_components()
 
         assert captured["approval_bridge"] is None
@@ -311,7 +311,7 @@ class TestAPCoreMCPServe:
     def test_serve_with_explorer(self) -> None:
         mcp = APCoreMCP(StubRegistry())
         p1, p2, p3 = _make_serve_patches()
-        with p1 as mf, p2, p3 as mt, patch("apcore_surfaces.mcp.explorer.create_explorer_mount", return_value=MagicMock()):
+        with p1 as mf, p2, p3 as mt, patch("apcore_kit.mcp.explorer.create_explorer_mount", return_value=MagicMock()):
             _, mock_tm = _setup_factory_and_tm(mf, mt)
             mcp.serve(transport="streamable-http", explorer=True, allow_execute=True)
             mock_tm.run_streamable_http.assert_called_once()
@@ -365,7 +365,7 @@ class TestAPCoreMCPOpenAI:
         registry = StubRegistry()
         mcp = APCoreMCP(registry)
 
-        with patch("apcore_surfaces.mcp.converters.openai.OpenAIConverter") as mock_converter_cls:
+        with patch("apcore_kit.mcp.converters.openai.OpenAIConverter") as mock_converter_cls:
             mock_converter = mock_converter_cls.return_value
             mock_converter.convert_registry.return_value = [{"type": "function", "function": {}}]
 
@@ -383,7 +383,7 @@ class TestAPCoreMCPOpenAI:
         registry = StubRegistry()
         mcp = APCoreMCP(registry, tags=["public"], prefix="api")
 
-        with patch("apcore_surfaces.mcp.converters.openai.OpenAIConverter") as mock_converter_cls:
+        with patch("apcore_kit.mcp.converters.openai.OpenAIConverter") as mock_converter_cls:
             mock_converter = mock_converter_cls.return_value
             mock_converter.convert_registry.return_value = []
 
@@ -480,9 +480,9 @@ class TestPyC2OutputFormatterPropagation:
         mock_app = MagicMock()
 
         with (
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mf,
-            patch("apcore_surfaces.mcp.ExecutionRouter") as mock_router_cls,
-            patch("apcore_surfaces.mcp.TransportManager") as mt,
+            patch("apcore_kit.mcp.MCPServerFactory") as mf,
+            patch("apcore_kit.mcp.ExecutionRouter") as mock_router_cls,
+            patch("apcore_kit.mcp.TransportManager") as mt,
         ):
             mock_factory = mf.return_value
             mock_factory.create_server.return_value = MagicMock()

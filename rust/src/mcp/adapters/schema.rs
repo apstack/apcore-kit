@@ -983,7 +983,7 @@ mod tests {
     /// The candidate fixture directories, in resolution order. Mirrors
     /// `router.rs`'s `conformance_candidates` / `tests/common::candidates`.
     fn conformance_candidates() -> Vec<std::path::PathBuf> {
-        let mut dir: std::path::PathBuf = env!("APCORE_SURFACES_FIXTURE_ROOT").into();
+        let mut dir: std::path::PathBuf = env!("APCORE_KIT_FIXTURE_ROOT").into();
         let mut out = vec![dir.join("conformance/mcp/fixtures")];
         for _ in 0..=4 {
             out.push(dir.join("apcore-mcp").join("conformance").join("fixtures"));

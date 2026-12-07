@@ -1,21 +1,21 @@
 ---
-description: "Install APCore Surfaces in Python, TypeScript, or Rust, verify the commands, and start your first MCP server, A2A agent, or CLI in five minutes."
+description: "Install APCore Kit in Python, TypeScript, or Rust, verify the commands, and start your first MCP server, A2A agent, or CLI in five minutes."
 ---
 
 # Install and first run
 
-`apcore-surfaces` is the package name on PyPI, npm, and crates.io. One install gives you
-the Toolkit and the MCP, A2A, and CLI adapters for your language. Nothing about your
-modules changes.
+`apcore-kit` is the package name on PyPI, npm, and crates.io. One install gives you
+Core, the Toolkit, and the MCP, A2A, and CLI adapters for your language. Nothing about
+your modules changes.
 
-New here? Read [How APCore Surfaces works](concepts.md) first — five terms, two minutes —
+New here? Read [How APCore Kit works](concepts.md) first — five terms, two minutes —
 or jump straight to [Choose your surface](choose-surface.md) if you only want one adapter.
 
 ## Before you start
 
 1. **A language runtime** — Python 3.11+, Node.js 20.10+, or Rust 1.88+.
 2. **Core** — the runtime that defines, registers, and executes modules, and applies
-   validation, authorization, and approval. Surfaces brings a compatible Core with it; you
+   validation, authorization, and approval. The Kit brings a compatible Core with it; you
    only declare Core yourself if your code imports it directly.
 3. **Something to expose** — an APCore project with an extensions directory, or an
    OpenAPI 3.0/3.1 document if you want the MCP or A2A OpenAPI backend.
@@ -44,39 +44,48 @@ install Core alone:
 The [Core quickstart](https://apcore.apstack.org/getting-started/) builds a governed
 module in five minutes if you do not have one yet.
 
-## Install Surfaces
+## Install APCore Kit
+
+The Kit depends on Core, so one package is enough. You only add Core to your own
+manifest when your code imports it directly. In that case, use overlapping ranges and
+check that the resolver picks one Core.
 
 === "Python"
 
-    The base install includes the Toolkit. Add an extra for each adapter you use.
+    The base install includes Core and the Toolkit. Add an extra for each adapter you use.
 
     ```bash
-    python -m pip install 'apcore==0.34.1' 'apcore-surfaces[mcp,a2a,cli]==0.1.0'
+    python -m pip install 'apcore-kit[mcp,a2a,cli]'
     ```
 
     Replace `python -m pip` with `uv add` or `poetry add` if that is how your project
-    manages dependencies; the requirement strings are the same.
+    manages dependencies; the requirement strings are the same. `apcore-kit[core-discovery]`,
+    `[core-events]`, and `[core-observability]` enable the matching Core capability.
 
 === "TypeScript"
 
-    One install supplies the Toolkit and all three adapters; adapters are separate
-    subpath exports.
+    One install supplies Core, the Toolkit, and all three adapters; adapters and Core
+    capabilities are separate subpath exports.
 
     ```bash
-    npm install apcore-js@0.34.1 apcore-surfaces@0.1.0
+    npm install apcore-kit
     ```
 
-    Browser and worker code imports the Toolkit from `apcore-surfaces/toolkit/browser`.
+    Import Core from `apcore-kit/core`, the Toolkit from `apcore-kit/toolkit`, and
+    browser code from `apcore-kit/toolkit/browser`.
 
 === "Rust"
 
-    The base crate includes the Toolkit; Cargo features enable the adapters and their
-    binaries.
+    The base crate includes the Toolkit and re-exports Core; Cargo features enable the
+    adapters, their binaries, and Core capabilities.
 
     ```bash
-    cargo add 'apcore@=0.34.1'
-    cargo add 'apcore-surfaces@=0.1.0' --features mcp,a2a,cli
+    cargo add apcore-kit --features mcp,a2a,cli
+    cargo add apcore-kit --features core-macros,core-discovery
     ```
+
+    `apcore_kit::core` is the re-exported Core. The `#[module]` macro needs
+    `crate = ::apcore_kit::core` unless the crate also depends on `apcore` directly.
 
 ## Confirm the install
 
@@ -106,7 +115,7 @@ module in five minutes if you do not have one yet.
     Binaries are installed separately from the library dependency.
 
     ```bash
-    cargo install apcore-surfaces --version '=0.1.0' --locked --features mcp,a2a,cli --bins
+    cargo install apcore-kit --locked --features mcp,a2a,cli --bins
     apcore-mcp --help
     apcore-a2a --help
     apcore-cli --help
@@ -124,7 +133,7 @@ that ship with the repository:
 
 ```bash
 clone_dir=$(mktemp -d)
-git clone --depth 1 https://github.com/apstack/apcore-surfaces.git "$clone_dir"
+git clone --depth 1 https://github.com/apstack/apcore-kit.git "$clone_dir"
 export APCORE_EXTENSIONS_ROOT="$clone_dir/python/examples/cli/extensions"
 
 apcore-cli apcli list
@@ -178,7 +187,7 @@ Continue with the [A2A quickstart](a2a/getting-started.md).
 ### Option D: build your own adapter or metadata pipeline
 
 ```python
-from apcore_surfaces.toolkit import BaseScanner, ScannedModule
+from apcore_kit.toolkit import BaseScanner, ScannedModule
 ```
 
 Continue with the [Toolkit quickstart](toolkit/getting-started.md).
@@ -188,10 +197,10 @@ Continue with the [Toolkit quickstart](toolkit/getting-started.md).
 | API | Python | TypeScript | Rust |
 | --- | --- | --- | --- |
 | Core | `apcore` | `apcore-js` | `apcore` |
-| Toolkit | `apcore_surfaces.toolkit` | `apcore-surfaces/toolkit` | `apcore_surfaces::toolkit` |
-| MCP | `apcore_surfaces.mcp` | `apcore-surfaces/mcp` | `apcore_surfaces::mcp` |
-| A2A | `apcore_surfaces.a2a` | `apcore-surfaces/a2a` | `apcore_surfaces::a2a` |
-| CLI | `apcore_surfaces.cli` | `apcore-surfaces/cli` | `apcore_surfaces::cli` |
+| Toolkit | `apcore_kit.toolkit` | `apcore-kit/toolkit` | `apcore_kit::toolkit` |
+| MCP | `apcore_kit.mcp` | `apcore-kit/mcp` | `apcore_kit::mcp` |
+| A2A | `apcore_kit.a2a` | `apcore-kit/a2a` | `apcore_kit::a2a` |
+| CLI | `apcore_kit.cli` | `apcore-kit/cli` | `apcore_kit::cli` |
 
 The TypeScript package root re-exports the Toolkit. Full extras, features, and subpath
 details are in [Packages and imports](reference/packages.md).
@@ -214,7 +223,7 @@ details are in [Packages and imports](reference/packages.md).
 
     Modules, registries, executors, display overlays, and why governance never moves.
 
-    [:octicons-arrow-right-24: How Surfaces works](concepts.md)
+    [:octicons-arrow-right-24: How APCore Kit works](concepts.md)
 
 -   :material-lifebuoy:{ .lg .middle } **Something failed?**
 
@@ -229,6 +238,6 @@ details are in [Packages and imports](reference/packages.md).
 ## Upgrading from the separate packages
 
 The pre-unification `apcore-toolkit`, `apcore-mcp`, `apcore-a2a`, and `apcore-cli`
-distributions are replaced by `apcore-surfaces`. The command names stay the same. The
+distributions are replaced by `apcore-kit`. The command names stay the same. The
 [migration guide](migration/unified-sdk.md) maps old dependencies, imports, Python extras,
 and Rust features to their replacements.

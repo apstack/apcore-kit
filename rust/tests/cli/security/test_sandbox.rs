@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use apcore::{Config, Executor, Registry};
-use apcore_surfaces::cli::security::sandbox::{ModuleExecutionError, Sandbox};
+use apcore_kit::cli::security::sandbox::{ModuleExecutionError, Sandbox};
 use serde_json::json;
 
 /// Build a minimal apcore::Executor for tests. The executor wraps an empty

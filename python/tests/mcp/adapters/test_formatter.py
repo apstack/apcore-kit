@@ -5,7 +5,7 @@ from __future__ import annotations
 from apcore.error_formatter import ErrorFormatterRegistry
 from apcore.errors import ModuleError
 
-from apcore_surfaces.mcp.adapters.formatter import MCPErrorFormatter, register_mcp_formatter
+from apcore_kit.mcp.adapters.formatter import MCPErrorFormatter, register_mcp_formatter
 
 
 class TestMCPErrorFormatter:

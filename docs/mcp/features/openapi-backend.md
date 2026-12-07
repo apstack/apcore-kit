@@ -555,7 +555,7 @@ exists to avoid.
   `mcp.openapi.spec` resolves a relative path against.
 
 !!! note "Python needs a new extra; TypeScript and Rust do not"
-    The Toolkit ships inside `apcore-surfaces` in all three SDKs, so only the HTTP client is
+    The Toolkit ships inside `apcore-kit` in all three SDKs, so only the HTTP client is
     optional. This feature adds a Python extra:
 
     ```toml
@@ -565,7 +565,7 @@ exists to avoid.
     `httpx` is what both `load_spec` and the proxy need (`http-proxy` declares the same
     dependency). YAML specs need no extra — apcore already depends on `pyyaml`. Every import
     stays lazy, and the entry point MUST fail with an actionable message
-    (`install 'apcore-surfaces[mcp,openapi]'`) rather than an `ImportError` traceback.
+    (`install 'apcore-kit[mcp,openapi]'`) rather than an `ImportError` traceback.
 
 ---
 
@@ -601,7 +601,7 @@ exists to avoid.
   unknown host.
 - `ValueError` / `Error` / `ConfigError` — another backend source is configured and `prefix` is
   not. Fatal.
-- Missing toolkit (Python only) — raised with an actionable "install `apcore-surfaces[mcp,openapi]`" message.
+- Missing toolkit (Python only) — raised with an actionable "install `apcore-kit[mcp,openapi]`" message.
 - `ValueError` / `Error` / `ConfigError` — one or more derived module IDs collide with IDs already
   in the target registry. Raised by the pre-write preflight, naming every colliding ID, before
   anything is written. Fatal and atomic.
@@ -715,7 +715,7 @@ per language in Python and TypeScript.
 
 - **`loadSpec` is async in TypeScript** and synchronous in Python and Rust, so `openapiBackend`
   returns a `Promise` there and a value in the other two. The convenience constructor inherits this.
-- **Toolkit dependency shape** — Python extra (`apcore-surfaces[mcp,openapi]`) vs. unconditional dependency
+- **Toolkit dependency shape** — Python extra (`apcore-kit[mcp,openapi]`) vs. unconditional dependency
   in TypeScript and Rust. Only Python has a "toolkit not installed" path, and it must be an
   actionable message rather than an `ImportError`.
 - **Rust `load_spec` has a two-function surface** — `load_spec(url)` for the zero-config case and

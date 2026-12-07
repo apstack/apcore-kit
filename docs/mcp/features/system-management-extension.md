@@ -5,8 +5,8 @@ description: "org.apstack/management MCP extension (Phase A, unofficial): identi
 # System Management Extension (`org.apstack/management`)
 
 > Feature spec for code-forge implementation planning.
-> Phase A: [#110](https://github.com/apstack/apcore-surfaces/issues/110).
-> Phases B and C: [#113](https://github.com/apstack/apcore-surfaces/issues/113).
+> Phase A: [#110](https://github.com/apstack/apcore-kit/issues/110).
+> Phases B and C: [#113](https://github.com/apstack/apcore-kit/issues/113).
 > Depends on: [`system.* module projection`](./mcp-server-factory.md#system-module-projection-resources-vs-tools) (apstack/apcore-mcp#15).
 > Status: Phase A — unofficial extension. Not submitted to `modelcontextprotocol/modelcontextprotocol`.
 > Created: 2026-09-01
@@ -183,7 +183,7 @@ Core Executor with a host-selected demo identity.
   control call, and an ACL-permitted control call with missing, rejecting, and approving Core
   handlers. An approved toggle changes subsequent module activation in the demo process.
 
-The Surfaces example supplies local evidence for Phase B. Under
+The Kit example supplies local evidence for Phase B. Under
 [SEP-2133](https://modelcontextprotocol.io/seps/2133-extensions) and
 [SEP-3392](https://modelcontextprotocol.io/seps/3392-extension-lifecycle), Phase C still needs a
 reference in an official SDK codebase, a Working Group, named Extension Maintainers, and SEP review.

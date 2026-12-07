@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 from a2a.types import AgentCapabilities, AgentCard
 
-from apcore_surfaces.a2a.adapters.agent_card import AgentCardBuilder
-from apcore_surfaces.a2a.adapters.skill_mapper import SkillMapper
+from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
+from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
 
 @pytest.fixture

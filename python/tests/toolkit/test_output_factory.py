@@ -1,15 +1,15 @@
-"""Tests for apcore_surfaces.toolkit.output — get_writer factory."""
+"""Tests for apcore_kit.toolkit.output — get_writer factory."""
 
 from __future__ import annotations
 
 import pytest
 
-from apcore_surfaces.toolkit.output import get_writer
-from apcore_surfaces.toolkit.output.errors import InvalidFormatError
-from apcore_surfaces.toolkit.output.http_proxy_writer import HTTPProxyRegistryWriter
-from apcore_surfaces.toolkit.output.python_writer import PythonWriter
-from apcore_surfaces.toolkit.output.registry_writer import RegistryWriter
-from apcore_surfaces.toolkit.output.yaml_writer import YAMLWriter
+from apcore_kit.toolkit.output import get_writer
+from apcore_kit.toolkit.output.errors import InvalidFormatError
+from apcore_kit.toolkit.output.http_proxy_writer import HTTPProxyRegistryWriter
+from apcore_kit.toolkit.output.python_writer import PythonWriter
+from apcore_kit.toolkit.output.registry_writer import RegistryWriter
+from apcore_kit.toolkit.output.yaml_writer import YAMLWriter
 
 
 class TestGetWriter:

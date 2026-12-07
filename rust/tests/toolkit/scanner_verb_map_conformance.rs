@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use apcore_surfaces::toolkit::generate_suggested_alias;
+use apcore_kit::toolkit::generate_suggested_alias;
 
 #[test]
 fn generate_suggested_alias_matches_shared_conformance_fixture() {

@@ -13,7 +13,7 @@ Coordinated release targeting Core `0.34.0` and `apcore-toolkit 0.16.0` across P
 
 - Opt-in hosted artifact links and direct Core `ArtifactRef` (`x-artifact-ref`, `x-media-types`, `x-max-bytes`) projection derived from final validated A2A output across Python, TypeScript, and Rust.
 - Opt-in A2A event subscriber for migration from Core (`A2AEventSubscriber` / `createA2AEventSubscriber`).
-- Versioned A2A 1.0 JSON-RPC task operations (`send`, `get`, `cancel`, scoped `list`) in Rust, with Agent Card capability advertisement. [PR #132](https://github.com/apstack/apcore-surfaces/pull/132)
+- Versioned A2A 1.0 JSON-RPC task operations (`send`, `get`, `cancel`, scoped `list`) in Rust, with Agent Card capability advertisement. [PR #132](https://github.com/apstack/apcore-kit/pull/132)
 
 ### Changed
 
@@ -23,7 +23,7 @@ Coordinated release targeting Core `0.34.0` and `apcore-toolkit 0.16.0` across P
 ### Fixed
 
 - Preserve a single terminal task state under cancellation or backpressure, retire unacknowledged terminal statuses after task store save failures, and reject incomplete OpenAPI registration.
-- Preserve legacy JSON-RPC requests with omitted or empty version headers, reject unsupported explicit versions with `-32009`, preserve request ID `0` (TypeScript), and enforce inclusive nanosecond timestamp boundaries in `ListTasks`. [PR #132](https://github.com/apstack/apcore-surfaces/pull/132), [PR #133](https://github.com/apstack/apcore-surfaces/pull/133)
+- Preserve legacy JSON-RPC requests with omitted or empty version headers, reject unsupported explicit versions with `-32009`, preserve request ID `0` (TypeScript), and enforce inclusive nanosecond timestamp boundaries in `ListTasks`. [PR #132](https://github.com/apstack/apcore-kit/pull/132), [PR #133](https://github.com/apstack/apcore-kit/pull/133)
 - Harden hosted artifact link validation, streaming termination, and server shutdown across Python, TypeScript, and Rust.
 
 ## [0.8.1 – 0.8.8] - 2026-10-08 – 2026-11-20

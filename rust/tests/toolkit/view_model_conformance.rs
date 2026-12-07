@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 
 use apcore::module::ModuleAnnotations;
-use apcore_surfaces::toolkit::{
+use apcore_kit::toolkit::{
     format_view_model, modules_to_view_model, Direction, Exposure, Filter,
     ModulesToViewModelOptions, ScannedModule, Sort, TonePalette, ToneRule, View, ViewGroupBy,
 };
@@ -21,7 +21,7 @@ use serde_json::Value;
 
 fn conformance_dir() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES").map_or_else(
-        || PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
+        || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
         PathBuf::from,
     )
 }
@@ -163,11 +163,11 @@ fn build_tone_palettes(raw: Option<&Value>) -> Vec<TonePalette> {
                         .map(|r| ToneRule {
                             value: r["value"].as_str().unwrap_or_default().to_string(),
                             tone: match r["tone"].as_str() {
-                                Some("positive") => apcore_surfaces::toolkit::Tone::Positive,
-                                Some("negative") => apcore_surfaces::toolkit::Tone::Negative,
-                                Some("warning") => apcore_surfaces::toolkit::Tone::Warning,
-                                Some("info") => apcore_surfaces::toolkit::Tone::Info,
-                                _ => apcore_surfaces::toolkit::Tone::Neutral,
+                                Some("positive") => apcore_kit::toolkit::Tone::Positive,
+                                Some("negative") => apcore_kit::toolkit::Tone::Negative,
+                                Some("warning") => apcore_kit::toolkit::Tone::Warning,
+                                Some("info") => apcore_kit::toolkit::Tone::Info,
+                                _ => apcore_kit::toolkit::Tone::Neutral,
                             },
                         })
                         .collect()

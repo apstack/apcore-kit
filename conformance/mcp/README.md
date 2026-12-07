@@ -23,7 +23,7 @@ Fixtures live in `fixtures/`. Nothing else in this directory is normative.
 ### Runtime input contract
 
 Commit canonical fixture changes with their SDK drivers. CI loads the fixture
-from the Surfaces checkout under test and fails if it is missing.
+from the Kit checkout under test and fails if it is missing.
 
 `mcp_input_contract.json` (contract 1.0) pins issue #20 using 11 schemas and 27
 valid/invalid inputs. All three SDK drivers use real registries and executors to
@@ -113,7 +113,7 @@ Do not "fix" a bridge to match a known gap; fix it upstream, then delete the gap
 
 ## How each SDK loads them
 
-The SDKs read `mcp/conformance/fixtures` in the Surfaces checkout. They also honour
+The SDKs read `mcp/conformance/fixtures` in the Kit checkout. They also honour
 **`APCORE_CONFORMANCE_FIXTURES`** for an explicit fixtures directory. Missing fixtures fail CI.
 
 | SDK | Loader |

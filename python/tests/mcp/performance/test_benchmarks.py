@@ -13,10 +13,10 @@ import time
 import tracemalloc
 from typing import Any
 
-from apcore_surfaces.mcp.adapters.schema import SchemaConverter
-from apcore_surfaces.mcp.converters.openai import OpenAIConverter
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.router import ExecutionRouter
+from apcore_kit.mcp.adapters.schema import SchemaConverter
+from apcore_kit.mcp.converters.openai import OpenAIConverter
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.router import ExecutionRouter
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------

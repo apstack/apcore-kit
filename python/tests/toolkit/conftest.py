@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from apcore import ModuleAnnotations
 
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.types import ScannedModule
 
 
 @pytest.fixture

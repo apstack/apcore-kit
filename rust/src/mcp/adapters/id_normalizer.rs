@@ -28,7 +28,7 @@ impl ModuleIDNormalizer {
     /// # Examples
     ///
     /// ```
-    /// # use apcore_surfaces::mcp::adapters::ModuleIDNormalizer;
+    /// # use apcore_kit::mcp::adapters::ModuleIDNormalizer;
     /// assert_eq!(ModuleIDNormalizer::normalize("image.resize").unwrap(), "image-resize");
     /// assert_eq!(ModuleIDNormalizer::normalize("ping").unwrap(), "ping");
     /// assert!(ModuleIDNormalizer::normalize("INVALID").is_err());
@@ -49,7 +49,7 @@ impl ModuleIDNormalizer {
     /// # Examples
     ///
     /// ```
-    /// # use apcore_surfaces::mcp::adapters::ModuleIDNormalizer;
+    /// # use apcore_kit::mcp::adapters::ModuleIDNormalizer;
     /// assert_eq!(ModuleIDNormalizer::denormalize("image-resize"), "image.resize");
     /// assert_eq!(ModuleIDNormalizer::denormalize("ping"), "ping");
     /// ```
@@ -69,7 +69,7 @@ impl ModuleIDNormalizer {
     /// # Examples
     ///
     /// ```
-    /// # use apcore_surfaces::mcp::adapters::ModuleIDNormalizer;
+    /// # use apcore_kit::mcp::adapters::ModuleIDNormalizer;
     /// assert_eq!(
     ///     ModuleIDNormalizer::denormalize_checked("image-resize"),
     ///     Some("image.resize".to_string())

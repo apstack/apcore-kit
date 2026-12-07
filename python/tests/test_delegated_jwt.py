@@ -12,8 +12,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from apcore_surfaces.a2a import auth as a2a_auth
-from apcore_surfaces.mcp import auth as mcp_auth
+from apcore_kit.a2a import auth as a2a_auth
+from apcore_kit.mcp import auth as mcp_auth
 from tests._delegation import ISSUER, delegated_authenticator, delegated_token
 
 

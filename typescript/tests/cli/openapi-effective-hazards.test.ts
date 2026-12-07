@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HTTPProxyRegistryWriter, OpenAPIScanner } from "apcore-surfaces/toolkit";
+import { HTTPProxyRegistryWriter, OpenAPIScanner } from "apcore-kit/toolkit";
 import { detectEffectiveProxyHazards, detectProxyHazards } from "../../src/cli/index.js";
 
 const response = { 200: { description: "OK" } };

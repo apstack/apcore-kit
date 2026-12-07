@@ -30,13 +30,13 @@
 
 use std::path::PathBuf;
 
-use apcore_surfaces::toolkit::{match_binding_pattern, BindingLoader};
+use apcore_kit::toolkit::{match_binding_pattern, BindingLoader};
 use serde_json::Value;
 use tempfile::TempDir;
 
 fn conformance_dir() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES").map_or_else(
-        || PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
+        || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
         PathBuf::from,
     )
 }

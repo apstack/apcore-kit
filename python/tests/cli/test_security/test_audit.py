@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from apcore_surfaces.cli.security.audit import AuditLogger
+from apcore_kit.cli.security.audit import AuditLogger
 
 
 class TestAuditLogger:
@@ -53,7 +53,7 @@ class TestAuditLogger:
         logger = AuditLogger.__new__(AuditLogger)
         logger._path = log_path
         logger._write_failure_warned = False
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.security"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.security"):
             logger.log_execution("mod", {}, "success", 0, 10)
         assert "Could not write audit log" in caplog.text
 
@@ -64,7 +64,7 @@ class TestAuditLogger:
         logger = AuditLogger.__new__(AuditLogger)
         logger._path = log_path
         logger._write_failure_warned = False
-        with caplog.at_level(logging.WARNING, logger="apcore_surfaces.cli.security"):
+        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.security"):
             logger.log_execution("mod", {}, "success", 0, 10)
             logger.log_execution("mod", {}, "success", 0, 10)
             logger.log_execution("mod", {}, "success", 0, 10)
@@ -166,7 +166,7 @@ class TestAuditLogger:
 
         from click.testing import CliRunner
 
-        from apcore_surfaces.cli.cli import build_module_command, set_audit_logger
+        from apcore_kit.cli.cli import build_module_command, set_audit_logger
 
         mock_audit = MagicMock()
         set_audit_logger(mock_audit)

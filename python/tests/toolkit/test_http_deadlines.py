@@ -25,7 +25,7 @@ from apcore import Registry
 from apcore.cancel import CancelToken, ExecutionCancelledError
 from apcore.errors import ModuleError
 
-from apcore_surfaces.toolkit.auth import (
+from apcore_kit.toolkit.auth import (
     DeviceAuthConfig,
     DeviceCodeGrant,
     DeviceCodeResponse,
@@ -34,10 +34,10 @@ from apcore_surfaces.toolkit.auth import (
     PreparedRequest,
     TransportError,
 )
-from apcore_surfaces.toolkit.auth.errors import AuthorizationExpiredError
-from apcore_surfaces.toolkit.openapi_scanner import load_spec
-from apcore_surfaces.toolkit.output.http_proxy_writer import HTTPProxyRegistryWriter
-from apcore_surfaces.toolkit.types import ScannedModule
+from apcore_kit.toolkit.auth.errors import AuthorizationExpiredError
+from apcore_kit.toolkit.openapi_scanner import load_spec
+from apcore_kit.toolkit.output.http_proxy_writer import HTTPProxyRegistryWriter
+from apcore_kit.toolkit.types import ScannedModule
 
 
 def _proxy(timeout: float = 1, auth: Any = None) -> Any:
@@ -398,7 +398,7 @@ def test_sync_auth_bridge_interrupt_cleans_http_worker(signals: int) -> None:
     code = textwrap.dedent("""
         import asyncio, threading, httpx
         from unittest.mock import patch
-        from apcore_surfaces.toolkit.auth import HttpxTransport, PreparedRequest
+        from apcore_kit.toolkit.auth import HttpxTransport, PreparedRequest
         class Client:
             def __init__(self, **kwargs): pass
             async def __aenter__(self): return self
@@ -494,7 +494,7 @@ def test_dns_resolution_counts_against_total_budget(
 
 
 def test_dns_resources_are_bounded_and_cancelled_queries_never_send_http(monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.toolkit._http import request
+    from apcore_kit.toolkit._http import request
 
     gate = threading.Event()
     lock = threading.Lock()
@@ -555,7 +555,7 @@ def test_dns_resources_are_bounded_and_cancelled_queries_never_send_http(monkeyp
 
 
 def test_sync_bridge_does_not_reapply_historical_task_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
-    from apcore_surfaces.toolkit._http import request
+    from apcore_kit.toolkit._http import request
 
     class Client:
         def __init__(self, **kwargs: Any):
@@ -622,7 +622,7 @@ def test_token_hooks_cannot_spend_flow_budget_and_deliver_late_tokens(hook: str)
 
 
 def test_discovery_default_transport_obeys_configured_timeout(slow_server: str) -> None:
-    from apcore_surfaces.toolkit.auth.errors import DiscoveryError
+    from apcore_kit.toolkit.auth.errors import DiscoveryError
 
     began = time.monotonic()
     config = DeviceAuthConfig(client_id="probe", issuer=slow_server, http_timeout=0.1)
@@ -658,7 +658,7 @@ def test_proxy_timeout_also_covers_error_response_body(monkeypatch: pytest.Monke
 
 def test_sync_bridge_preserves_contextvars(monkeypatch: pytest.MonkeyPatch) -> None:
     import contextvars
-    from apcore_surfaces.toolkit._http import request
+    from apcore_kit.toolkit._http import request
 
     trace_id = contextvars.ContextVar("http_trace", default="missing")
 
@@ -690,7 +690,7 @@ def test_http_bridge_interrupt_windows_close_worker(window: str) -> None:
     code = textwrap.dedent("""
         import asyncio, threading, httpx, time, os
         from unittest.mock import patch
-        import apcore_surfaces.toolkit._http as helper
+        import apcore_kit.toolkit._http as helper
         window = os.environ['HTTP_WINDOW']
         ready_fd = int(os.environ['HTTP_READY_FD'])
         def signal_ready(marker): os.write(ready_fd, f'{marker}\\n'.encode())
@@ -785,7 +785,7 @@ def test_resolver_failed_initialization_joins_workers_before_retry() -> None:
     code = textwrap.dedent("""
         import asyncio, threading, socket
         from unittest.mock import patch
-        import apcore_surfaces.toolkit._http as helper
+        import apcore_kit.toolkit._http as helper
         original_start = threading.Thread.start
         failed = False
         def start(self):
@@ -826,7 +826,7 @@ def test_resolver_fork_uses_child_pool_and_avoids_inherited_queue_lock_at_exit()
     code = textwrap.dedent("""
         import asyncio, os, socket, sys
         from unittest.mock import patch
-        import apcore_surfaces.toolkit._http as helper
+        import apcore_kit.toolkit._http as helper
         async def resolve():
             return await asyncio.get_running_loop().getaddrinfo(None, '80', family=socket.AF_INET, type=socket.SOCK_STREAM, proto=6, flags=socket.AI_PASSIVE)
         def dns(*args):

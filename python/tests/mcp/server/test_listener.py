@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from mcp import types as mcp_types
 
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
-from apcore_surfaces.mcp.server.listener import RegistryListener
+from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.listener import RegistryListener
 from tests.mcp.conftest import ModuleAnnotations, ModuleDescriptor
 
 # ---------------------------------------------------------------------------

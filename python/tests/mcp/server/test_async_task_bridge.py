@@ -17,8 +17,8 @@ from apcore import Context, Identity
 from apcore.async_task import AsyncTaskManager, TaskInfo, TaskStatus
 from apcore.errors import ACLDeniedError, TaskLimitExceededError
 
-from apcore_surfaces.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
-from apcore_surfaces.mcp.server.factory import MCPServerFactory
+from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
+from apcore_kit.mcp.server.factory import MCPServerFactory
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -399,7 +399,7 @@ async def test_preview_meta_tool_rejects_non_object_arguments() -> None:
 def test_error_mapper_handles_circuit_breaker_open() -> None:
     from apcore.errors import CircuitBreakerOpenError
 
-    from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+    from apcore_kit.mcp.adapters.errors import ErrorMapper
 
     err = CircuitBreakerOpenError("demo.module")
     mapped = ErrorMapper().to_mcp_error(err)

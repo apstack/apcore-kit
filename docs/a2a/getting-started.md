@@ -4,7 +4,7 @@ description: "Getting started guide: install the A2A surface, serve your first A
 
 # A2A quickstart
 
-This guide installs the A2A surface of `apcore-surfaces` and the `apcore-a2a` command, serves your first agent, calls a remote agent, and
+This guide installs the A2A surface of `apcore-kit` and the `apcore-a2a` command, serves your first agent, calls a remote agent, and
 adds authentication — in Python, TypeScript, and Rust.
 
 ## Prerequisites
@@ -18,7 +18,7 @@ To serve native modules, start with an existing APCore project and at least one 
 === "Python"
 
     ```bash
-    pip install 'apcore-surfaces[a2a]'
+    pip install 'apcore-kit[a2a]'
     ```
 
     Requires Python 3.11+ and `apcore` 0.34.1.
@@ -26,9 +26,9 @@ To serve native modules, start with an existing APCore project and at least one 
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     # or
-    pnpm add apcore-surfaces
+    pnpm add apcore-kit
     ```
 
     Requires Node.js 20.10+ and `apcore-js` 0.34.1.
@@ -36,14 +36,14 @@ To serve native modules, start with an existing APCore project and at least one 
 === "Rust"
 
     ```bash
-    cargo add apcore-surfaces --features a2a
+    cargo add apcore-kit --features a2a
     ```
 
     Or add it to `Cargo.toml`:
 
     ```toml
     [dependencies]
-    apcore-surfaces = { version = "0.1", features = ["a2a"] }
+    apcore-kit = { version = "0.1", features = ["a2a"] }
     tokio = { version = "1", features = ["full"] }
     ```
 
@@ -58,21 +58,21 @@ Point `apcore-a2a` at an OpenAPI 3.0/3.1 document to expose its operations as A2
 === "Python"
 
     ```bash
-    pip install 'apcore-surfaces[a2a,openapi]'
+    pip install 'apcore-kit[a2a,openapi]'
     apcore-a2a serve --from-openapi ./openapi.yaml --openapi-prefix my-api
     ```
 
 === "TypeScript"
 
     ```bash
-    npm install apcore-surfaces
+    npm install apcore-kit
     npm exec -- apcore-a2a serve --from-openapi ./openapi.yaml --openapi-prefix my-api
     ```
 
 === "Rust"
 
     ```bash
-    cargo install apcore-surfaces --locked --features a2a,openapi --bin apcore-a2a
+    cargo install apcore-kit --locked --features a2a,openapi --bin apcore-a2a
     apcore-a2a --from-openapi ./openapi.yaml --openapi-prefix my-api
     ```
 
@@ -125,7 +125,7 @@ document.
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.a2a import serve
+    from apcore_kit.a2a import serve
 
     # 1. Set up your registry
     registry = Registry(extensions_dir="./extensions")
@@ -139,7 +139,7 @@ document.
 
     ```typescript
     import { Registry } from "apcore-js/full";
-    import { serve } from "apcore-surfaces/a2a";
+    import { serve } from "apcore-kit/a2a";
 
     const registry = new Registry({ extensionsDir: "./extensions" });
     await registry.discover();
@@ -153,7 +153,7 @@ document.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{serve, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
     use std::path::PathBuf;
 
     #[tokio::main]
@@ -204,7 +204,7 @@ If you don't have existing modules, here's the fastest way to create one:
 
     ```python
     import apcore
-    from apcore_surfaces.a2a import serve
+    from apcore_kit.a2a import serve
 
     @apcore.module(id="greeting.hello", description="Say hello to someone")
     def hello(name: str) -> str:
@@ -219,7 +219,7 @@ If you don't have existing modules, here's the fastest way to create one:
     ```typescript
     import { Type } from "@sinclair/typebox";
     import { FunctionModule, Registry } from "apcore-js";
-    import { serve } from "apcore-surfaces/a2a";
+    import { serve } from "apcore-kit/a2a";
 
     const hello = new FunctionModule({
       moduleId: "greeting.hello",
@@ -242,7 +242,7 @@ If you don't have existing modules, here's the fastest way to create one:
     use apcore::errors::ModuleError;
     use apcore::module::Module;
     use apcore::registry::registry::Registry;
-    use apcore_surfaces::a2a::{serve, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Arc;
@@ -295,7 +295,7 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
 
     ```python
     import asyncio
-    from apcore_surfaces.a2a import A2AClient
+    from apcore_kit.a2a import A2AClient
 
     async def main():
         async with A2AClient("http://localhost:8000") as client:
@@ -316,7 +316,7 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
 === "TypeScript"
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("http://localhost:8000");
 
@@ -339,7 +339,7 @@ Use `A2AClient` to discover and invoke any A2A-compliant agent.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
     use serde_json::json;
 
     #[tokio::main]
@@ -378,7 +378,7 @@ For long-running tasks, use SSE streaming to receive real-time updates.
 === "Python"
 
     ```python
-    from apcore_surfaces.a2a import A2AClient
+    from apcore_kit.a2a import A2AClient
 
     async with A2AClient("http://localhost:8000") as client:
         async for event in client.stream_message(
@@ -395,7 +395,7 @@ For long-running tasks, use SSE streaming to receive real-time updates.
 === "TypeScript"
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("http://localhost:8000");
 
@@ -416,7 +416,7 @@ For long-running tasks, use SSE streaming to receive real-time updates.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
     use futures_util::StreamExt; // brings `.next()` to the event stream
     use serde_json::json;
 
@@ -460,8 +460,8 @@ Protect your agent with JWT/Bearer authentication.
     ```python
     import os
     from apcore import Registry
-    from apcore_surfaces.a2a import serve
-    from apcore_surfaces.a2a.auth import JWTAuthenticator
+    from apcore_kit.a2a import serve
+    from apcore_kit.a2a.auth import JWTAuthenticator
 
     registry = Registry(extensions_dir="./extensions")
     registry.discover()
@@ -486,7 +486,7 @@ Protect your agent with JWT/Bearer authentication.
 === "TypeScript"
 
     ```typescript
-    import { serve, JWTAuthenticator } from "apcore-surfaces/a2a";
+    import { serve, JWTAuthenticator } from "apcore-kit/a2a";
 
     const auth = new JWTAuthenticator({ key: process.env.APCORE_JWT_SECRET! });
 
@@ -500,7 +500,7 @@ Protect your agent with JWT/Bearer authentication.
     Client side:
 
     ```typescript
-    import { A2AClient } from "apcore-surfaces/a2a";
+    import { A2AClient } from "apcore-kit/a2a";
 
     const client = new A2AClient("http://localhost:8000", { auth: "Bearer eyJ..." });
     ```
@@ -508,7 +508,7 @@ Protect your agent with JWT/Bearer authentication.
 === "Rust"
 
     ```rust
-    use apcore_surfaces::a2a::{async_serve_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
+    use apcore_kit::a2a::{async_serve_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -532,7 +532,7 @@ Protect your agent with JWT/Bearer authentication.
     Client side — pass the full `Authorization` header value to `try_new`:
 
     ```rust
-    use apcore_surfaces::a2a::A2AClient;
+    use apcore_kit::a2a::A2AClient;
 
     let client = A2AClient::try_new(
         "http://localhost:8000",
@@ -590,7 +590,7 @@ Get the underlying app object and mount it into your existing web framework.
     ```python
     from fastapi import FastAPI
     from apcore import Registry
-    from apcore_surfaces.a2a import async_serve
+    from apcore_kit.a2a import async_serve
 
     app = FastAPI()
     registry = Registry(extensions_dir="./extensions")
@@ -606,7 +606,7 @@ Get the underlying app object and mount it into your existing web framework.
 
     ```typescript
     import express from "express";
-    import { asyncServe } from "apcore-surfaces/a2a";
+    import { asyncServe } from "apcore-kit/a2a";
 
     const outer = express();
 
@@ -619,7 +619,7 @@ Get the underlying app object and mount it into your existing web framework.
 === "Rust (axum)"
 
     ```rust
-    use apcore_surfaces::a2a::{build_app, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
     use axum::Router;
     use std::path::PathBuf;
 

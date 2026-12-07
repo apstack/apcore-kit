@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createScannedModule, OpenAPIScanner } from "apcore-surfaces/toolkit";
+import { createScannedModule, OpenAPIScanner } from "apcore-kit/toolkit";
 import { describe, expect, it } from "vitest";
 
 import { detectEffectiveProxyHazards, effectiveHazardToWire } from "../../../src/cli/index.js";

@@ -5,8 +5,8 @@ use std::sync::{
 };
 
 use apcore::{Config, Context, Executor, Module, ModuleError, Registry};
-use apcore_surfaces::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
-use apcore_surfaces::cli::{
+use apcore_kit::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
+use apcore_kit::cli::{
     build_module_command, dispatch_module_with_options, DispatchOptions, ErrorStream,
 };
 use serde::Deserialize;
@@ -120,7 +120,7 @@ async fn run_case(schema: &Value, args: &[String], id: &str, expected: &Expected
 async fn generated_commands_decode_structured_flags_from_shared_fixture() {
     let root = std::env::var_os("APCORE_CLI_SPEC_REPO")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")));
+        .unwrap_or_else(|| PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")));
     let path = root.join("conformance/cli/fixtures/structured_flags.json");
     let source = std::fs::read(&path).unwrap_or_else(|error| {
         panic!("read fixture {}: {error}", path.display());

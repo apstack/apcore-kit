@@ -22,7 +22,7 @@ use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_surfaces::a2a::{
+use apcore_kit::a2a::{
     CallContext, InMemoryPushConfigStore, InMemoryTaskStore, ListParams, PushConfigStore,
     StoreError, TaskStore,
 };
@@ -181,12 +181,12 @@ fn harness() -> Harness {
         registry.clone(),
         apcore::config::Config::default(),
     ));
-    let agent_executor = Arc::new(apcore_surfaces::a2a::ApCoreAgentExecutor::new(
+    let agent_executor = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
         executor,
-        apcore_surfaces::a2a::PartConverter::new(apcore_surfaces::a2a::SchemaConverter::new()),
+        apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
         300,
     ));
-    let opts = apcore_surfaces::a2a::CreateOptions::new(
+    let opts = apcore_kit::a2a::CreateOptions::new(
         agent_executor,
         "flaky-agent",
         "store failure harness",
@@ -203,7 +203,7 @@ fn harness() -> Harness {
         down: push_down.clone(),
     }));
 
-    let (router, _card) = apcore_surfaces::a2a::A2AServerFactory::new().create(&registry, opts);
+    let (router, _card) = apcore_kit::a2a::A2AServerFactory::new().create(&registry, opts);
     Harness {
         router,
         tasks_down,
@@ -278,12 +278,12 @@ async fn stream_does_not_publish_unconfirmed_terminal_state_or_wait_forever_on_s
             registry.clone(),
             apcore::Config::default(),
         ));
-        let agent = Arc::new(apcore_surfaces::a2a::ApCoreAgentExecutor::new(
+        let agent = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
             executor,
-            apcore_surfaces::a2a::PartConverter::new(apcore_surfaces::a2a::SchemaConverter::new()),
+            apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
             1,
         ));
-        let options = apcore_surfaces::a2a::CreateOptions::new(
+        let options = apcore_kit::a2a::CreateOptions::new(
             agent,
             "fixture",
             "fixture",
@@ -294,7 +294,7 @@ async fn stream_does_not_publish_unconfirmed_terminal_state_or_wait_forever_on_s
             inner: InMemoryTaskStore::new(),
             fault,
         }));
-        let (app, _) = apcore_surfaces::a2a::A2AServerFactory::new().create(&registry, options);
+        let (app, _) = apcore_kit::a2a::A2AServerFactory::new().create(&registry, options);
         let request = Request::post("/")
             .header("content-type", "application/json")
             .body(Body::from(json!({

@@ -20,10 +20,10 @@ from typing import Any
 import pytest
 from apcore import MODULE_ID_PATTERN
 
-import apcore_surfaces.toolkit
-import apcore_surfaces.toolkit.openapi_scanner as openapi_scanner_module
-from apcore_surfaces.toolkit import OpenAPIScanner, derive_module_id, legality_warning, normalize_module_id
-from apcore_surfaces.toolkit.types import ScannedModule
+import apcore_kit.toolkit
+import apcore_kit.toolkit.openapi_scanner as openapi_scanner_module
+from apcore_kit.toolkit import OpenAPIScanner, derive_module_id, legality_warning, normalize_module_id
+from apcore_kit.toolkit.types import ScannedModule
 
 _BASE = {"openapi": "3.0.3", "info": {"title": "t", "version": "1.0.0"}}
 _OK = {"responses": {"200": {"description": "ok"}}}
@@ -211,12 +211,12 @@ def test_normalize_is_segment_local() -> None:
 def test_normalize_and_diagnostic_are_public_api() -> None:
     for name in ("normalize_module_id", "legality_warning"):
         assert name in openapi_scanner_module.__all__
-        assert name in apcore_surfaces.toolkit.__all__
-        assert getattr(apcore_surfaces.toolkit, name) is getattr(openapi_scanner_module, name)
+        assert name in apcore_kit.toolkit.__all__
+        assert getattr(apcore_kit.toolkit, name) is getattr(openapi_scanner_module, name)
 
-    candidate = apcore_surfaces.toolkit.normalize_module_id("API.2FA")
+    candidate = apcore_kit.toolkit.normalize_module_id("API.2FA")
     assert candidate == "api.2_fa"
-    assert apcore_surfaces.toolkit.legality_warning(candidate) == _expected_warning(candidate, "2_fa")
+    assert apcore_kit.toolkit.legality_warning(candidate) == _expected_warning(candidate, "2_fa")
 
 
 # ---------------------------------------------------------------------------

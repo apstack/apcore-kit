@@ -2,16 +2,16 @@
 resolver = "2"
 
 [package]
-name = "apcore-surfaces"
-version = "0.1.1"
+name = "apcore-kit"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
-description = "Toolkit, MCP, A2A, and CLI integrations for APCore"
+description = "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI integrations"
 license = "Apache-2.0"
 readme = "README.md"
 homepage = "https://apstack.org"
-repository = "https://github.com/apstack/apcore-surfaces"
-documentation = "https://surfaces.apstack.org/"
+repository = "https://github.com/apstack/apcore-kit"
+documentation = "https://kit.apstack.org/"
 keywords = ["apcore", "mcp", "a2a", "cli", "openapi"]
 categories = ["api-bindings", "command-line-utilities", "web-programming"]
 autobins = false
@@ -42,10 +42,10 @@ mcp = [
     "serde_json/float_roundtrip", "tokio/full", "tokio-stream/io-util",
 ]
 a2a = [
-    "apcore/discovery", "apcore/sys-modules", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
+    "core-discovery", "apcore/sys-modules", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
     "dep:clap", "dep:futures-util", "dep:hyper", "dep:jsonwebtoken",
     "dep:reqwest", "dep:schemars", "dep:tokio", "dep:tokio-stream",
-    "dep:tower", "dep:tower-http", "dep:notify-types", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
+    "dep:tower", "dep:tower-http", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
     "reqwest/stream", "tokio/full", "tower-http/cors",
 ]
 # A2A OpenAPI is opt-in. The shared proxy also serves MCP and the CLI.
@@ -60,9 +60,19 @@ cli = [
 ]
 all = ["mcp", "a2a", "cli", "openapi", "prometheus-server"]
 test-support = []
+# Passthroughs for Core capabilities. A crate that depends on apcore-kit alone
+# cannot otherwise enable Core's optional features.
+core-config = ["apcore/config"]
+core-discovery = ["apcore/discovery", "dep:notify-types"]
+core-events = ["apcore/events"]
+core-events-file = ["apcore/events-file"]
+core-macros = ["apcore/macros"]
+core-observability = ["apcore/observability"]
+core-sys-modules = ["apcore/sys-modules"]
+core-full = ["apcore/full", "core-discovery"]
 
 [dependencies]
-apcore = { version = "=0.34.1", default-features = false }
+apcore = { version = ">=0.34.1, <0.35", default-features = false }
 a2a-protocol = { package = "a2a-lf", version = "0.4.3", optional = true }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -129,7 +139,7 @@ rustix = { version = "1", features = ["stdio"], optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"], optional = true }
 
 [dev-dependencies]
-apcore-surfaces = { path = ".", features = ["test-support"] }
+apcore-kit = { path = ".", features = ["test-support"] }
 futures = "0.3"
 futures-util = { version = "0.3", default-features = false }
 http-body-util = "0.1"

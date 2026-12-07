@@ -1,4 +1,4 @@
-"""Tests for apcore_surfaces.toolkit.formatting.tabular — format_csv / format_jsonl.
+"""Tests for apcore_kit.toolkit.formatting.tabular — format_csv / format_jsonl.
 
 Covers the bug scenarios driving the toolkit-lift decision (see
 ``apcore-toolkit/docs/features/formatting.md`` § Tabular Formats):
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-from apcore_surfaces.toolkit.formatting.tabular import format_csv, format_jsonl
+from apcore_kit.toolkit.formatting.tabular import format_csv, format_jsonl
 
 
 class TestFormatCsvBasic:
@@ -61,7 +61,7 @@ class TestFormatCsvHeterogeneousKeys:
 
 
 class TestFormatCsvNestedValues:
-    """Regression for apcore-cli-python bug at src/apcore_surfaces.cli/output.py:149 —
+    """Regression for apcore-cli-python bug at src/apcore_kit.cli/output.py:149 —
     str() on nested dicts produces Python repr (single quotes), not JSON."""
 
     def test_nested_dict_serializes_as_canonical_json(self) -> None:
@@ -226,7 +226,7 @@ class TestFormatCsvJsonWithSpecialChars:
 
 def test_float_canonicalization_internal() -> None:
     """Cross-language parity assertions on number rendering."""
-    from apcore_surfaces.toolkit.formatting.tabular import _canonical_number
+    from apcore_kit.toolkit.formatting.tabular import _canonical_number
 
     assert _canonical_number(1.0) == "1"
     assert _canonical_number(0.0) == "0"

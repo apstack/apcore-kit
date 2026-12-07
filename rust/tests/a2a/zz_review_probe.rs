@@ -5,7 +5,7 @@ use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_surfaces::a2a::{build_app, APCoreA2AConfig, BackendSource};
+use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::Request;

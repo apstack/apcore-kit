@@ -20,7 +20,7 @@ Generates individual `.binding.yaml` files for each scanned module. These files 
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import YAMLWriter
+    from apcore_kit.toolkit import YAMLWriter
 
     writer = YAMLWriter()
     writer.write(modules, output_dir="./bindings", dry_run=False)
@@ -29,7 +29,7 @@ Generates individual `.binding.yaml` files for each scanned module. These files 
 === "TypeScript"
 
     ```typescript
-    import { YAMLWriter } from "apcore-surfaces/toolkit";
+    import { YAMLWriter } from "apcore-kit/toolkit";
 
     const writer = new YAMLWriter();
     writer.write(modules, "./bindings", { dryRun: false });
@@ -38,7 +38,7 @@ Generates individual `.binding.yaml` files for each scanned module. These files 
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::YAMLWriter;
+    use apcore_kit::toolkit::YAMLWriter;
 
     YAMLWriter.write(&modules, "./bindings", /* dry_run */ false, /* verify */ false, None)?;
     ```
@@ -57,7 +57,7 @@ Generates source files containing wrapper functions or handler stubs. `PythonWri
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import PythonWriter
+    from apcore_kit.toolkit import PythonWriter
 
     writer = PythonWriter()
     writer.write(modules, output_dir="./generated_apcore", dry_run=False)
@@ -66,7 +66,7 @@ Generates source files containing wrapper functions or handler stubs. `PythonWri
 === "TypeScript"
 
     ```typescript
-    import { TypeScriptWriter } from "apcore-surfaces/toolkit";
+    import { TypeScriptWriter } from "apcore-kit/toolkit";
 
     const writer = new TypeScriptWriter();
     writer.write(modules, "./generated_apcore", { dryRun: false });
@@ -79,7 +79,7 @@ Unlike `PythonWriter`/`TypeScriptWriter`, `RustWriter` does not wrap an existing
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::RustWriter;
+    use apcore_kit::toolkit::RustWriter;
 
     let writer = RustWriter::new("./generated_apcore");
     writer.write(&modules)?;
@@ -165,7 +165,7 @@ Directly registers the scanned modules into an active `apcore.Registry` instance
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.toolkit import RegistryWriter
+    from apcore_kit.toolkit import RegistryWriter
 
     registry = Registry()
     writer = RegistryWriter()
@@ -176,7 +176,7 @@ Directly registers the scanned modules into an active `apcore.Registry` instance
 
     ```typescript
     import { Registry } from "apcore-js";
-    import { RegistryWriter } from "apcore-surfaces/toolkit";
+    import { RegistryWriter } from "apcore-kit/toolkit";
 
     const registry = new Registry();
     const writer = new RegistryWriter();
@@ -200,12 +200,12 @@ Registers scanned modules as HTTP proxy classes that forward requests to a runni
     Requires the `httpx` optional dependency:
 
     ```bash
-    pip install 'apcore-surfaces[http-proxy]'
+    pip install 'apcore-kit[http-proxy]'
     ```
 
 === "TypeScript"
 
-    Import from `apcore-surfaces/toolkit`. The writer uses the global `fetch` API.
+    Import from `apcore-kit/toolkit`. The writer uses the global `fetch` API.
 
 === "Rust"
 
@@ -213,7 +213,7 @@ Registers scanned modules as HTTP proxy classes that forward requests to a runni
 
     ```toml
     [dependencies]
-    apcore-surfaces = { version = "0.1", features = ["http-proxy"] }
+    apcore-kit = { version = "0.1", features = ["http-proxy"] }
     ```
 
 ### Usage
@@ -222,7 +222,7 @@ Registers scanned modules as HTTP proxy classes that forward requests to a runni
 
     ```python
     from apcore import Registry
-    from apcore_surfaces.toolkit import HTTPProxyRegistryWriter
+    from apcore_kit.toolkit import HTTPProxyRegistryWriter
 
     registry = Registry()
     writer = HTTPProxyRegistryWriter(
@@ -236,7 +236,7 @@ Registers scanned modules as HTTP proxy classes that forward requests to a runni
 
     ```typescript
     import { Registry } from "apcore-js";
-    import { HTTPProxyRegistryWriter } from "apcore-surfaces/toolkit";
+    import { HTTPProxyRegistryWriter } from "apcore-kit/toolkit";
 
     const registry = new Registry();
     const writer = new HTTPProxyRegistryWriter({
@@ -250,7 +250,7 @@ Registers scanned modules as HTTP proxy classes that forward requests to a runni
 
     ```rust
     use apcore::Registry;
-    use apcore_surfaces::toolkit::HTTPProxyRegistryWriter;
+    use apcore_kit::toolkit::HTTPProxyRegistryWriter;
 
     let mut registry = Registry::new();
     let writer = HTTPProxyRegistryWriter::new(
@@ -427,7 +427,7 @@ An `unsupported_input` has operation scope and includes `location`,
 ### Properties
 - async: `false` for `write()`. The TypeScript `writeAsync()` returns `Promise<WriteResult[]>`.
 - pure: false (mutates registry)
-- availability: Python (always — requires `httpx`; install with `apcore-surfaces[http-proxy]`), TypeScript (included in the standard package; uses global `fetch` — available in Node.js 20+, browsers, Deno, and workers), and Rust (enable the `http-proxy` Cargo feature to use `HTTPProxyRegistryWriter`).
+- availability: Python (always — requires `httpx`; install with `apcore-kit[http-proxy]`), TypeScript (included in the standard package; uses global `fetch` — available in Node.js 20+, browsers, Deno, and workers), and Rust (enable the `http-proxy` Cargo feature to use `HTTPProxyRegistryWriter`).
 
 ---
 
@@ -448,7 +448,7 @@ The `get_writer(format)` factory function returns the appropriate writer instanc
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit.output import get_writer
+    from apcore_kit.toolkit.output import get_writer
 
     writer = get_writer("yaml")       # YAMLWriter
     writer = get_writer("python")     # PythonWriter
@@ -459,7 +459,7 @@ The `get_writer(format)` factory function returns the appropriate writer instanc
 === "TypeScript"
 
     ```typescript
-    import { getWriter } from "apcore-surfaces/toolkit";
+    import { getWriter } from "apcore-kit/toolkit";
 
     const writer = getWriter("yaml");       // YAMLWriter
     const writer = getWriter("typescript"); // TypeScriptWriter
@@ -685,7 +685,7 @@ Verification is enabled via the `verify` parameter. All writers support `verify`
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import YAMLWriter, PythonWriter, RegistryWriter
+    from apcore_kit.toolkit import YAMLWriter, PythonWriter, RegistryWriter
 
     # YAMLWriter
     writer = YAMLWriter()
@@ -708,7 +708,7 @@ Verification is enabled via the `verify` parameter. All writers support `verify`
 === "TypeScript"
 
     ```typescript
-    import { YAMLWriter, TypeScriptWriter, RegistryWriter } from "apcore-surfaces/toolkit";
+    import { YAMLWriter, TypeScriptWriter, RegistryWriter } from "apcore-kit/toolkit";
 
     // YAMLWriter
     const yamlWriter = new YAMLWriter();
@@ -791,7 +791,7 @@ The built-in verification checks (YAML parsability, AST syntax, Registry lookup)
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit.output import YAMLWriter, Verifier, VerifyResult
+    from apcore_kit.toolkit.output import YAMLWriter, Verifier, VerifyResult
 
     class StrictYAMLVerifier:
         """Verify YAML bindings have descriptions for all parameters."""
@@ -827,7 +827,7 @@ results = writer.write(
 
 ## Contract: run_verifier_chain
 
-`run_verifier_chain` / `runVerifierChain` is the public helper that orchestrates a sequence of verifiers against a single written artifact. Writers call it internally after each `write` step; callers can also invoke it directly to run a verifier chain outside the writer workflow (e.g., for post-build CI checks against already-written `.binding.yaml` files). Import it from the package root (`apcore_surfaces.toolkit`, `apcore-surfaces/toolkit`, `apcore_surfaces::toolkit`) or from `apcore_surfaces.toolkit.output.verifiers` in Python; the `apcore_surfaces.toolkit.output` package itself re-exports the verifier classes but not this helper.
+`run_verifier_chain` / `runVerifierChain` is the public helper that orchestrates a sequence of verifiers against a single written artifact. Writers call it internally after each `write` step; callers can also invoke it directly to run a verifier chain outside the writer workflow (e.g., for post-build CI checks against already-written `.binding.yaml` files). Import it from the package root (`apcore_kit.toolkit`, `apcore-kit/toolkit`, `apcore_kit::toolkit`) or from `apcore_kit.toolkit.output.verifiers` in Python; the `apcore_kit.toolkit.output` package itself re-exports the verifier classes but not this helper.
 
 ### Inputs
 - `verifiers`: list of `Verifier` / `Verifier[]` / `&[&dyn Verifier]`, required — ordered chain of verifiers to run
@@ -852,7 +852,7 @@ results = writer.write(
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit import run_verifier_chain, YAMLVerifier
+    from apcore_kit.toolkit import run_verifier_chain, YAMLVerifier
 
     result = run_verifier_chain(
         [YAMLVerifier(), StrictYAMLVerifier()],
@@ -866,7 +866,7 @@ results = writer.write(
 === "TypeScript"
 
     ```typescript
-    import { runVerifierChain, YAMLVerifier } from "apcore-surfaces/toolkit";
+    import { runVerifierChain, YAMLVerifier } from "apcore-kit/toolkit";
 
     const result = runVerifierChain(
       [new YAMLVerifier(), new StrictYAMLVerifier()],
@@ -881,7 +881,7 @@ results = writer.write(
 === "Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::{run_verifier_chain, Verifier, YAMLVerifier};
+    use apcore_kit::toolkit::{run_verifier_chain, Verifier, YAMLVerifier};
 
     let yaml = YAMLVerifier;
     let verifiers: Vec<&dyn Verifier> = vec![&yaml];
@@ -911,7 +911,7 @@ Writers never silently swallow errors. If `verify=False`, verification is skippe
 === "Python"
 
     ```python
-    from apcore_surfaces.toolkit.output import WriteError
+    from apcore_kit.toolkit.output import WriteError
 
     try:
         results = writer.write(modules, output_dir="./bindings", verify=True)
@@ -1017,21 +1017,21 @@ Import it into each adapter's test suite:
 === "🐍 Python"
 
     ```python
-    from apcore_surfaces.toolkit import assert_annotations_preserved
+    from apcore_kit.toolkit import assert_annotations_preserved
     assert_annotations_preserved(MyRegistryWriter(), scanned_module, Registry())  # raises AssertionError
     ```
 
 === "📘 TypeScript"
 
     ```typescript
-    import { assertAnnotationsPreserved } from 'apcore-surfaces/toolkit';
+    import { assertAnnotationsPreserved } from 'apcore-kit/toolkit';
     await assertAnnotationsPreserved(new MyRegistryWriter(), scannedModule, new Registry()); // throws
     ```
 
 === "🦀 Rust"
 
     ```rust
-    use apcore_surfaces::toolkit::assert_annotations_preserved;
+    use apcore_kit::toolkit::assert_annotations_preserved;
     assert_annotations_preserved(&MyRegistryWriter::new(), &module, &Registry::new()); // panics
     ```
 

@@ -14,9 +14,9 @@ from apcore.policy import PolicyEvaluationRequest, PolicyVerdict
 from pydantic import BaseModel, Field
 from starlette.testclient import TestClient
 
-from apcore_surfaces.a2a import A2AServerFactory, ArtifactLinkPolicy, HostedArtifact
-from apcore_surfaces.a2a import artifacts as artifact_module
-from apcore_surfaces.a2a.artifacts import _link_fields
+from apcore_kit.a2a import A2AServerFactory, ArtifactLinkPolicy, HostedArtifact
+from apcore_kit.a2a import artifacts as artifact_module
+from apcore_kit.a2a.artifacts import _link_fields
 
 _SKILL = "artifact.download"
 _ALLOWED_URL = "https://downloads.example.test/signed?id=token"

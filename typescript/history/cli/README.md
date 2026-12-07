@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/apstack/apcore-surfaces/main/cli/apcore-cli-logo.svg" alt="apcore-cli logo" width="200"/>
+  <img src="https://raw.githubusercontent.com/apstack/apcore-kit/main/cli/apcore-cli-logo.svg" alt="apcore-cli logo" width="200"/>
 </div>
 
 # apcore-cli
@@ -12,9 +12,9 @@ Terminal adapter for apcore. Execute AI-Perceivable modules from the command lin
 
 | | |
 |---|---|
-| **TypeScript SDK** | [github.com/apstack/apcore-cli-typescript](https://github.com/apstack/apcore-surfaces/tree/main/cli/typescript) |
-| **Python SDK** | [github.com/apstack/apcore-cli-python](https://github.com/apstack/apcore-surfaces/tree/main/cli/python) |
-| **Spec repo** | [github.com/apstack/apcore-cli](https://github.com/apstack/apcore-surfaces/tree/main/cli) |
+| **TypeScript SDK** | [github.com/apstack/apcore-cli-typescript](https://github.com/apstack/apcore-kit/tree/main/cli/typescript) |
+| **Python SDK** | [github.com/apstack/apcore-cli-python](https://github.com/apstack/apcore-kit/tree/main/cli/python) |
+| **Spec repo** | [github.com/apstack/apcore-cli](https://github.com/apstack/apcore-kit/tree/main/cli) |
 | **apcore core** | [github.com/apstack/apcore](https://github.com/apstack/apcore) |
 
 **apcore-cli** turns any [apcore](https://github.com/apstack/apcore)-based project into a fully featured CLI tool — with **zero code changes** to your existing modules.

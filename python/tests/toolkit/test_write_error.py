@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from apcore_surfaces.toolkit.output.errors import WriteError
+from apcore_kit.toolkit.output.errors import WriteError
 
 
 class TestWriteError:
@@ -23,7 +23,7 @@ class TestWriteError:
         assert isinstance(err, Exception)
 
     def test_importable_from_output_package(self):
-        from apcore_surfaces.toolkit.output import WriteError as WE
+        from apcore_kit.toolkit.output import WriteError as WE
 
         assert WE is WriteError
 
@@ -40,8 +40,8 @@ class TestWriteErrorFromWriters:
 
         import pytest
 
-        from apcore_surfaces.toolkit import YAMLWriter
-        from apcore_surfaces.toolkit.output import yaml_writer as _yw
+        from apcore_kit.toolkit import YAMLWriter
+        from apcore_kit.toolkit.output import yaml_writer as _yw
 
         writer = YAMLWriter()
         with patch.object(_yw.os, "replace", side_effect=PermissionError("access denied")):
@@ -52,7 +52,7 @@ class TestWriteErrorFromWriters:
     def test_python_writer_raises_write_error_on_io_failure(self, sample_module):
         from unittest.mock import patch
 
-        from apcore_surfaces.toolkit import PythonWriter
+        from apcore_kit.toolkit import PythonWriter
 
         writer = PythonWriter()
         with patch("pathlib.Path.write_text", side_effect=PermissionError("no write")):

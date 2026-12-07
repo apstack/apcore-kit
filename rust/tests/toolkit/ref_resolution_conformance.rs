@@ -14,12 +14,12 @@
 
 use std::path::PathBuf;
 
-use apcore_surfaces::toolkit::deep_resolve_refs;
+use apcore_kit::toolkit::deep_resolve_refs;
 use serde_json::Value;
 
 fn fixtures_dir() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES").map_or_else(
-        || PathBuf::from(env!("APCORE_SURFACES_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
+        || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
         PathBuf::from,
     )
 }

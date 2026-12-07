@@ -15,8 +15,8 @@ import logging
 
 import pytest
 
-from apcore_surfaces.mcp.adapters.id_normalizer import ModuleIDNormalizer
-from apcore_surfaces.mcp.openapi_backend import openapi_backend, resolve_spec_location
+from apcore_kit.mcp.adapters.id_normalizer import ModuleIDNormalizer
+from apcore_kit.mcp.openapi_backend import openapi_backend, resolve_spec_location
 from tests.mcp.conformance_fixtures import load_fixture
 
 _FIXTURE = load_fixture("openapi_backend.json")
@@ -64,7 +64,7 @@ def test_conformance_modules(case: dict, caplog):
             assert _NORMALIZER.normalize(mid) == want["openai_function_name"], f"{case['id']}/{mid}: OpenAI name"
 
         if "mcp_annotations" in want:
-            from apcore_surfaces.mcp.adapters.annotations import AnnotationMapper
+            from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 
             hints = AnnotationMapper().to_mcp_annotations(descriptor.annotations)
             for key, value in want["mcp_annotations"].items():

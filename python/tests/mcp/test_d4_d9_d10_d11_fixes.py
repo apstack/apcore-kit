@@ -53,7 +53,7 @@ class TestServeAndClassMethodDelegateSameCodePath:
 
     def test_module_serve_delegates_to_apcore_mcp_class(self) -> None:
         """Module-level serve() must construct APCoreMCP and call its .serve()."""
-        import apcore_surfaces.mcp
+        import apcore_kit.mcp
 
         mock_registry = self._make_registry()
 
@@ -65,8 +65,8 @@ class TestServeAndClassMethodDelegateSameCodePath:
             instances.append(inst)
             return inst
 
-        with patch("apcore_surfaces.mcp.APCoreMCP", side_effect=fake_apcore_mcp):
-            apcore_surfaces.mcp.serve(mock_registry, transport="stdio")
+        with patch("apcore_kit.mcp.APCoreMCP", side_effect=fake_apcore_mcp):
+            apcore_kit.mcp.serve(mock_registry, transport="stdio")
 
         assert len(instances) == 1, (
             "Module-level serve() must construct exactly one APCoreMCP. " f"Built {len(instances)}"
@@ -78,7 +78,7 @@ class TestServeAndClassMethodDelegateSameCodePath:
 
     async def test_module_async_serve_delegates_to_apcore_mcp_class(self) -> None:
         """Module-level async_serve() must construct APCoreMCP and use its .async_serve()."""
-        import apcore_surfaces.mcp
+        import apcore_kit.mcp
 
         mock_registry = self._make_registry()
 
@@ -96,8 +96,8 @@ class TestServeAndClassMethodDelegateSameCodePath:
             inst.async_serve = lambda **kw: fake_class_async_serve(inst, **kw)
             return inst
 
-        with patch("apcore_surfaces.mcp.APCoreMCP", side_effect=fake_apcore_mcp):
-            async with apcore_surfaces.mcp.async_serve(mock_registry):
+        with patch("apcore_kit.mcp.APCoreMCP", side_effect=fake_apcore_mcp):
+            async with apcore_kit.mcp.async_serve(mock_registry):
                 pass
 
         assert len(instances) == 1, (
@@ -118,21 +118,21 @@ class TestErrorMapperCamelCaseKeys:
         return RuntimeError("some error")
 
     def test_top_level_keys_are_camel_case(self) -> None:
-        from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+        from apcore_kit.mcp.adapters.errors import ErrorMapper
 
         result = ErrorMapper().to_mcp_error(self._make_generic_error())
         assert "isError" in result, f"Expected 'isError' key, got keys: {list(result.keys())}"
         assert "errorType" in result, f"Expected 'errorType' key, got keys: {list(result.keys())}"
 
     def test_snake_case_keys_absent(self) -> None:
-        from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+        from apcore_kit.mcp.adapters.errors import ErrorMapper
 
         result = ErrorMapper().to_mcp_error(self._make_generic_error())
         assert "is_error" not in result, "Snake-case 'is_error' must not be present"
         assert "error_type" not in result, "Snake-case 'error_type' must not be present"
 
     def test_is_error_value_is_true(self) -> None:
-        from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+        from apcore_kit.mcp.adapters.errors import ErrorMapper
 
         result = ErrorMapper().to_mcp_error(self._make_generic_error())
         assert result["isError"] is True
@@ -157,15 +157,15 @@ class TestApCoreEventsExported:
     """D1-001 — APCORE_EVENTS must be exported per PRD F-035 cross-SDK parity."""
 
     def test_apcore_events_in_module_dir(self) -> None:
-        import apcore_surfaces.mcp
+        import apcore_kit.mcp
 
-        assert "APCORE_EVENTS" in dir(apcore_surfaces.mcp), (
-            "APCORE_EVENTS must be exported from apcore_surfaces.mcp per PRD F-035 "
+        assert "APCORE_EVENTS" in dir(apcore_kit.mcp), (
+            "APCORE_EVENTS must be exported from apcore_kit.mcp per PRD F-035 "
             "cross-SDK parity (TypeScript and Rust both export it)"
         )
 
     def test_apcore_events_importable(self) -> None:
-        from apcore_surfaces.mcp import APCORE_EVENTS
+        from apcore_kit.mcp import APCORE_EVENTS
 
         # noqa justification: SIM300 wants `{...} == APCORE_EVENTS`, which is
         # the Yoda condition the rule exists to remove. The rule misreads a
@@ -192,7 +192,7 @@ class TestMCPDefaultsWiredIntoServe:
         We verify this by checking that the serve() function reads mcp.host from config
         and passes it to the transport manager when transport="streamable-http".
         """
-        import apcore_surfaces.mcp
+        import apcore_kit.mcp
 
         transport_manager_calls: list[dict] = []
 
@@ -210,11 +210,11 @@ class TestMCPDefaultsWiredIntoServe:
         mock_registry.list.return_value = []
         mock_registry.get_definition.return_value = None
 
-        # MCPServerFactory and TransportManager are bound names in apcore_surfaces.mcp.__init__
+        # MCPServerFactory and TransportManager are bound names in apcore_kit.mcp.__init__
         # after the top-level imports, so patch them there.
         with (
-            patch("apcore_surfaces.mcp.MCPServerFactory") as mock_factory_cls,
-            patch("apcore_surfaces.mcp.TransportManager") as mock_tm_cls,
+            patch("apcore_kit.mcp.MCPServerFactory") as mock_factory_cls,
+            patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
         ):
             mock_factory = MagicMock()
             mock_factory_cls.return_value = mock_factory
@@ -235,19 +235,19 @@ class TestMCPDefaultsWiredIntoServe:
                 mock_config_cls.load.return_value = mock_config
 
                 # Monkey-patch resolve_registry/resolve_executor at their canonical
-                # site (apcore_surfaces.mcp._utils). After the D9-001 refactor, APCoreMCP
+                # site (apcore_kit.mcp._utils). After the D9-001 refactor, APCoreMCP
                 # imports them directly from _utils — patching the package-level
                 # re-exports has no effect.
                 with (
-                    patch("apcore_surfaces.mcp._utils.resolve_registry", return_value=mock_registry),
-                    patch("apcore_surfaces.mcp.apcore_mcp.resolve_registry", return_value=mock_registry),
-                    patch("apcore_surfaces.mcp._utils.resolve_executor", return_value=MagicMock()),
-                    patch("apcore_surfaces.mcp.apcore_mcp.resolve_executor", return_value=MagicMock()),
+                    patch("apcore_kit.mcp._utils.resolve_registry", return_value=mock_registry),
+                    patch("apcore_kit.mcp.apcore_mcp.resolve_registry", return_value=mock_registry),
+                    patch("apcore_kit.mcp._utils.resolve_executor", return_value=MagicMock()),
+                    patch("apcore_kit.mcp.apcore_mcp.resolve_executor", return_value=MagicMock()),
                     # serve() calls asyncio.run() — we intercept via the captured calls.
                     # asyncio.run may error in test context; we only care about call args.
                     contextlib.suppress(Exception),
                 ):
-                    apcore_surfaces.mcp.serve(
+                    apcore_kit.mcp.serve(
                         mock_registry,
                         transport="streamable-http",
                         # NOT passing host= — should come from Config Bus
@@ -288,13 +288,13 @@ class TestErrorMapperHasFormatMethod:
         return RuntimeError("test error")
 
     def test_error_mapper_has_format_method(self) -> None:
-        from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+        from apcore_kit.mcp.adapters.errors import ErrorMapper
 
         mapper = ErrorMapper()
         assert hasattr(mapper, "format"), "ErrorMapper must have a format() method"
 
     def test_format_returns_same_as_to_mcp_error(self) -> None:
-        from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+        from apcore_kit.mcp.adapters.errors import ErrorMapper
 
         mapper = ErrorMapper()
         error = self._sample_error()
@@ -306,7 +306,7 @@ class TestErrorMapperHasFormatMethod:
         )
 
     def test_format_accepts_context_kwarg(self) -> None:
-        from apcore_surfaces.mcp.adapters.errors import ErrorMapper
+        from apcore_kit.mcp.adapters.errors import ErrorMapper
 
         mapper = ErrorMapper()
         # Must not raise
@@ -324,8 +324,8 @@ class TestApprovalArgumentsJsonSerialization:
 
     async def test_arguments_formatted_as_json_not_repr(self) -> None:
         """ApprovalRequest with dict arguments must produce JSON double-quote format."""
-        from apcore_surfaces.mcp.adapters.approval import ElicitationApprovalHandler
-        from apcore_surfaces.mcp.helpers import MCP_ELICIT_KEY
+        from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler
+        from apcore_kit.mcp.helpers import MCP_ELICIT_KEY
 
         handler = ElicitationApprovalHandler()
 
