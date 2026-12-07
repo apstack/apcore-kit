@@ -944,9 +944,16 @@ mod tests {
         use std::process::Stdio;
         use tokio::process::Command;
 
-        let child = Command::new("sh")
-            .arg("-c")
-            .arg("head -c 2000 /dev/zero; while true; do :; done")
+        let (program, payload) = if cfg!(windows) {
+            (
+                "python",
+                "import sys\nsys.stdout.buffer.write(b'x' * 2000)\nsys.stdout.flush()\nwhile True: pass",
+            )
+        } else {
+            ("sh", "head -c 2000 /dev/zero; while true; do :; done")
+        };
+        let child = Command::new(program)
+            .args(["-c", payload])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)

@@ -855,23 +855,30 @@ mod tests {
 
     #[test]
     fn spec_location_rules() {
+        let (project_root, absolute_spec) = if cfg!(windows) {
+            (r"C:\srv\project", r"C:\etc\apcore\openapi.json")
+        } else {
+            ("/srv/project", "/etc/apcore/openapi.json")
+        };
+        let relative_resolved = Path::new(project_root).join("openapi.json");
+        let project_root = Some(project_root);
+
         // 1. a URL verbatim, never joined to the project root.
         assert_eq!(
-            resolve_spec_location("https://api.example.com/openapi.json", Some("/srv/project"))
-                .as_deref(),
+            resolve_spec_location("https://api.example.com/openapi.json", project_root).as_deref(),
             Some("https://api.example.com/openapi.json")
         );
         // 2. a set-but-empty value discarded, so the caller falls through.
-        assert_eq!(resolve_spec_location("", Some("/srv/project")), None);
-        assert_eq!(resolve_spec_location("   ", Some("/srv/project")), None);
+        assert_eq!(resolve_spec_location("", project_root), None);
+        assert_eq!(resolve_spec_location("   ", project_root), None);
         // 3. a relative path against the project root, an absolute one untouched.
         assert_eq!(
-            resolve_spec_location("./openapi.json", Some("/srv/project")).as_deref(),
-            Some("/srv/project/openapi.json")
+            resolve_spec_location("./openapi.json", project_root).as_deref(),
+            Some(relative_resolved.to_str().unwrap())
         );
         assert_eq!(
-            resolve_spec_location("/etc/apcore/openapi.json", Some("/srv/project")).as_deref(),
-            Some("/etc/apcore/openapi.json")
+            resolve_spec_location(absolute_spec, project_root).as_deref(),
+            Some(absolute_spec)
         );
     }
 

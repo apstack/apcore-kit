@@ -558,25 +558,37 @@ fn build_acl(spec: &Value) -> ACL {
 async fn conformance_openapi_spec_location() {
     let Some(fixture) = fixture() else { return };
 
+    // Preserve the absolute-path cases on Windows: a leading slash alone
+    // means drive-relative there. Leave URLs and relative specs untouched.
+    let host_location = |value: &str| {
+        if cfg!(windows) && value.starts_with('/') {
+            format!("C:{}", value.replace('/', "\\"))
+        } else {
+            value.to_owned()
+        }
+    };
+
     for case in cases(&fixture, "config_cases") {
         let id = case_id(&case);
-        let project_root = case["project_root"].as_str().unwrap();
-        let spec = case["spec_value"].as_str().unwrap();
+        let project_root = host_location(case["project_root"].as_str().unwrap());
+        let spec = host_location(case["spec_value"].as_str().unwrap());
 
         let (resolved, logs) = captured_logs(async {
-            let first = resolve_spec_location(spec, Some(project_root));
+            let first = resolve_spec_location(&spec, Some(&project_root));
             match (
                 first,
                 case.get("spec_value_next_tier").and_then(Value::as_str),
             ) {
-                (None, Some(next)) => resolve_spec_location(next, Some(project_root)),
+                (None, Some(next)) => {
+                    resolve_spec_location(&host_location(next), Some(&project_root))
+                }
                 (first, _) => first,
             }
         })
         .await;
 
-        let expected = case["expected_resolved_spec"].as_str().unwrap();
-        assert_eq!(resolved.as_deref(), Some(expected), "{id}");
+        let expected = host_location(case["expected_resolved_spec"].as_str().unwrap());
+        assert_eq!(resolved.as_deref(), Some(expected.as_str()), "{id}");
 
         // The fixture's differing `cwd` is what makes these cases assert
         // anything. Rust cannot chdir without racing every other test in the

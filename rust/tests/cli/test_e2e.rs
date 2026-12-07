@@ -3,6 +3,48 @@
 
 const EXAMPLE_EXTENSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/cli/extensions");
 
+#[cfg(windows)]
+const SCRIPT_FILENAME: &str = "run.cmd";
+#[cfg(not(windows))]
+const SCRIPT_FILENAME: &str = "run.sh";
+
+fn write_script_module(
+    module_dir: &std::path::Path,
+    mut manifest: serde_json::Value,
+    script: &str,
+) {
+    std::fs::create_dir_all(module_dir).expect("mkdir module dir");
+    manifest["executable"] = serde_json::json!(SCRIPT_FILENAME);
+    std::fs::write(module_dir.join("module.json"), manifest.to_string())
+        .expect("write module.json");
+    let script_path = module_dir.join(SCRIPT_FILENAME);
+    std::fs::write(&script_path, script).expect("write script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod +x script");
+    }
+}
+
+/// Use the example's schemas and real JSON-pipe behavior without requiring Bash on Windows.
+fn math_add_extensions() -> tempfile::TempDir {
+    let extensions = tempfile::tempdir().expect("tempdir");
+    let manifest = serde_json::from_str(include_str!(
+        "../../examples/cli/extensions/math/add/module.json"
+    ))
+    .unwrap();
+    #[cfg(not(windows))]
+    let script = include_str!("../../examples/cli/extensions/math/add/run.sh");
+    #[cfg(windows)]
+    let script = concat!(
+        "@echo off\r\n",
+        "python -c \"import json, sys; d = json.load(sys.stdin); print(json.dumps({'sum': int(d['a']) + int(d['b'])}))\"\r\n",
+    );
+    write_script_module(&extensions.path().join("math/add"), manifest, script);
+    extensions
+}
+
 /// Helper: invoke the CLI binary with given args and return the full Output.
 fn run_apcore(args: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_apcore-cli"))
@@ -58,11 +100,11 @@ fn test_e2e_describe_command() {
 
 #[test]
 fn test_e2e_execute_math_add() {
-    // External subcommand "math.add" routes through dispatch_module and
-    // executes via run.sh with real example extensions.
+    // The external subcommand must pass its arguments to the script as JSON.
+    let extensions = math_add_extensions();
     let out = run_apcore(&[
         "--extensions-dir",
-        EXAMPLE_EXTENSIONS,
+        extensions.path().to_str().unwrap(),
         "math.add",
         "--a",
         "3",
@@ -76,11 +118,8 @@ fn test_e2e_execute_math_add() {
         out.status.code(),
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("\"sum\""),
-        "output must contain sum field: {stdout}"
-    );
+    let output: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(output, serde_json::json!({"sum": 7}));
 }
 
 #[test]
@@ -135,10 +174,11 @@ fn test_e2e_stdin_piping() {
     // Pipe JSON input via stdin to apcli exec math.add.
     // Audit D9-003: root-level `exec` shim removed in v0.8.
     use std::io::Write;
+    let extensions = math_add_extensions();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_apcore-cli"))
         .args([
             "--extensions-dir",
-            EXAMPLE_EXTENSIONS,
+            extensions.path().to_str().unwrap(),
             "apcli",
             "exec",
             "math.add",
@@ -172,6 +212,7 @@ fn test_e2e_stdin_piping() {
 
 #[test]
 fn test_e2e_input_byte_limit_precedence() {
+    let extensions = math_add_extensions();
     let temp = tempfile::tempdir().unwrap();
     let input = temp.path().join("input.json");
     std::fs::write(&input, br#"{"a":1,"b":2}"#).unwrap();
@@ -203,7 +244,7 @@ fn test_e2e_input_byte_limit_precedence() {
             command
                 .current_dir(temp.path())
                 .arg("--extensions-dir")
-                .arg(EXAMPLE_EXTENSIONS)
+                .arg(extensions.path())
                 .args(mode)
                 .arg("--input")
                 .arg(&input)
@@ -225,8 +266,9 @@ fn test_e2e_input_byte_limit_precedence() {
 
 #[test]
 fn test_e2e_inline_json_is_available_with_a_smaller_file_limit() {
+    let extensions = math_add_extensions();
     for command in [&["math.add"][..], &["apcli", "exec", "math.add"][..]] {
-        let args: Vec<_> = ["--extensions-dir", EXAMPLE_EXTENSIONS]
+        let args: Vec<_> = ["--extensions-dir", extensions.path().to_str().unwrap()]
             .into_iter()
             .chain(command.iter().copied())
             .chain(["--max-input-bytes", "1", "--input", r#"{"a":1,"b":2}"#])
@@ -254,10 +296,11 @@ fn test_e2e_exec_subcommand_routes_to_dispatch() {
     // are only available via the external subcommand path, not exec).
     // Audit D9-003: root-level `exec` shim removed in v0.8.
     use std::io::Write;
+    let extensions = math_add_extensions();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_apcore-cli"))
         .args([
             "--extensions-dir",
-            EXAMPLE_EXTENSIONS,
+            extensions.path().to_str().unwrap(),
             "apcli",
             "exec",
             "math.add",
@@ -433,10 +476,8 @@ fn test_prog_name_in_version_output() {
 /// Build a scratch extensions directory holding one executable script module.
 fn script_extensions_dir(script: &str, output_schema: serde_json::Value) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let module_dir = tmp.path().join("test/script");
-    std::fs::create_dir_all(&module_dir).expect("mkdir module dir");
-    std::fs::write(
-        module_dir.join("module.json"),
+    write_script_module(
+        &tmp.path().join("test/script"),
         serde_json::json!({
             "name": "test.script",
             "description": "Executable script fixture",
@@ -445,31 +486,19 @@ fn script_extensions_dir(script: &str, output_schema: serde_json::Value) -> temp
                 "properties": {"message": {"type": "string"}}
             },
             "output_schema": output_schema,
-            "executable": "run.sh"
-        })
-        .to_string(),
-    )
-    .expect("write module.json");
-    let script_path = module_dir.join("run.sh");
-    std::fs::write(&script_path, script).expect("write run.sh");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script_path)
-            .expect("stat run.sh")
-            .permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perms).expect("chmod +x run.sh");
-    }
+        }),
+        script,
+    );
     tmp
 }
 
 #[test]
 fn test_e2e_invalid_positional_metadata_only_blocks_the_generated_command() {
-    let tmp = script_extensions_dir(
-        "#!/bin/sh\nprintf '{}'",
-        serde_json::json!({"type": "object"}),
-    );
+    #[cfg(not(windows))]
+    let script = "#!/bin/sh\nprintf '{}'";
+    #[cfg(windows)]
+    let script = "@echo off\r\necho {}\r\nexit /b 0\r\n";
+    let tmp = script_extensions_dir(script, serde_json::json!({"type": "object"}));
     let manifest_path = tmp.path().join("test/script/module.json");
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
@@ -514,10 +543,11 @@ fn test_e2e_null_exec_result_writes_zero_bytes_to_stdout() {
     // result, so the documented byte-for-byte stdout equivalence across the
     // three SDKs requires the same here: this must be an EMPTY stdout, not
     // "\n".
-    let tmp = script_extensions_dir(
-        "#!/usr/bin/env bash\necho null\n",
-        serde_json::json!({"type": "null"}),
-    );
+    #[cfg(not(windows))]
+    let script = "#!/usr/bin/env bash\necho null\n";
+    #[cfg(windows)]
+    let script = "@echo off\r\necho null\r\nexit /b 0\r\n";
+    let tmp = script_extensions_dir(script, serde_json::json!({"type": "null"}));
     let out = run_apcore(&[
         "--extensions-dir",
         tmp.path().to_str().expect("utf8 tmp path"),

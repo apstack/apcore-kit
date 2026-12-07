@@ -1111,31 +1111,35 @@ impl Module for AddModule {
 /// prefix is on it, so the value reaches the script on both paths.
 const SENTINEL_ENV: &str = "APCORE_TEST_SENTINEL";
 
-const TOUCH_MODULE_JSON: &str = r#"{
-  "name": "demo.touch",
-  "description": "Create a sentinel file, proving the process ran",
-  "input_schema": {"type": "object", "properties": {"x": {"type": "integer"}}},
-  "output_schema": {"type": "object"},
-  "executable": "run.sh"
-}"#;
-
-const TOUCH_RUN_SH: &str = "#!/usr/bin/env bash\n\
-                            : > \"${APCORE_TEST_SENTINEL:-/dev/null}\"\n\
-                            echo '{\"ok\": true}'\n";
-
 /// A project holding `demo.touch`, plus the absolute sentinel path its script
 /// writes when -- and only when -- the process actually runs.
 fn touch_project() -> (Project, PathBuf) {
+    #[cfg(not(windows))]
+    let (filename, script) = (
+        "run.sh",
+        "#!/usr/bin/env bash\n: > \"${APCORE_TEST_SENTINEL:-/dev/null}\"\necho '{\"ok\": true}'\n",
+    );
+    #[cfg(windows)]
+    let (filename, script) = (
+        "run.cmd",
+        "@echo off\r\nif defined APCORE_TEST_SENTINEL type nul > \"%APCORE_TEST_SENTINEL%\"\r\necho {\"ok\": true}\r\nexit /b 0\r\n",
+    );
     let project = Project::new();
-    project.write("extensions/demo/touch/module.json", TOUCH_MODULE_JSON);
-    let script = project.write("extensions/demo/touch/run.sh", TOUCH_RUN_SH);
-    let mut perms = std::fs::metadata(&script).expect("stat").permissions();
+    let manifest = json!({
+        "name": "demo.touch",
+        "description": "Create a sentinel file, proving the process ran",
+        "input_schema": {"type": "object", "properties": {"x": {"type": "integer"}}},
+        "output_schema": {"type": "object"},
+        "executable": filename,
+    });
+    project.write("extensions/demo/touch/module.json", &manifest.to_string());
+    let _script_path = project.write(&format!("extensions/demo/touch/{filename}"), script);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        perms.set_mode(0o755);
+        std::fs::set_permissions(&_script_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod +x");
     }
-    std::fs::set_permissions(&script, perms).expect("chmod +x");
     let sentinel = project.path().join("SPAWNED");
     (project, sentinel)
 }

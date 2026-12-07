@@ -40,7 +40,7 @@ jobs:
             cargo check --locked --no-default-features --features "$features"
           done
       - run: cargo test --locked --all-features
-  windows-mcp:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -49,8 +49,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: stable
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
       - run: cargo test --locked --no-default-features --features mcp
         working-directory: rust
+      - run: cargo test --locked --all-features
+        working-directory: rust
+      - name: Verify the staged crate on Windows
+        shell: pwsh
+        run: |
+          $stagedRust = Join-Path $env:RUNNER_TEMP 'staged-rust'
+          python scripts/stage-rust-release.py $stagedRust
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo package --manifest-path (Join-Path $stagedRust 'Cargo.toml') --locked --all-features
   minimum-rust:
     runs-on: ubuntu-latest
     steps:

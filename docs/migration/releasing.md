@@ -84,4 +84,14 @@ python3 scripts/stage-rust-release.py "$staged_rust"
 cargo +1.88.0 package --manifest-path "$staged_rust/Cargo.toml" --locked --all-features
 ```
 
-The crate is written to `$staged_rust/target/package/` unless `CARGO_TARGET_DIR` is set. When publishing to crates.io, prepare the same staging directory from the tagged commit with the same timestamp, then use `cargo +1.88.0 publish --manifest-path "$staged_rust/Cargo.toml" --locked --all-features`.
+On Windows, run the equivalent from the repository root in PowerShell. Staging copies the files; neither Bash nor symlink support is required.
+
+```powershell
+$stagedRust = Join-Path ([System.IO.Path]::GetTempPath()) "kit-rust-$([guid]::NewGuid())"
+$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
+python scripts/stage-rust-release.py $stagedRust
+if ($LASTEXITCODE -ne 0) { throw 'Rust release staging failed' }
+cargo +1.88.0 package --manifest-path (Join-Path $stagedRust 'Cargo.toml') --locked --all-features
+```
+
+The crate is written to `target/package/` under the staging directory unless `CARGO_TARGET_DIR` is set. When publishing to crates.io, prepare the same staging directory from the tagged commit with the same timestamp, then replace `package` with `publish` in the Cargo command.
