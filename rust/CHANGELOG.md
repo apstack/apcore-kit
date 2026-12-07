@@ -1,19 +1,19 @@
 # Rust SDK changelog
 
-## 0.2.0
+## [0.2.0] - 2026-12-07
 
 - Rename the crate from `apcore-surfaces` to `apcore-kit`. Module paths, features, and the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` binaries keep their names.
 - Re-export Core as `apcore_kit::core`. A crate that depends on the Kit alone can use Core without adding `apcore` to its manifest; `#[apcore_kit::core::module]` takes `crate = ::apcore_kit::core` unless `apcore` is also a direct dependency.
 - Accept `apcore >=0.34.1, <0.35` instead of the exact `0.34.1` pin, so a project can also depend on Core directly without resolving two copies.
 - Add `core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-macros`, `core-observability`, `core-sys-modules`, and `core-full` features that enable Core capabilities through the Kit.
 
-## 0.1.1
+## [0.1.1] - 2026-12-05
 
 - Package the shared A2A Explorer HTML and conformance fixtures in the Rust crate. The packaged SDK can now build with the `a2a` feature.
 - Reject a crate missing the Explorer asset during packaging, including when Cargo verifies only the default features.
 - Verify that the crate contains the exact shared conformance files before recording a release artifact.
 
-## 0.1.0
+## [0.1.0] - 2026-12-04
 
 - Combine Toolkit, MCP, A2A, and CLI in `apcore-surfaces` with Core `0.34.1`. Use Cargo features to enable the adapters and their existing command names.
 - Support MCP 2026-07-28 with `rmcp 3.12.1` alongside legacy negotiation. Add opt-in multi-round input for published tools and resources.

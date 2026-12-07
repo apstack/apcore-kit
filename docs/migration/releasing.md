@@ -1,6 +1,6 @@
 # Release the SDKs
 
-Each SDK version comes from its package manifest. Update the manifest, lockfile as needed, and changelog for each SDK being released.
+Each SDK version comes from its package manifest. Update the manifest, lockfile as needed, and changelog for each SDK being released. Keep pending changes under `## [Unreleased]`. When cutting a release, use `## [X.Y.Z] - YYYY-MM-DD` with the UTC release date.
 
 | SDK | Version source | Changelog | Git tag |
 | --- | --- | --- | --- |

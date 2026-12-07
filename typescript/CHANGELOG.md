@@ -1,12 +1,12 @@
 # TypeScript SDK changelog
 
-## 0.2.0
+## [0.2.0] - 2026-12-07
 
 - Rename the package from `apcore-surfaces` to `apcore-kit`. The root, `/toolkit`, `/toolkit/browser`, `/mcp`, `/a2a`, and `/cli` entries keep their exports, so only the package specifier changes.
 - Add `apcore-kit/core` and `apcore-kit/core/{full,config,discovery,sys-modules,events,observability,compiler,context-keys}`, which re-export `apcore-js` and keep its portable/Node export conditions.
 - Accept `apcore-js` `^0.34.1` instead of the exact `0.34.1` pin, so a project can also depend on Core directly without installing it twice.
 
-## 0.1.0
+## [0.1.0] - 2026-12-04
 
 - Combine Toolkit, MCP, A2A, and CLI in `apcore-surfaces` with Core `0.34.1`. Expose component subpaths and retain the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` commands.
 - Support MCP 2026-07-28 and opt-in multi-round input for published tools and resources. Use `@modelcontextprotocol/server 2.4.0` for the current protocol and `@modelcontextprotocol/sdk 1.32.2` for legacy compatibility.

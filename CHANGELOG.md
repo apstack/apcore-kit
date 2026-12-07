@@ -6,7 +6,7 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
-## 0.2.0
+## [0.2.0] - 2026-12-07
 
 - Rename the package from `apcore-surfaces` to `apcore-kit` in all three registries; the Python module becomes `apcore_kit`.
 - Re-export Core as `core` in every language, so a single dependency reaches both the runtime and the adapters.
