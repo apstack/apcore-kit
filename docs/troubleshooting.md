@@ -45,15 +45,15 @@ problem usually appears.
 
 ??? question "Two versions of Core are installed"
 
-    `apcore-kit` accepts Core `>=0.34.1,<0.35` (npm and Cargo use `^0.34.1`). If your
-    project also declares Core, its range must overlap the Kit's, otherwise pip, npm, or
-    Cargo keeps two copies — which breaks `isinstance` checks and splits Core's global
-    registry:
+    `apcore-kit` accepts Core `>=0.34.1,<0.35`. If your project also declares Core, align
+    the ranges. pip rejects incompatible requirements; npm or Cargo may resolve two
+    copies, causing types or runtime state to diverge.
 
     ```bash
-    pip install 'apcore>=0.34.1,<0.35' 'apcore-kit[mcp]>=0.1,<0.2'
-    npm install 'apcore-js@^0.34.1' 'apcore-kit@^0.1.0'
-    cargo add 'apcore@0.34.1' 'apcore-kit@0.1' --features mcp
+    pip install 'apcore>=0.34.1,<0.35' 'apcore-kit[mcp]>=0.2,<0.3'
+    npm install 'apcore-js@^0.34.1' 'apcore-kit@^0.2.0'
+    cargo add 'apcore@0.34.1'
+    cargo add 'apcore-kit@0.2' --features mcp
     ```
 
     Check the resolved graph with `pip check`, `npm ls apcore-js`, or

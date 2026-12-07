@@ -61,7 +61,9 @@ Configure one GitHub Actions Trusted Publisher per registry for `apcore-kit`. Us
 | Rust | `axum-apcore` and `callpact`. |
 | TypeScript | `hono-apcore`, `nestjs-apcore`, and `tiptap-apcore`. The workflow also checks their standalone demos. |
 
-Use `callpact` and `flowvane` as the keys in `downstream_refs` so existing release receipts remain reusable. The workflow fetches them from [CallPact](https://github.com/apstack/callpact) and [FlowVane](https://github.com/apstack/flowvane).
+Use `callpact` and `flowvane` as the keys in `downstream_refs`. For the `mcp-embedded-ui-python` key, supply a commit from [the `mcp-embedded-ui` monorepo](https://github.com/apstack/mcp-embedded-ui) with Python version `0.5.1` or later. The workflow extracts its `python/` subtree into the workspace's `mcp-embedded-ui-python` sibling directory.
+
+The Tiptap candidate commit must also update its `mcp-embedded-ui` patch from `0.5.1` to the resolved version (`0.5.2` for the first Kit release). Otherwise pnpm rejects the unused patch before it can test Kit.
 
 ## Deploy the documentation
 

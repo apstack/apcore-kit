@@ -362,11 +362,8 @@ fn t_oapi_04_operations_without_an_operation_id_use_the_path_algorithm() {
     let (project, source) = Project::petstore();
     let out = project.run(&["apcli", "openapi", "scan", &source, "--format", "json"]);
     let ids = module_ids(&json_stdout(&out));
-    let derived = apcore_kit::toolkit::derive_module_id(
-        "/pets/{petId}",
-        "delete",
-        &serde_json::json!({}),
-    );
+    let derived =
+        apcore_kit::toolkit::derive_module_id("/pets/{petId}", "delete", &serde_json::json!({}));
     // The camelCase path parameter `{petId}` is split into words like any
     // other name since apcore-toolkit 0.13.0 (it was `pets.petid.delete`).
     assert_eq!(derived, "pets.pet_id.delete");
@@ -1138,8 +1135,7 @@ fn t_oapi_28_unrepairable_id_is_listed_with_the_toolkits_legality_warning() {
 
     // The CLI neither repairs nor drops the ID: it is the toolkit's own
     // path-derived output.
-    let derived =
-        apcore_kit::toolkit::derive_module_id("/v1/2fa", "post", &serde_json::json!({}));
+    let derived = apcore_kit::toolkit::derive_module_id("/v1/2fa", "post", &serde_json::json!({}));
     assert_eq!(derived, "v1.2fa.post");
 
     // (a) Table: the module is listed, and the warnings block carries exactly

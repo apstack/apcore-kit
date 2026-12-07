@@ -34,9 +34,6 @@ fn main() {
     );
     println!("cargo:rerun-if-changed={}", explorer.display());
     if env::var_os("CARGO_FEATURE_A2A").is_some() {
-        println!(
-            "cargo:rustc-env=APCORE_KIT_EXPLORER={}",
-            explorer.display()
-        );
+        println!("cargo:rustc-env=APCORE_KIT_EXPLORER={}", explorer.display());
     }
 }

@@ -119,14 +119,19 @@ jobs:
           consumers="$RUNNER_TEMP/consumers"
           fetch() {
             local owner=$1 project=$2 repository ref
+            local -a archive_paths=(--strip-components=1)
             repository="$owner/$project"
             case "$project" in
               callpact) repository=apstack/callpact ;;
               flowvane) repository=apstack/flowvane ;;
+              mcp-embedded-ui-python)
+                repository=apstack/mcp-embedded-ui
+                archive_paths=(--strip-components=2 --wildcards '*/python/*')
+                ;;
             esac
             ref=$(jq -er --arg project "$project" '.[$project] | select(type == "string" and test("\\A[0-9a-f]{40}\\z"))' <<< "$DOWNSTREAM_REFS")
             mkdir -p "$consumers/$project"
-            gh api "repos/$repository/tarball/$ref" | tar -xz --strip-components=1 -C "$consumers/$project"
+            gh api "repos/$repository/tarball/$ref" | tar -xz -C "$consumers/$project" "${archive_paths[@]}"
             printf 'Test commit %s for %s\n' "$ref" "$repository"
           }
           fetch apstack "$PROJECT"

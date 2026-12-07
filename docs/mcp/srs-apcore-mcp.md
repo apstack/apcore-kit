@@ -4000,7 +4000,7 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | **Measurement** | Full SDK suites and independent installs using packed artifacts |
 | **Traces to** | PRD Section 8.3 |
 
-**Description:** All three SDKs in APCore Kit 0.1.0 declare Core 0.34.1 as their runtime baseline. Toolkit is in the same distribution. The bridge registers canonical OpenAPI module IDs and uses the runtime's current validation, management, and governance contracts.
+**Description:** All three SDKs in APCore Kit 0.2.0 declare Core 0.34.1 as their minimum runtime version. Toolkit is in the same distribution. The bridge registers canonical OpenAPI module IDs and uses the runtime's current validation, management, and governance contracts.
 
 ---
 
@@ -4014,7 +4014,7 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 | **Measurement** | Actual SDK clients over stdio and Streamable HTTP |
 | **Traces to** | PRD Section 8.3 |
 
-**Description:** The adapters use the protocol SDK versions listed in the [migration guide](../migration/unified-sdk.md#protocol-sdks-in-010). A current client discovers capabilities with `server/discover` and supplies a per-request protocol version. Older clients initialize a session with `initialize`. The adapters expose supported capabilities for the selected protocol. Legacy callbacks and APCore durable approvals keep their existing scope. Generic MCP multi-round-trip continuation is unimplemented.
+**Description:** The adapters use the protocol SDK versions listed in the [migration guide](../migration/unified-sdk.md#protocol-sdk-versions). A current client discovers capabilities with `server/discover` and supplies a per-request protocol version. Older clients initialize a session with `initialize`. The adapters expose supported capabilities for the selected protocol. Legacy callbacks and APCore durable approvals keep their existing scope. Generic MCP multi-round-trip continuation is unimplemented.
 
 ---
 

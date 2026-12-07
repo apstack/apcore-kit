@@ -21,10 +21,9 @@ package is versioned independently of Core and of the other two languages; see t
 [migration guide](../migration/unified-sdk.md) and the per-language changelogs.
 
 APCore Kit depends on Core, so installing it installs a compatible Core. Declare Core in
-your own project only when your code imports it directly; if you do, the two ranges must
-overlap, otherwise the package manager installs two copies of Core. The Kit's range is a
-compatibility statement, not a pin: your lockfile decides the exact version you build
-against.
+your own project only when your code imports it directly. Use overlapping ranges and
+verify the resolved graph: pip rejects incompatible requirements; npm or Cargo may
+resolve separate Core copies. Your lockfile records the exact version you build against.
 
 ## Import paths
 
@@ -60,10 +59,11 @@ depends on the Kit.
 
 Three limits are deliberate:
 
-- **Python forwards the public modules Core publishes**, one module per name
-  (`apcore_kit.core.discovery`, `apcore_kit.core.events`, and so on), generated from the
-  installed Core by `scripts/gen-core-forwarders.py`. Private paths such as
-  `apcore._sync_bridge` are not mirrored.
+- **Python forwards Core's public module tree**, including deep imports such as
+  `apcore_kit.core.registry.registry`. The forwarding packages have their own import
+  paths but export the original Core objects. The tree is generated from the locked
+  Core by `scripts/gen-core-forwarders.py`; private paths such as `apcore._sync_bridge`
+  are not mirrored.
 - **TypeScript mirrors Core's export map.** `apcore-kit/core` is the portable entry;
   `apcore-kit/core/full`, `/config`, `/discovery`, `/sys-modules`, `/events`, and
   `/compiler` keep Core's `node`-only condition, so a browser bundle fails at build time
@@ -78,7 +78,7 @@ Three limits are deliberate:
     `apcore` dependency, pass the path explicitly:
 
     ```rust
-    #[apcore_kit::core::module(id = "app.echo", crate = ::apcore_kit::core)]
+    #[apcore_kit::core::module(id = "app.echo", description = "Echo a string", crate = ::apcore_kit::core)]
     async fn echo(input: String) -> Result<String, apcore_kit::core::ModuleError> { Ok(input) }
     ```
 
@@ -130,7 +130,7 @@ binaries, optional Toolkit services, and Core capabilities.
 | `core-macros` | Core's `#[module]` attribute macro (`apcore/macros`) |
 | `core-observability` | Core OpenTelemetry support (`apcore/observability`) |
 | `core-sys-modules` | Core system modules (`apcore/sys-modules`) |
-| `core-full` | Every Core feature (`apcore/full`) |
+| `core-full` | Core's `full` profile (`apcore/full`); enable `core-macros` separately |
 | `mcp` | MCP adapter and the `apcore-mcp` binary |
 | `a2a` | A2A adapter, client, and the `apcore-a2a` binary |
 | `cli` | CLI adapter and the `apcore-cli` binary |

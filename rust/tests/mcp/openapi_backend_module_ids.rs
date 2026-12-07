@@ -14,9 +14,7 @@ use crate::mcp_common as common;
 use std::sync::Arc;
 
 use apcore::Registry;
-use apcore_kit::mcp::openapi_backend::{
-    is_legal_segment, openapi_backend, OpenAPIBackendOptions,
-};
+use apcore_kit::mcp::openapi_backend::{is_legal_segment, openapi_backend, OpenAPIBackendOptions};
 use serde_json::{json, Value};
 
 fn ok() -> Value {

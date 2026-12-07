@@ -11,7 +11,7 @@ This page provides a detailed reference for all configuration options available 
 The CLI launches an MCP server from an extensions directory, an OpenAPI document, or both.
 
 !!! note "Versions in this reference"
-    `apcore-kit` `0.1.0` bundles the MCP adapter with Core `0.34.1` and the matching
+    `apcore-kit` `0.2.0` provides the MCP adapter with Core `>=0.34.1,<0.35` and the matching
     Toolkit in each language. The `--from-openapi` flags and the `mcp.openapi` Config Bus
     section are part of that package; the `mcp.acl` pattern-array closure is described in
     the Config Bus table. Module IDs emitted by the OpenAPI scanner are already in apcore's

@@ -371,8 +371,7 @@ fn build_cli_command(
     let apcli_group = clap::Command::new(apcli_cfg.name().to_string())
         .about("Built-in commands.")
         .hide(!apcli_cfg.is_group_visible());
-    let apcli_group =
-        apcore_kit::cli::register_apcli_subcommands(apcli_group, &apcli_cfg, &name);
+    let apcli_group = apcore_kit::cli::register_apcli_subcommands(apcli_group, &apcli_cfg, &name);
     cmd = cmd.subcommand(apcli_group);
 
     // `man` stays at root as a meta command (FE-13 spec §4.1).
@@ -538,11 +537,7 @@ fn handle_describe(
         .get_one::<String>("module_id")
         .expect("module_id is required");
     let format = sub_m.get_one::<String>("format").map(|s| s.as_str());
-    match apcore_kit::cli::discovery::cmd_describe(
-        registry_provider.as_ref(),
-        module_id,
-        format,
-    ) {
+    match apcore_kit::cli::discovery::cmd_describe(registry_provider.as_ref(), module_id, format) {
         Ok(output) => {
             println!("{output}");
             apcore_kit::cli::exit::exit_with(0);
@@ -570,13 +565,8 @@ async fn handle_exec(
     let module_id = sub_m
         .get_one::<String>("module_id")
         .expect("module_id is required");
-    apcore_kit::cli::cli::dispatch_module(
-        module_id,
-        sub_m,
-        registry_provider,
-        apcore_executor,
-    )
-    .await;
+    apcore_kit::cli::cli::dispatch_module(module_id, sub_m, registry_provider, apcore_executor)
+        .await;
 }
 
 /// Resolve, load and attach the ACL (FE-14 §4.1-§4.2), wiring the §4.8 audit
@@ -609,8 +599,7 @@ fn attach_acl(
     let source = apcore_kit::cli::acl_loader::resolve_acl_file(&root)
         .map(|p| p.to_string_lossy().to_string());
 
-    match apcore_kit::cli::acl_loader::load_cli_acl_with_audit(&root, &resolver, audit_logger)
-    {
+    match apcore_kit::cli::acl_loader::load_cli_acl_with_audit(&root, &resolver, audit_logger) {
         Ok(Some(acl)) => {
             log_info(format_args!(
                 "ACL attached from {}",
@@ -876,8 +865,7 @@ async fn main() {
     if let Err(e) = provider_registry.discover(&discoverer).await {
         log_warn(format_args!("Provider registry discovery failed: {e}"));
     }
-    let mut provider =
-        apcore_kit::cli::discovery::ApCoreRegistryProvider::new(provider_registry);
+    let mut provider = apcore_kit::cli::discovery::ApCoreRegistryProvider::new(provider_registry);
     provider.set_discovered_names(discovered_names);
     provider.set_descriptions(descriptions);
     let registry_provider: std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider> =

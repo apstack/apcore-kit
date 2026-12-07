@@ -278,10 +278,7 @@ fn test_build_module_command_propagates_circular_ref_error() {
         matches!(err, CliError::SchemaRefResolution { .. }),
         "expected SchemaRefResolution, got {err:?}"
     );
-    assert_eq!(
-        err.exit_code(),
-        apcore_kit::cli::EXIT_SCHEMA_CIRCULAR_REF
-    );
+    assert_eq!(err.exit_code(), apcore_kit::cli::EXIT_SCHEMA_CIRCULAR_REF);
 }
 
 #[test]
@@ -638,9 +635,7 @@ async fn embedded_dispatch_returns_raw_result() {
 async fn embedded_dispatch_returns_exit_codes_to_the_host() {
     use apcore_kit::cli::cli::exec_command;
     use apcore_kit::cli::discovery::ApCoreRegistryProvider;
-    use apcore_kit::cli::{
-        dispatch_module_with_result, EXIT_INVALID_INPUT, EXIT_MODULE_NOT_FOUND,
-    };
+    use apcore_kit::cli::{dispatch_module_with_result, EXIT_INVALID_INPUT, EXIT_MODULE_NOT_FOUND};
 
     let provider = ApCoreRegistryProvider::new(apcore::Registry::new());
     let executor = apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
@@ -916,8 +911,7 @@ fn docs_url_is_normalized_and_uses_the_full_module_path() {
         Some("https://docs.example.com/cli")
     );
 
-    let provider =
-        apcore_kit::cli::discovery::ApCoreRegistryProvider::new(status_registry(false));
+    let provider = apcore_kit::cli::discovery::ApCoreRegistryProvider::new(status_registry(false));
     use apcore_kit::cli::discovery::RegistryProvider;
     let descriptor = provider.get_module_descriptor("post.status").unwrap();
     let help = build_module_command(&descriptor)

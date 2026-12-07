@@ -163,8 +163,7 @@ fn build_program_man_page_includes_nested() {
                 .arg(clap::Arg::new("flag").long("flag").help("A flag")),
         ),
     );
-    let roff =
-        apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
+    let roff = apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
     assert!(roff.contains("mycli grp sub"));
 }
 
@@ -184,8 +183,7 @@ fn build_program_man_page_uses_explicit_description() {
 #[test]
 fn build_program_man_page_includes_environment() {
     let cmd = clap::Command::new("mycli");
-    let roff =
-        apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
+    let roff = apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
     assert!(roff.contains(".SH ENVIRONMENT"));
     assert!(roff.contains("APCORE_EXTENSIONS_ROOT"));
 }
@@ -193,8 +191,7 @@ fn build_program_man_page_includes_environment() {
 #[test]
 fn build_program_man_page_includes_exit_codes() {
     let cmd = clap::Command::new("mycli");
-    let roff =
-        apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
+    let roff = apcore_kit::cli::shell::build_program_man_page(&cmd, "mycli", "1.0.0", None, None);
     assert!(roff.contains(".SH EXIT CODES"));
     assert!(roff.contains("\\fB0\\fR"));
     assert!(roff.contains("\\fB130\\fR"));

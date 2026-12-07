@@ -103,9 +103,9 @@ each language's forwarding.
 
 ## Keep Core shared
 
-The Kit accepts any `0.34.x` Core. A framework adapter that depends on `apcore` (or
-`apcore-js`) must accept an overlapping range, or the resolver installs two copies and
-`isinstance` checks and Core's global registry stop agreeing across the boundary.
+The Kit accepts Core `>=0.34.1,<0.35`. If a framework adapter also declares Core, use an
+overlapping range and verify the resolved graph. pip rejects incompatible requirements;
+npm or Cargo may resolve distinct Core copies, which can split type identity and state.
 
 ```bash
 pip check                     # Python
@@ -118,8 +118,7 @@ they share the same objects.
 
 ## Roll back
 
-The old packages were not unpublished. Pin `apcore-surfaces==0.1.1`,
-`apcore-surfaces@0.1.0`, or `apcore-surfaces = "0.1.1"` to return to the previous release;
-`apcore-surfaces` `0.1.x` keeps working with Core `0.34.1`. The npm package is marked
-deprecated with a pointer to `apcore-kit`, so a fresh install prints a notice but still
-resolves.
+Restore the old manifest and lockfile in a clean environment. The last Surfaces release
+is `apcore-surfaces==0.1.0` on PyPI, `apcore-surfaces@0.1.0` on npm, and
+`apcore-surfaces = "=0.1.1"` on crates.io. These releases use Core `0.34.1`.
+The old archives remain available even if the registry marks the package deprecated.

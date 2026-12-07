@@ -74,10 +74,10 @@ jobs:
           tar -xf "$temporary/package-target/package/apcore-kit-$version.crate" -C "$temporary"
           package="$temporary/apcore-kit-$version"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/kit-minimum-check"
-          for variant in base mcp a2a cli all; do
+          for variant in base mcp a2a cli all core-discovery core-full core-macros; do
             consumer="$temporary/$variant"
             mkdir -p "$consumer/src"
-            printf 'pub use apcore_kit::toolkit;\n' > "$consumer/src/lib.rs"
+            printf 'pub use apcore_kit::{core, toolkit};\n' > "$consumer/src/lib.rs"
             features='[]'
             if [[ "$variant" != base ]]; then features="[\"$variant\"]"; fi
             cat > "$consumer/Cargo.toml" <<TOML
@@ -89,6 +89,10 @@ jobs:
           [dependencies]
           apcore-kit = { path = "$package", default-features = false, features = $features }
           TOML
-            cargo check --manifest-path "$consumer/Cargo.toml"
+            if [[ "$variant" == core-macros ]]; then
+              mkdir -p "$consumer/tests"
+              cp "$package/tests/core_reexport.rs" "$consumer/tests/"
+            fi
+            cargo check --manifest-path "$consumer/Cargo.toml" --all-targets
           done
           cargo test --locked --manifest-path "$package/Cargo.toml" --test it toolkit_tabular_conformance

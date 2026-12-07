@@ -21,7 +21,7 @@ fi
 cd "$consumers/$project"
 
 if [[ "$project" == workspace ]]; then
-    surfaces=../apcore-kit
+    kit=../apcore-kit
     mkdir -p "$kit/python"
     cp "$root/python/"{pyproject.toml,hatch_build.py,README.md,LICENSE,CHANGELOG.md} "$kit/python"
     cp -R "$root/python/src" "$kit/python"

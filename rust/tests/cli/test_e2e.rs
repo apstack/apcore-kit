@@ -102,10 +102,7 @@ fn test_e2e_sandbox_rejects_incompatible_flags() {
         .chain(flags.iter().copied())
         .collect::<Vec<_>>();
         let out = run_apcore(&args);
-        assert_eq!(
-            out.status.code(),
-            Some(apcore_kit::cli::EXIT_INVALID_INPUT)
-        );
+        assert_eq!(out.status.code(), Some(apcore_kit::cli::EXIT_INVALID_INPUT));
         assert!(out.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("--sandbox cannot be combined"), "{stderr}");
@@ -124,10 +121,7 @@ fn test_e2e_sandbox_rejects_filesystem_script_modules() {
         "4",
         "--sandbox",
     ]);
-    assert_eq!(
-        out.status.code(),
-        Some(apcore_kit::cli::EXIT_INVALID_INPUT)
-    );
+    assert_eq!(out.status.code(), Some(apcore_kit::cli::EXIT_INVALID_INPUT));
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(

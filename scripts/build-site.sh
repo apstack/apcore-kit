@@ -13,6 +13,7 @@ import json
 import re
 import sys
 import tomllib
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -39,14 +40,16 @@ else:
     version_label = 'SDK source versions'
 
 project = tomllib.loads(Path('python/pyproject.toml').read_text())['project']
-core_pin = re.compile(r'^apcore==(.+)$')
-core = next(match[1] for spec in project['dependencies'] if (match := core_pin.fullmatch(spec)))
+core_requirement = re.compile(r'apcore\s*([<>=!~].+)')
+core = next((match[1] for spec in project['dependencies'] if (match := core_requirement.fullmatch(spec))), None)
+if core is None:
+    raise ValueError('Expected a versioned apcore dependency in python/pyproject.toml')
 index = output / 'index.html'
 html = index.read_text()
 fields = [(f'data-sdk-version="{sdk}"', version) for sdk, version in versions.items()]
 fields.extend([('data-sdk-version-label', version_label), ('data-core-target', core)])
 for attribute, value in fields:
-    html, count = re.subn(rf'({attribute}>)[^<]+', rf'\g<1>{value}', html)
+    html, count = re.subn(rf'({attribute}>)[^<]+', lambda match: match[1] + escape(value), html)
     if count != 1:
         raise ValueError(f'Missing version field {attribute}')
 index.write_text(html)
@@ -55,7 +58,7 @@ not_found = (output / '404.html').read_bytes()
 for component in ('toolkit', 'mcp', 'a2a', 'cli'):
     root = Path('docs', component)
     pages = sorted(page for page in root.rglob('*.md') if 'history' not in page.relative_to(root).parts)
-    blocks = [f'# APCore Surfaces {component.upper()} documentation']
+    blocks = [f'# APCore Kit {component.upper()} documentation']
     for page in pages:
         relative = page.relative_to(root).with_suffix('')
         url = f'https://kit.apstack.org/{component}/'

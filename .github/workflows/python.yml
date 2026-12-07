@@ -7,6 +7,7 @@ on:
       - 'python/**'
       - 'conformance/**'
       - 'assets/**'
+      - 'scripts/gen-core-forwarders.py'
       - 'scripts/release.py'
       - 'scripts/test_release.py'
       - '.github/workflows/python.yml'
@@ -33,6 +34,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install uv
       - run: uv sync --project python --locked --all-extras
+      - run: uv run --project python --no-sync python scripts/gen-core-forwarders.py --check
       - run: uv run --project python --no-sync ruff check python/src python/tests
       - run: uv run --project python --no-sync python -m pytest python/tests
       - run: python -m unittest discover -s scripts -p 'test_release.py'
@@ -51,6 +53,18 @@ jobs:
             if [[ "$extra" == base ]]; then
               uv pip install --python "$python" "$wheel"
               "$python" -c 'import apcore_kit.toolkit; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("mcp", "a2a", "click"))'
+              "$python" - <<'PY'
+          from apcore import module as upstream_module
+          from apcore.module import Module as UpstreamModule
+          from apcore.registry.registry import Registry as UpstreamRegistry
+          from apcore_kit.core.module import Module
+          from apcore_kit.core.registry.registry import Registry
+          from apcore_kit.core import module
+
+          assert module is upstream_module and callable(module)
+          assert Module is UpstreamModule
+          assert Registry is UpstreamRegistry
+          PY
               for component in mcp a2a cli; do
                 installed="$temporary/$extra/bin/apcore-$component"
                 "$installed" --help | grep -F "apcore-kit[$component]"

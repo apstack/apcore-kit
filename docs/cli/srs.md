@@ -1432,7 +1432,7 @@ The default shall be TTY-adaptive: `table` when `sys.stdout.isatty()` returns `T
 
 **Description:** The system shall generate man pages in roff format from module metadata and CLI command definitions. Two generation modes are supported:
 
-1. **Single-command mode** — `apcore-cli man <command>` generates a man page for one command. As shipped in `apcore-kit` 0.1.0, this mode exists only in the Rust SDK; Python exposes a private per-command renderer (`_generate_man_page()`) with no subcommand, and TypeScript has no per-command renderer. Full-program mode is the portable spelling across all three SDKs.
+1. **Single-command mode** — `apcore-cli man <command>` generates a man page for one command. As shipped in `apcore-surfaces` 0.1.0, this mode exists only in the Rust SDK; Python exposes a private per-command renderer (`_generate_man_page()`) with no subcommand, and TypeScript has no per-command renderer. Full-program mode is the portable spelling across all three SDKs.
 2. **Full-program mode** — `--help --man` generates a complete man page covering ALL registered commands (including downstream business commands injected via GroupedModuleGroup). This mode does not occupy a subcommand name and is the recommended approach for downstream projects.
 
 The system shall provide `build_program_man_page()` and `configure_man_help()` as public API functions so downstream projects can integrate man page generation with a single function call.

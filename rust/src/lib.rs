@@ -16,7 +16,6 @@
 /// for crates that only need the runtime.
 pub use apcore as core;
 
-
 // Share a tracing callsite per module and level for message-only diagnostics.
 // Events with structured fields keep their original callsites.
 macro_rules! surface_message_loggers {

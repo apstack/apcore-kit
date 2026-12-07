@@ -14,10 +14,7 @@ use serde_json::{json, Map, Value};
 fn fixture_path() -> PathBuf {
     std::env::var_os("CONFORMANCE_FIXTURES")
         .map_or_else(
-            || {
-                PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
-                    .join("conformance/toolkit/fixtures")
-            },
+            || PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT")).join("conformance/toolkit/fixtures"),
             PathBuf::from,
         )
         .join("display_resolve.json")

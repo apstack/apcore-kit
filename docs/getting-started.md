@@ -47,8 +47,8 @@ module in five minutes if you do not have one yet.
 ## Install APCore Kit
 
 The Kit depends on Core, so one package is enough. You only add Core to your own
-manifest when your code imports it directly — and then keep the ranges overlapping so
-the resolver does not install two copies.
+manifest when your code imports it directly. In that case, use overlapping ranges and
+check that the resolver picks one Core.
 
 === "Python"
 
@@ -84,7 +84,7 @@ the resolver does not install two copies.
     cargo add apcore-kit --features core-macros,core-discovery
     ```
 
-    `apcore-kit::core` is the re-exported Core. The `#[module]` macro needs
+    `apcore_kit::core` is the re-exported Core. The `#[module]` macro needs
     `crate = ::apcore_kit::core` unless the crate also depends on `apcore` directly.
 
 ## Confirm the install

@@ -1243,10 +1243,8 @@ impl apcore_kit::a2a::ArtifactResolver for RecordingArtifactResolver {
         &self,
         identifier: &str,
         identity: &apcore::Identity,
-    ) -> Result<
-        Option<apcore_kit::a2a::HostedArtifact>,
-        Box<dyn std::error::Error + Send + Sync>,
-    > {
+    ) -> Result<Option<apcore_kit::a2a::HostedArtifact>, Box<dyn std::error::Error + Send + Sync>>
+    {
         self.calls
             .lock()
             .unwrap()
@@ -1493,11 +1491,8 @@ async fn hosted_artifact_links_require_the_core_acl_and_approval_steps() {
         let resolver = Arc::new(RecordingArtifactResolver::default());
         let config = APCoreA2AConfig {
             artifact_links: Some(
-                apcore_kit::a2a::ArtifactLinkPolicy::new(
-                    resolver.clone(),
-                    ["downloads.example"],
-                )
-                .unwrap(),
+                apcore_kit::a2a::ArtifactLinkPolicy::new(resolver.clone(), ["downloads.example"])
+                    .unwrap(),
             ),
             ..Default::default()
         };
@@ -3863,10 +3858,9 @@ async fn the_agent_card_url_is_derived_from_host_and_port_when_unset() {
         url: String::new(),
         ..Default::default()
     };
-    let (_app, card) =
-        apcore_kit::a2a::build_app(BackendSource::Registry(echo_registry()), config)
-            .await
-            .expect("build app");
+    let (_app, card) = apcore_kit::a2a::build_app(BackendSource::Registry(echo_registry()), config)
+        .await
+        .expect("build app");
     assert_eq!(
         card.supported_interfaces[0].url, "http://127.0.0.1:18999",
         "the published endpoint must be resolvable"

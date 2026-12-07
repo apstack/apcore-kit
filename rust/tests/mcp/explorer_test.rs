@@ -21,9 +21,7 @@ use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use apcore_kit::mcp::explorer::{
-    create_explorer_mount, ExplorerConfig, HandleCallFn, ToolInfo,
-};
+use apcore_kit::mcp::explorer::{create_explorer_mount, ExplorerConfig, HandleCallFn, ToolInfo};
 use apcore_kit::mcp::{Authenticator, Identity};
 
 // -- Fixtures ----------------------------------------------------------------
