@@ -2,6 +2,7 @@
 
 import io
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -75,8 +76,9 @@ class TestSandbox:
         with patch_popen() as fake:
             sandbox._sandboxed_execute("mod", {})
             env = fake.call_args.get("env")
-            # HOME should be a temp dir, not the real home
-            assert env.get("HOME", "").startswith("/")
+            # HOME and TMPDIR must point to the child's isolated working directory.
+            assert Path(env["HOME"]).is_absolute()
+            assert env["HOME"] == env["TMPDIR"] == fake.call_args["cwd"]
             # Should not have random env vars
             assert "EDITOR" not in env
 
@@ -130,15 +132,16 @@ class TestSandbox:
             assert "APCORE_LOG_LEVEL" in call_env
             assert "APCORE_AUTH_API_KEY" not in call_env
 
-    def test_sandbox_extensions_root_injected_as_absolute(self):
+    def test_sandbox_extensions_root_injected_as_absolute(self, tmp_path):
         """C2: extensions_root kwarg must be injected as APCORE_EXTENSIONS_ROOT
         with an absolute path so module discovery works under cwd=tmpdir."""
-        sandbox = Sandbox(enabled=True).with_extensions_root("/abs/extensions")
+        extensions = tmp_path / "extensions"
+        sandbox = Sandbox(enabled=True).with_extensions_root(str(extensions))
         with patch_popen() as fake:
             with patch.dict("os.environ", {}, clear=True):
                 sandbox._sandboxed_execute("mod", {})
             call_env = fake.call_args.get("env")
-            assert call_env.get("APCORE_EXTENSIONS_ROOT") == "/abs/extensions"
+            assert Path(call_env["APCORE_EXTENSIONS_ROOT"]) == extensions.resolve()
 
     def test_sandbox_extensions_root_env_var_resolved_to_absolute(self):
         """C2: a relative APCORE_EXTENSIONS_ROOT env var must be resolved to
@@ -149,7 +152,7 @@ class TestSandbox:
             with patch.dict("os.environ", parent_env, clear=True):
                 sandbox._sandboxed_execute("mod", {})
             call_env = fake.call_args.get("env")
-            assert call_env.get("APCORE_EXTENSIONS_ROOT", "").startswith("/")
+            assert Path(call_env["APCORE_EXTENSIONS_ROOT"]) == (Path.cwd() / "extensions").resolve()
 
     def test_sandbox_output_size_limit_raises(self):
         """W6 (D3): oversized subprocess output must raise ModuleExecutionError."""

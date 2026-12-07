@@ -118,9 +118,8 @@ class TestAuditLogger:
         }
         assert set(entry.keys()) == expected_keys
 
-    def test_cli_error_path_records_real_duration_ms(self):
-        """D11-006: Error-path audit call via CLI must pass duration_ms > 0 (not hardcoded 0)."""
-        import time
+    def test_cli_error_path_records_elapsed_duration_ms(self):
+        """D11-006: Error-path audit calls record elapsed time, not a hardcoded zero."""
         from unittest.mock import MagicMock
 
         from click.testing import CliRunner
@@ -137,18 +136,18 @@ class TestAuditLogger:
         module_def.tags = []
         executor = MagicMock()
 
-        def slow_raise(*args, **kwargs):
-            time.sleep(0.01)
-            raise RuntimeError("simulated error")
-
-        executor.call.side_effect = slow_raise
+        executor.call.side_effect = RuntimeError("simulated error")
         cmd = build_module_command(module_def, executor)
-        runner = CliRunner()
-        runner.invoke(cmd, [])
-        set_audit_logger(None)
+        try:
+            with patch("apcore_kit.cli.cli.time") as clock:
+                clock.monotonic.side_effect = [100.0, 100.125]
+                CliRunner().invoke(cmd, [])
+        finally:
+            set_audit_logger(None)
+        executor.call.assert_called_once()
 
         assert mock_audit.log_execution.called, "log_execution must be called on error"
         call_args = mock_audit.log_execution.call_args
         positional = call_args[0]
         duration_ms = positional[4] if len(positional) >= 5 else call_args[1].get("duration_ms", 0)
-        assert duration_ms > 0, f"duration_ms must be > 0 on error path, got {duration_ms}"
+        assert duration_ms == 125

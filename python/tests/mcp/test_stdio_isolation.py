@@ -496,18 +496,20 @@ def test_protocol_flush_failure_still_restores_stdout() -> None:
 
 def test_custom_handler_restored_when_diagnostic_flush_fails() -> None:
     completed = run_script("""
-        import io, logging, os, sys
+        import io, logging, sys
         from apcore_kit.mcp._stdio import stdio_output
+        class FailingDiagnostics(io.StringIO):
+            def flush(self):
+                raise BrokenPipeError('diagnostic flush failed')
         protocol = io.StringIO()
-        read_fd, write_fd = os.pipe(); os.close(read_fd)
-        diagnostics = os.fdopen(write_fd, 'w', encoding='utf-8')
+        diagnostics = FailingDiagnostics()
         sys.stdout = protocol; sys.stderr = diagnostics
         logger = logging.getLogger('host')
         handler = logging.StreamHandler(protocol); logger.addHandler(handler)
         try:
             with stdio_output(): print('buffered diagnostic')
-        except BrokenPipeError:
-            pass
+        except BrokenPipeError as exc:
+            assert str(exc) == 'diagnostic flush failed'
         else:
             raise AssertionError('diagnostic flush should fail')
         assert sys.stdout is protocol

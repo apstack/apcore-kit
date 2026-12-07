@@ -412,8 +412,10 @@ function cases(group: string): any[] {
     const previous = process.env.APCORE_CONFIG_FILE;
     process.env.APCORE_CONFIG_FILE = join(projectRoot, "apcore.yaml");
     try {
-      expect(resolveProjectRoot(null)).toBe(realpathSync(projectRoot));
-      expect(resolveProjectRoot(null)).not.toBe(process.cwd());
+      // The runner's temp path can use a Windows short name (e.g. RUNNER~1).
+      const actualRoot = realpathSync.native(resolveProjectRoot(null));
+      expect(actualRoot).toBe(realpathSync.native(projectRoot));
+      expect(actualRoot).not.toBe(realpathSync.native(process.cwd()));
       // An explicit base always wins; nothing is consulted.
       expect(resolveProjectRoot("/srv/project")).toBe("/srv/project");
     } finally {

@@ -67,9 +67,10 @@ describe("AuditLogger", () => {
   });
 
   it("emits only one 'could not write audit log' warning per logger instance", () => {
-    // Regression: unwritable FS previously emitted WARNING per call; one-shot flag now applies.
+    // An audit destination that is a directory cannot be appended to, even as admin.
+    fs.mkdirSync(logPath);
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    const logger = new AuditLogger("/nonexistent/path/audit.jsonl");
+    const logger = new AuditLogger(logPath);
     logger.logExecution("mod", {}, "error", 1, 0);
     logger.logExecution("mod", {}, "error", 1, 0);
     logger.logExecution("mod", {}, "error", 1, 0);
@@ -82,8 +83,9 @@ describe("AuditLogger", () => {
 
   it("handles write errors gracefully", () => {
     // Warnings now flow through ./logger.js (stderr) per review fix #4, not console.warn.
+    fs.mkdirSync(logPath);
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    const logger = new AuditLogger("/nonexistent/path/audit.jsonl");
+    const logger = new AuditLogger(logPath);
     logger.logExecution("mod", {}, "error", 1, 0);
     const calls = stderrSpy.mock.calls.map((c) => String(c[0])).join("");
     expect(calls).toMatch(/WARNING: Could not write audit log/);

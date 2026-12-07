@@ -197,13 +197,13 @@ describe('TypeScriptWriter', () => {
     const mod = makeModule();
     writer.write([mod], '/tmp/out');
 
-    expect(fs.mkdirSync).toHaveBeenCalledWith('/tmp/out', { recursive: true });
+    expect(fs.mkdirSync).toHaveBeenCalledWith(path.resolve('/tmp/out'), { recursive: true });
     expect(fs.writeFileSync).toHaveBeenCalledOnce();
     expect(fs.renameSync).toHaveBeenCalledOnce();
 
     // renameSync(tmpPath, finalPath) — check final destination
     const finalPath = (fs.renameSync as ReturnType<typeof vi.fn>).mock.calls[0][1];
-    expect(finalPath).toBe(path.join('/tmp/out', 'users_get_user.ts'));
+    expect(finalPath).toBe(path.resolve('/tmp/out', 'users_get_user.ts'));
 
     // writeFileSync writes to a .tmp path
     const tmpPath = (fs.writeFileSync as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -221,7 +221,7 @@ describe('TypeScriptWriter', () => {
     expect(fs.renameSync).toHaveBeenCalledOnce();
     const finalPath = (fs.renameSync as ReturnType<typeof vi.fn>).mock.calls[0][1];
     expect(finalPath).toMatch(/___+etc_passwd\.ts$/);
-    expect(path.dirname(finalPath)).toBe(path.normalize('/tmp/out'));
+    expect(path.dirname(finalPath)).toBe(path.resolve('/tmp/out'));
   });
 
   // W18 regression: symlink-escape skips should return a WriteResult, not just warn

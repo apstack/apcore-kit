@@ -119,9 +119,11 @@ rules:
         acl, source = _acl_from(tmp_path, body)
         # Widen the terminal so Rich does not wrap the Conditions column.
         result = CliRunner().invoke(_build_cli(None, acl, source), ["acl", "list"], env={"COLUMNS": "200"})
-        assert "max_call_depth, roles" in result.output
-        # No condition *body* leaks into the table — full bodies stay in JSON.
-        assert "admin" not in result.output
+        assert result.exit_code == 0
+        # The source path above the table can contain the OS username (e.g. runneradmin).
+        _, _, table = result.output.partition("\n\n")
+        assert "max_call_depth, roles" in table
+        assert "admin" not in table
 
     def test_yaml_and_jsonl_formats(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)

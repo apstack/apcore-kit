@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -14,6 +15,13 @@ _CONNECTION_TIMEOUT = 10.0
 class _PrometheusHTTPServer(ThreadingHTTPServer):
     # The inherited server_close() waits for these request handlers to exit.
     daemon_threads = False
+    # Windows SO_REUSEADDR permits a second live listener on the same port.
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def create_prometheus_server(
