@@ -107,16 +107,17 @@ def test_conformance_modules(case: dict, caplog):
 
 
 @pytest.mark.parametrize("case", _FIXTURE["config_cases"], ids=lambda c: c["id"])
-def test_conformance_spec_resolution(case: dict, caplog):
+def test_conformance_spec_resolution(case: dict, caplog, native_location):
+    project_root = native_location(case["project_root"])
     with caplog.at_level(logging.WARNING):
-        resolved = resolve_spec_location(case["spec_value"], project_root=case["project_root"])
+        resolved = resolve_spec_location(native_location(case["spec_value"]), project_root=project_root)
 
     if resolved is None:
         # Discarded: the caller falls through to the next configuration tier.
         assert "spec_value_next_tier" in case, f"{case['id']}: value discarded but no next tier declared"
-        resolved = resolve_spec_location(case["spec_value_next_tier"], project_root=case["project_root"])
+        resolved = resolve_spec_location(native_location(case["spec_value_next_tier"]), project_root=project_root)
 
-    assert resolved == case["expected_resolved_spec"], f"{case['id']}: resolved to {resolved!r}"
+    assert resolved == native_location(case["expected_resolved_spec"]), f"{case['id']}: resolved to {resolved!r}"
 
     if case.get("expected_warning_substring"):
         joined = " ".join(r.getMessage() for r in caplog.records)

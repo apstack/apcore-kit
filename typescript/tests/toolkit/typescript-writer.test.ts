@@ -221,7 +221,7 @@ describe('TypeScriptWriter', () => {
     expect(fs.renameSync).toHaveBeenCalledOnce();
     const finalPath = (fs.renameSync as ReturnType<typeof vi.fn>).mock.calls[0][1];
     expect(finalPath).toMatch(/___+etc_passwd\.ts$/);
-    expect(finalPath).toContain('/tmp/out/');
+    expect(path.dirname(finalPath)).toBe(path.normalize('/tmp/out'));
   });
 
   // W18 regression: symlink-escape skips should return a WriteResult, not just warn

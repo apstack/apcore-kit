@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { canCreateSymlinks } from '../platform.js';
 import { DisplayResolver } from '../../src/toolkit/display/resolver.js';
 import { createScannedModule } from '../../src/toolkit/types.js';
 import type { ScannedModule } from '../../src/toolkit/types.js';
@@ -782,7 +783,7 @@ describe('DisplayResolver', () => {
 
   // Cross-SDK parity (D10-W1): _loadBindingFiles follows symlinks, matching
   // Python+Rust DisplayResolver behavior and TS's own BindingLoader.
-  describe('_loadBindingFiles — follows symlinks (cross-SDK parity)', () => {
+  describe.skipIf(!canCreateSymlinks())('_loadBindingFiles — follows symlinks (cross-SDK parity)', () => {
     it('loads binding entries from a symlinked file', () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-symlink-'));
       const realFile = path.join(tmpDir, 'real.binding.yaml');

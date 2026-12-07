@@ -11,8 +11,9 @@ import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const EXAMPLES_DIR = new URL("../../examples/mcp", import.meta.url).pathname;
+const EXAMPLES_DIR = fileURLToPath(new URL("../../examples/mcp", import.meta.url));
 
 /**
  * Resolve `spec` the way `npx tsx examples/...` would.

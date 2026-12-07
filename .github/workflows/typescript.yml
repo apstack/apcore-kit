@@ -19,7 +19,11 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -34,6 +38,7 @@ jobs:
       - run: pnpm --dir typescript typecheck
       - run: pnpm --dir typescript build
       - name: Run the embedded CLI example
+        if: runner.os == 'Linux'
         working-directory: typescript
         shell: bash
         run: |
@@ -46,6 +51,7 @@ jobs:
       - run: pnpm --dir typescript test
       - run: node --test scripts/test-explorer.mjs
       - name: Pack and install the SDK in a clean project
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           temporary=$(mktemp -d)
@@ -67,10 +73,31 @@ jobs:
           APCORE_NPM_CONSUMER="$temporary" pnpm --dir "$GITHUB_WORKSPACE/typescript" exec vitest run tests/packaged-consumers.test.ts
           printf 'consumer=%s\n' "$temporary" >> "$GITHUB_OUTPUT"
         id: packed
+      - name: Pack and install the SDK and run its Windows entry points
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $consumer = Join-Path $env:RUNNER_TEMP 'kit-npm-consumer'
+          New-Item -ItemType Directory -Path $consumer | Out-Null
+          $sdk = Join-Path $env:GITHUB_WORKSPACE 'typescript'
+          pnpm --dir $sdk pack --pack-destination $consumer
+          $archive = Get-ChildItem $consumer -Filter 'apcore-kit-*.tgz' | Select-Object -First 1
+          if (-not $archive) { throw 'No apcore-kit npm archive was built' }
+          Set-Location $consumer
+          npm init -y
+          npm install --no-audit --no-fund $archive.FullName
+          foreach ($command in 'apcore-mcp', 'apcore-a2a', 'apcore-cli') {
+            & (Join-Path $consumer "node_modules/.bin/$command.cmd") --help
+          }
+          $env:APCORE_NPM_CONSUMER = $consumer
+          pnpm --dir $sdk exec vitest run tests/packaged-consumers.test.ts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: runner.os == 'Linux'
         with:
           node-version: '20.10.0'
       - name: Smoke-test the packed SDK on Node 20.10
+        if: runner.os == 'Linux'
         working-directory: ${{ steps.packed.outputs.consumer }}
         shell: bash
         run: |

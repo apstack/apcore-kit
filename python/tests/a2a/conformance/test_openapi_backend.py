@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -228,15 +229,22 @@ def test_permissive_acl_does_not_suppress_the_warning() -> None:
 
 
 @pytest.mark.parametrize("case", _FIXTURE["config_cases"], ids=_ids)
-def test_spec_location(case: dict[str, Any], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir("/")  # a CWD that is never the expected answer
+def test_spec_location(
+    case: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    native_location: Callable[[str], str],
+) -> None:
+    monkeypatch.chdir(tmp_path)  # a CWD that is never the expected answer
+    project_root = native_location(case["project_root"])
 
     with caplog.at_level(logging.WARNING):
-        resolved = resolve_spec_location(case["spec_value"], project_root=case["project_root"])
+        resolved = resolve_spec_location(native_location(case["spec_value"]), project_root=project_root)
         if resolved is None and "spec_value_next_tier" in case:
-            resolved = resolve_spec_location(case["spec_value_next_tier"], project_root=case["project_root"])
+            resolved = resolve_spec_location(native_location(case["spec_value_next_tier"]), project_root=project_root)
 
-    assert resolved == case["expected_resolved_spec"]
+    assert resolved == native_location(case["expected_resolved_spec"])
 
     if "expected_warning_substring" in case:
         assert case["expected_warning_substring"] in caplog.text
@@ -484,13 +492,15 @@ def test_the_caller_hook_runs_before_the_repair() -> None:
         ("/etc/apcore/openapi.json", "/srv/project", "/etc/apcore/openapi.json"),
     ],
 )
-def test_relative_spec_is_lexically_normalized(spec: str, root: str, expected: str) -> None:
+def test_relative_spec_is_lexically_normalized(
+    spec: str, root: str, expected: str, native_location: Callable[[str], str]
+) -> None:
     """Normalization must be lexical, matching the other two SDKs.
 
     `Path.resolve()` would touch the filesystem and follow symlinks, diverging in
     the other direction for a path that need not exist.
     """
-    assert resolve_spec_location(spec, project_root=root) == expected
+    assert resolve_spec_location(native_location(spec), project_root=native_location(root)) == native_location(expected)
 
 
 # --------------------------------------------------------------------------

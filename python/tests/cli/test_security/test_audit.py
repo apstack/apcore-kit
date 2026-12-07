@@ -3,8 +3,11 @@
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from apcore_kit.cli.security.audit import AuditLogger
 
@@ -73,75 +76,31 @@ class TestAuditLogger:
             len(write_failure_warnings) == 1
         ), f"expected exactly 1 write-failure warning, got {len(write_failure_warnings)}"
 
-    def test_get_user_fallback_pwd(self, monkeypatch):
-        # When getlogin() fails, should fall back to pwd.getpwuid()
-        import pwd as _pwd
-
+    def test_get_user_fallback_pwd(self):
+        pwd = pytest.importorskip("pwd")
         audit_logger = AuditLogger.__new__(AuditLogger)
         with patch("os.getlogin", side_effect=OSError):
-            result = audit_logger._get_user()
-        # pwd.getpwuid should return the real username on Unix
-        expected = _pwd.getpwuid(os.getuid()).pw_name
-        assert result == expected
+            assert audit_logger._get_user() == pwd.getpwuid(os.geteuid()).pw_name
 
-    def test_get_user_fallback_env(self, monkeypatch):
-        # When both getlogin() and pwd fail, fall back to USER env var
-        import pwd as _pwd
-
-        monkeypatch.setenv("USER", "testuser")
+    @pytest.mark.parametrize(
+        ("environment", "expected"),
+        [
+            ({"USER": "primary", "LOGNAME": "secondary", "USERNAME": "tertiary"}, "primary"),
+            ({"LOGNAME": "secondary", "USERNAME": "tertiary"}, "secondary"),
+            ({"USERNAME": "tertiary"}, "tertiary"),
+            ({}, "unknown"),
+        ],
+    )
+    def test_get_user_falls_back_to_environment_without_pwd(self, monkeypatch, environment, expected):
+        # pwd is not available on Windows. Exercise the same fallback chain everywhere.
+        monkeypatch.setitem(sys.modules, "pwd", None)
+        for key in ("USER", "LOGNAME", "USERNAME"):
+            monkeypatch.delenv(key, raising=False)
+        for key, value in environment.items():
+            monkeypatch.setenv(key, value)
         audit_logger = AuditLogger.__new__(AuditLogger)
-        with (
-            patch("os.getlogin", side_effect=OSError),
-            patch.object(_pwd, "getpwuid", side_effect=KeyError),
-        ):
-            result = audit_logger._get_user()
-        assert result == "testuser"
-
-    def test_get_user_fallback_logname(self, monkeypatch):
-        """D11-008: LOGNAME is the third env-var fallback (USER -> LOGNAME ->
-        USERNAME -> 'unknown'), per security.md canonical chain."""
-        import pwd as _pwd
-
-        monkeypatch.delenv("USER", raising=False)
-        monkeypatch.delenv("USERNAME", raising=False)
-        monkeypatch.setenv("LOGNAME", "ci-runner")
-        audit_logger = AuditLogger.__new__(AuditLogger)
-        with (
-            patch("os.getlogin", side_effect=OSError),
-            patch.object(_pwd, "getpwuid", side_effect=KeyError),
-        ):
-            result = audit_logger._get_user()
-        assert result == "ci-runner"
-
-    def test_get_user_fallback_username_last(self, monkeypatch):
-        """D11-008: USERNAME is the final env-var fallback before 'unknown'."""
-        import pwd as _pwd
-
-        monkeypatch.delenv("USER", raising=False)
-        monkeypatch.delenv("LOGNAME", raising=False)
-        monkeypatch.setenv("USERNAME", "winuser")
-        audit_logger = AuditLogger.__new__(AuditLogger)
-        with (
-            patch("os.getlogin", side_effect=OSError),
-            patch.object(_pwd, "getpwuid", side_effect=KeyError),
-        ):
-            result = audit_logger._get_user()
-        assert result == "winuser"
-
-    def test_get_user_fallback_unknown_when_all_unset(self, monkeypatch):
-        """D11-008: When all env vars are unset, returns the literal 'unknown'."""
-        import pwd as _pwd
-
-        monkeypatch.delenv("USER", raising=False)
-        monkeypatch.delenv("LOGNAME", raising=False)
-        monkeypatch.delenv("USERNAME", raising=False)
-        audit_logger = AuditLogger.__new__(AuditLogger)
-        with (
-            patch("os.getlogin", side_effect=OSError),
-            patch.object(_pwd, "getpwuid", side_effect=KeyError),
-        ):
-            result = audit_logger._get_user()
-        assert result == "unknown"
+        with patch("os.getlogin", side_effect=OSError):
+            assert audit_logger._get_user() == expected
 
     def test_log_entry_format(self, tmp_path):
         log_path = tmp_path / "audit.jsonl"

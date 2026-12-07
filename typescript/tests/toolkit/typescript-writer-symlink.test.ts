@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, symlinkSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { canCreateSymlinks } from '../platform.js';
 import { createScannedModule } from '../../src/toolkit/types.js';
 import { TypeScriptWriter } from '../../src/toolkit/output/typescript-writer.js';
 
@@ -18,7 +19,7 @@ function makeModule(overrides: Record<string, unknown> = {}) {
   } as Parameters<typeof createScannedModule>[0]);
 }
 
-describe('TypeScriptWriter — symlink escape protection', () => {
+describe.skipIf(!canCreateSymlinks())('TypeScriptWriter — symlink escape protection', () => {
   it('blocks write when output file is a symlink pointing outside outputDir', () => {
     const outputDir = mkdtempSync(join(tmpdir(), 'ts-writer-symlink-'));
     const escapeDir = mkdtempSync(join(tmpdir(), 'ts-writer-escape-'));

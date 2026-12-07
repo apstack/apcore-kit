@@ -20,10 +20,11 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -40,6 +41,7 @@ jobs:
       - run: python -m unittest discover -s scripts -p 'test_release.py'
       - run: uv build --project python --out-dir "$PWD/dist"
       - name: Test the packed SDK in independent environments
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           wheel=$(find dist -name 'apcore_kit-*.whl' -print -quit)
@@ -90,6 +92,25 @@ jobs:
             fi
             uv pip check --python "$python"
           done
+      - name: Install the wheel and run its Windows entry points
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $wheel = Get-ChildItem dist -Filter 'apcore_kit-*.whl' | Select-Object -First 1
+          if (-not $wheel) { throw 'No apcore-kit wheel was built' }
+          $consumer = Join-Path $env:RUNNER_TEMP 'kit-python-consumer'
+          $venv = Join-Path $consumer '.venv'
+          New-Item -ItemType Directory -Path (Join-Path $consumer 'extensions') -Force | Out-Null
+          uv venv --python ${{ matrix.python }} $venv
+          $python = Join-Path $venv 'Scripts/python.exe'
+          uv pip install --python $python "$($wheel.FullName)[all]"
+          uv pip check --python $python
+          Set-Location $consumer
+          & $python -c 'from apcore_kit import a2a, cli, core, mcp, toolkit'
+          foreach ($command in 'apcore-mcp', 'apcore-a2a', 'apcore-cli') {
+            & (Join-Path $venv "Scripts/$command.exe") --help
+          }
 
   management-reference:
     runs-on: ubuntu-latest

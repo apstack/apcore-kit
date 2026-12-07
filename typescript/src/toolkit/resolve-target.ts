@@ -1,5 +1,6 @@
 import { resolve, isAbsolute, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 /**
  * Dynamically imports a module and resolves a named export.
@@ -72,7 +73,9 @@ export async function resolveTarget(
 
   let mod: Record<string, unknown>;
   try {
-    mod = (await import(modulePath)) as Record<string, unknown>;
+    // Node's ESM loader expects a file URL for native paths such as C:\\app\\handler.js.
+    const specifier = isAbsolute(modulePath) ? pathToFileURL(modulePath).href : modulePath;
+    mod = (await import(specifier)) as Record<string, unknown>;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Failed to import module "${modulePath}": ${message}`, { cause: err });

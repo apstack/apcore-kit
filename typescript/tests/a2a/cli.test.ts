@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, unlinkSync
 import { transpileModule, ModuleKind, ScriptTarget } from "typescript";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { canCreateSymlinks } from "../platform.js";
 
 describe("resolveAuthKey", () => {
   let tempDir: string;
@@ -353,7 +354,7 @@ describe("unknown arguments", () => {
   });
 });
 
-it("runs the CLI main program when invoked through a package bin symlink", () => {
+it.skipIf(!canCreateSymlinks())("runs the CLI main program when invoked through a package bin symlink", () => {
   const root = mkdtempSync(join(tmpdir(), "a2a-cli-bin-"));
   try {
     const dist = join(root, "dist", "a2a");

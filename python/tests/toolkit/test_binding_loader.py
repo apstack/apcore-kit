@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -652,6 +653,7 @@ class TestPatternIsNeverRejected:
         (tmp_path / "a.binding.yaml").write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n")
         assert loader.load(tmp_path, pattern=pattern) == []
 
+    @pytest.mark.skipif(os.name == "nt", reason="Windows filenames cannot contain a literal backslash")
     def test_backslash_is_a_literal_not_a_separator(self, loader: BindingLoader, tmp_path: Path) -> None:
         """A25 requirement 4 names ``\\`` a literal, so a filename containing
         one is matchable rather than a rejected pattern."""
@@ -765,14 +767,14 @@ class TestLoadPattern:
 
         assert [m.module_id for m in loader.load(tmp_path)] == ["a"]
 
-    def test_symlink_to_file_is_followed_and_selected(self, loader: BindingLoader, tmp_path: Path) -> None:
+    def test_symlink_to_file_is_followed_and_selected(self, loader: BindingLoader, tmp_path: Path, make_symlink) -> None:
         """The file-type check tests the TARGET, not the link.
 
         Dropping symlinked binding files would be a data-loss-shaped
         regression with no error. Mirrors shared fixture case 040.
         """
         self._write(tmp_path / "real.binding.yaml", "real")
-        (tmp_path / "alias.binding.yaml").symlink_to(tmp_path / "real.binding.yaml")
+        make_symlink(tmp_path / "alias.binding.yaml", tmp_path / "real.binding.yaml")
 
         # Both are selected; both parse to the target file's single entry.
         assert [m.module_id for m in loader.load(tmp_path)] == ["real", "real"]
@@ -781,7 +783,7 @@ class TestLoadPattern:
             "real.binding.yaml",
         ]
 
-    def test_symlinked_directory_is_neither_selected_nor_descended(self, loader: BindingLoader, tmp_path: Path) -> None:
+    def test_symlinked_directory_is_neither_selected_nor_descended(self, loader: BindingLoader, tmp_path: Path, make_symlink) -> None:
         """Following file symlinks must not become following directory symlinks.
 
         The real directory is still traversed, so the inner file appears
@@ -789,20 +791,20 @@ class TestLoadPattern:
         """
         self._write(tmp_path / "a.binding.yaml", "a")
         self._write(tmp_path / "target" / "inner.binding.yaml", "inner")
-        (tmp_path / "link.binding.yaml").symlink_to(tmp_path / "target", target_is_directory=True)
+        make_symlink(tmp_path / "link.binding.yaml", tmp_path / "target")
 
         assert [m.module_id for m in loader.load(tmp_path, recursive=True)] == ["a", "inner"]
         # Non-recursive too: a symlinked directory is not a file.
         assert [m.module_id for m in loader.load(tmp_path)] == ["a"]
 
-    def test_broken_symlink_is_skipped(self, loader: BindingLoader, tmp_path: Path) -> None:
+    def test_broken_symlink_is_skipped(self, loader: BindingLoader, tmp_path: Path, make_symlink) -> None:
         """A dangling symlink is skipped like any other non-file, in both modes.
 
         Without the file-type guard on the recursive branch it would reach the
         reader and die with FileNotFoundError instead.
         """
         self._write(tmp_path / "a.binding.yaml", "a")
-        (tmp_path / "dangling.binding.yaml").symlink_to(tmp_path / "nowhere.binding.yaml")
+        make_symlink(tmp_path / "dangling.binding.yaml", tmp_path / "nowhere.binding.yaml")
 
         assert [m.module_id for m in loader.load(tmp_path)] == ["a"]
         assert [m.module_id for m in loader.load(tmp_path, recursive=True)] == ["a"]

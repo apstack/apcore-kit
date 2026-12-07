@@ -31,6 +31,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canCreateSymlinks } from '../platform.js';
 import * as yaml from 'js-yaml';
 
 import * as bindingParser from '../../src/toolkit/binding-parser.js';
@@ -127,26 +128,7 @@ function materialize(
   }
 }
 
-/**
- * Probe once whether this platform lets the harness create symlinks —
- * unprivileged Windows does not. Cases carrying `requires: "symlinks"` are
- * then reported as skipped, never silently passed.
- */
-function detectSymlinkSupport(): boolean {
-  const probe = mkdtempSync(join(tmpdir(), 'binding-pattern-symlink-probe-'));
-  try {
-    const target = join(probe, 'target.txt');
-    writeFileSync(target, 'probe');
-    symlinkSync(target, join(probe, 'link.txt'));
-    return true;
-  } catch {
-    return false;
-  } finally {
-    rmSync(probe, { recursive: true, force: true });
-  }
-}
-
-const SYMLINKS_SUPPORTED = detectSymlinkSupport();
+const SYMLINKS_SUPPORTED = canCreateSymlinks();
 
 const cases = loadCases();
 if (cases.length === 0) throw new Error("the shared fixture must contain cases");
@@ -282,7 +264,8 @@ describe('a pattern is never rejected', () => {
     }
   });
 
-  it('treats a backslash as a literal, so such a file name is matchable', () => {
+  // Windows filenames cannot contain a backslash. The shared matcher cases still run there.
+  it.skipIf(process.platform === 'win32')('treats a backslash as a literal, so such a file name is matchable', () => {
     // A25 requirement 4: `\\` is a literal, not a path separator.
     const dir = mkdtempSync(join(tmpdir(), 'apcore-backslash-'));
     tmpDirs.push(dir);
@@ -364,7 +347,7 @@ describe('BindingLoader.load — pattern integration', () => {
     ]);
   });
 
-  it('still follows a symlink to a matching file in the flat branch', () => {
+  it.skipIf(!SYMLINKS_SUPPORTED)('still follows a symlink to a matching file in the flat branch', () => {
     // Regression guard for the `withFileTypes` switch: `Dirent.isFile()` is
     // false for a symlink, so a naive type guard would silently stop loading
     // symlinked bindings that the pre-`withFileTypes` flat branch did load.
@@ -381,7 +364,7 @@ describe('BindingLoader.load — pattern integration', () => {
     ]);
   });
 
-  it('skips a symlink pointing at a directory whose name matches', () => {
+  it.skipIf(!SYMLINKS_SUPPORTED)('skips a symlink pointing at a directory whose name matches', () => {
     const dir = makeDir();
     const realDir = join(dir, 'subdir');
     mkdirSync(realDir, { recursive: true });

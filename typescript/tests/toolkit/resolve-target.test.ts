@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { canCreateSymlinks } from "../platform.js";
 import { resolveTarget } from "../../src/toolkit/resolve-target";
+
+const symlinksSupported = canCreateSymlinks();
 
 describe("resolveTarget", () => {
   it("rejects target without ':' — throws with 'Invalid target format'", async () => {
@@ -58,7 +61,7 @@ describe("resolveTarget", () => {
     ).rejects.toThrow("not under any allowed prefix");
   });
 
-  it("rejects import when realpathSync fails with non-ENOENT error (e.g. symlink loop)", async () => {
+  it.skipIf(!symlinksSupported)("rejects import when realpathSync fails with non-ENOENT error (e.g. symlink loop)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "resolve-loop-"));
     const a = join(dir, "a.mjs");
     const b = join(dir, "b.mjs");
@@ -75,7 +78,7 @@ describe("resolveTarget", () => {
     }
   });
 
-  it("rejects a symlink inside an allowed prefix that points outside (D2-4 regression)", async () => {
+  it.skipIf(!symlinksSupported)("rejects a symlink inside an allowed prefix that points outside (D2-4 regression)", async () => {
     const safeDir = mkdtempSync(join(tmpdir(), "resolve-safe-"));
     const dangerDir = mkdtempSync(join(tmpdir(), "resolve-danger-"));
     const dangerFile = join(dangerDir, "secret.mjs");

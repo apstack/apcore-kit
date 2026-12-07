@@ -13,6 +13,7 @@
 import { describe, it, expect } from "vitest";
 import { Registry, FunctionModule } from "apcore-js";
 import { loadFixture, skipMessage } from "./conformance-fixtures.js";
+import { nativeFixtureLocation } from "../platform.js";
 import { openapiBackend, resolveSpecLocation } from "../../src/mcp/openapi-backend.js";
 import { ModuleIDNormalizer } from "../../src/mcp/adapters/id-normalizer.js";
 
@@ -167,15 +168,13 @@ describe("conformance: openapiBackend spec resolution", () => {
   for (const c of FIXTURE.config_cases) {
     it(c.id, () => {
       const { messages, logger } = collector();
-      let resolved = resolveSpecLocation(c.spec_value, { projectRoot: c.project_root, logger });
+      const options = { projectRoot: nativeFixtureLocation(c.project_root), logger };
+      let resolved = resolveSpecLocation(nativeFixtureLocation(c.spec_value), options);
       if (resolved === null) {
         expect(c.spec_value_next_tier, `${c.id}: discarded but no next tier`).toBeDefined();
-        resolved = resolveSpecLocation(c.spec_value_next_tier!, {
-          projectRoot: c.project_root,
-          logger,
-        });
+        resolved = resolveSpecLocation(nativeFixtureLocation(c.spec_value_next_tier!), options);
       }
-      expect(resolved).toBe(c.expected_resolved_spec);
+      expect(resolved).toBe(nativeFixtureLocation(c.expected_resolved_spec));
       if (c.expected_warning_substring) {
         expect(messages.join(" ")).toContain(c.expected_warning_substring);
       }

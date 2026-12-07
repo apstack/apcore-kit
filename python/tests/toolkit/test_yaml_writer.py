@@ -59,7 +59,7 @@ class TestYAMLWriterFileOutput:
         tmp_files = list(tmp_path.glob("*.tmp"))
         assert tmp_files == []
 
-    def test_write_skips_symlink_target(self, tmp_path: Path, sample_module: ScannedModule) -> None:
+    def test_write_skips_symlink_target(self, tmp_path: Path, sample_module: ScannedModule, make_symlink) -> None:
         """Writer must refuse to overwrite a symlink at the final target path.
 
         A symlink at the target could redirect the write outside the output
@@ -73,7 +73,7 @@ class TestYAMLWriterFileOutput:
         target = tmp_path / target_name
         decoy = tmp_path / "decoy.txt"
         decoy.write_text("should not be overwritten", encoding="utf-8")
-        target.symlink_to(decoy)
+        make_symlink(target, decoy)
 
         results = self.writer.write([sample_module], str(tmp_path))
 

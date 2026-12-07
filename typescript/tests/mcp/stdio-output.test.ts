@@ -132,12 +132,11 @@ describe("stdio EOF while a managed tool is running", () => {
 });
 
 describe("cooperative handler cancellation", () => {
-  it.each([
-    { fixture: "stdio-cancellation.ts", shutdown: "EOF" },
-    { fixture: "stdio-cancellation.ts", shutdown: "SIGTERM" },
-    { fixture: "stdio-core-cancellation.ts", shutdown: "EOF" },
-    { fixture: "stdio-core-cancellation.ts", shutdown: "SIGTERM" },
-  ])("aborts $fixture peer waits before draining on $shutdown", async ({ fixture, shutdown }) => {
+  // Sending SIGTERM force-kills a child on Windows, rather than invoking its signal handler.
+  const shutdowns = process.platform === "win32" ? ["EOF"] : ["EOF", "SIGTERM"];
+  it.each(["stdio-cancellation.ts", "stdio-core-cancellation.ts"].flatMap(
+    (fixture) => shutdowns.map((shutdown) => ({ fixture, shutdown })),
+  ))("aborts $fixture peer waits before draining on $shutdown", async ({ fixture, shutdown }) => {
     const child = spawn(process.execPath, ["--import", "tsx", `tests/mcp/fixtures/${fixture}`], {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["pipe", "pipe", "pipe"],
     });

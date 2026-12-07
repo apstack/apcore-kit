@@ -25,9 +25,27 @@ describe.skipIf(!consumer)("installed npm consumer", () => {
       if (!entries.every(api => typeof api === "function")) process.exitCode = 1;
     `], { cwd: consumer });
 
+    const installed = join(consumer, "node_modules", "apcore-kit");
+    const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")) as { bin: Record<string, string> };
     for (const command of ["apcore-mcp", "apcore-a2a", "apcore-cli"]) {
-      const entry = join(consumer, "node_modules", ".bin", command);
+      const entry = join(installed, manifest.bin[command]);
       expect(execFileSync(process.execPath, [entry, "--help"], { encoding: "utf-8" })).toMatch(/usage:/i);
+    }
+  });
+
+  it("loads a handler from a native absolute path", () => {
+    const directory = mkdtempSync(join(consumer, "handler-test-"));
+    try {
+      const source = join(directory, "fixture # handler.mjs");
+      writeFileSync(source, "export const handler = () => 42;\n");
+      execFileSync(process.execPath, ["--input-type=module", "-e", `
+        import assert from 'node:assert/strict';
+        import { resolveTarget } from 'apcore-kit/toolkit';
+        const handler = await resolveTarget(process.argv[1] + ':handler');
+        assert.equal(handler(), 42);
+      `, source], { cwd: consumer });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
   });
 
@@ -91,7 +109,7 @@ describe.skipIf(!consumer)("installed npm consumer", () => {
       const configFile = join(directory, "apcore.yaml");
       const login = () => run(process.execPath, [cli, "apcli", "login", "--no-browser"], {
         cwd: directory,
-        env: { ...process.env, HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory },
+        env: { ...process.env, HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory, APPDATA: directory },
         timeout: 10_000,
       });
 

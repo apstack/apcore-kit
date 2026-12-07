@@ -119,13 +119,12 @@ class TestAPCoreMCPInit:
             mock_registry.discover.assert_called_once()
             assert mcp.registry is mock_registry
 
-    def test_from_path_object(self) -> None:
-        from pathlib import Path
-
+    def test_from_path_object(self, tmp_path) -> None:
+        extensions = tmp_path / "extensions"
         mock_registry = StubRegistry()
         with patch("apcore.discovery.Registry", return_value=mock_registry) as mock_cls:
-            APCoreMCP(Path("/tmp/extensions"))
-            mock_cls.assert_called_once_with(extensions_dir="/tmp/extensions")
+            APCoreMCP(extensions)
+            mock_cls.assert_called_once_with(extensions_dir=str(extensions))
 
     def test_custom_name(self) -> None:
         mcp = APCoreMCP(StubRegistry(), name="my-server")

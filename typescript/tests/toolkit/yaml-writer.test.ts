@@ -3,6 +3,7 @@ import { createAnnotations } from 'apcore-js';
 import { mkdtempSync, readFileSync, existsSync, readdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { canCreateSymlinks } from '../platform.js';
 import { YAMLWriter } from '../../src/toolkit/output/yaml-writer.js';
 import { createScannedModule } from '../../src/toolkit/types.js';
 import type { WriteResult } from '../../src/toolkit/output/types.js';
@@ -280,7 +281,7 @@ describe('YAMLWriter', () => {
   });
 
   // Symlink escape regression (D2-symlink)
-  describe('symlink escape protection', () => {
+  describe.skipIf(!canCreateSymlinks())('symlink escape protection', () => {
     it('blocks write when output file is a symlink pointing outside outputDir', () => {
       const outputDir = mkdtempSync(join(tmpdir(), 'yaml-writer-symlink-'));
       const escapeDir = mkdtempSync(join(tmpdir(), 'yaml-writer-escape-'));

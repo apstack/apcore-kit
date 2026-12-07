@@ -22,6 +22,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nativeFixtureLocation } from "../../platform.js";
 import { Type } from "@sinclair/typebox";
 import { ACL, FunctionModule, Registry, createIdentity } from "apcore-js";
 import { cloneModule, type ScannedModule } from "apcore-kit/toolkit";
@@ -386,18 +387,13 @@ function cases(group: string): any[] {
       expect(process.cwd()).not.toBe(c.project_root);
 
       const log = recorder();
-      let resolved = resolveSpecLocation(c.spec_value, {
-        projectRoot: c.project_root,
-        logger: log,
-      });
+      const options = { projectRoot: nativeFixtureLocation(c.project_root), logger: log };
+      let resolved = resolveSpecLocation(nativeFixtureLocation(c.spec_value), options);
       if (resolved === null && c.spec_value_next_tier !== undefined) {
-        resolved = resolveSpecLocation(c.spec_value_next_tier, {
-          projectRoot: c.project_root,
-          logger: log,
-        });
+        resolved = resolveSpecLocation(nativeFixtureLocation(c.spec_value_next_tier), options);
       }
 
-      expect(resolved).toBe(c.expected_resolved_spec);
+      expect(resolved).toBe(nativeFixtureLocation(c.expected_resolved_spec));
       if (c.expected_warning_substring) {
         expect(log.warnings()).toContain(c.expected_warning_substring);
       }

@@ -404,16 +404,19 @@ describe('BindingLoader.load (filesystem)', () => {
     expect(() => loader.load(f)).toThrow(/parse YAML/);
   });
 
-  it('throws on unreadable file with "read file" reason, distinct from parse error (D8-2)', () => {
-    const f = join(tmpDir, 'unreadable.binding.yaml');
-    writeFileSync(f, 'bindings: []');
-    chmodSync(f, 0o000);
-    try {
-      expect(() => loader.load(f)).toThrow(/read file/);
-    } finally {
-      chmodSync(f, 0o644);
-    }
-  });
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'throws on unreadable file with "read file" reason, distinct from parse error (D8-2)',
+    () => {
+      const f = join(tmpDir, 'unreadable.binding.yaml');
+      writeFileSync(f, 'bindings: []');
+      chmodSync(f, 0o000);
+      try {
+        expect(() => loader.load(f)).toThrow(/read file/);
+      } finally {
+        chmodSync(f, 0o644);
+      }
+    },
+  );
 
   it('skips empty files', () => {
     const f = join(tmpDir, 'empty.binding.yaml');
