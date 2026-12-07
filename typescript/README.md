@@ -1,11 +1,88 @@
 # APCore Kit for TypeScript
 
+APCore Kit bundles the [APCore runtime](https://apcore.apstack.org/), Toolkit,
+and MCP, A2A, and CLI adapters in one ESM package. The Node.js APIs and commands
+require **Node.js 20.10 or later**.
+
+## Install
+
 ```sh
 npm install apcore-kit
+npm exec -- apcore-cli --help
 ```
 
-Import Core from `apcore-kit/core`, the Toolkit from `apcore-kit/toolkit` or the package root, and browser-safe code from `apcore-kit/toolkit/browser`. Server and command-line integrations are available from `apcore-kit/mcp`, `apcore-kit/a2a`, and `apcore-kit/cli`. Core's Node-only entries live under `apcore-kit/core/{full,config,discovery,sys-modules,events,compiler}`.
+No global install is required. The package also provides `apcore-mcp` and
+`apcore-a2a`, which you can invoke the same way.
 
-The package installs the `apcore-mcp`, `apcore-a2a`, and `apcore-cli` commands. The CLI's keyring-based device login requires a separate `keytar` installation. To use file-based login storage, set `auth.device.token_storage` to `file`.
+## Run your first module
 
-[APCore Kit documentation](https://apcore-kit.apstack.org/)
+Add TypeBox for the example's input and output schemas:
+
+```sh
+npm install @sinclair/typebox@0.34
+```
+
+Save this as `echo.mjs` and run `node echo.mjs`. The example uses plain ESM so
+you can run it without a TypeScript build step.
+
+```javascript
+import { Type } from "@sinclair/typebox";
+import { APCore } from "apcore-kit/core";
+
+const kit = new APCore();
+const schema = Type.Object({ message: Type.String() });
+
+try {
+  const echo = kit.module({
+    id: "demo.echo",
+    description: "Echo a message",
+    inputSchema: schema,
+    outputSchema: schema,
+    execute: ({ message }) => ({ message }),
+  });
+  await echo.registration;
+
+  const result = await kit.call("demo.echo", { message: "Hello from APCore Kit" });
+  console.log(result.message);
+} finally {
+  await kit.shutdown();
+}
+```
+
+It prints `Hello from APCore Kit`. The Kit re-exports Core, so no direct
+`apcore-js` dependency is needed for this example.
+
+## Choose an entry point
+
+| Use | Import |
+| --- | --- |
+| Portable Core runtime | `apcore-kit/core` |
+| Toolkit | `apcore-kit` or `apcore-kit/toolkit` |
+| Browser or Worker Toolkit | `apcore-kit/toolkit/browser` |
+| MCP server | `apcore-kit/mcp` |
+| A2A server and client | `apcore-kit/a2a` |
+| Embedded CLI | `apcore-kit/cli` |
+
+Use the explicit browser entry in browser and Worker bundles. Keep the server
+and CLI adapters, and Node-only Core entries such as `apcore-kit/core/full` and
+`apcore-kit/core/discovery`, on the server. See
+[Packages and imports](https://apcore-kit.apstack.org/reference/packages/) for all subpaths.
+
+The CLI's keyring-based device login requires a separate `npm install keytar`.
+For file-based storage, set `auth.device.token_storage` to `file` in
+`apcore.yaml`.
+
+## Develop from a checkout
+
+Run from `typescript/` with pnpm:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm build
+pnpm test
+```
+
+[Getting started](https://apcore-kit.apstack.org/getting-started/)
+| [Examples](https://github.com/apstack/apcore-kit/tree/main/typescript/examples)
+| [Changelog](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md)

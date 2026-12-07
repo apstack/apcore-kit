@@ -206,8 +206,10 @@ async fn collect_capped_output(
     let mut stderr_pipe = child.stderr.take();
     let mut stdout_buf: Vec<u8> = Vec::new();
     let mut stderr_buf: Vec<u8> = Vec::new();
-    let mut stdout_chunk = [0u8; 65536];
-    let mut stderr_chunk = [0u8; 65536];
+    // Allocate directly on the heap: inline buffers enlarge the nested
+    // dispatch future and can overflow the CLI stack even without --sandbox.
+    let mut stdout_chunk = vec![0u8; 64 * 1024];
+    let mut stderr_chunk = vec![0u8; 64 * 1024];
 
     let overflowed = loop {
         if stdout_pipe.is_none() && stderr_pipe.is_none() {
@@ -960,20 +962,27 @@ mod tests {
             .spawn()
             .expect("spawn test child");
 
+        let collection = collect_capped_output(child, 1024, "overflow.module");
+        // Keep the two 64 KiB read buffers out of this future's inline state.
+        // The CLI dispatch future also reserves that space, even on paths
+        // that never run a sandbox child.
+        let state_bytes = std::mem::size_of_val(&collection);
+        assert!(
+            state_bytes < 64 * 1024,
+            "collector future is {state_bytes} bytes"
+        );
+
         let started = std::time::Instant::now();
         // Generous outer bound: if the fix regresses to "wait for the child
         // to exit on its own", this future never resolves (the child never
         // exits) and this outer timeout fires first, failing the test with a
         // clear message instead of hanging the test suite.
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            collect_capped_output(child, 1024, "overflow.module"),
-        )
-        .await
-        .expect(
-            "must resolve well before a long outer sandbox timeout would, not hang \
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), collection)
+            .await
+            .expect(
+                "must resolve well before a long outer sandbox timeout would, not hang \
              waiting for a runaway child to exit on its own",
-        );
+            );
 
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),

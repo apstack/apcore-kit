@@ -1,30 +1,113 @@
 # APCore Kit for Rust
 
-`apcore-kit` provides the Toolkit, MCP, A2A, and CLI integrations for the APCore runtime, and re-exports Core as `apcore_kit::core`. The base crate exposes `apcore_kit::toolkit` and `apcore_kit::core`. Enable `mcp`, `a2a`, or `cli` for their APIs and binaries, and `openapi` for the A2A OpenAPI backend. The `all` feature enables all three integrations and optional Toolkit services. Core capabilities are enabled through `core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-macros`, `core-observability`, `core-sys-modules`, or `core-full`.
+APCore Kit provides the Toolkit and the MCP, A2A, and CLI adapters for the
+[APCore runtime](https://apcore.apstack.org/). It requires **Rust 1.88 or later**.
 
-The re-exported Core is the same crate, so `apcore_kit::core::APCore` is `apcore::APCore`. `#[apcore_kit::core::module]` still expands to `::apcore::…`, so pass `crate = ::apcore_kit::core` unless the crate also depends on `apcore` directly.
+## Install
 
-Rust 1.88 or later is required. Run SDK build and test commands from `rust/` or pass `--manifest-path rust/Cargo.toml` from the repository root.
-
-```sh
-cargo add apcore-kit --features mcp
-cargo install apcore-kit --locked --features mcp --bin apcore-mcp
-```
-
-The MCP adapter uses `rmcp` for MCP `2026-07-28`. Streamable HTTP and stdio expose `server/discover` and accept per-request metadata for tools and resources. Use `APCoreMCPBuilder::multi_round` to enable continuation for selected tool calls and resource reads. Those operations require `2026-07-28`. Other operations support the earlier initialization handshake.
-
-The A2A adapter uses the `a2a-lf` protocol types for A2A 1.0. The Rust client opts into canonical JSON-RPC methods with `A2AClient::with_v1_json_rpc()`. Hosts can enable A2A 1.0 webhook delivery with `PushNotificationPolicy` or the `--push-notification-origin` CLI option. The server advertises the capabilities it provides for each protocol version.
-
-Stage the shared conformance fixtures and A2A Explorer page before using `cargo package`. Run these commands from the repository root.
+Add the library to your Cargo project:
 
 ```sh
-stage=$(mktemp -d)
-python3 scripts/stage-rust-release.py "$stage"
-cargo package --manifest-path "$stage/Cargo.toml" --locked --all-features
+cargo add apcore-kit
 ```
 
-The published crate contains the staged fixtures and page. To run the packaged tabular conformance tests from an unpacked crate, use `cargo test --locked --test it toolkit_tabular_conformance`.
+The base crate includes the Toolkit and re-exports Core. Enable an adapter
+feature when you need it, for example `cargo add apcore-kit --features mcp`.
+To install a standalone command instead, use `cargo install`. If you do not
+already have an `extensions/` directory, create an empty one to try the CLI:
 
-Most integration tests share the `rust/tests/it.rs` target. Run a protocol suite with `cargo test --locked --all-features --test it mcp_` or `cargo test --locked --all-features --test it a2a_`. Tests that change the process environment or launch their own test executable by exact name have individual targets in `Cargo.toml`. Run `cargo test --locked --all-features` to include those targets and the unit tests.
+```sh
+cargo install apcore-kit --locked --features cli --bin apcore-cli
+mkdir extensions
+apcore-cli --help
+```
 
-See the [Kit documentation](https://apcore-kit.apstack.org/) for setup and component guides.
+## Run your first module
+
+In a Cargo binary project, enable Core's module macro. Add Serde and Schemars
+for the typed payload, and Tokio to run the async module:
+
+```sh
+cargo add apcore-kit --features core-macros
+cargo add serde@1 --features derive
+cargo add schemars@0.8
+cargo add tokio@1 --features macros,rt
+```
+
+Put this in `src/main.rs` and run `cargo run`:
+
+```rust
+use apcore_kit::core::{APCore, ModuleError};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Echo {
+    message: String,
+}
+
+#[apcore_kit::core::module(
+    id = "demo.echo",
+    description = "Echo a message",
+    crate = ::apcore_kit::core
+)]
+async fn echo(input: Echo) -> Result<Echo, ModuleError> {
+    Ok(input)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let kit = APCore::new();
+    echo::DECLARATION.register(&kit)?;
+    let input = Echo {
+        message: "Hello from APCore Kit".into(),
+    };
+    let result = echo::HANDLE.invoke(&kit, input, None).await?;
+    println!("{}", result.message);
+    kit.shutdown().await?;
+    Ok(())
+}
+```
+
+It prints `Hello from APCore Kit`. The macro needs
+`crate = ::apcore_kit::core` if your project does not depend on `apcore`
+directly.
+
+## Choose an adapter
+
+| Component | Import | Feature / binary |
+| --- | --- | --- |
+| Core | `apcore_kit::core` | Base install |
+| Toolkit | `apcore_kit::toolkit` | Base install |
+| MCP | `apcore_kit::mcp` | `mcp` / `apcore-mcp` |
+| A2A | `apcore_kit::a2a` | `a2a` / `apcore-a2a` |
+| CLI | `apcore_kit::cli` | `cli` / `apcore-cli` |
+
+Use `openapi` with `a2a` for the optional A2A OpenAPI backend. The `all`
+feature enables the three adapters, OpenAPI, and the Prometheus listener.
+`core-*` features are separate; see
+[Packages and imports](https://apcore-kit.apstack.org/reference/packages/#rust-features).
+
+The standalone `apcore-mcp` binary serves OpenAPI backends through
+`--from-openapi`. To serve native Rust modules, use `APCoreMCP::builder()`
+in your program. See the [MCP guide](https://apcore-kit.apstack.org/mcp/getting-started/) for stdio,
+Streamable HTTP, and protocol options, and the
+[A2A guide](https://apcore-kit.apstack.org/a2a/getting-started/) for A2A 1.0.
+
+## Develop from a checkout
+
+Run from `rust/`:
+
+```sh
+cargo test --locked --all-features
+```
+
+To run just the MCP or A2A suite in the shared integration test binary, add
+`--test it mcp_` or `--test it a2a_` to the command above. For packaging, see
+[Stage and package the crate](https://apcore-kit.apstack.org/migration/releasing/#package-the-rust-sdk).
+Published crates already contain the A2A Explorer page and conformance
+fixtures; library users do not need to stage anything.
+
+[Getting started](https://apcore-kit.apstack.org/getting-started/)
+| [Examples](https://github.com/apstack/apcore-kit/tree/main/rust/examples)
+| [Changelog](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md)
