@@ -3,25 +3,19 @@ name: Verify Kit release
 on:
   workflow_dispatch:
     inputs:
-      tags:
-        description: JSON object mapping selected SDKs to their language release tags
-        type: string
-        required: true
+      sdk:
+        description: SDKs to release (versions are read from their manifests)
+        type: choice
+        default: all
+        options: [all, python, rust, typescript]
+      mode:
+        description: Publish and verify, prepare without publishing, or verify only
+        type: choice
+        default: publish
+        options: [publish, prepare, verify]
       artifact_run_id:
-        description: Reuse archives from a run that passed package verification
+        description: Optional prepared run ID (required for verify; SDK selection comes from its archives)
         type: string
-      verify_registry:
-        description: Download and verify the published artifacts
-        type: boolean
-        default: false
-      publish_registry:
-        description: Publish the selected distributions after package verification
-        type: boolean
-        default: false
-      deploy_release:
-        description: Promote npm latest and deploy Pages after stable registry verification
-        type: boolean
-        default: false
 
 concurrency:
   group: kit-registry-release
@@ -39,67 +33,16 @@ jobs:
       commit: ${{ steps.plan.outputs.commit }}
       versions: ${{ steps.plan.outputs.versions }}
       stable: ${{ steps.plan.outputs.stable }}
+      tags: ${{ steps.plan.outputs.tags }}
     steps:
-      - name: Validate release tag input
-        id: tags
-        shell: bash
-        env:
-          RELEASE_TAGS: ${{ inputs.tags }}
-        run: |
-          first_tag=$(jq -esr '
-            (if length == 1 then .[0] else error("Expected one JSON object") end) |
-            if type == "object" and length > 0 and
-            all(to_entries[];
-              (.key == "python" or .key == "rust" or .key == "typescript") and
-              (.value | type == "string") and
-              (. as $sdk | .value | test("\\Akit/" + $sdk.key + "/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-rc\\.[1-9][0-9]*)?\\z")))
-            then to_entries[0].value else error("Invalid SDK release tags") end
-          ' <<< "$RELEASE_TAGS")
-          printf 'ref=refs/tags/%s\n' "$first_tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ steps.tags.outputs.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Resolve selected SDK versions and archive timestamp
-        id: plan
-        shell: bash
-        env:
-          RELEASE_TAGS: ${{ inputs.tags }}
-          VERIFY_REGISTRY: ${{ inputs.verify_registry }}
-          PUBLISH_REGISTRY: ${{ inputs.publish_registry }}
-          DEPLOY_RELEASE: ${{ inputs.deploy_release }}
-          ARTIFACT_RUN: ${{ inputs.artifact_run_id }}
-        run: |
-          [[ -z "$(git status --porcelain)" ]]
-          if [[ "$VERIFY_REGISTRY" == "true" && -z "$ARTIFACT_RUN" ]]; then
-            echo "Registry verification requires the preparation run ID." >&2
-            exit 1
-          fi
-          plan=$(python scripts/release.py plan "$RELEASE_TAGS")
-          commit=$(jq -r '.commit' <<< "$plan")
-          if [[ "$PUBLISH_REGISTRY" == "true" || "$DEPLOY_RELEASE" == "true" ]]; then
-            git merge-base --is-ancestor "$commit" refs/remotes/origin/main
-          fi
-          if [[ "$PUBLISH_REGISTRY" == "true" && "$VERIFY_REGISTRY" == "true" ]]; then
-            echo "Publishing and registry verification must run separately." >&2
-            exit 1
-          fi
-          versions=$(jq -c '.versions' <<< "$plan")
-          stable=$(jq -r 'all(.[]; contains("-rc.") | not)' <<< "$versions")
-          if [[ "$stable" == "false" ]] && jq -e 'any(.[]; contains("-rc.") | not)' <<< "$versions" > /dev/null; then
-            echo "Run stable releases and release candidates in separate batches." >&2
-            exit 1
-          fi
-          if [[ "$DEPLOY_RELEASE" == "true" && ( "$VERIFY_REGISTRY" != "true" || "$stable" != "true" ) ]]; then
-            echo "Deployment requires stable registry verification." >&2
-            exit 1
-          fi
-          printf 'commit=%s\nversions=%s\nstable=%s\n' "$(jq -r '.commit' <<< "$plan")" "$versions" "$stable" >> "$GITHUB_OUTPUT"
-          printf 'SOURCE_DATE_EPOCH=%s\n' "$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Check the saved preparation run
         if: inputs.artifact_run_id != ''
         shell: bash
@@ -131,6 +74,45 @@ jobs:
           run-id: ${{ inputs.artifact_run_id }}
           name: kit-candidate-receipt
           path: preparation
+      - name: Resolve the release commit and manifest versions
+        id: plan
+        shell: bash
+        env:
+          SDK: ${{ inputs.sdk }}
+          MODE: ${{ inputs.mode }}
+          ARTIFACT_RUN: ${{ inputs.artifact_run_id }}
+        run: |
+          case "$MODE" in publish|prepare|verify) ;; *) exit 1 ;; esac
+          if [[ -n "$ARTIFACT_RUN" ]]; then
+            selection=$(python scripts/release.py select "$SDK" --manifest dist/manifest.json)
+          elif [[ "$MODE" == verify ]]; then
+            echo "Registry verification requires a prepared run ID." >&2
+            exit 1
+          else
+            selection=$(python scripts/release.py select "$SDK")
+          fi
+          commit=$(jq -r '.commit' <<< "$selection")
+          tags=$(jq -c '.tags' <<< "$selection")
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+          git checkout --detach "$commit"
+          while IFS= read -r tag; do
+            if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+              if [[ "$MODE" == verify ]]; then
+                echo "Release tag $tag does not exist." >&2
+                exit 1
+              fi
+              git tag "$tag" "$commit"
+            fi
+          done < <(jq -r '.[]' <<< "$tags")
+          plan=$(python scripts/release.py plan "$tags")
+          versions=$(jq -c '.versions' <<< "$plan")
+          stable=$(jq -r 'all(.[]; contains("-rc.") | not)' <<< "$versions")
+          if [[ "$stable" == "false" ]] && jq -e 'any(.[]; contains("-rc.") | not)' <<< "$versions" > /dev/null; then
+            echo "Run stable releases and release candidates in separate batches." >&2
+            exit 1
+          fi
+          printf 'commit=%s\nversions=%s\nstable=%s\ntags=%s\n' "$commit" "$versions" "$stable" "$tags" >> "$GITHUB_OUTPUT"
+          printf 'SOURCE_DATE_EPOCH=%s\n' "$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).typescript != null
         with:
@@ -148,8 +130,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install uv
-          uv sync --project python --locked --all-extras
-          uv run --project python --no-sync python -m pytest python/tests
+          uv lock --project python --check
           uv build --project python --out-dir "$PWD/dist"
       - name: Build the Rust distribution
         if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).rust != null
@@ -157,7 +138,6 @@ jobs:
         env:
           RUST_VERSION: ${{ fromJSON(steps.plan.outputs.versions).rust }}
         run: |
-          cargo test --manifest-path rust/Cargo.toml --locked --all-features
           staged_rust="$RUNNER_TEMP/staged-rust"
           rust_target="$RUNNER_TEMP/kit-package-target"
           python scripts/stage-rust-release.py "$staged_rust"
@@ -169,18 +149,16 @@ jobs:
         shell: bash
         run: |
           pnpm --dir typescript install --frozen-lockfile
-          pnpm --dir typescript typecheck
-          pnpm --dir typescript test
           mkdir -p dist
           pnpm --dir typescript pack --pack-destination "$PWD/dist"
       - name: Record selected distributions
         if: inputs.artifact_run_id == ''
         env:
-          RELEASE_TAGS: ${{ inputs.tags }}
+          RELEASE_TAGS: ${{ steps.plan.outputs.tags }}
         run: python scripts/release.py record dist dist/manifest.json "$RELEASE_TAGS"
       - name: Verify prepared archives from the selected tags
         env:
-          RELEASE_TAGS: ${{ inputs.tags }}
+          RELEASE_TAGS: ${{ steps.plan.outputs.tags }}
         run: python scripts/release.py verify-local dist/manifest.json "$RELEASE_TAGS"
       - name: Confirm reused archives passed package verification
         if: inputs.artifact_run_id != ''
@@ -240,7 +218,7 @@ jobs:
 
   candidate-receipt:
     needs: artifacts
-    if: ${{ !inputs.verify_registry }}
+    if: inputs.mode != 'verify'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -256,9 +234,38 @@ jobs:
           path: candidate-receipt.json
           if-no-files-found: error
 
-  publish-python:
+  tag-release:
     needs: [artifacts, candidate-receipt]
-    if: inputs.publish_registry && fromJSON(needs.artifacts.outputs.versions).python != null
+    if: inputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Push the selected release tags without replacing existing tags
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.artifacts.outputs.commit }}
+          RELEASE_TAGS: ${{ needs.artifacts.outputs.tags }}
+        run: |
+          refs=()
+          while IFS= read -r tag; do
+            ref="refs/tags/$tag"
+            if git show-ref --verify --quiet "$ref"; then
+              [[ "$(git rev-parse "$ref^{commit}")" == "$RELEASE_COMMIT" ]]
+            else
+              git tag "$tag" "$RELEASE_COMMIT"
+            fi
+            refs+=("$ref")
+          done < <(jq -r '.[]' <<< "$RELEASE_TAGS")
+          git push --atomic origin "${refs[@]}"
+
+  publish-python:
+    needs: [artifacts, tag-release]
+    if: fromJSON(needs.artifacts.outputs.versions).python != null
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -292,8 +299,8 @@ jobs:
           packages-dir: upload/
 
   publish-typescript:
-    needs: [artifacts, candidate-receipt]
-    if: inputs.publish_registry && fromJSON(needs.artifacts.outputs.versions).typescript != null
+    needs: [artifacts, tag-release]
+    if: fromJSON(needs.artifacts.outputs.versions).typescript != null
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -340,8 +347,8 @@ jobs:
           npm publish "$archive" --access public --tag "$tag" --ignore-scripts
 
   publish-rust:
-    needs: [artifacts, candidate-receipt]
-    if: inputs.publish_registry && fromJSON(needs.artifacts.outputs.versions).rust != null
+    needs: [artifacts, tag-release]
+    if: fromJSON(needs.artifacts.outputs.versions).rust != null
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -400,8 +407,14 @@ jobs:
             --manifest-path "$RUNNER_TEMP/staged-rust/Cargo.toml" --locked --all-features --no-verify
 
   verify:
-    needs: artifacts
-    if: inputs.verify_registry
+    needs: [artifacts, tag-release, publish-python, publish-rust, publish-typescript]
+    if: >-
+      !cancelled() && needs.artifacts.result == 'success' &&
+      (inputs.mode == 'verify' ||
+       (inputs.mode == 'publish' && needs.tag-release.result == 'success' &&
+        (fromJSON(needs.artifacts.outputs.versions).python == null || needs.publish-python.result == 'success') &&
+        (fromJSON(needs.artifacts.outputs.versions).rust == null || needs.publish-rust.result == 'success') &&
+        (fromJSON(needs.artifacts.outputs.versions).typescript == null || needs.publish-typescript.result == 'success')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -423,7 +436,13 @@ jobs:
         with:
           name: kit-distributions
           path: dist
-      - run: python scripts/release.py verify dist/manifest.json dist/receipt.json --wait
+      - name: Verify public archives against the prepared digests
+        shell: bash
+        run: |
+          if ! python scripts/release.py verify dist/manifest.json dist/receipt.json --wait; then
+            echo "Registry verification failed. If a version is not visible yet, retry verification without republishing." >&2
+            exit 1
+          fi
       - name: Install and smoke test published Python commands
         if: fromJSON(needs.artifacts.outputs.versions).python != null
         shell: bash
@@ -469,7 +488,7 @@ jobs:
 
   cutover-receipt:
     needs: [artifacts, verify]
-    if: inputs.verify_registry && needs.artifacts.outputs.stable == 'true'
+    if: needs.artifacts.outputs.stable == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -485,7 +504,7 @@ jobs:
 
   promote-npm:
     needs: [artifacts, cutover-receipt]
-    if: inputs.deploy_release && fromJSON(needs.artifacts.outputs.versions).typescript != null
+    if: fromJSON(needs.artifacts.outputs.versions).typescript != null
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -516,7 +535,7 @@ jobs:
   request-pages:
     needs: [cutover-receipt, promote-npm]
     if: >-
-      !cancelled() && inputs.deploy_release && needs.cutover-receipt.result == 'success' &&
+      !cancelled() && needs.cutover-receipt.result == 'success' &&
       (needs.promote-npm.result == 'success' || needs.promote-npm.result == 'skipped')
     runs-on: ubuntu-latest
     steps:

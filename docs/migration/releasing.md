@@ -8,15 +8,10 @@ Each SDK version comes from its package manifest. Update the manifest, lockfile 
 | Rust | `rust/Cargo.toml` | `rust/CHANGELOG.md` | `kit/rust/vX.Y.Z` |
 | TypeScript | `typescript/package.json` | `typescript/CHANGELOG.md` | `kit/typescript/vX.Y.Z` |
 
-A run can use one tag or group several SDK tags on the same commit. A Python-only patch takes `{"python":"kit/python/v0.2.1"}` as the workflow input `tags`. A coordinated release passes all three tags in one object.
-
-```json
-{
-  "python": "kit/python/v0.2.0",
-  "rust": "kit/rust/v0.2.0",
-  "typescript": "kit/typescript/v0.2.0"
-}
-```
+The workflow reads versions from the selected SDK manifests. Do not enter version
+numbers or create tags manually. For a Python-only patch, select `python`; for a
+coordinated release, select `all`. An existing tag must point to the same release
+commit; the workflow never moves tags.
 
 ## First release under the new name
 
@@ -46,12 +41,17 @@ npm package carries a deprecation notice that points at `apcore-kit`.
 
 Run stable releases and release candidates in separate batches. Release candidate tags, npm versions, and Cargo versions use `X.Y.Z-rc.N`. Python uses `X.Y.ZrcN` in its manifest and distributions.
 
-## Prepare and verify the selected SDKs
+## Publish the selected SDKs
 
-1. Run **Verify Kit release** on `main` with `tags`. It runs SDK tests, builds the selected archives, installs them in clean directories, and smoke-tests their commands. Select **Publish the selected distributions after package verification** to upload through OIDC after `kit-candidate-receipt` is recorded. The workflow publishes stable npm versions under `candidate` and release candidates under `next`. To review the candidates before uploading, leave publication unchecked; then run again with the same `tags`, the successful preparation run ID in `artifact_run_id`, and publication enabled to upload those exact archives.
-2. If a registry upload fails, rerun failed jobs. If a workflow fix is needed, start a new publication run with the failed run ID in `artifact_run_id`; this works if its `candidate-receipt` job passed. Matching files already on the registry are skipped. A checksum conflict stops publication and requires a new version to replace the conflicting bytes.
-3. After uploading, run the workflow again with the same `tags` and the successful publication run ID in `artifact_run_id`. Select **Download and verify the published artifacts**. The workflow checks the public registry digests against the prepared archives, installs the published packages, and smoke-tests their commands.
-4. For a stable release, select **Promote npm latest and deploy Pages after stable registry verification** in that second run. After it emits `kit-verified-receipt`, the workflow promotes npm `latest` if TypeScript was selected and triggers Pages when the verification run completes.
+1. Merge the version and changelog changes after CI passes. Merging does not publish packages.
+2. Run **Verify Kit release** on `main`, choose the SDKs, and leave `mode` set to `publish`. Leave `artifact_run_id` blank for a new release. The workflow builds the archives, installs them and smoke-tests their commands, pushes the release tags, and uploads through OIDC.
+3. The same run verifies the public digests and installs the published packages. For stable releases it promotes npm from `candidate` to `latest` if TypeScript was selected and requests the release Pages deployment. Release candidates use npm `next` and skip stable promotion and Pages.
+
+### Preview or recover a release
+
+- Choose `prepare` to build and verify archives without pushing tags or uploading. To publish those exact archives later, choose `publish` and supply its `artifact_run_id`. When a run ID is supplied, its manifest determines the SDKs, versions, and source commit.
+- If an upload fails, rerun failed jobs or start a new `publish` run with the original `artifact_run_id` if its `candidate-receipt` job passed. Existing public archives with matching digests are skipped. A conflicting digest requires a new version, not a re-upload.
+- If uploads succeeded but public verification or promotion failed, rerun failed jobs or choose `verify` with the original preparation or publication run ID. `verify` does not create tags or upload. A delayed registry response can be retried without rebuilding or publishing again.
 
 Configure one GitHub Actions Trusted Publisher per registry for `apcore-kit`. Use owner `apstack`, repository `apcore-kit`, and workflow filename `release.yml`. Set the environment to `pypi`, `crates-io`, or `npm` for the corresponding registry. The npm binding needs **Allow npm publish** and **Allow npm dist-tag**.
 

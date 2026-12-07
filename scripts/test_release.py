@@ -6,6 +6,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -136,6 +137,32 @@ class ReleasePlanTests(unittest.TestCase):
         path = self.root / path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+    def test_select_reads_only_the_selected_committed_manifests(self):
+        commit = self.git("rev-parse", "HEAD")
+        self.write_file("python/pyproject.toml", '[project]\nname = "apcore-kit"\nversion = "9.0.0"\n')
+        self.assertEqual(release.release_selection("python"), {
+            "commit": commit,
+            "tags": {"python": "kit/python/v0.1.1"},
+        })
+        self.assertEqual(release.release_selection("all"), {
+            "commit": commit,
+            "tags": {"python": "kit/python/v0.1.1", "rust": "kit/rust/v0.1.0", "typescript": "kit/typescript/v0.1.0"},
+        })
+        self.assertEqual(self.git("tag", "--list"), "")
+
+    def test_resume_uses_the_saved_manifest_instead_of_current_sdk_versions(self):
+        plan = make_plan({"rust": "0.1.3-rc.1"})
+        path = self.root / "manifest.json"
+        path.write_text(json.dumps(create_manifest(plan)))
+        output = io.StringIO()
+        with patch("sys.argv", ["release.py", "select", "all", "--manifest", str(path)]), redirect_stdout(output):
+            self.assertEqual(release.main(), 0)
+        self.assertEqual(json.loads(output.getvalue()), {"commit": plan["commit"], "tags": plan["tags"]})
+        path.write_text("null")
+        with patch("sys.argv", ["release.py", "select", "all", "--manifest", str(path)]):
+            with self.assertRaisesRegex(ValueError, "Unexpected release package"):
+                release.main()
 
     def test_same_commit_can_release_different_sdk_versions(self):
         expected = make_plan({"python": "0.1.1", "rust": "0.1.0", "typescript": "0.1.0"}, self.git("rev-parse", "HEAD"))

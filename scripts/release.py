@@ -79,6 +79,13 @@ def source_version(sdk: str, commit: str | None = None) -> str:
     return version
 
 
+def release_selection(sdk: str) -> dict:
+    selected = SDK_MANIFESTS if sdk == "all" else (sdk,)
+    commit = git("rev-parse", "HEAD")
+    tags = {language: f"kit/{language}/v{source_version(language, commit)}" for language in selected}
+    return {"commit": commit, "tags": tags}
+
+
 def release_plan(tags: dict[str, str]) -> dict:
     versions = parse_tags(tags)
     commit = git("rev-parse", "HEAD")
@@ -293,6 +300,9 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     version = commands.add_parser("version")
     version.add_argument("sdk", choices=SDK_REGISTRIES)
+    select = commands.add_parser("select")
+    select.add_argument("sdk", choices=("all", *SDK_REGISTRIES))
+    select.add_argument("--manifest", type=Path)
     plan = commands.add_parser("plan")
     plan.add_argument("tags", type=read_tags_argument, metavar="TAGS_JSON")
     record = commands.add_parser("record")
@@ -322,6 +332,16 @@ def main() -> int:
 
     if args.command == "version":
         print(source_version(args.sdk))
+        return 0
+
+    if args.command == "select":
+        if args.manifest is None:
+            selection = release_selection(args.sdk)
+        else:
+            manifest = json.loads(args.manifest.read_text())
+            validate_manifest(manifest)
+            selection = {"commit": manifest["commit"], "tags": manifest["tags"]}
+        print(json.dumps(selection, indent=2))
         return 0
 
     if args.command == "plan":
