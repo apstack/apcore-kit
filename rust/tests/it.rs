@@ -195,6 +195,10 @@ mod cli_test_sandbox;
 mod cli_system_gating;
 
 #[cfg(feature = "cli")]
+#[path = "cli/common/script_module.rs"]
+mod cli_script_module;
+
+#[cfg(feature = "cli")]
 #[path = "cli/test_acl_cmd.rs"]
 mod cli_test_acl_cmd;
 

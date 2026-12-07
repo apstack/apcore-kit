@@ -1,5 +1,10 @@
 # TypeScript SDK changelog
 
+## [0.2.1] - 2026-12-07
+
+- Add Windows CI coverage for the TypeScript SDK and packed npm consumers.
+- Expand the README and correct the A2A quickstart to send a message ID, message-level skill metadata, and a typed data part.
+
 ## [0.2.0] - 2026-12-07
 
 - Rename the package from `apcore-surfaces` to `apcore-kit`. The root, `/toolkit`, `/toolkit/browser`, `/mcp`, `/a2a`, and `/cli` entries keep their exports, so only the package specifier changes.
