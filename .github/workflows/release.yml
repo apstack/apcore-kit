@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       artifact_run_id:
-        description: Reuse archives from a successful preparation run
+        description: Reuse archives from a run that passed package verification
         type: string
       verify_registry:
         description: Download and verify the published artifacts
@@ -110,8 +110,13 @@ jobs:
           [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" '
             .path == ".github/workflows/release.yml" and
-            .event == "workflow_dispatch" and .conclusion == "success" and
+            .event == "workflow_dispatch" and .head_branch == "main" and
+            .status == "completed" and (.conclusion == "success" or .conclusion == "failure") and
             .head_repository.full_name == $repo'
+          # A failed upload can be retried with the same already-tested bytes.
+          receipt_job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "candidate-receipt" and .conclusion == "success") | .id')
+          [[ -n "$receipt_job" ]]
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: inputs.artifact_run_id != ''
         with:
@@ -330,7 +335,9 @@ jobs:
           if [[ "$RELEASE_COMMIT" != "$GITHUB_SHA" ]]; then
             export NPM_CONFIG_PROVENANCE=false
           fi
-          npm publish "dist/$ARCHIVE" --access public --tag "$tag" --ignore-scripts
+          archive="$PWD/dist/$ARCHIVE"
+          test -f "$archive"
+          npm publish "$archive" --access public --tag "$tag" --ignore-scripts
 
   publish-rust:
     needs: [artifacts, candidate-receipt]
