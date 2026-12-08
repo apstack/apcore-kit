@@ -56,22 +56,25 @@ The Toolkit does **not** modify or extend:
 
 The toolkit's job is to **extract** metadata from existing code and **produce** artifacts that apcore can consume. It does not change how apcore consumes them.
 
+!!! info "0.3.0 (Target) transition note: Deduplicated `BindingLoader`, Shared `openai_strict`, and File-Based `SchemaLoader`"
+    In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**), `apcore` becomes 100% pure in-memory with zero filesystem I/O. Accordingly, `apcore-kit/toolkit` absorbs and deduplicates Core's `BindingLoader` (exposing both a metadata-only `ScannedModule` entry point — the sole bridge used by `packs` while holding a snapshot lease — and a trusted direct `Registry` registration entry point), owns the lightweight shared `openai_strict` schema validator (shared by `BindingLoader` and `mcp` converters with zero MCP dependency), file-based `SchemaLoader` and `FileRefResolver` (handing loaded docs to Core for cycle/depth enforcement), minimal directory discovery, and TypeScript `compiler` / `node-api`. Full-stack host composition (`create_app`) moves to the explicit top-level `app` entry point, `prometheus-server` remains strictly callback-based (zero `ops` import), and `apcore-kit/toolkit/browser` stays strictly Node- and YAML-free. See the [Kit 0.3 Layered Architecture Specification](../spec/0.3-layer-architecture.md) and [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
+
 ### Not a Workflow Engine
 
-Orchestration and multi-agent coordination belong to `flowvane`, not the toolkit.
+Orchestration and multi-agent coordination belong to a workflow orchestration host, not the toolkit.
 
 **Clarification on "token management" (amended 2026-09-08).** This sentence
 previously read "Orchestration, token management, and multi-agent
-coordination", which was ambiguous because `flowvane` demonstrably owns two
+coordination", which was ambiguous because an orchestration host may own two
 different things the phrase can mean: LLM context-token *budgeting*
-(`TokenBudget` / `BudgetManager`, cost governance) and a JWT surface captioned
-"Token Management" (`flowvane config gen-token` / `verify-token`). Neither is
-what a credential-acquisition client does. The boundary the toolkit holds is:
+(`TokenBudget` / `BudgetManager`, cost governance) and a service JWT issuance
+and verification CLI surface. Neither is what a credential-acquisition client
+does. The boundary the toolkit holds is:
 
 | Concern | Owner |
 |---|---|
-| LLM context-token budgets, cost governance, model downgrade chains | `flowvane` |
-| Issuing and verifying `flowvane`'s own service JWTs | `flowvane` |
+| LLM context-token budgets, cost governance, model downgrade chains | Host workflow / orchestration engine |
+| Issuing and verifying a host application's own service JWTs | Host application / orchestration engine |
 | Acquiring an OAuth credential from a third-party authorization server, and keeping it fresh, so a toolkit-produced artifact can call an authenticated API | **Toolkit** |
 | Turning a validated token into an `Identity` with roles and claims | `apcore` and its server-side adapters |
 

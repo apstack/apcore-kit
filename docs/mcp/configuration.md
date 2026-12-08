@@ -94,6 +94,9 @@ uppercase the key and prefix it with `APCORE_MCP_`.
 The `mcp.pipeline` section is read separately to build a custom execution strategy; see the
 `strategy` parameter and the Technical Design's YAML pipeline configuration section.
 
+!!! info "0.3.0 (Target) transition note for `mcp.pipeline`"
+    In `apcore-kit 0.2.1`, `mcp.pipeline` handling differs across SDKs: Python compiles the block via Core's `pipeline_config` (`build_strategy_from_config`) and warns on `strategy` override; TypeScript forwards it when creating a new Core `Executor` and ignores it for a prebuilt `Executor`; Rust resolves named strategies with warn-and-fallback and does not compile declarative step edits in its MCP builder. In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**), a unified public typed compiler moves into **`apcore-kit/config`** (rather than being deleted) with one canonical cross-SDK rule: an explicitly injected prebuilt `Executor` takes precedence over YAML `mcp.pipeline` with a structured startup warning, invalid `mcp.pipeline` YAML still fails fast at startup even when an `Executor` is supplied, and Governed Assembly Mode (mandatory on every remote, network, multi-tenant, or gateway-exposed surface) rejects declarative step edits that weaken authorization, validation/snapshotting, single-use approval binding, redaction, or audit. See [Kit 0.3 Layered Architecture §4.2](../spec/0.3-layer-architecture.md#42-config-configuration-bus-official-acl-rule-engine-mcppipeline-compiler-and-middleware-factory-registry) and the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
+
 ## Programmatic API
 
 ### `APCoreMCP` (recommended)
