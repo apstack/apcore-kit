@@ -45,14 +45,14 @@ problem usually appears.
 
 ??? question "Two versions of Core are installed"
 
-    `apcore-kit` accepts Core `>=0.34.1,<0.35`. If your project also declares Core, align
+    `apcore-kit` `0.3.x` accepts Core `>=0.35.0,<0.36` (prerelease: `>=0.35.0rc0,<0.36` / `>=0.35.0-rc.0 <0.36.0`). If your project also declares Core, align
     the ranges. pip rejects incompatible requirements; npm or Cargo may resolve two
     copies, causing types or runtime state to diverge.
 
     ```bash
-    pip install 'apcore>=0.34.1,<0.35' 'apcore-kit[mcp]>=0.2,<0.3'
-    npm install 'apcore-js@^0.34.1' 'apcore-kit@^0.2.0'
-    cargo add 'apcore@0.34.1'
+    pip install 'apcore>=0.35.0,<0.36' 'apcore-kit[mcp]>=0.3,<0.4'
+    npm install 'apcore-js@^0.35.0' 'apcore-kit@^0.3.0'
+    cargo add 'apcore@0.35.0'
     cargo add 'apcore-kit@0.2' --features mcp
     ```
 

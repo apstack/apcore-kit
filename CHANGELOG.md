@@ -6,6 +6,33 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
+## [0.3.0] - 2026-12-09
+
+- Target the paired **APCore 0.35 / APCore Kit 0.3** generation across Python,
+  TypeScript, and Rust.
+- Add the `config`, `runtime`, and `ops` host layers: YAML/ENV configuration,
+  the official ACL two-phase `Authorizer`, the typed `mcp.pipeline` compiler,
+  host middleware factory registration, async tasks, resilience middleware,
+  in-memory events, managed reload, system modules, metrics, logging, and
+  usage export.
+- Add the `app` composition layer (`create_app` / `createApp` / `AppBuilder`)
+  that wires opted-in host layers without creating `config <-> runtime` or
+  `ops <-> toolkit` dependency edges.
+- Refocus `toolkit` on authoring and file loading: shared `openai_strict`,
+  file `SchemaLoader` / `FileRefResolver` delegating cycle and depth checks to
+  Core, bounded directory discovery, and a deduplicated `BindingLoader` with
+  metadata-only and direct-registration entry points.
+- Converge `mcp.pipeline` startup on one cross-SDK rule: invalid configuration
+  fails fast, a prebuilt `Executor` takes precedence with a structured warning,
+  and remote surfaces use Governed Assembly Mode.
+- Gate the MCP OpenAI converter behind an independent `mcp/openai` /
+  `mcp-openai` entry point so transport-only startup does not pull `toolkit`.
+- Retire `core-*` passthrough extras and features, the Rust `notify-types` pin,
+  the Python Core forwarding shims for migrated subsystems, and external A2A
+  webhook subscribers.
+- Adopt Python layer extras, TypeScript Option B optional peer dependencies,
+  and Rust feature-gated authoring dependencies for strict install isolation.
+
 ## [0.2.1] - 2026-12-07
 
 - Fix Windows address reuse in the Python Prometheus listener so a second listener on the same address and port fails at bind time.

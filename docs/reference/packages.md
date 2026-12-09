@@ -16,16 +16,16 @@ depends on the extras, features, or subpaths you select.
 | TypeScript | `apcore-kit` | npm | Node.js 20.10+ | `apcore-js` |
 | Rust | `apcore-kit` | crates.io | Rust 1.88+ (edition 2021) | `apcore` |
 
-All three packages accept Core `0.34.1` or any later `0.34.x` release. Each language
+All three packages target the paired **APCore 0.35 / APCore Kit 0.3** generation: stable releases accept Core `>=0.35.0,<0.36`, and prerelease candidates use the resolvable `0.35.0-rc.*` / `0.3.0-rc.*` pairing. Each language
 package is versioned independently of Core and of the other two languages; see the
 [migration guide](../migration/unified-sdk.md) and the per-language changelogs.
 
-!!! info "0.2.1 (Current) vs 0.3.0 (Target) Packaging & Install Isolation"
-    The tables below reflect shipped **`apcore-kit 0.2.1`** (`apcore>=0.34.1,<0.35`). In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**, `>=0.35.0,<0.36`; prerelease candidates `>=0.35.0rc0,<0.36` / `>=0.35.0-rc.0 <0.36.0`), packaging enforces strict layer isolation:
+!!! info "0.3.0 Packaging & Install Isolation"
+    The tables below reflect **`apcore-kit 0.3.0`** (`apcore>=0.35.0,<0.36`). In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**, `>=0.35.0,<0.36`; prerelease candidates `>=0.35.0rc0,<0.36` / `>=0.35.0-rc.0 <0.36.0`), packaging enforces strict layer isolation:
 
     - **Passthrough retirement**: Python's 60+ non-Core forwarding stubs, `core-*` passthrough extras/features (`core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-observability`, `core-sys-modules`, `core-full`), and Rust's `notify-types = "=2.1.0"` pin are retired.
     - **Slim base & native Kit layers**: Python base `dependencies` shrink to `apcore` only and Rust `default = []` gates `serde_yaml_ng`, `syn`, `ureq`, and `walkdir` behind `config`/`toolkit` features. Native optional layers (`config`, `runtime`, `ops`, `toolkit`, `packs` [Python/TS; Rust deferred], `app`, `mcp`, `a2a`, `cli`, `all`) replace passthroughs, and `mcp` / `a2a` expose transport-only entry points that serve an in-memory `Registry` without forcing `config`, discovery, or `ops`.
-    - **TypeScript Option B npm install isolation**: In `0.2.1`, `@modelcontextprotocol/sdk`, `@modelcontextprotocol/node`, `@modelcontextprotocol/server`, `@a2a-js/sdk`, `express`, `commander`, `jsonwebtoken`, `mcp-embedded-ui`, `ajv`, and `js-yaml` are hard `dependencies` in `typescript/package.json` (subpath exports filter imports, not `npm install` downloads). Kit `0.3.0` locks **Option B** — a single `apcore-kit` package with optional `peerDependencies` (`peerDependenciesMeta.*.optional = true`), preserving all non-retired Kit subpaths (including Node-only `apcore-kit/packs`; retiring legacy `./core/{full,config,discovery,sys-modules,events,compiler,observability}` passthroughs) and all three `bin` commands, with single-copy `apcore-js` identity protection, zero undeclared hoisted imports, and deterministic missing-peer diagnostics verified across `npm`, `pnpm`, and `yarn`.
+    - **TypeScript Option B npm install isolation**: In `0.2.1`, `@modelcontextprotocol/sdk`, `@modelcontextprotocol/node`, `@modelcontextprotocol/server`, `@a2a-js/sdk`, `express`, `commander`, `jsonwebtoken`, `mcp-embedded-ui`, `ajv`, and `js-yaml` were hard `dependencies` in `typescript/package.json` before `0.3.0` (subpath exports filter imports, not `npm install` downloads). Kit `0.3.0` locks **Option B** — a single `apcore-kit` package with optional `peerDependencies` (`peerDependenciesMeta.*.optional = true`), preserving all non-retired Kit subpaths (including Node-only `apcore-kit/packs`; retiring legacy `./core/{full,config,discovery,sys-modules,events,compiler,observability}` passthroughs) and all three `bin` commands, with single-copy `apcore-js` identity protection, zero undeclared hoisted imports, and deterministic missing-peer diagnostics verified across `npm`, `pnpm`, and `yarn`.
 
     See the [0.3 Layered Architecture Specification](../spec/0.3-layer-architecture.md) and the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
 

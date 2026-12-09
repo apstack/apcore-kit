@@ -1,6 +1,6 @@
 # APCore Kit
 
-APCore Core, the Toolkit, and the MCP, A2A, and CLI integrations for the [APCore runtime](https://apcore.apstack.org/) ship together as `apcore-kit`. One package per language — Python, Rust, and TypeScript — with a shared conformance corpus and independent releases.
+APCore Kit provides the modular host layers (`config`, `runtime`, `ops`, `toolkit`, `packs`), an explicit top-level `app` composition entry point, and the callable surfaces (`mcp`, `a2a`, `cli`) for the [APCore runtime](https://apcore.apstack.org/). One package per language — Python, TypeScript, and Rust — with a shared conformance corpus and independent releases.
 
 The Kit re-exports Core, so one install is enough for an application. Core stays a separate package for code that only needs the runtime; the two share types and process-wide state.
 
@@ -13,6 +13,10 @@ The Kit re-exports Core, so one install is enough for an application. Core stays
 | Surface | What it does | Documentation | Shared conformance |
 | --- | --- | --- | --- |
 | Core (`core`) | Re-exports `apcore` / `apcore-js` so one dependency reaches the runtime | [Packages and imports](docs/reference/packages.md#core-through-the-kit) | [Core conformance](https://github.com/apstack/apcore/tree/main/conformance) |
+| Config (`config`) | YAML/ENV configuration bus, official ACL `Authorizer`, typed `mcp.pipeline` compiler, and host middleware factory registry | [Packages and imports](docs/reference/packages.md) | — |
+| Runtime (`runtime`) | Async task management, resilience/logging middleware, in-memory events, and managed reload | [Packages and imports](docs/reference/packages.md) | — |
+| Ops (`ops`) | In-memory system modules, metrics and Prometheus rendering, structured logging, and usage export | [Packages and imports](docs/reference/packages.md) | — |
+| App (`app`) | `create_app` host composition over opted-in `config`, `runtime`, `ops`, and `toolkit` | [Packages and imports](docs/reference/packages.md) | — |
 | Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://apcore-kit.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |
 | MCP | Serves modules as Model Context Protocol tools and OpenAI functions | [MCP](https://apcore-kit.apstack.org/mcp/) | [Fixtures](conformance/mcp/) |
 | A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://apcore-kit.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
@@ -36,15 +40,15 @@ cargo install apcore-kit --locked --features mcp,a2a,cli --bins
 apcore-cli --help
 ```
 
-All three packages accept Core `>=0.34.1,<0.35` and are versioned independently. Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for extras, Cargo features, subpath exports, and the limits of each forwarding layer.
+All three packages target the paired **APCore 0.35 / APCore Kit 0.3** generation. Stable releases accept `apcore>=0.35.0,<0.36`; prerelease candidates accept the resolvable `0.35.0-rc.*` / `0.3.0-rc.*` pairing. Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `python/` | Python SDK: `pyproject.toml`, `src/apcore_kit/{core,toolkit,mcp,a2a,cli}`, tests, examples |
-| `typescript/` | TypeScript SDK: `package.json`, `src/{core,toolkit,mcp,a2a,cli}`, tests, examples |
-| `rust/` | Rust SDK: `Cargo.toml`, `src/{toolkit,mcp,a2a,cli}`, binaries, tests, examples (Core is a re-export) |
+| `python/` | Python SDK: `pyproject.toml`, `src/apcore_kit/{core,config,runtime,ops,toolkit,packs,app,mcp,a2a,cli}`, tests, examples |
+| `typescript/` | TypeScript SDK: `package.json`, `src/{core,config,runtime,ops,toolkit,packs,app,mcp,a2a,cli}`, tests, examples |
+| `rust/` | Rust SDK: `Cargo.toml`, `src/{config,runtime,ops,toolkit,app,mcp,a2a,cli}`, binaries, tests, examples (Core is a re-export) |
 | `conformance/` | Shared fixtures per surface, run by all three test suites |
 | `docs/` | Documentation source (MkDocs Material) |
 | `scripts/` | Release, staging, site-build, and verification tooling |
