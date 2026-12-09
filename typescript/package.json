@@ -67,9 +67,17 @@
       "types": "./dist/toolkit/browser/index.d.ts",
       "import": "./dist/toolkit/browser/index.js"
     },
+    "./app": {
+      "types": "./dist/app/index.d.ts",
+      "import": "./dist/app/index.js"
+    },
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
       "import": "./dist/mcp/index.js"
+    },
+    "./mcp/openai": {
+      "types": "./dist/mcp/openai.d.ts",
+      "import": "./dist/mcp/openai.js"
     },
     "./a2a": {
       "types": "./dist/a2a/index.d.ts",

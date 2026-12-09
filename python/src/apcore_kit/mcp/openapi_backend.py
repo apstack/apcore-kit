@@ -143,7 +143,7 @@ def _resolve_project_root(explicit: str | None) -> str | None:
     if explicit:
         return explicit
     try:
-        from apcore.config import Config
+        from apcore_kit.config import Config
 
         config = Config.get_instance() if hasattr(Config, "get_instance") else None
         root = getattr(config, "project_root", None) if config is not None else None

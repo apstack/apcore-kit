@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import logging
 
-from apcore.config import Config
-
 logger = logging.getLogger(__name__)
 
 MCP_NAMESPACE = "mcp"
@@ -42,6 +40,11 @@ MCP_DEFAULTS: dict[str, object] = {
 
 def register_mcp_namespace() -> None:
     """Register the 'mcp' config namespace. Safe to call multiple times."""
+    try:
+        from apcore_kit.config import Config
+    except ImportError:
+        logger.debug("apcore_kit.config not available; skipping MCP config namespace registration")
+        return
     try:
         Config.register_namespace(
             MCP_NAMESPACE,

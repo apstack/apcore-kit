@@ -8,14 +8,22 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
 
 use walkdir::WalkDir;
 
+use apcore::context::Context;
+use apcore::decorator::FunctionModule;
+use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{ModuleAnnotations, ModuleExample};
+use apcore::registry::{ModuleDescriptor, Registry};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tracing::warn;
 
+use crate::toolkit::openai_strict::assert_openai_strict_compatible;
 use crate::toolkit::types::ScannedModule;
 
 const SUPPORTED_SPEC_VERSIONS: &[&str] = &["1.0"];
@@ -775,6 +783,335 @@ impl BindingLoader {
             }
         }
         result
+    }
+    /// Trusted direct registration entry point: load `.binding.yaml` file(s) from
+    /// `path`, resolve callable targets from `handlers`, enforce `auto_schema: strict`
+    /// via `toolkit::openai_strict` (emitting `BINDING_STRICT_SCHEMA_INCOMPATIBLE`
+    /// with zero `mcp` dependency), and register live modules into `registry`.
+    #[allow(clippy::result_large_err)]
+    pub fn register_into(
+        &self,
+        path: &Path,
+        registry: &Registry,
+        handlers: &HashMap<String, TypedBindingHandler>,
+        recursive: bool,
+        pattern: Option<&str>,
+    ) -> Result<Vec<String>, ModuleError> {
+        let pattern = pattern.unwrap_or(DEFAULT_BINDING_PATTERN);
+        let files: Vec<PathBuf> = if path.is_file() {
+            vec![path.to_path_buf()]
+        } else if path.is_dir() {
+            let mut found = Vec::new();
+            let walker = if recursive {
+                WalkDir::new(path).max_depth(64).follow_links(false)
+            } else {
+                WalkDir::new(path).max_depth(1).follow_links(false)
+            };
+            for entry in walker {
+                let entry = entry.map_err(|e| {
+                    ModuleError::new(
+                        ErrorCode::BindingFileInvalid,
+                        format!("Failed to traverse binding directory: {e}"),
+                    )
+                })?;
+                let p = entry.path();
+                if p.is_file() {
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if match_binding_pattern(pattern, name) {
+                            found.push(p.to_path_buf());
+                        }
+                    }
+                }
+            }
+            found.sort();
+            found
+        } else {
+            return Err(ModuleError::new(
+                ErrorCode::BindingFileInvalid,
+                format!("Binding path does not exist: {}", path.display()),
+            ));
+        };
+
+        let mut registered = Vec::new();
+        for file in files {
+            let content = fs::read_to_string(&file).map_err(|e| {
+                ModuleError::new(
+                    ErrorCode::BindingFileInvalid,
+                    format!("Failed to read binding file '{}': {e}", file.display()),
+                )
+            })?;
+            let path_str = file.to_string_lossy();
+            let ids = self.register_yaml_into(&content, registry, handlers, Some(&path_str))?;
+            registered.extend(ids);
+        }
+        Ok(registered)
+    }
+
+    /// Parse a YAML binding document and register its modules directly into `registry`
+    /// using the trusted `handlers` map.
+    #[allow(clippy::result_large_err)]
+    pub fn register_yaml_into(
+        &self,
+        yaml_content: &str,
+        registry: &Registry,
+        handlers: &HashMap<String, TypedBindingHandler>,
+        source_path: Option<&str>,
+    ) -> Result<Vec<String>, ModuleError> {
+        let parsed: Value = serde_yaml_ng::from_str(yaml_content).map_err(|e| {
+            ModuleError::new(
+                ErrorCode::BindingFileInvalid,
+                format!("Failed to parse binding YAML: {e}"),
+            )
+        })?;
+        let doc = parsed.as_object().ok_or_else(|| {
+            ModuleError::new(
+                ErrorCode::BindingFileInvalid,
+                "Binding document root must be a YAML mapping",
+            )
+        })?;
+        if let Some(sv) = doc.get("spec_version").and_then(Value::as_str) {
+            if !SUPPORTED_SPEC_VERSIONS.contains(&sv) {
+                return Err(ModuleError::new(
+                    ErrorCode::BindingFileInvalid,
+                    format!("Unsupported binding spec_version '{sv}'"),
+                ));
+            }
+        }
+        let entries = doc
+            .get("bindings")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                ModuleError::new(
+                    ErrorCode::BindingFileInvalid,
+                    "Binding document requires a 'bindings' list",
+                )
+            })?;
+
+        let mut registered_ids = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let obj = entry.as_object().ok_or_else(|| {
+                ModuleError::new(
+                    ErrorCode::BindingFileInvalid,
+                    "Each binding entry must be a YAML mapping",
+                )
+            })?;
+            let module_id = obj
+                .get("module_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    ModuleError::new(
+                        ErrorCode::BindingFileInvalid,
+                        "Binding entry requires a non-empty 'module_id'",
+                    )
+                })?
+                .to_string();
+            let target = obj
+                .get("target")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    ModuleError::new(
+                        ErrorCode::BindingInvalidTarget,
+                        format!("Binding '{module_id}' requires a non-empty 'target'"),
+                    )
+                })?;
+
+            let typed_handler = handlers.get(target).ok_or_else(|| {
+                ModuleError::new(
+                    ErrorCode::BindingCallableNotFound,
+                    format!("Handler not found for binding '{module_id}' target '{target}'"),
+                )
+            })?;
+
+            let auto_mode = match obj.get("auto_schema") {
+                None | Some(Value::Null) => None,
+                Some(raw) => {
+                    let parsed_auto: AutoSchemaValue =
+                        serde_json::from_value(raw.clone()).map_err(|e| {
+                            ModuleError::new(
+                                ErrorCode::BindingFileInvalid,
+                                format!("Invalid auto_schema for '{module_id}': {e}"),
+                            )
+                        })?;
+                    parsed_auto
+                        .normalize()
+                        .map_err(|msg| ModuleError::new(ErrorCode::BindingFileInvalid, msg))?
+                        .map(str::to_string)
+                }
+            };
+
+            let explicit_input = obj.get("input_schema").filter(|v| !v.is_null()).cloned();
+            let explicit_output = obj.get("output_schema").filter(|v| !v.is_null()).cloned();
+
+            if auto_mode.is_some() && (explicit_input.is_some() || explicit_output.is_some()) {
+                return Err(ModuleError::new(
+                    ErrorCode::BindingSchemaModeConflict,
+                    format!(
+                        "Binding '{module_id}' cannot specify both auto_schema and explicit input_schema/output_schema"
+                    ),
+                ));
+            }
+
+            let (input_schema, output_schema) = if let Some(mode) = auto_mode.as_deref() {
+                let in_s = typed_handler.input_schema.clone().ok_or_else(|| {
+                    ModuleError::new(
+                        ErrorCode::BindingSchemaInferenceFailed,
+                        format!(
+                            "Binding '{module_id}' uses auto_schema: {mode} but handler '{target}' has no inferred input_schema"
+                        ),
+                    )
+                })?;
+                let out_s = typed_handler.output_schema.clone().ok_or_else(|| {
+                    ModuleError::new(
+                        ErrorCode::BindingSchemaInferenceFailed,
+                        format!(
+                            "Binding '{module_id}' uses auto_schema: {mode} but handler '{target}' has no inferred output_schema"
+                        ),
+                    )
+                })?;
+                if mode == "strict" {
+                    assert_openai_strict_compatible(&in_s, &module_id, Some("input"), source_path)?;
+                    assert_openai_strict_compatible(
+                        &out_s,
+                        &module_id,
+                        Some("output"),
+                        source_path,
+                    )?;
+                }
+                (in_s, out_s)
+            } else {
+                let in_s = explicit_input.ok_or_else(|| {
+                    ModuleError::new(
+                        ErrorCode::BindingSchemaMissing,
+                        format!("Binding '{module_id}' is missing 'input_schema'"),
+                    )
+                })?;
+                let out_s = explicit_output.ok_or_else(|| {
+                    ModuleError::new(
+                        ErrorCode::BindingSchemaMissing,
+                        format!("Binding '{module_id}' is missing 'output_schema'"),
+                    )
+                })?;
+                (in_s, out_s)
+            };
+
+            let description = obj
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let documentation = obj
+                .get("documentation")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let version = obj
+                .get("version")
+                .and_then(Value::as_str)
+                .unwrap_or("1.0.0")
+                .to_string();
+            let tags: Vec<String> = obj
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let annotations = Self::parse_annotations(obj.get("annotations"), &module_id)
+                .unwrap_or_default();
+            let examples = Self::parse_examples(obj.get("examples"), &module_id);
+            let metadata: HashMap<String, Value> = obj
+                .get("metadata")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .filter(|(k, _)| !FORBIDDEN_METADATA_KEYS.contains(&k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let display = Self::parse_display(obj.get("display"), &module_id);
+
+            let handler_arc = Arc::clone(&typed_handler.handler);
+            let mut func_mod = FunctionModule::new::<_, ()>(
+                annotations.clone(),
+                input_schema.clone(),
+                output_schema.clone(),
+                move |inputs, ctx| handler_arc(inputs, ctx),
+            );
+            func_mod.documentation = documentation.clone();
+            func_mod.tags = tags.clone();
+            func_mod.version = version.clone();
+            func_mod.metadata = metadata.clone();
+            func_mod.examples = examples.clone();
+
+            let descriptor = ModuleDescriptor {
+                module_id: module_id.clone(),
+                name: Some(module_id.clone()),
+                description,
+                documentation,
+                input_schema,
+                output_schema,
+                version,
+                tags,
+                annotations: Some(annotations),
+                examples,
+                metadata,
+                display,
+                sunset_date: None,
+                dependencies: Vec::new(),
+                enabled: true,
+            };
+
+            registry.register(&module_id, Box::new(func_mod), descriptor)?;
+            registered_ids.push(module_id);
+        }
+        Ok(registered_ids)
+    }
+}
+
+/// Boxed async handler function type used by [`BindingLoader::register_into`].
+pub type BindingHandlerFn = Arc<
+    dyn for<'a> Fn(
+            Value,
+            &'a Context<Value>,
+        ) -> Pin<
+            Box<dyn std::future::Future<Output = Result<Value, ModuleError>> + Send + 'a>,
+        > + Send
+        + Sync,
+>;
+
+/// A trusted binding handler paired with optional inferred JSON Schemas.
+pub struct TypedBindingHandler {
+    pub handler: BindingHandlerFn,
+    pub input_schema: Option<Value>,
+    pub output_schema: Option<Value>,
+}
+
+/// `auto_schema` field accepting either a boolean or a mode string (`"permissive"` / `"strict"`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum AutoSchemaValue {
+    Bool(bool),
+    Mode(String),
+}
+
+impl AutoSchemaValue {
+    /// Normalize to canonical mode string (`"permissive"` or `"strict"`), or `None` when `false`.
+    pub fn normalize(&self) -> Result<Option<&str>, String> {
+        match self {
+            Self::Bool(true) => Ok(Some("permissive")),
+            Self::Bool(false) => Ok(None),
+            Self::Mode(s) => match s.as_str() {
+                "true" | "permissive" => Ok(Some("permissive")),
+                "strict" => Ok(Some("strict")),
+                other => Err(format!(
+                    "auto_schema must be a boolean or one of [\"true\", \"permissive\", \"strict\"]; got {other:?}"
+                )),
+            },
+        }
     }
 }
 

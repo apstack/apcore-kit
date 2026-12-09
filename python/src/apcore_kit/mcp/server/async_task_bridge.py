@@ -20,10 +20,11 @@ from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
 from apcore import Context, Identity
-from apcore.async_task import AsyncTaskManager, InMemoryTaskStore, TaskInfo, TaskStatus
 from apcore.errors import ACLDeniedError, TaskLimitExceededError
 from apcore.trace_context import TraceContext, TraceParent
 from mcp import types as mcp_types
+
+from apcore_kit.runtime import AsyncTaskManager, InMemoryTaskStore, TaskInfo, TaskStatus
 
 from apcore_kit.mcp.adapters.errors import ErrorMapper
 from apcore_kit.mcp.helpers import MCP_PROGRESS_KEY, _bind_core_progress

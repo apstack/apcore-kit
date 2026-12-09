@@ -20,6 +20,7 @@ export default defineConfig({
       ...localApcoreAliases,
       { find: /^apcore-kit$/, replacement: entry("toolkit") },
       { find: /^apcore-kit\/toolkit\/browser$/, replacement: entry("toolkit/browser") },
+      { find: /^apcore-kit\/mcp\/openai$/, replacement: fileURLToPath(new URL("./src/mcp/openai.ts", import.meta.url)) },
       { find: /^apcore-kit\/core$/, replacement: entry("core") },
       ...["full", "config", "discovery", "events", "sys-modules", "observability", "compiler", "context-keys"].map(
         (name) => ({
@@ -27,7 +28,7 @@ export default defineConfig({
           replacement: entry(`core/${name}`),
         }),
       ),
-      ...["config", "runtime", "ops", "toolkit", "mcp", "a2a", "cli"].map((surface) => ({
+      ...["config", "runtime", "ops", "toolkit", "app", "mcp", "a2a", "cli"].map((surface) => ({
         find: new RegExp(`^apcore-kit/${surface}$`),
         replacement: entry(surface),
       })),

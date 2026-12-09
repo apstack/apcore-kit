@@ -111,9 +111,9 @@ def build_acl_from_config(acl_config: Any | None) -> Any | None:
         )
 
     try:
-        from apcore.acl import ACL, ACLRule
+        from apcore_kit.config import ACL, ACLRule
     except ImportError as exc:
-        raise RuntimeError("Config Bus `mcp.acl` requires apcore>=0.18 with ACL support") from exc
+        raise RuntimeError("Config Bus `mcp.acl` requires apcore_kit.config with ACL support") from exc
 
     default_effect = acl_config.get("default_effect", "deny")
     if default_effect not in _ALLOWED_EFFECTS:

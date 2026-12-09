@@ -49,9 +49,12 @@ pub mod ai_enhancer;
 pub mod auth;
 pub mod binding_loader;
 pub mod conformance;
+pub mod discovery;
 pub mod display;
+pub mod errors;
 pub mod formatting;
 pub mod http_verb_map;
+pub mod openai_strict;
 pub mod openapi;
 mod openapi_parameters;
 #[cfg(feature = "http-proxy")]
@@ -62,6 +65,7 @@ pub mod output;
 pub mod prometheus_server;
 pub mod resolve_target;
 pub mod scanner;
+pub mod schema_loader;
 pub mod schema_utils;
 pub mod serializers;
 pub mod tui_view_model;
@@ -70,10 +74,15 @@ pub mod types;
 // Re-export primary types at crate root for convenience.
 pub use ai_enhancer::{AIEnhancer, AIEnhancerError, Enhancer};
 pub use binding_loader::{
-    match_binding_pattern, BindingLoadError, BindingLoader, DEFAULT_BINDING_PATTERN,
+    match_binding_pattern, AutoSchemaValue, BindingHandlerFn, BindingLoadError, BindingLoader,
+    TypedBindingHandler, DEFAULT_BINDING_PATTERN,
 };
 pub use conformance::assert_annotations_preserved;
+pub use discovery::{
+    scan_extensions, scan_multi_root, DefaultDiscoverer, DiscoveredFile, ModuleFactory,
+};
 pub use display::{DisplayResolver, DisplayResolverError};
+pub use errors::{register_toolkit_error_codes, TOOLKIT_ERROR_CODES};
 pub use formatting::{
     format_csv, format_jsonl, format_module, format_modules, format_schema, to_markdown,
     FormatError, FormatOutput, GroupBy, MarkdownError, MarkdownOptions, ModuleStyle, SchemaStyle,
@@ -81,6 +90,10 @@ pub use formatting::{
 pub use http_verb_map::{
     extract_path_param_names, generate_suggested_alias, has_path_params, resolve_http_verb,
     substitute_path_params, SCANNER_VERB_MAP,
+};
+pub use openai_strict::{
+    assert_openai_strict_compatible, detect_openai_strict_incompatibilities, SUPPORTED_FORMATS,
+    UNSUPPORTED_KEYWORDS,
 };
 pub use openapi::{
     deep_resolve_refs, extract_input_schema, extract_output_schema, resolve_ref, resolve_schema,
@@ -104,6 +117,9 @@ pub use output::{get_writer, InvalidFormatError, OutputFormat};
 pub use prometheus_server::{PrometheusServer, PrometheusServerHandle};
 pub use resolve_target::{resolve_target, ResolveTargetError, ResolvedTarget};
 pub use scanner::{deduplicate_ids, filter_modules, infer_annotations_from_method, BaseScanner};
+pub use schema_loader::{
+    contained_schema_file, FileRefResolver, SchemaLoader, SchemaStrategy, DEFAULT_MAX_REF_DEPTH,
+};
 pub use schema_utils::enrich_schema_descriptions;
 pub use serializers::{annotations_to_dict, module_to_dict, modules_to_dicts};
 pub use tui_view_model::{

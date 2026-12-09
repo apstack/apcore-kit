@@ -17,11 +17,67 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import {
+  FunctionModule,
+  jsonSchemaToTypeBox,
+  toStrictSchema,
+  type Context,
+  type Module,
+  type Registry,
+} from 'apcore-js';
+import {
   BindingLoadError,
   BindingParser,
   parseBindingDocument,
 } from './binding-parser.js';
+import {
+  BindingInvalidTargetError,
+  BindingNotCallableError,
+} from './errors.js';
+import { assertOpenAiStrictCompatible } from './openai-strict.js';
+import { resolveTarget } from './resolve-target.js';
 import type { ScannedModule } from './types.js';
+
+export interface RegisterBindingsOptions {
+  /**
+   * Optional allowlist of module-path prefixes for `resolveTarget`.
+   * Rejects any target outside these prefixes with `BindingInvalidTargetError`
+   * before dynamic import.
+   */
+  trustedPackagePrefixes?: readonly string[];
+  /**
+   * Optional custom callable/module resolver. When provided, overrides the
+   * default `resolveTarget` dynamic import.
+   */
+  targetResolver?: (
+    target: string,
+    mod: ScannedModule,
+  ) => Promise<((inputs: Record<string, unknown>, context: Context) => unknown) | Module>;
+  /**
+   * When `'strict'`, runs OpenAI Structured Outputs compatibility validation
+   * via `toolkit/openai-strict.ts` (throwing `BINDING_STRICT_SCHEMA_INCOMPATIBLE`
+   * on incompatible schemas) and converts schemas with Core's `toStrictSchema`.
+   * Individual modules may also opt into strict mode via `metadata.auto_schema === 'strict'`.
+   */
+  autoSchema?: boolean | 'permissive' | 'strict';
+  /**
+   * Optional source file path for error diagnostics.
+   */
+  filePath?: string;
+}
+
+export interface LoadAndRegisterOptions extends RegisterBindingsOptions {
+  strict?: boolean;
+  recursive?: boolean;
+  pattern?: string;
+}
+
+function isModuleObject(candidate: unknown): candidate is Module {
+  return (
+    candidate !== null &&
+    typeof candidate === 'object' &&
+    typeof (candidate as Record<string, unknown>)['execute'] === 'function'
+  );
+}
 
 // Re-export the runtime-neutral surface so the default package entry
 // (`apcore-toolkit`) continues to expose exactly the same symbols it did
@@ -356,5 +412,138 @@ export class BindingLoader extends BindingParser {
       }
     }
     return results;
+  }
+
+  /**
+   * Trusted direct registration entry point: resolves callable targets for
+   * parsed `ScannedModule` entries, validates OpenAI strict-mode compatibility
+   * when `autoSchema === 'strict'` (emitting `BINDING_STRICT_SCHEMA_INCOMPATIBLE`
+   * with zero `mcp` dependency), and registers each module into `registry`.
+   *
+   * Prepares all modules before mutating `registry` so validation or resolution
+   * failures abort cleanly without partial registration.
+   */
+  async registerBindings(
+    modules: readonly ScannedModule[],
+    registry: Registry,
+    options: RegisterBindingsOptions = {},
+  ): Promise<Module[]> {
+    const prepared: Array<[string, Module]> = [];
+
+    for (const mod of modules) {
+      const effectiveAutoSchema =
+        options.autoSchema ??
+        (mod.metadata?.['auto_schema'] as boolean | 'permissive' | 'strict' | undefined);
+
+      let inputJsonSchema: Record<string, unknown> = mod.inputSchema ?? {
+        type: 'object',
+        properties: {},
+      };
+      let outputJsonSchema: Record<string, unknown> = mod.outputSchema ?? {
+        type: 'object',
+        properties: {},
+      };
+
+      if (effectiveAutoSchema === 'strict') {
+        assertOpenAiStrictCompatible(inputJsonSchema, {
+          moduleId: mod.moduleId,
+          side: 'input',
+          filePath: options.filePath,
+        });
+        assertOpenAiStrictCompatible(outputJsonSchema, {
+          moduleId: mod.moduleId,
+          side: 'output',
+          filePath: options.filePath,
+        });
+        inputJsonSchema = toStrictSchema(inputJsonSchema);
+        outputJsonSchema = toStrictSchema(outputJsonSchema);
+      }
+
+      let resolvedTarget: unknown;
+      if (options.targetResolver) {
+        resolvedTarget = await options.targetResolver(mod.target, mod);
+      } else {
+        const lastColon = mod.target.lastIndexOf(':');
+        if (lastColon === -1) {
+          throw new BindingInvalidTargetError(
+            mod.target,
+            'Expected "module/path:exportName"',
+          );
+        }
+        const modulePath = mod.target.slice(0, lastColon);
+        if (
+          options.trustedPackagePrefixes &&
+          options.trustedPackagePrefixes.length > 0 &&
+          !options.trustedPackagePrefixes.some((prefix) => modulePath.startsWith(prefix))
+        ) {
+          throw new BindingInvalidTargetError(
+            mod.target,
+            `Target module '${modulePath}' is not under any trustedPackagePrefixes`,
+          );
+        }
+        try {
+          resolvedTarget = await resolveTarget(mod.target);
+        } catch (err) {
+          throw new BindingInvalidTargetError(
+            mod.target,
+            err instanceof Error ? err.message : String(err),
+            { cause: err },
+          );
+        }
+      }
+
+      if (isModuleObject(resolvedTarget)) {
+        prepared.push([mod.moduleId, resolvedTarget]);
+        continue;
+      }
+
+      if (typeof resolvedTarget !== 'function') {
+        throw new BindingNotCallableError(mod.target);
+      }
+
+      const fnModule = new FunctionModule({
+        moduleId: mod.moduleId,
+        execute: resolvedTarget as (inputs: Record<string, unknown>, context: Context) => unknown,
+        inputSchema: jsonSchemaToTypeBox(inputJsonSchema),
+        outputSchema: jsonSchemaToTypeBox(outputJsonSchema),
+        description: mod.description,
+        documentation: mod.documentation ?? null,
+        tags: mod.tags.length > 0 ? [...mod.tags] : null,
+        version: mod.version,
+        annotations: mod.annotations ?? null,
+        metadata: mod.metadata ?? null,
+        examples: mod.examples.length > 0 ? [...mod.examples] : null,
+        display: mod.display ?? null,
+      });
+      prepared.push([mod.moduleId, fnModule]);
+    }
+
+    const registered: Module[] = [];
+    for (const [moduleId, instance] of prepared) {
+      registry.register(moduleId, instance);
+      registered.push(instance);
+    }
+    return registered;
+  }
+
+  /**
+   * Convenience trusted entry point combining metadata scan (`load`) and
+   * direct registration (`registerBindings`).
+   */
+  async loadAndRegister(
+    filePath: string,
+    registry: Registry,
+    options: LoadAndRegisterOptions = {},
+  ): Promise<Module[]> {
+    const scanned = this.load(
+      filePath,
+      options.strict,
+      options.recursive,
+      options.pattern,
+    );
+    return this.registerBindings(scanned, registry, {
+      ...options,
+      filePath: options.filePath ?? filePath,
+    });
   }
 }

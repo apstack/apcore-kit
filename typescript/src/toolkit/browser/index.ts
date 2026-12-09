@@ -31,6 +31,31 @@ export {
   substitutePathParams,
 } from '../http-verb-map.js';
 
+// ---- OpenAI Strict Schema Compatibility (pure, browser-safe) -------------
+export {
+  detectOpenAiStrictIncompatibilities,
+  detectOpenAIStrictIncompatibilities,
+  assertOpenAiStrictCompatible,
+  assertOpenAIStrictCompatible,
+} from '../openai-strict.js';
+export type {
+  AssertOpenAiStrictOptions,
+  AssertOpenAIStrictOptions,
+} from '../openai-strict.js';
+export {
+  TOOLKIT_ERROR_CODES,
+  TOOLKIT_ERROR_RECOVERY_METADATA,
+  registerToolkitErrorCodes,
+  BindingStrictSchemaIncompatibleError,
+  BindingFileInvalidError,
+  BindingInvalidTargetError,
+  BindingModuleNotFoundError,
+  BindingCallableNotFoundError,
+  BindingNotCallableError,
+  BindingSchemaModeConflictError,
+} from '../errors.js';
+export type { ToolkitBindingErrorOptions } from '../errors.js';
+
 // ---- Schema / OpenAPI utilities (pure) -----------------------------------
 export { enrichSchemaDescriptions } from '../schema-utils.js';
 export {

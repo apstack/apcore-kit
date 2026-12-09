@@ -10,16 +10,41 @@ round-trip workflows. No code is imported.
 from __future__ import annotations
 
 import copy
+import importlib
 import logging
 import os
-from collections.abc import Iterator
+import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from apcore.decorator import FunctionModule
+from apcore.errors import (
+    FuncMissingReturnTypeError,
+    FuncMissingTypeHintError,
+    SchemaParseError,
+)
 from apcore.module import ModuleAnnotations, ModuleExample
 
+from apcore_kit.toolkit.errors import (
+    BindingCallableNotFoundError,
+    BindingFileInvalidError,
+    BindingInvalidTargetError,
+    BindingModuleNotFoundError,
+    BindingNotCallableError,
+    BindingSchemaInferenceFailedError,
+    BindingSchemaModeConflictError,
+)
+from apcore_kit.toolkit.openai_strict import assert_openai_strict_compatible
+from apcore_kit.toolkit.schema_loader import SchemaLoader
 from apcore_kit.toolkit.types import ScannedModule
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+
+    from apcore.registry import Registry
+    from apcore_kit.config import Config
 
 logger = logging.getLogger("apcore_kit.toolkit")
 
@@ -64,6 +89,158 @@ _DEFAULT_BINDING_PATTERN = "*.binding.yaml"
 # entry into downstream consumers (matches the TypeScript loader's
 # PROTO_DENY guard in src/binding-parser.ts).
 _FORBIDDEN_METADATA_KEYS: frozenset[str] = frozenset({"__proto__", "constructor", "prototype"})
+
+_DIRECT_BINDING_ENTRY_KEYS = frozenset(
+    {
+        "module_id",
+        "target",
+        "description",
+        "documentation",
+        "input_schema",
+        "output_schema",
+        "auto_schema",
+        "schema_ref",
+        "tags",
+        "version",
+        "annotations",
+        "resources",
+        "metadata",
+        "display",
+    }
+)
+_AUTO_SCHEMA_VALID_STRINGS = frozenset({"true", "permissive", "strict"})
+_SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
+
+
+def _normalize_auto_schema(value: Any) -> str | None:
+    """Coerce ``auto_schema`` YAML value to ``'permissive'`` | ``'strict'`` or ``None``."""
+    if value is None or value is False:
+        return None
+    if value is True:
+        return "permissive"
+    if isinstance(value, str) and value in _AUTO_SCHEMA_VALID_STRINGS:
+        return "permissive" if value == "true" else value
+    raise ValueError(f"auto_schema must be a boolean or one of {sorted(_AUTO_SCHEMA_VALID_STRINGS)}; got {value!r}")
+
+
+def _detect_schema_modes(binding: dict[str, Any]) -> list[str]:
+    modes: list[str] = []
+    if "auto_schema" in binding:
+        modes.append("auto_schema")
+    if "input_schema" in binding or "output_schema" in binding:
+        modes.append("input_schema/output_schema")
+    if "schema_ref" in binding:
+        modes.append("schema_ref")
+    return modes
+
+
+def _binding_models(
+    schema_loader: SchemaLoader,
+    document: dict[str, Any],
+    file_path: str,
+) -> tuple[type[BaseModel], type[BaseModel]]:
+    models: list[type[BaseModel]] = []
+    for field, name in (("input_schema", "InputModel"), ("output_schema", "OutputModel")):
+        schema = document.get(field, {})
+        if not isinstance(schema, dict):
+            raise BindingFileInvalidError(file_path=file_path, reason=f"'{field}' must be a mapping")
+        try:
+            models.append(schema_loader.generate_model(schema, name, validate_source=True))
+        except SchemaParseError:
+            raise BindingFileInvalidError(file_path=file_path, reason=f"'{field}' contains an invalid schema") from None
+    return models[0], models[1]
+
+
+def _schema_ref_path(
+    reference: Any,
+    binding_dir: Path,
+    config: Config | None,
+    file_path: str,
+) -> Path:
+    confined_err = BindingFileInvalidError(
+        file_path=file_path,
+        reason="schema_ref must resolve inside an allowed schema directory",
+    )
+    if not isinstance(reference, str) or not reference.strip():
+        raise BindingFileInvalidError(file_path=file_path, reason="schema_ref must be a non-empty relative path")
+    ref = Path(reference)
+    if ref.is_absolute() or ref.drive:
+        raise BindingFileInvalidError(file_path=file_path, reason="schema_ref must be a non-empty relative path")
+
+    try:
+        ref_path = (binding_dir / ref).resolve()
+        if config is None:
+            sibling = binding_dir.parent / "schemas"
+            allowed_root = sibling.resolve()
+            if allowed_root != sibling:
+                allowed_root = binding_dir
+        else:
+            default_root = config.get_default("schema.root") or "./schemas"
+            allowed_root = Path(config.resolve_path(str(config.get("schema.root", default_root) or default_root))).resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise confined_err from None
+    if not (ref_path.is_relative_to(binding_dir) or ref_path.is_relative_to(allowed_root)):
+        raise confined_err
+    return ref_path
+
+
+def _validate_binding_limits(entry: dict[str, Any], config: Config | None, *, file_path: str) -> None:
+    if config is None:
+        return
+    for field, key in (
+        ("description", "validation.binding.description_max_length"),
+        ("documentation", "validation.binding.documentation_max_length"),
+    ):
+        max_length = config.get(key)
+        value = entry.get(field)
+        if max_length is None or not isinstance(value, str):
+            continue
+        if not isinstance(max_length, int) or isinstance(max_length, bool) or max_length < 0:
+            continue
+        if len(value) > max_length:
+            raise BindingFileInvalidError(
+                file_path=file_path,
+                reason=(
+                    f"binding '{entry.get('module_id', '<unknown>')}' field '{field}' is "
+                    f"{len(value)} characters, over the {max_length} configured by {key}"
+                ),
+            )
+
+    tags_pattern = config.get("validation.binding.tags_pattern")
+    tags = entry.get("tags")
+    if isinstance(tags_pattern, str) and tags_pattern and isinstance(tags, list):
+        try:
+            compiled = re.compile(tags_pattern)
+        except re.error as exc:
+            raise BindingFileInvalidError(
+                file_path=file_path,
+                reason=f"validation.binding.tags_pattern {tags_pattern!r} does not compile ({exc})",
+            ) from exc
+        for tag in tags:
+            if isinstance(tag, str) and compiled.search(tag) is None:
+                raise BindingFileInvalidError(
+                    file_path=file_path,
+                    reason=(
+                        f"binding '{entry.get('module_id', '<unknown>')}' tag {tag!r} does not "
+                        f"match validation.binding.tags_pattern {tags_pattern!r}"
+                    ),
+                )
+
+    if config.get("validation.binding.version_require_semver") is True:
+        version = entry.get("version")
+        if isinstance(version, str) and _SEMVER_RE.match(version) is None:
+            raise BindingFileInvalidError(
+                file_path=file_path,
+                reason=(
+                    f"binding '{entry.get('module_id', '<unknown>')}' version {version!r} is not "
+                    "SemVer, required by validation.binding.version_require_semver"
+                ),
+            )
 
 
 def _match_name(pattern: str, name: str) -> bool:
@@ -231,22 +408,19 @@ class BindingLoadError(Exception):
 
 @dataclass
 class BindingLoader:
-    """Loads ``.binding.yaml`` files into ``ScannedModule`` objects.
+    """Unified ``.binding.yaml`` loader supporting both metadata-only scan and trusted direct registration.
 
-    Usage::
+    Metadata-only scan entry points (zero dynamic code import):
+        - ``load(path)`` -> ``list[ScannedModule]``
+        - ``load_data(data)`` -> ``list[ScannedModule]``
 
-        loader = BindingLoader()
-        modules = loader.load("bindings/")          # directory
-        modules = loader.load("foo.binding.yaml")   # single file
-        modules = loader.load_data(parsed_dict)      # pre-parsed YAML
-
-    In loose mode (default), only ``module_id`` and ``target`` are required;
-    missing optional fields fall back to dataclass defaults (empty schemas,
-    empty tags, ``version="1.0.0"``, etc.).
-
-    In strict mode (``strict=True``), ``input_schema`` and ``output_schema``
-    are additionally required.
+    Trusted direct callable registration entry points:
+        - ``load_and_register(file_path, registry, config=None)`` -> ``list[FunctionModule]``
+        - ``register_bindings(file_path, registry, config=None)`` -> ``list[FunctionModule]``
+        - ``load_binding_dir(dir_path, registry, pattern=None, config=None)`` -> ``list[FunctionModule]``
     """
+
+    trusted_package_prefixes: set[str] | frozenset[str] | None = None
 
     def load(
         self,
@@ -340,6 +514,322 @@ class BindingLoader:
     def load_data(self, data: dict[str, Any], *, strict: bool = False) -> list[ScannedModule]:
         """Parse a pre-loaded binding dict (``{"bindings": [...]}``)."""
         return self._parse_document(data, file_path=None, strict=strict)
+
+    # ------------------------------------------------------------------
+    # Trusted direct callable registration entry points
+    # ------------------------------------------------------------------
+
+    def resolve_target(self, target_string: str) -> Callable[..., Any]:
+        """Resolve ``'module.path:callable'`` to an executable Python callable."""
+        if ":" not in target_string:
+            raise BindingInvalidTargetError(target=target_string)
+
+        module_path, callable_name = target_string.split(":", 1)
+        if self.trusted_package_prefixes is not None and not any(
+            module_path == prefix.rstrip(".")
+            or module_path.startswith(prefix if prefix.endswith(".") else prefix + ".")
+            for prefix in self.trusted_package_prefixes
+        ):
+            raise BindingInvalidTargetError(target=target_string)
+
+        try:
+            mod = importlib.import_module(module_path)
+        except ImportError as exc:
+            raise BindingModuleNotFoundError(module_path=module_path) from exc
+
+        if "." in callable_name:
+            class_name, method_name = callable_name.split(".", 1)
+            try:
+                cls = getattr(mod, class_name)
+            except AttributeError as exc:
+                raise BindingCallableNotFoundError(callable_name=class_name, module_path=module_path) from exc
+            try:
+                instance = cls()
+            except TypeError as exc:
+                raise BindingCallableNotFoundError(callable_name=callable_name, module_path=module_path) from exc
+            try:
+                result = getattr(instance, method_name)
+            except AttributeError as exc:
+                raise BindingCallableNotFoundError(callable_name=callable_name, module_path=module_path) from exc
+        else:
+            try:
+                result = getattr(mod, callable_name)
+            except AttributeError as exc:
+                raise BindingCallableNotFoundError(callable_name=callable_name, module_path=module_path) from exc
+
+        if not callable(result):
+            raise BindingNotCallableError(target=target_string)
+        return result
+
+    def load_and_register(
+        self,
+        file_path: str | Path,
+        registry: Registry,
+        config: Config | None = None,
+    ) -> list[FunctionModule]:
+        """Load a trusted ``.binding.yaml`` file, resolve callables, and register into *registry*."""
+        file_str = str(file_path)
+        path = Path(file_path)
+        try:
+            resolved_binding = path.resolve()
+            content = resolved_binding.read_text(encoding="utf-8")
+        except (OSError, RuntimeError, UnicodeError, ValueError) as exc:
+            raise BindingFileInvalidError(file_path=file_str, reason=str(exc)) from exc
+
+        binding_file_dir = resolved_binding.parent
+        schema_loader = SchemaLoader(config=config, schemas_dir=binding_file_dir)
+
+        import yaml
+
+        try:
+            data = yaml.safe_load(content)
+        except yaml.YAMLError as exc:
+            raise BindingFileInvalidError(file_path=file_str, reason=f"YAML parse error: {exc}") from exc
+
+        if data is None:
+            raise BindingFileInvalidError(file_path=file_str, reason="File is empty")
+        if not isinstance(data, dict):
+            raise BindingFileInvalidError(file_path=file_str, reason="Top-level must be a mapping")
+
+        unknown = set(data) - _DOCUMENT_KEYS
+        if unknown:
+            raise BindingFileInvalidError(file_path=file_str, reason=f"Unknown top-level keys: {sorted(unknown)}")
+
+        self._check_spec_version(data.get("spec_version"), file_path=file_str)
+
+        if "bindings" not in data:
+            raise BindingFileInvalidError(file_path=file_str, reason="Missing 'bindings' key")
+        bindings = data["bindings"]
+        if not isinstance(bindings, list):
+            raise BindingFileInvalidError(file_path=file_str, reason="'bindings' must be a list")
+
+        modules: list[FunctionModule] = []
+        for entry in bindings:
+            if not isinstance(entry, dict):
+                raise BindingFileInvalidError(file_path=file_str, reason="Each binding entry must be a mapping")
+            unknown_entry = set(entry) - _DIRECT_BINDING_ENTRY_KEYS
+            if unknown_entry:
+                raise BindingFileInvalidError(
+                    file_path=file_str,
+                    reason=f"Unknown binding entry keys: {sorted(unknown_entry)}",
+                )
+            if "module_id" not in entry:
+                raise BindingFileInvalidError(file_path=file_str, reason="Binding entry missing 'module_id'")
+            if "target" not in entry:
+                raise BindingFileInvalidError(file_path=file_str, reason="Binding entry missing 'target'")
+            _validate_binding_limits(entry, config, file_path=file_str)
+            modules.append(
+                self._create_module_from_binding(
+                    entry,
+                    binding_file_dir,
+                    schema_loader,
+                    config,
+                    file_path=file_str,
+                )
+            )
+
+        for module in modules:
+            registry.register(module.module_id, module)
+        return modules
+
+    def register_bindings(
+        self,
+        file_path: str | Path,
+        registry: Registry,
+        config: Config | None = None,
+    ) -> list[FunctionModule]:
+        """Alias for :meth:`load_and_register`."""
+        return self.load_and_register(file_path, registry, config=config)
+
+    def load_bindings(
+        self,
+        file_path: str | Path,
+        registry: Registry,
+        config: Config | None = None,
+    ) -> list[FunctionModule]:
+        """Compatibility alias for :meth:`load_and_register`."""
+        return self.load_and_register(file_path, registry, config=config)
+
+    def load_binding_dir(
+        self,
+        dir_path: str | Path | None = None,
+        registry: Registry | None = None,
+        pattern: str | None = None,
+        *,
+        config: Config | None = None,
+    ) -> list[FunctionModule]:
+        """Load and register all matching binding files in a directory."""
+        if registry is None:
+            raise TypeError("load_binding_dir() missing required argument: 'registry'")
+
+        resolved_dir: Any = dir_path
+        if resolved_dir is None:
+            default_dir = config.get_default("bindings.dir") if config is not None else "./bindings"
+            if config is None:
+                resolved_dir = default_dir or "./bindings"
+            else:
+                cfg_dir = config.get("bindings.dir")
+                resolved_dir = config.resolve_path(str(default_dir if cfg_dir in (None, "") else cfg_dir))
+
+        resolved_pattern: Any = pattern
+        if resolved_pattern is None and config is not None:
+            resolved_pattern = config.get("bindings.pattern")
+        if resolved_pattern is None:
+            resolved_pattern = _DEFAULT_BINDING_PATTERN
+
+        resolved_dir_str = str(resolved_dir)
+        resolved_pattern_str = str(resolved_pattern)
+        p = Path(resolved_dir_str)
+        if not p.is_dir():
+            raise BindingFileInvalidError(
+                file_path=resolved_dir_str,
+                reason="Resolved binding directory does not exist",
+            )
+
+        results: list[FunctionModule] = []
+        candidates = sorted(
+            (entry for entry in p.iterdir() if entry.is_file() and _match_name(resolved_pattern_str, entry.name)),
+            key=str,
+        )
+        for f in candidates:
+            results.extend(self.load_and_register(f, registry, config=config))
+        return results
+
+    def _resolve_direct_schema(
+        self,
+        binding: dict[str, Any],
+        binding_file_dir: Path,
+        schema_loader: SchemaLoader,
+        config: Config | None,
+        *,
+        file_path: str,
+        module_id: str,
+    ) -> tuple[type[BaseModel] | None, type[BaseModel] | None, bool]:
+        modes = _detect_schema_modes(binding)
+        if len(modes) > 1:
+            raise BindingSchemaModeConflictError(
+                module_id=module_id,
+                modes_listed=modes,
+                file_path=file_path,
+            )
+
+        if "input_schema" in binding or "output_schema" in binding:
+            if "input_schema" not in binding or "output_schema" not in binding:
+                raise BindingFileInvalidError(
+                    file_path=file_path,
+                    reason=(
+                        f"binding '{module_id}': explicit schema mode requires both 'input_schema' and 'output_schema'"
+                    ),
+                )
+            return (*_binding_models(schema_loader, binding, file_path), False)
+
+        if "schema_ref" in binding:
+            import yaml
+
+            ref_path = _schema_ref_path(binding["schema_ref"], binding_file_dir, config, file_path)
+            try:
+                ref_data = yaml.safe_load(ref_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError):
+                raise BindingFileInvalidError(
+                    file_path=str(ref_path),
+                    reason="Unable to read schema reference as UTF-8",
+                ) from None
+            except yaml.YAMLError:
+                raise BindingFileInvalidError(
+                    file_path=str(ref_path),
+                    reason="Schema reference contains invalid YAML",
+                ) from None
+            if not isinstance(ref_data, dict) or any(
+                not isinstance(ref_data.get(field, {}), dict) for field in ("input_schema", "output_schema")
+            ):
+                raise BindingFileInvalidError(
+                    file_path=str(ref_path),
+                    reason="Schema reference and its input/output schemas must be mappings",
+                )
+            return (*_binding_models(schema_loader, ref_data, str(ref_path)), False)
+
+        try:
+            auto_mode = _normalize_auto_schema(binding.get("auto_schema"))
+        except ValueError as exc:
+            raise BindingFileInvalidError(file_path=file_path, reason=f"binding '{module_id}': {exc}") from exc
+        if "auto_schema" in binding and auto_mode is None:
+            raise BindingSchemaInferenceFailedError(
+                target=binding["target"],
+                module_id=module_id,
+                file_path=file_path,
+                remediation="auto_schema is explicitly false; provide input_schema/output_schema or schema_ref instead",
+            )
+        return None, None, auto_mode == "strict"
+
+    def _create_module_from_binding(
+        self,
+        binding: dict[str, Any],
+        binding_file_dir: Path,
+        schema_loader: SchemaLoader,
+        config: Config | None,
+        *,
+        file_path: str,
+    ) -> FunctionModule:
+        module_id = str(binding["module_id"])
+        display = binding.get("display")
+        metadata = binding.get("metadata")
+        if display is not None:
+            if not isinstance(display, dict):
+                raise BindingFileInvalidError(file_path=file_path, reason="'display' must be a mapping")
+            if metadata is not None and not isinstance(metadata, dict):
+                raise BindingFileInvalidError(file_path=file_path, reason="'metadata' must be a mapping")
+            metadata = {**_safe_metadata(metadata or {}), "display": copy.deepcopy(display)}
+        elif metadata is not None:
+            if not isinstance(metadata, dict):
+                raise BindingFileInvalidError(file_path=file_path, reason="'metadata' must be a mapping")
+            metadata = _safe_metadata(metadata)
+
+        func = self.resolve_target(str(binding["target"]))
+        input_schema, output_schema, strict = self._resolve_direct_schema(
+            binding,
+            binding_file_dir,
+            schema_loader,
+            config,
+            file_path=file_path,
+            module_id=module_id,
+        )
+
+        try:
+            module = FunctionModule(
+                func=func,
+                module_id=module_id,
+                description=binding.get("description"),
+                documentation=binding.get("documentation"),
+                tags=binding.get("tags"),
+                version=binding.get("version", "1.0.0"),
+                annotations=binding.get("annotations"),
+                metadata=metadata,
+                display=display,
+                input_schema=input_schema,
+                output_schema=output_schema,
+                resources=binding.get("resources"),
+            )
+        except (FuncMissingTypeHintError, FuncMissingReturnTypeError) as exc:
+            raise BindingSchemaInferenceFailedError(
+                target=str(binding["target"]),
+                module_id=module_id,
+                file_path=file_path,
+            ) from exc
+
+        if strict:
+            assert_openai_strict_compatible(
+                module.input_schema.model_json_schema(),
+                module_id=module_id,
+                side="input",
+                file_path=file_path,
+            )
+            assert_openai_strict_compatible(
+                module.output_schema.model_json_schema(),
+                module_id=module_id,
+                side="output",
+                file_path=file_path,
+            )
+        return module
 
     # ------------------------------------------------------------------
     # Internal helpers

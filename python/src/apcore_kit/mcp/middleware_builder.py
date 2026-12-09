@@ -41,13 +41,11 @@ def build_middleware_from_config(entries: list[dict[str, Any]]) -> list[Any]:
         return []
 
     try:
-        from apcore.middleware.error_history_middleware import ErrorHistoryMiddleware
-        from apcore.middleware.retry import RetryConfig, RetryMiddleware
+        from apcore.perception import ErrorHistory, ErrorHistoryMiddleware
+        from apcore_kit.ops import ObsLoggingMiddleware
+        from apcore_kit.runtime import RetryConfig, RetryMiddleware
     except ImportError as exc:
-        raise RuntimeError("Config Bus `mcp.middleware` requires apcore>=0.18 with middleware support") from exc
-
-    from apcore.observability.context_logger import ObsLoggingMiddleware
-    from apcore.observability.error_history import ErrorHistory
+        raise RuntimeError("Config Bus `mcp.middleware` requires apcore_kit runtime/ops and apcore.perception") from exc
 
     instances: list[Any] = []
     for idx, entry in enumerate(entries):
