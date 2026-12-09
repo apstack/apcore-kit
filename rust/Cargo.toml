@@ -3,7 +3,7 @@ resolver = "2"
 
 [package]
 name = "apcore-kit"
-version = "0.2.1"
+version = "0.3.0-rc.0"
 edition = "2021"
 rust-version = "1.88"
 description = "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI integrations"
@@ -25,18 +25,23 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-config = []
+config = ["dep:serde_yaml_ng", "dep:regex"]
 runtime = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
 ops = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
-http-proxy = ["dep:reqwest", "dep:tokio"]
-device-auth = ["dep:reqwest", "dep:tokio", "dep:futures-timer"]
+toolkit = [
+    "config", "dep:serde_yaml_ng", "dep:syn", "dep:walkdir", "dep:ureq",
+    "dep:indexmap", "dep:percent-encoding", "dep:regex", "dep:tokio",
+    "tokio/rt", "tokio/sync", "tokio/time",
+]
+http-proxy = ["toolkit", "dep:reqwest", "dep:tokio"]
+device-auth = ["toolkit", "dep:reqwest", "dep:tokio", "dep:futures-timer"]
 prometheus-server = [
-    "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio",
+    "toolkit", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio",
     "hyper/http1", "hyper/server", "hyper-util/tokio",
     "tokio/macros", "tokio/net", "tokio/rt", "tokio/sync",
 ]
 mcp = [
-    "config", "runtime", "ops", "http-proxy", "device-auth",
+    "config", "runtime", "ops", "toolkit", "http-proxy", "device-auth",
     "dep:axum", "dep:base64", "dep:clap", "dep:futures", "dep:hyper",
     "dep:jsonwebtoken", "dep:jsonschema", "dep:mcp-embedded-ui", "dep:referencing",
     "dep:rustix", "dep:schemars", "dep:sha2", "dep:strum", "dep:strum_macros",
@@ -45,7 +50,7 @@ mcp = [
     "serde_json/float_roundtrip", "tokio/full", "tokio-stream/io-util",
 ]
 a2a = [
-    "config", "runtime", "ops", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
+    "config", "runtime", "ops", "toolkit", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
     "dep:clap", "dep:futures-util", "dep:hyper", "dep:jsonwebtoken",
     "dep:reqwest", "dep:schemars", "dep:tokio", "dep:tokio-stream",
     "dep:tower", "dep:tower-http", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
@@ -54,43 +59,36 @@ a2a = [
 # A2A OpenAPI is opt-in. The shared proxy also serves MCP and the CLI.
 openapi = ["http-proxy"]
 cli = [
-    "config", "runtime", "ops", "apcore/config", "http-proxy", "device-auth", "dep:aes-gcm", "dep:anyhow",
+    "config", "runtime", "ops", "toolkit", "apcore/config", "http-proxy", "device-auth", "dep:aes-gcm", "dep:anyhow",
     "dep:base64", "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs",
     "dep:gethostname", "dep:jsonschema", "dep:keyring", "dep:libc", "dep:nix",
     "dep:pbkdf2", "dep:sha2", "dep:tempfile", "dep:tracing-subscriber", "clap/string",
     "jsonschema/default", "tokio/rt-multi-thread", "tokio/macros", "tokio/process",
     "tokio/io-util", "tokio/io-std", "tokio/signal",
 ]
-app = ["config", "runtime", "ops", "prometheus-server", "tokio/rt-multi-thread", "tokio/net"]
-all = ["config", "runtime", "ops", "mcp", "a2a", "cli", "openapi", "prometheus-server", "app"]
-test-support = []
-# Passthroughs for Core capabilities. A crate that depends on apcore-kit alone
-# cannot otherwise enable Core's optional features.
-core-config = ["apcore/config"]
-core-discovery = ["apcore/discovery", "dep:notify-types"]
-core-events = ["apcore/events"]
-core-events-file = ["apcore/events-file"]
+app = ["config", "runtime", "ops", "toolkit", "prometheus-server", "tokio/rt-multi-thread", "tokio/net"]
+mcp-openai = ["mcp", "toolkit"]
+all = ["config", "runtime", "ops", "toolkit", "mcp", "mcp-openai", "a2a", "cli", "openapi", "prometheus-server", "app"]
+test-support = ["apcore/config", "apcore/sys-modules", "apcore/observability", "apcore/events"]
+# Core macro forwarding remains the one Core passthrough feature.
 core-macros = ["apcore/macros"]
-core-observability = ["apcore/observability"]
-core-sys-modules = ["apcore/sys-modules"]
-core-full = ["apcore/full", "core-discovery"]
 
 [dependencies]
-apcore = { version = ">=0.34.1, <0.35", default-features = false }
+apcore = { version = ">=0.35.0-rc.0, <0.36.0", default-features = false }
 a2a-protocol = { package = "a2a-lf", version = "0.4.3", optional = true }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
-indexmap = "2"
-percent-encoding = "2"
-regex = "1"
+indexmap = { version = "2", optional = true }
+percent-encoding = { version = "2", optional = true }
+regex = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-serde_yaml_ng = "0.10"
-syn = { version = "2", features = ["parsing", "full"] }
+serde_yaml_ng = { version = "0.10", optional = true }
+syn = { version = "2", features = ["parsing", "full"], optional = true }
 thiserror = "2"
 tracing = "0.1"
-ureq = { version = "3", features = ["json"] }
-walkdir = "2"
+ureq = { version = "3", features = ["json"], optional = true }
+walkdir = { version = "2", optional = true }
 aes-gcm = { version = "0.10", optional = true }
 anyhow = { version = "1", optional = true }
 async-stream = { version = "0.3", optional = true }
@@ -115,8 +113,6 @@ keyring = { version = "2", optional = true }
 libc = { version = "0.2", optional = true }
 mcp-embedded-ui = { version = "0.5.1", optional = true }
 nix = { version = "0.30", features = ["user"], optional = true }
-# Core's discovery accepts newer notify-types releases requiring newer rustc.
-notify-types = { version = "=2.1.0", optional = true }
 pbkdf2 = { version = "0.12", optional = true }
 referencing = { version = "0.28", optional = true }
 reqwest = { version = "0.12", features = ["json"], optional = true }

@@ -1,6 +1,6 @@
 {
   "name": "apcore-kit",
-  "version": "0.2.1",
+  "version": "0.3.0-rc.0",
   "description": "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI for TypeScript and JavaScript",
   "type": "module",
   "packageManager": "pnpm@10.30.1",
@@ -93,8 +93,15 @@
     "apcore-a2a": "dist/a2a/cli.js",
     "apcore-cli": "dist/cli/bin.js"
   },
-  "files": ["dist", "LICENSE", "README.md", "CHANGELOG.md"],
-  "engines": {"node": ">=20.10.0"},
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20.10.0"
+  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -114,32 +121,82 @@
     "lint": "eslint src tests",
     "prepack": "pnpm build"
   },
-  "dependencies": {
-    "@a2a-js/sdk": "1.3.0",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@modelcontextprotocol/server": "2.4.0",
-    "@sinclair/typebox": "^0.34.48",
-    "@types/express": "^5.0.0",
-    "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^22.0.0",
-    "ajv": "^8.17.1",
-    "apcore-js": "^0.34.1",
-    "commander": "^12.0.0",
-    "express": "^5.1.0",
+  "dependencies": {},
+  "peerDependencies": {
+    "apcore-js": ">=0.35.0-rc.0 <0.36.0",
     "js-yaml": "^4.3.2",
-    "jsonwebtoken": "^9.0.3",
+    "ajv": "^8.17.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "mcp-embedded-ui": ">=0.5.2",
+    "@a2a-js/sdk": "1.3.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "commander": "^12.0.0",
     "string-width": "^7.2.0",
-    "uuid": "^13.0.2",
-    "wrap-ansi": "^9.0.2"
+    "wrap-ansi": "^9.0.2",
+    "keytar": "^7.9.0",
+    "@sinclair/typebox": "^0.34.48",
+    "uuid": "^13.0.2"
   },
-  "peerDependencies": {"keytar": "^7.9.0"},
-  "peerDependenciesMeta": {"keytar": {"optional": true}},
+  "peerDependenciesMeta": {
+    "apcore-js": {
+      "optional": false
+    },
+    "js-yaml": {
+      "optional": true
+    },
+    "ajv": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@modelcontextprotocol/node": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "mcp-embedded-ui": {
+      "optional": true
+    },
+    "@a2a-js/sdk": {
+      "optional": true
+    },
+    "express": {
+      "optional": true
+    },
+    "jsonwebtoken": {
+      "optional": true
+    },
+    "commander": {
+      "optional": true
+    },
+    "string-width": {
+      "optional": true
+    },
+    "wrap-ansi": {
+      "optional": true
+    },
+    "keytar": {
+      "optional": true
+    },
+    "@sinclair/typebox": {
+      "optional": true
+    },
+    "uuid": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@modelcontextprotocol/client": "2.4.0",
+    "@types/express": "^5.0.0",
     "@types/js-yaml": "^4.0.9",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.0.0",
     "@types/supertest": "^7.2.0",
     "@vitest/coverage-v8": "^5.1.0",
     "apdev-js": "^0.2.7",

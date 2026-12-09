@@ -44,6 +44,7 @@ pub mod mcp;
 pub mod ops;
 #[cfg(feature = "runtime")]
 pub mod runtime;
+#[cfg(feature = "toolkit")]
 pub mod toolkit;
 
 #[cfg(all(test, feature = "mcp", feature = "cli"))]

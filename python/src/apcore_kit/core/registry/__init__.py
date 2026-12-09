@@ -4,10 +4,6 @@ from importlib import import_module as _import_module
 from typing import Any as _Any
 
 from apcore.registry import *  # noqa: F401,F403
-from apcore.registry import multi_class as _core_multi_class
-
-_import_module(".multi_class", __name__)
-multi_class = _core_multi_class
 
 _upstream = _import_module("apcore.registry")
 

@@ -27,14 +27,23 @@ def _public_names(module: types.ModuleType) -> list[str]:
 
 
 def _upstream_modules() -> list[str]:
-    root = Path(apcore.__file__).parent
-    names = []
+    """Modules the slim Kit `core` mirror actually forwards.
+
+    The 0.35 slim Core tree keeps only the in-memory microkernel modules; host
+    subsystems migrated to `apcore-kit` layers have no forwarding stub.
+    """
+    root = Path(core.__file__).parent
+    names: list[str] = []
     for path in root.rglob("*.py"):
         parts = path.relative_to(root).with_suffix("").parts
         if parts[-1] == "__init__":
             parts = parts[:-1]
-        if parts and not any(part.startswith("_") for part in parts):
-            names.append(".".join(parts))
+        if not parts or any(part.startswith("_") for part in parts):
+            continue
+        candidate = ".".join(parts)
+        if candidate == "__init__":
+            continue
+        names.append(candidate)
     return sorted(names)
 
 
@@ -83,21 +92,15 @@ import sys
 
 if sys.argv[1] == 'True':
     from apcore_kit.core.module import Module
-    from apcore_kit.core.registry.multi_class import multi_class
 
 from apcore_kit.core import module as kit_module
-from apcore_kit.core.registry import multi_class as kit_multi_class
 from apcore import module as upstream_module
-from apcore.registry import multi_class as upstream_multi_class
 
 from apcore_kit.core.module import Module
-from apcore_kit.core.registry.multi_class import multi_class
 from apcore_kit.core import module as after_module
-from apcore_kit.core.registry import multi_class as after_multi_class
 from apcore.module import Module as UpstreamModule
 
 assert callable(kit_module) and kit_module is upstream_module is after_module
-assert callable(kit_multi_class) and kit_multi_class is upstream_multi_class is after_multi_class is multi_class
 assert Module is UpstreamModule
 """
     subprocess.run([sys.executable, "-c", script, str(child_first)], check=True)
