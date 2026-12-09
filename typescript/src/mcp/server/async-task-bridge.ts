@@ -12,7 +12,8 @@
  * Full spec: apcore-mcp/docs/features/async-task-bridge.md (F-043).
  */
 
-import { InvalidInputError } from "apcore-js";
+import { InvalidInputError, redactSensitive } from "apcore-js";
+import { AsyncTaskManager } from "../../runtime/index.js";
 import { markBackgroundApprovalContext } from "../approval-reply.js";
 import { MCP_ELICIT_KEY, MCP_PROGRESS_KEY, withCoreInteractions } from "../helpers.js";
 import type { ModuleDescriptor } from "../types.js";
@@ -903,16 +904,9 @@ export async function createAsyncTaskBridge(
 ): Promise<AsyncTaskBridge | null> {
   if (options?.enabled === false) return null;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const apcore = (await import("apcore-js/full")) as any;
-    const AsyncTaskManager = apcore.AsyncTaskManager ?? apcore.default?.AsyncTaskManager;
-    if (!AsyncTaskManager) return null;
-    const manager = new AsyncTaskManager({
-      executor,
+    const manager = new AsyncTaskManager(executor as never, {
       maxConcurrent: options?.maxConcurrent ?? 10,
-      maxTasks: options?.maxTasks ?? 1000,
-    }) as AsyncTaskManagerLike;
-    const redactSensitive = apcore.redactSensitive ?? apcore.default?.redactSensitive;
+    }) as unknown as AsyncTaskManagerLike;
     // Pass the executor through so `__apcore_module_preview` can drive
     // `executor.validate()` (apcore PROTOCOL_SPEC §5.6).
     const executorLike =

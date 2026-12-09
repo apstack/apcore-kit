@@ -77,7 +77,7 @@ function bindCancelToken(base: Context | undefined, token: CancelToken): Context
   return new Context(
     base.traceId,
     base.callerId,
-    [...base.callChain],
+    [...(base.callChain ?? [])],
     base.executor,
     base.identity,
     base.redactedInputs,
@@ -98,17 +98,39 @@ export class AsyncTaskManager {
   private readonly _tokens = new Map<string, CancelToken>();
   private _activeCount = 0;
 
+  /** Core contract flag: scoped task ownership can be tracked per caller. */
+  readonly supportsTaskAllocationCallback = true;
+
   constructor(executor: ExecutorProtocol, options: AsyncTaskManagerOptions = {}) {
     this._executor = executor;
     this._maxConcurrent = options.maxConcurrent ?? 100;
     this._store = options.store ?? new InMemoryTaskStore();
   }
 
+  /** Task store shared with aliases; private only when this manager created it. */
+  get store(): TaskStore {
+    return this._store;
+  }
+
+  get ownsPrivateTaskStore(): boolean {
+    return this._store instanceof InMemoryTaskStore;
+  }
+
+  /** Snapshot of every task currently retained by the store. */
+  listTasks(): TaskInfo[] {
+    return [...this._store.values()];
+  }
+
   async submit(
     moduleId: string,
     inputs?: Record<string, unknown>,
-    context?: Context,
+    contextOrOptions?: Context | { context?: Context; onTaskAllocated?: (taskId: string) => void },
   ): Promise<string> {
+    const options =
+      contextOrOptions && typeof contextOrOptions === "object" && !("traceId" in contextOrOptions)
+        ? (contextOrOptions as { context?: Context; onTaskAllocated?: (taskId: string) => void })
+        : undefined;
+    const context = options ? options.context : (contextOrOptions as Context | undefined);
     if (this._activeCount >= this._maxConcurrent) {
       throw new TaskLimitExceededError(this._maxConcurrent, {
         details: { active_count: this._activeCount },
@@ -130,6 +152,7 @@ export class AsyncTaskManager {
     const token = context?.cancelToken ? context.cancelToken.derive() : new CancelToken();
     this._tokens.set(taskId, token);
     this._store.set(info);
+    options?.onTaskAllocated?.(taskId);
     this._activeCount++;
 
     const runCtx = bindCancelToken(context, token);

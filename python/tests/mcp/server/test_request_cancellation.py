@@ -11,7 +11,7 @@ import anyio
 import httpx
 import pytest
 from apcore import Context, Executor, Identity, Registry
-from apcore.async_task import AsyncTaskManager, TaskStatus
+from apcore_kit.runtime import AsyncTaskManager, TaskStatus
 from mcp.server.stdio import stdio_server
 from pydantic import BaseModel
 

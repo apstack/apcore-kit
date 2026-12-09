@@ -63,16 +63,21 @@ def build_middleware_from_config(entries: list[dict[str, Any]]) -> list[Any]:
         elif mw_type == "logging":
             instances.append(ObsLoggingMiddleware(**kwargs))
         elif mw_type == "error_history":
-            # ErrorHistoryMiddleware wraps an ErrorHistory instance. Accept
-            # max_entries_per_module and max_total_entries as shorthand keys
-            # that map to ErrorHistory's constructor.
+            # Core 0.35 keeps a single bounded pure-memory ErrorHistory buffer.
+            # Accept the legacy per-module/total shorthand keys and collapse them
+            # onto Core's ``max_entries`` bound.
             history_kwargs: dict[str, Any] = {}
-            for key in ("max_entries_per_module", "max_total_entries"):
+            for key in ("max_entries_per_module", "max_total_entries", "max_entries"):
                 if key in kwargs:
                     history_kwargs[key] = kwargs.pop(key)
             if kwargs:
                 raise ValueError(f"mcp.middleware[{idx}] (error_history) got unexpected keys: {sorted(kwargs)}")
-            history = ErrorHistory(**history_kwargs)
+            max_entries = history_kwargs.pop("max_total_entries", None)
+            if max_entries is None:
+                max_entries = history_kwargs.pop("max_entries_per_module", None)
+            if max_entries is None:
+                max_entries = history_kwargs.pop("max_entries", None)
+            history = ErrorHistory(max_entries=max_entries) if max_entries is not None else ErrorHistory()
             instances.append(ErrorHistoryMiddleware(history))
         else:
             raise ValueError(

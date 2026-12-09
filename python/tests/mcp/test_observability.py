@@ -71,11 +71,11 @@ def test_custom_metrics_exporter_preserved_no_middleware() -> None:
 
 def test_create_usage_routes_returns_summary_and_detail() -> None:
     """Explorer usage routes wrap a UsageCollector into two JSON endpoints."""
-    from apcore.observability import UsageCollector
+    from apcore.perception import UsageCollector
 
     uc = UsageCollector()
-    uc.record("m", "caller", 10.0, success=True)
-    routes = create_usage_routes(uc, prefix="/explorer")
+    uc.record_call("m", duration_ms=10.0)
+    routes = create_usage_routes(uc, prefix="/explorer", module_ids=["mod"])
 
     assert len(routes) == 2
     paths = {r.path for r in routes}
@@ -84,15 +84,15 @@ def test_create_usage_routes_returns_summary_and_detail() -> None:
 
 @pytest.mark.asyncio
 async def test_usage_route_returns_json_summary() -> None:
-    from apcore.observability import UsageCollector
+    from apcore.perception import UsageCollector
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
     uc = UsageCollector()
-    uc.record("mod", "caller-1", 5.0, success=True)
-    uc.record("mod", "caller-1", 7.0, success=False)
+    uc.record_call("mod", duration_ms=5.0)
+    uc.record_call("mod", duration_ms=7.0, is_error=True)
 
-    app = Starlette(routes=create_usage_routes(uc, prefix="/explorer"))
+    app = Starlette(routes=create_usage_routes(uc, prefix="/explorer", module_ids=["mod"]))
     with TestClient(app) as client:
         resp = client.get("/explorer/api/usage")
         assert resp.status_code == 200

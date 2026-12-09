@@ -29,13 +29,13 @@ def _make_patches(stub_registry_cls=None, discover_return=5):
     if stub_registry_cls is None:
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = discover_return
+        mock_instance.list.return_value = [MagicMock() for _ in range(discover_return)]
         mock_registry_cls.return_value = mock_instance
     else:
         mock_registry_cls = stub_registry_cls
 
     return {
-        "registry_patch": patch("apcore.discovery.Registry", mock_registry_cls),
+        "registry_patch": patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls),
         "serve_patch": patch("apcore_kit.mcp.__main__.serve"),
         "mock_registry_cls": mock_registry_cls,
     }
@@ -96,7 +96,7 @@ class TestAllOptions:
             )
 
             # Registry constructed with correct extensions_dir (converted to str)
-            mock_reg.assert_called_once_with(extensions_dir=str(tmp_path))
+            mock_reg.assert_called_once_with([tmp_path])
 
             # serve() called with all forwarded options
             mock_serve.assert_called_once()
@@ -297,20 +297,17 @@ class TestFullWiring:
         """main() creates Registry(extensions_dir=...), calls discover(), then serve()."""
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = 3
+        mock_instance.list.return_value = [MagicMock(), MagicMock(), MagicMock()]
         mock_registry_cls.return_value = mock_instance
 
         with (
-            patch("apcore.discovery.Registry", mock_registry_cls) as mock_reg,
+            patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls) as mock_reg,
             patch("apcore_kit.mcp.__main__.serve") as mock_serve,
         ):
             _run_main("--extensions-dir", str(tmp_path))
 
-            # Registry created with the correct extensions_dir (converted to str)
-            mock_reg.assert_called_once_with(extensions_dir=str(tmp_path))
-
-            # discover() called on the instance
-            mock_instance.discover.assert_called_once()
+            # Discovery helper called with the resolved extensions directory
+            mock_reg.assert_called_once_with([tmp_path.resolve()])
 
             # serve() called with the registry instance as first positional arg
             mock_serve.assert_called_once()
@@ -320,11 +317,11 @@ class TestFullWiring:
         """If discover returns 0, server still starts (with a warning)."""
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = 0
+        mock_instance.list.return_value = []
         mock_registry_cls.return_value = mock_instance
 
         with (
-            patch("apcore.discovery.Registry", mock_registry_cls),
+            patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls),
             patch("apcore_kit.mcp.__main__.serve") as mock_serve,
         ):
             _run_main("--extensions-dir", str(tmp_path))
@@ -336,11 +333,11 @@ class TestFullWiring:
         """If serve() raises, main() exits with code 2."""
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = 1
+        mock_instance.list.return_value = [MagicMock()]
         mock_registry_cls.return_value = mock_instance
 
         with (
-            patch("apcore.discovery.Registry", mock_registry_cls),
+            patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls),
             patch("apcore_kit.mcp.__main__.serve", side_effect=RuntimeError("bind failed")),
         ):
             with pytest.raises(SystemExit) as exc_info:
@@ -611,7 +608,7 @@ class TestBackendSourceConfigBusFallback:
         with (
             patches["registry_patch"],
             patches["serve_patch"] as mock_serve,
-            patch("apcore.config.Config") as mock_cfg_cls,
+            patch("apcore_kit.config.Config") as mock_cfg_cls,
         ):
             mock_cfg_cls.load.return_value = fake_cfg
             _run_main()  # no --extensions-dir, no --from-openapi
@@ -624,7 +621,7 @@ class TestBackendSourceConfigBusFallback:
 
     def test_neither_flag_nor_config_bus_still_exits_2(self, capsys):
         fake_cfg = _FakeMcpOpenapiConfig(None)
-        with patch("apcore.config.Config") as mock_cfg_cls:
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             with pytest.raises(SystemExit) as exc_info:
                 _run_main()

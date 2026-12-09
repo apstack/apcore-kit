@@ -13,6 +13,8 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { Registry } from "apcore-js";
+import { createDiscoveryRegistry } from "../toolkit/index.js";
 import { serve, VERSION, JWTAuthenticator, ElicitationApprovalHandler } from "./index.js";
 import { withStdioOutput } from "./server/stdio-output.js";
 import type { Algorithm } from "jsonwebtoken";
@@ -189,31 +191,22 @@ export async function main(): Promise<void> {
       fail(`--name must be at most 255 characters, got ${name.length}.`);
     }
 
-    // Dynamic import of apcore Registry (peer dependency)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let Registry: new (options?: { extensionsDir?: string }) => {
-      discover(): Promise<number>;
-    };
-    try {
-      const apcore = await import("apcore-js/full");
-      Registry = apcore.Registry;
-    } catch {
-      fail(
-        "Failed to import 'apcore-js' package. Install it with: npm install apcore-js",
-      );
-    }
-
-    // Create the Registry. The union is assembled in a fixed order —
-    // extensions directory first, then OpenAPI operations — so a collision
-    // report names the OpenAPI side, which is the one the operator can
-    // rename with a prefix. Neither flag given: pass `undefined` through to
-    // serve() -> its Config-Bus fallback, rather than handing it an empty
-    // stand-in Registry() that would be mistaken for a second, explicit
-    // backend source and wrongly require mcp.openapi.prefix.
-    let registry: { discover(): Promise<number> } | undefined;
+    // Create the Registry through the toolkit's explicit bounded discoverer.
+    // The union is assembled in a fixed order — extensions directory first,
+    // then OpenAPI operations — so a collision report names the OpenAPI side,
+    // which is the one the operator can rename with a prefix. Neither flag
+    // given: pass `undefined` through to serve() -> its Config-Bus fallback,
+    // rather than handing it an empty stand-in Registry() that would be
+    // mistaken for a second, explicit backend source and wrongly require
+    // mcp.openapi.prefix.
+    let registry: Registry | undefined;
     if (resolvedDir) {
-      registry = new Registry({ extensionsDir: resolvedDir });
-      const numModules = await registry.discover();
+      try {
+        registry = await createDiscoveryRegistry([resolvedDir]);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+      const numModules = registry.list().length;
       if (numModules === 0) {
         console.warn(`Warning: No modules discovered in '${extensionsDir}'.`);
       } else {

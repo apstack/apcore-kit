@@ -572,8 +572,8 @@ class A2AServerFactory:
         # Requires sys_modules=True and an executor that accepts .use() middleware.
         if sys_modules and hasattr(executor, "use"):
             try:
-                from apcore.config import Config
-                from apcore.sys_modules.registration import register_sys_modules
+                from apcore_kit.config import Config
+                from apcore_kit.ops import register_sys_modules
 
                 # `sys_modules` is a TOP-LEVEL section of apcore's config
                 # (apcore config.py DEFAULTS), and `register_sys_modules` reads
@@ -597,7 +597,7 @@ class A2AServerFactory:
                         "enabled": True,
                     },
                 }
-                register_sys_modules(registry, executor, Config(data=sys_data))
+                register_sys_modules(registry, config=Config(data=sys_data))
             except Exception:
                 logger.warning("register_sys_modules failed — continuing without sys modules", exc_info=True)
             else:
@@ -665,13 +665,13 @@ class A2AServerFactory:
         # since register_sys_modules may already add it when sys_modules=True).
         if hasattr(executor, "use"):
             try:
-                from apcore.observability.context_logger import ObsLoggingMiddleware
+                from apcore_kit.ops import ObsLoggingMiddleware
 
                 executor.use(ObsLoggingMiddleware())
                 if metrics and not sys_modules:
-                    from apcore.middleware.error_history_middleware import ErrorHistoryMiddleware
+                    from apcore.perception import ErrorHistory, ErrorHistoryMiddleware
 
-                    executor.use(ErrorHistoryMiddleware())
+                    executor.use(ErrorHistoryMiddleware(ErrorHistory()))
             except Exception:
                 logger.debug("Could not add observability middleware", exc_info=True)
 

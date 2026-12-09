@@ -1,3 +1,4 @@
+import { ACL as KitACL } from "../../src/config/index.js";
 /**
  * Tests for ACL exposure — builder + resolveExecutor wiring.
  *
@@ -28,7 +29,7 @@ describe("buildAclFromConfig()", () => {
         { callers: ["role:admin"], targets: ["sys.*"], effect: "allow" },
       ],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("logs at INFO on success — cross-language parity with Python (A-004)", async () => {
@@ -68,7 +69,7 @@ describe("buildAclFromConfig()", () => {
       default_effect: "allow",
       rules: [],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("defaults default_effect to 'deny' when omitted", async () => {
@@ -91,7 +92,7 @@ describe("buildAclFromConfig()", () => {
         },
       ],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("throws on invalid default_effect", async () => {

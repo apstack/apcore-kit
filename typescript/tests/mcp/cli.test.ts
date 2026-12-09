@@ -100,21 +100,30 @@ describe("CLI (cli.ts)", () => {
     process.argv = ["node", "cli.js", ...args];
 
     if (useRealApcoreJs) {
-      // --from-openapi needs a functional Registry for the Toolkit writer.
-      vi.doMock("apcore-js/full", async () => vi.importActual("apcore-js/full"));
+      vi.doMock("../../src/toolkit/index.js", async () =>
+        vi.importActual("../../src/toolkit/index.js"),
+      );
+    } else {
+      vi.doMock("../../src/toolkit/index.js", () => ({
+        createDiscoveryRegistry: vi.fn(async () => {
+          if (!apcoreAvailable) {
+            throw new Error("Cannot find module 'apcore-js'");
+          }
+          return { list: () => Array.from({ length: discoverCount }, () => ({})) };
+        }),
+      }));
+    }
+    if (useRealApcoreJs) {
+      vi.doMock("apcore-js", async () => vi.importActual("apcore-js"));
     } else if (apcoreAvailable) {
-      vi.doMock("apcore-js/full", async (importOriginal) => ({
-        ...await importOriginal<typeof import("apcore-js/full")>(),
-        Registry: vi.fn(function () { return {
-          discover: vi.fn().mockResolvedValue(discoverCount),
-        }; }),
+      vi.doMock("apcore-js", async (importOriginal) => ({
+        ...await importOriginal<typeof import("apcore-js")>(),
+        Registry: vi.fn(function () { return {}; }),
       }));
     } else {
-      vi.doMock("apcore-js/full", () => {
-        throw new Error("Cannot find module 'apcore-js/full'");
-      });
+      vi.doMock("apcore-js", () => ({}));
     }
-    vi.doMock("apcore-js/config", () => ({
+    vi.doMock("../../src/config/index.js", () => ({
       Config: configOpenapi === undefined ? undefined : {
         load: () => ({
           get: (key: string) => (key === "mcp.openapi" ? configOpenapi : undefined),
@@ -262,7 +271,7 @@ describe("CLI (cli.ts)", () => {
       useRealApcoreJs: true,
     });
 
-    expect(exitCode).toBe(-1);
+    expect(exitCode, errorMessages.join("\n")).toBe(-1);
     expect(mockServe).toHaveBeenCalled();
     const registryArg = mockServe.mock.calls[0]?.[0] as { list: () => string[] } | undefined;
     expect(registryArg).toBeDefined();

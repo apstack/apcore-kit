@@ -27,8 +27,12 @@ from apcore_kit.toolkit.auth import (
 from apcore_kit.toolkit.binding_loader import BindingLoader, BindingLoadError
 from apcore_kit.toolkit.conformance import assert_annotations_preserved
 from apcore_kit.toolkit.discovery import (
+    DefaultDiscoverer,
     FilesystemDiscoverer,
+    ModuleLoader,
+    create_discovery_registry,
     load_id_map,
+    load_module_from_file,
     scan_extensions,
     scan_multi_root,
 )
@@ -153,6 +157,10 @@ __all__ = [
     "BindingStrictSchemaIncompatibleError",
     "FileRefResolver",
     "FilesystemDiscoverer",
+    "DefaultDiscoverer",
+    "ModuleLoader",
+    "create_discovery_registry",
+    "load_module_from_file",
     "SUPPORTED_FORMATS",
     "SchemaLoader",
     "TOOLKIT_ERROR_CODES",

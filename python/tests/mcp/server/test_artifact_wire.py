@@ -7,7 +7,8 @@ import json
 
 import httpx
 import pytest
-from apcore import ACL, ACLRule, Executor, Identity, Registry
+from apcore import Executor, Identity, Registry
+from apcore import ACL, ACLRule
 from apcore.middleware import Middleware
 
 from apcore_kit.mcp import APCoreMCP, MCPArtifactStore

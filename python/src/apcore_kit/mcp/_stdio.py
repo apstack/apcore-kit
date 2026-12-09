@@ -42,7 +42,7 @@ _diagnostics_lock = threading.RLock()
 def configured_transport(transport: str) -> str:
     """Match the Config Bus transport precedence before constructing a backend."""
     try:
-        config_class = importlib.import_module("apcore").Config
+        config_class = importlib.import_module("apcore_kit.config").Config
     except ImportError:
         return transport
     config = config_class.load()

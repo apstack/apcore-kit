@@ -1,3 +1,4 @@
+import { ACL as KitACL } from "../../../src/config/index.js";
 /**
  * `__apcore_module_preview` must not disclose module introspection to a caller
  * the ACL denied — apcore PROTOCOL_SPEC §12.8.5.1 (spec v1.13.0, apcore#96).
@@ -136,10 +137,10 @@ async function preview(options: {
   const module = new SentinelModule();
   registry.register(MODULE_ID, module);
 
-  const acl = new apcore.ACL(
-    [{ callers: ["*"], targets: [MODULE_ID], effect: options.effect }],
-    options.effect === "deny" ? "allow" : "deny",
-  );
+  const acl = new KitACL({
+    rules: [{ callers: ["*"], targets: [MODULE_ID], effect: options.effect }] as never,
+    defaultEffect: options.effect === "deny" ? "allow" : "deny",
+  });
   const executor = new apcore.Executor({ registry, acl });
   const context = apcore.Context.create(
     apcore.createIdentity("mcp.caller", "module"),

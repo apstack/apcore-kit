@@ -6,7 +6,7 @@ import logging
 import os
 from typing import Any
 
-from apcore.config import Config
+from apcore_kit.config import Config
 
 logger = logging.getLogger(__name__)
 

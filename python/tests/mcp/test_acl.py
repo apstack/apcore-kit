@@ -20,7 +20,7 @@ def test_build_empty_returns_none():
 
 
 def test_build_rules_with_default_effect_deny():
-    from apcore import ACL
+    from apcore_kit.config import ACL
 
     acl = build_acl_from_config(
         {
@@ -34,7 +34,7 @@ def test_build_rules_with_default_effect_deny():
 
 
 def test_build_with_default_effect_allow():
-    from apcore import ACL
+    from apcore_kit.config import ACL
 
     acl = build_acl_from_config({"default_effect": "allow", "rules": []})
     assert isinstance(acl, ACL)
@@ -46,7 +46,7 @@ def test_default_effect_defaults_to_deny_when_omitted():
 
 
 def test_rule_with_description_and_conditions():
-    from apcore import ACL
+    from apcore_kit.config import ACL
 
     acl = build_acl_from_config(
         {
@@ -163,7 +163,8 @@ def test_resolve_executor_errors_when_executor_has_no_set_acl():
 
 
 def test_apcore_mcp_reads_acl_from_config_bus():
-    from apcore import ACL, Registry
+    from apcore import Registry
+    from apcore_kit.config import ACL
 
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -179,7 +180,7 @@ def test_apcore_mcp_reads_acl_from_config_bus():
         },
     }.get(key)
 
-    with patch("apcore.config.Config.load", return_value=fake_config):
+    with patch("apcore_kit.config.Config.load", return_value=fake_config):
         mcp = APCoreMCP(registry)
 
     # The executor should have an ACL installed (not None) — the apcore 0.18+
@@ -193,7 +194,8 @@ def test_apcore_mcp_reads_acl_from_config_bus():
 
 
 def test_apcore_mcp_caller_acl_overrides_config_bus():
-    from apcore import ACL, ACLRule, Registry
+    from apcore import Registry
+    from apcore_kit.config import ACL, ACLRule
 
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -215,7 +217,7 @@ def test_apcore_mcp_caller_acl_overrides_config_bus():
         default_effect="deny",
     )
 
-    with patch("apcore.config.Config.load", return_value=fake_config):
+    with patch("apcore_kit.config.Config.load", return_value=fake_config):
         mcp = APCoreMCP(registry, acl=explicit_acl)
 
     # Verify the executor holds the *explicit* ACL, not the Config Bus one.
@@ -319,12 +321,11 @@ def _acl_template_target_prefixes() -> list[str]:
 
 
 def test_acl_template_targets_match_registered_sys_module_ids():
-    from apcore import Executor, Registry
-    from apcore.config import Config
-    from apcore.sys_modules.registration import register_sys_modules
+    from apcore import Registry
+    from apcore_kit.config import Config
+    from apcore_kit.ops import register_sys_modules
 
     registry = Registry()
-    executor = Executor(registry=registry)
     config = Config(
         data={
             "sys_modules": {
@@ -334,7 +335,7 @@ def test_acl_template_targets_match_registered_sys_module_ids():
         }
     )
 
-    register_sys_modules(registry=registry, executor=executor, config=config)
+    register_sys_modules(registry=registry, config=config)
 
     registered_ids = list(registry.list(visibility=["public", "hidden"]))
     assert registered_ids, "register_sys_modules registered no modules — test setup is broken"

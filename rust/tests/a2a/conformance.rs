@@ -253,7 +253,6 @@ async fn collect_sse(router: axum::Router, body: Value) -> Vec<Value> {
 const DRIVEN_FIXTURES: &[&str] = &[
     "agent_card.json",
     "error_mapping.json",
-    "event_subscriber.json",
     "jwt_claim_coercion.json",
     // Driven by tests/openapi_backend_conformance.rs (feature `openapi`).
     "openapi_backend.json",
@@ -266,16 +265,10 @@ const DRIVEN_FIXTURES: &[&str] = &[
 ///
 /// Listing a name in `DRIVEN_FIXTURES` is a claim; for a fixture this file does
 /// not itself load, the claim is checked by requiring the driver to exist.
-const EXTERNAL_DRIVERS: &[(&str, &str)] = &[
-    (
-        "event_subscriber.json",
-        "tests/a2a/event_subscriber_conformance.rs",
-    ),
-    (
-        "openapi_backend.json",
-        "tests/a2a/openapi_backend_conformance.rs",
-    ),
-];
+const EXTERNAL_DRIVERS: &[(&str, &str)] = &[(
+    "openapi_backend.json",
+    "tests/a2a/openapi_backend_conformance.rs",
+)];
 
 #[test]
 fn every_spec_fixture_has_a_driver() {

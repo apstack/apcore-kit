@@ -382,8 +382,9 @@ async fn serve_extended_card(
 /// Register the `apcore-a2a` config namespace. Idempotent, and shared with the
 /// CLI, which reads `apcore-a2a.openapi` before any factory exists.
 pub(crate) fn register_a2a_namespace() {
-    use apcore::config::{Config, EnvStyle, NamespaceRegistration};
-    let _ = Config::register_namespace(NamespaceRegistration {
+    use crate::config::{Config, EnvStyle, NamespaceRegistration};
+    let mut config = Config::new();
+    let _ = config.register_namespace_full(NamespaceRegistration {
         name: "apcore-a2a".to_string(),
         env_prefix: Some("APCORE_A2A".to_string()),
         defaults: Some(json!({

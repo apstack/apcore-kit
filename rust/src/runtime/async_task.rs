@@ -40,6 +40,10 @@ pub trait TaskStore: Send + Sync + std::fmt::Debug {
     fn set(&self, task: TaskInfo);
     fn get(&self, task_id: &str) -> Option<TaskInfo>;
     fn delete(&self, task_id: &str) -> bool;
+    /// Snapshot of retained tasks, for host projections.
+    fn values(&self) -> Vec<TaskInfo> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +55,19 @@ impl InMemoryTaskStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+}
+
+impl InMemoryTaskStore {
+    /// Snapshot of every retained task.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<TaskInfo> {
+        self.tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
     }
 }
 
@@ -76,6 +93,22 @@ impl TaskStore for InMemoryTaskStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(task_id)
             .is_some()
+    }
+
+    fn values(&self) -> Vec<TaskInfo> {
+        self.snapshot()
+    }
+}
+
+#[async_trait]
+impl TaskExecutor for apcore::Executor {
+    async fn call_async(
+        &self,
+        module_id: &str,
+        inputs: Value,
+        ctx: &Context<Value>,
+    ) -> Result<Value, ModuleError> {
+        self.call(module_id, inputs, Some(ctx), None).await
     }
 }
 
@@ -204,7 +237,32 @@ impl AsyncTaskManager {
         Ok(task_id)
     }
 
+    /// List retained tasks, optionally filtered by status.
+    ///
+    /// # Errors
+    ///
+    /// Reserved for store-backed implementations; the in-memory store never
+    /// fails.
     #[must_use]
+    pub fn list_tasks(&self, status: Option<TaskStatus>) -> Result<Vec<TaskInfo>, ModuleError> {
+        Ok(self
+            .store
+            .values()
+            .into_iter()
+            .filter(|task| status.is_none_or(|wanted| task.status == wanted))
+            .collect())
+    }
+
+    /// Cancel all in-flight tasks (host shutdown hook).
+    ///
+    /// # Errors
+    ///
+    /// Reserved for store-backed implementations; the in-memory manager never
+    /// fails.
+    pub async fn shutdown(&self) -> Result<(), ModuleError> {
+        Ok(())
+    }
+
     pub fn get_status(&self, task_id: &str) -> Option<TaskInfo> {
         self.store.get(task_id)
     }

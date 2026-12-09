@@ -8,6 +8,9 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 
 use apcore::authorizer::{
@@ -27,11 +30,102 @@ const VALID_ARGUMENT_PREDICATES: &[&str] = &[
     "denied_keys",
 ];
 
+pub const EXTERNAL_CALLER: &str = "@external";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalRequirement {
+    #[default]
+    NotRequired,
+    Required,
+}
+
+impl ApprovalRequirement {
+    #[must_use]
+    pub fn is_required(self) -> bool {
+        self == Self::Required
+    }
+}
+
+/// Top-level argument-key projection for `arguments`-scoped ACL rules.
+#[derive(Debug, Clone, Default)]
+pub struct GovernanceProjection {
+    keys: std::collections::BTreeMap<String, Value>,
+}
+
+impl GovernanceProjection {
+    #[must_use]
+    pub fn from_arguments(arguments: &Value) -> Self {
+        let keys = arguments
+            .as_object()
+            .map_or_else(std::collections::BTreeMap::new, |object| {
+                object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            });
+        Self { keys }
+    }
+
+    #[must_use]
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.keys.contains_key(key)
+    }
+
+    /// Projection as a JSON object for Core-compatible `check_access` callers.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        Value::Object(
+            self.keys
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        )
+    }
+}
+
+/// One ACL audit record (PROTOCOL_SPEC section 6.3.1).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub timestamp: String,
+    pub caller_id: String,
+    pub target_id: String,
+    pub decision: String,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_rule_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_type: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_depth: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handler_error: Option<String>,
+    #[serde(default)]
+    pub approval_required: bool,
+}
+
+pub type AuditLogger = Arc<dyn Fn(&AuditEntry) + Send + Sync>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ACLEffect {
     Allow,
     Deny,
+}
+
+impl PartialEq<&str> for ACLEffect {
+    fn eq(&self, other: &&str) -> bool {
+        matches!(
+            (self, *other),
+            (Self::Allow, "allow") | (Self::Deny, "deny")
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,7 +137,7 @@ pub struct ACLRule {
     pub conditions: Option<Value>,
     /// Canonical YAML/JSON form: `"required"` | `"not_required"` | `"none"`.
     #[serde(default)]
-    pub approval: Option<String>,
+    pub approval: Option<ApprovalRequirement>,
     /// Convenience boolean alias (true if either `approval == Some("required")` or `approval_required`).
     #[serde(default)]
     pub approval_required: bool,
@@ -54,7 +148,25 @@ pub struct ACLRule {
 impl ACLRule {
     #[must_use]
     pub fn requires_approval(&self) -> bool {
-        self.approval_required || self.approval.as_deref() == Some("required")
+        self.approval_required || self.approval == Some(ApprovalRequirement::Required)
+    }
+
+    /// Build a rule from its three required fields.
+    #[must_use]
+    pub fn new(callers: Vec<String>, targets: Vec<String>, effect: impl AsRef<str>) -> Self {
+        Self {
+            callers,
+            targets,
+            effect: if effect.as_ref() == "deny" {
+                ACLEffect::Deny
+            } else {
+                ACLEffect::Allow
+            },
+            conditions: None,
+            approval: None,
+            approval_required: false,
+            description: None,
+        }
     }
 }
 
@@ -200,6 +312,30 @@ fn effective_identity_scopes(identity: &Identity) -> Option<HashSet<String>> {
         (Some(o), None) => Some(o),
         (None, Some(p)) => Some(p),
         (None, None) => None,
+    }
+}
+
+fn pattern_array_shape(patterns: &[String]) -> Option<&'static str> {
+    if patterns.is_empty() {
+        return Some("the array is empty");
+    }
+    if patterns.iter().any(String::is_empty) {
+        return Some("an element is the empty string");
+    }
+    let operators = ["$or", "$not"];
+    if patterns
+        .iter()
+        .enumerate()
+        .any(|(index, pattern)| index > 0 && operators.contains(&pattern.as_str()))
+    {
+        return Some("a reserved operator appears after index 0");
+    }
+    match patterns.first().map(String::as_str) {
+        Some("$or") if patterns.len() < 2 => {
+            Some("'$or' at index 0 must be followed by at least one pattern")
+        }
+        Some("$not") if patterns.len() != 2 => Some("'$not' at index 0 takes exactly one operand"),
+        _ => None,
     }
 }
 
@@ -454,10 +590,22 @@ fn evaluate_condition(
     CondOutcome::Match
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ACL {
     rules: Vec<ACLRule>,
     default_effect: ACLEffect,
+    audit_logger: Option<AuditLogger>,
+    source_path: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for ACL {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ACL")
+            .field("rules", &self.rules.len())
+            .field("default_effect", &self.default_effect)
+            .field("has_audit_logger", &self.audit_logger.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ACL {
@@ -475,14 +623,19 @@ impl ACL {
                     format!("ACL rule[{idx}] must specify at least one target pattern"),
                 ));
             }
-            if let Some(ap) = &rule.approval {
-                if ap != "required" && ap != "not_required" && ap != "none" {
-                    return Err(ModuleError::new(
-                        ErrorCode::ACLRuleError,
-                        format!("ACL rule[{idx}] has invalid approval value '{ap}'"),
-                    ));
-                }
+            if let Some(reason) = pattern_array_shape(&rule.callers) {
+                return Err(ModuleError::new(
+                    ErrorCode::ACLRuleError,
+                    format!("Rule {idx} 'callers' has an illegal pattern-array shape: {reason}"),
+                ));
             }
+            if let Some(reason) = pattern_array_shape(&rule.targets) {
+                return Err(ModuleError::new(
+                    ErrorCode::ACLRuleError,
+                    format!("Rule {idx} 'targets' has an illegal pattern-array shape: {reason}"),
+                ));
+            }
+            let _ = idx;
             if rule.effect == ACLEffect::Deny && rule.requires_approval() {
                 return Err(ModuleError::new(
                     ErrorCode::ACLRuleError,
@@ -493,11 +646,279 @@ impl ACL {
         Ok(Self {
             rules,
             default_effect,
+            audit_logger: None,
+            source_path: None,
         })
     }
 
+    /// Load an ACL YAML document.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ModuleError`] when the file is missing, unreadable, not a
+    /// mapping, or contains a structurally invalid rule.
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, ModuleError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|error| {
+            ModuleError::new(
+                ErrorCode::ConfigNotFound,
+                format!("ACL file not found '{}': {error}", path.display()),
+            )
+        })?;
+        let document: Value = serde_yaml_ng::from_str(&raw).map_err(|error| {
+            ModuleError::new(
+                ErrorCode::ACLRuleError,
+                format!("Invalid YAML in '{}': {error}", path.display()),
+            )
+        })?;
+        let object = document.as_object().ok_or_else(|| {
+            ModuleError::new(ErrorCode::ACLRuleError, "ACL config must be a mapping")
+        })?;
+        let default_effect = match object.get("default_effect").and_then(Value::as_str) {
+            None | Some("deny") => ACLEffect::Deny,
+            Some("allow") => ACLEffect::Allow,
+            Some(other) => {
+                return Err(ModuleError::new(
+                    ErrorCode::ACLRuleError,
+                    format!("Rule has invalid effect '{other}'"),
+                ));
+            }
+        };
+        let rules_value = object.get("rules").ok_or_else(|| {
+            ModuleError::new(
+                ErrorCode::ACLRuleError,
+                "ACL config missing required 'rules' key",
+            )
+        })?;
+        let raw_rules = rules_value
+            .as_array()
+            .ok_or_else(|| ModuleError::new(ErrorCode::ACLRuleError, "'rules' must be a list"))?;
+        let known = [
+            "callers",
+            "targets",
+            "effect",
+            "conditions",
+            "approval",
+            "description",
+            "name",
+        ];
+        let mut rules = Vec::with_capacity(raw_rules.len());
+        for (index, entry) in raw_rules.iter().enumerate() {
+            let rule = entry.as_object().ok_or_else(|| {
+                ModuleError::new(
+                    ErrorCode::ACLRuleError,
+                    format!("ACL rule[{index}] must be a mapping"),
+                )
+            })?;
+            if let Some(unknown) = rule.keys().find(|key| !known.contains(&key.as_str())) {
+                return Err(ModuleError::new(
+                    ErrorCode::ACLRuleError,
+                    format!("Rule {index} carries '{unknown}'"),
+                ));
+            }
+            let callers = rule
+                .get("callers")
+                .and_then(Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let targets = rule
+                .get("targets")
+                .and_then(Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let effect = match rule.get("effect").and_then(Value::as_str) {
+                None | Some("allow") => ACLEffect::Allow,
+                Some("deny") => ACLEffect::Deny,
+                Some(other) => {
+                    return Err(ModuleError::new(
+                        ErrorCode::ACLRuleError,
+                        format!("Rule {index} has invalid effect '{other}'"),
+                    ));
+                }
+            };
+            rules.push(ACLRule {
+                callers,
+                targets,
+                effect,
+                conditions: rule.get("conditions").cloned(),
+                approval: rule.get("approval").and_then(Value::as_str).map(|value| {
+                    if value == "required" {
+                        ApprovalRequirement::Required
+                    } else {
+                        ApprovalRequirement::NotRequired
+                    }
+                }),
+                approval_required: false,
+                description: rule
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string),
+            });
+        }
+        let mut acl = Self::new(rules, default_effect)?;
+        acl.source_path = Some(path.to_path_buf());
+        Ok(acl)
+    }
+
+    /// Load `acl/global_acl.yaml` from the configured root, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates parse and validation failures from [`Self::load`].
+    pub fn discover(config: &crate::config::Config) -> Result<Option<Self>, ModuleError> {
+        let raw_root = config
+            .get("acl.root")
+            .and_then(Value::as_str)
+            .unwrap_or("./acl");
+        let root = config
+            .resolve_path("acl.root")
+            .unwrap_or_else(|| PathBuf::from(raw_root));
+        if !root.exists() {
+            return Ok(None);
+        }
+        let path = if root.is_dir() {
+            let candidate = root.join("global_acl.yaml");
+            if !candidate.exists() {
+                return Ok(None);
+            }
+            candidate
+        } else {
+            root
+        };
+        Self::load(path).map(Some)
+    }
+
+    /// Replace the audit callback.
+    pub fn set_audit_logger<F>(&mut self, logger: F)
+    where
+        F: Fn(&AuditEntry) + Send + Sync + 'static,
+    {
+        self.audit_logger = Some(Arc::new(logger));
+    }
+
+    /// Re-read the document this ACL was loaded from.
+    ///
+    /// # Errors
+    ///
+    /// Propagates parse and validation failures from [`Self::load`].
+    pub fn reload(&mut self) -> Result<(), ModuleError> {
+        let Some(path) = self.source_path.clone() else {
+            return Ok(());
+        };
+        let next = Self::load(path)?;
+        self.rules = next.rules;
+        self.default_effect = next.default_effect;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn default_effect(&self) -> &'static str {
+        match self.default_effect {
+            ACLEffect::Allow => "allow",
+            ACLEffect::Deny => "deny",
+        }
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> &[ACLRule] {
+        &self.rules
+    }
+
+    /// Project this ACL into Core's legacy `ACL` value for `Executor::set_acl`
+    /// while both call paths exist during the 0.35 bridge.
+    #[cfg(feature = "cli")]
+    #[must_use]
+    pub fn to_core_acl(&self) -> apcore::ACL {
+        let rules = self
+            .rules
+            .iter()
+            .map(|rule| {
+                let mut core_rule = apcore::ACLRule::new(
+                    rule.callers.clone(),
+                    rule.targets.clone(),
+                    match rule.effect {
+                        ACLEffect::Allow => "allow",
+                        ACLEffect::Deny => "deny",
+                    },
+                );
+                core_rule.description = rule.description.clone();
+                core_rule.conditions = rule.conditions.clone();
+                core_rule
+            })
+            .collect();
+        apcore::ACL::new(
+            rules,
+            match self.default_effect {
+                ACLEffect::Allow => "allow",
+                ACLEffect::Deny => "deny",
+            },
+            None,
+        )
+    }
+
+    /// Structured access check (and one audit entry per call).
     #[must_use]
     pub fn check_access(
+        &self,
+        caller_id: Option<&str>,
+        target_id: &str,
+        context: Option<&Context<Value>>,
+        inputs: Option<&Value>,
+    ) -> ACLDecision {
+        let decision = self.check_access_inner(caller_id, target_id, context, inputs);
+        self.emit_audit(caller_id, target_id, context, &decision);
+        decision
+    }
+
+    fn emit_audit(
+        &self,
+        caller_id: Option<&str>,
+        target_id: &str,
+        context: Option<&Context<Value>>,
+        decision: &ACLDecision,
+    ) {
+        let Some(logger) = self.audit_logger.as_ref() else {
+            return;
+        };
+        let identity = context.and_then(|ctx| ctx.identity.as_ref());
+        let entry = AuditEntry {
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            caller_id: caller_id.unwrap_or(EXTERNAL_CALLER).to_string(),
+            target_id: target_id.to_string(),
+            decision: match decision.access {
+                ACLEffect::Allow => "allow",
+                ACLEffect::Deny => "deny",
+            }
+            .to_string(),
+            reason: decision.reason.clone(),
+            matched_rule: decision
+                .matched_rule_index
+                .and_then(|index| self.rules.get(index))
+                .and_then(|rule| rule.description.clone()),
+            matched_rule_index: decision.matched_rule_index,
+            identity_type: identity.map(|identity| identity.identity_type().to_string()),
+            roles: identity.map_or_else(Vec::new, |identity| identity.roles().to_vec()),
+            call_depth: context.map(|ctx| ctx.call_chain.len()),
+            trace_id: context.map(|ctx| ctx.trace_id.clone()),
+            handler_error: None,
+            approval_required: decision.approval_required,
+        };
+        logger(&entry);
+    }
+
+    fn check_access_inner(
         &self,
         caller_id: Option<&str>,
         target_id: &str,

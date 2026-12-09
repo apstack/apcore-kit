@@ -5,7 +5,7 @@
  */
 
 import * as fs from "node:fs";
-import { Config } from "apcore-js/config";
+import { Config } from "../config/index.js";
 import yaml from "js-yaml";
 import { warn as logWarn } from "./logger.js";
 

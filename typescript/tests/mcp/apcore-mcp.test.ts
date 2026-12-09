@@ -221,10 +221,10 @@ describe("APCoreMCP", () => {
   // ── Extensions dir error ────────────────────────────────────────────────
 
   describe("extensions dir resolution", () => {
-    it("throws descriptive error when apcore-js not installed", async () => {
+    it("throws descriptive error for a missing extensions directory", async () => {
       const mcp = new APCoreMCP("./nonexistent-extensions");
 
-      await expect(mcp.serve()).rejects.toThrow(/Failed to create Registry/);
+      await expect((mcp as unknown as { _resolveBackend(): Promise<unknown> })._resolveBackend()).rejects.toThrow(/Extensions root does not exist|Failed to create Registry/);
     });
   });
 

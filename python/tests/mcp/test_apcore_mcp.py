@@ -111,20 +111,19 @@ class TestAPCoreMCPInit:
         assert mcp.executor is executor
 
     def test_from_extensions_dir(self) -> None:
-        mock_registry = MagicMock(spec=["list", "get_definition", "discover"])
+        mock_registry = MagicMock(spec=["list", "get_definition"])
         mock_registry.list.return_value = []
-        with patch("apcore.discovery.Registry", return_value=mock_registry) as mock_cls:
+        with patch("apcore_kit.toolkit.create_discovery_registry", return_value=mock_registry) as mock_cls:
             mcp = APCoreMCP("/tmp/extensions")
-            mock_cls.assert_called_once_with(extensions_dir="/tmp/extensions")
-            mock_registry.discover.assert_called_once()
+            mock_cls.assert_called_once_with(["/tmp/extensions"])
             assert mcp.registry is mock_registry
 
     def test_from_path_object(self, tmp_path) -> None:
         extensions = tmp_path / "extensions"
         mock_registry = StubRegistry()
-        with patch("apcore.discovery.Registry", return_value=mock_registry) as mock_cls:
+        with patch("apcore_kit.toolkit.create_discovery_registry", return_value=mock_registry) as mock_cls:
             APCoreMCP(extensions)
-            mock_cls.assert_called_once_with(extensions_dir=str(extensions))
+            mock_cls.assert_called_once_with([extensions])
 
     def test_custom_name(self) -> None:
         mcp = APCoreMCP(StubRegistry(), name="my-server")

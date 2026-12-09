@@ -26,8 +26,8 @@ function makeRegistry(): Registry {
   };
 }
 
-function makeApp(callAsync = vi.fn().mockResolvedValue({ result: "ok" })): Express {
-  const { app } = new A2AServerFactory().create(
+async function makeApp(callAsync = vi.fn().mockResolvedValue({ result: "ok" })): Promise<Express> {
+  const { app } = await new A2AServerFactory().create(
     makeRegistry(),
     { callAsync },
     { name: "Legacy Agent", description: "d", version: "1", url: "http://localhost" },
@@ -54,7 +54,7 @@ function explorerSendBody(): Record<string, unknown> {
 
 describe("A2A 0.3 compatibility", () => {
   it("accepts the Explorer's message/send with no A2A-Version header", async () => {
-    const res = await request(makeApp()).post("/").send(explorerSendBody());
+    const res = await request(await makeApp()).post("/").send(explorerSendBody());
 
     expect(res.status).toBe(200);
     // Before legacyCompat + the 0.3 interface entry this was -32009
@@ -64,7 +64,7 @@ describe("A2A 0.3 compatibility", () => {
   });
 
   it("accepts the A2AClient's tasks/get with no A2A-Version header", async () => {
-    const app = makeApp();
+    const app = await makeApp();
     const created = await request(app).post("/").send(explorerSendBody());
     const taskId = created.body.result.id as string;
 
@@ -77,7 +77,7 @@ describe("A2A 0.3 compatibility", () => {
   });
 
   it("still serves the A2A 1.0 method names", async () => {
-    const res = await request(makeApp())
+    const res = await request(await makeApp())
       .post("/")
       .set("A2A-Version", "1.0")
       .send({
@@ -99,7 +99,7 @@ describe("A2A 0.3 compatibility", () => {
   });
 
   it("advertises both protocol versions on the same JSONRPC binding", async () => {
-    const res = await request(makeApp()).get("/.well-known/agent-card.json");
+    const res = await request(await makeApp()).get("/.well-known/agent-card.json");
 
     const interfaces = res.body.supportedInterfaces as {
       protocolBinding: string;
@@ -122,7 +122,7 @@ describe("A2A version negotiation", () => {
     ["SendMessage", 0], ["message/send", 0], ["SendMessage", ""], ["message/send", ""],
   ])("rejects an unsupported version of %s with request ID %j without side effects", async (method, id) => {
     const callAsync = vi.fn().mockResolvedValue({ result: "ok" });
-    const app = makeApp(callAsync);
+    const app = await makeApp(callAsync);
     const body = explorerSendBody();
     const response = await request(app).post("/").set("A2A-Version", "99.0").send({ ...body, method, id });
 
@@ -135,7 +135,7 @@ describe("A2A version negotiation", () => {
   });
 
   it("accepts an empty A2A-Version header on the legacy send and get routes", async () => {
-    const app = makeApp();
+    const app = await makeApp();
     const sent = await request(app).post("/").set("A2A-Version", "").send(explorerSendBody());
     expect(sent.body.error).toBeUndefined();
     const taskId = sent.body.result.id;

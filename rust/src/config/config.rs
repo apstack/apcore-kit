@@ -121,6 +121,27 @@ fn parse_env_scalar(raw: &str) -> Value {
     Value::String(raw.to_string())
 }
 
+/// Environment-variable style for a registered namespace.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EnvStyle {
+    Nested,
+    Flat,
+    #[default]
+    Auto,
+}
+
+/// Registration descriptor for a host namespace.
+#[derive(Debug, Clone, Default)]
+pub struct NamespaceRegistration {
+    pub name: String,
+    pub env_prefix: Option<String>,
+    pub defaults: Option<Value>,
+    pub schema: Option<Value>,
+    pub env_style: EnvStyle,
+    pub max_depth: usize,
+    pub env_map: Option<HashMap<String, String>>,
+}
+
 /// Self-contained configuration bus supporting YAML loading, `APCORE_*` env overrides,
 /// dot-path reads/writes, and namespace registration.
 #[derive(Debug, Clone)]
@@ -317,6 +338,61 @@ impl Config {
             obj.entry(normalized).or_insert(defaults);
         }
         Ok(())
+    }
+
+    /// Load the configuration file named by `APCORE_CONFIG_FILE`, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ModuleError`] when the configured file exists but is not a
+    /// valid YAML mapping.
+    pub fn discover() -> Result<Self, ModuleError> {
+        let Some(path) = std::env::var("APCORE_CONFIG_FILE")
+            .ok()
+            .filter(|p| !p.is_empty())
+        else {
+            return Ok(Self::new());
+        };
+        let path = PathBuf::from(path);
+        if !path.exists() {
+            return Ok(Self::new());
+        }
+        let raw = std::fs::read_to_string(&path).map_err(|error| {
+            ModuleError::new(
+                ErrorCode::ConfigNotFound,
+                format!("Failed to read config file '{}': {error}", path.display()),
+            )
+        })?;
+        let parsed: Value = serde_yaml_ng::from_str(&raw).map_err(|error| {
+            ModuleError::new(
+                ErrorCode::ConfigInvalid,
+                format!("Invalid YAML in '{}': {error}", path.display()),
+            )
+        })?;
+        if !parsed.is_object() {
+            return Err(ModuleError::new(
+                ErrorCode::ConfigInvalid,
+                "Configuration document root must be a YAML mapping",
+            ));
+        }
+        let root = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Ok(Self::from_value(parsed).with_project_root(root))
+    }
+
+    pub fn register_namespace_full(
+        &mut self,
+        registration: NamespaceRegistration,
+    ) -> Result<(), ModuleError> {
+        let defaults = registration.defaults.unwrap_or(Value::Object(Map::new()));
+        self.register_namespace(registration.name, defaults)
+    }
+
+    #[must_use]
+    pub fn registered_namespaces(&self) -> Vec<&str> {
+        self.namespaces.keys().map(String::as_str).collect()
     }
 
     #[must_use]

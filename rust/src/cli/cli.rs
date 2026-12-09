@@ -1942,7 +1942,7 @@ async fn run_module_dispatch(
             // fire in-process. `arguments`-scoped rules go inert the same way
             // without the projection.
             let gate_ctx = crate::cli::acl_cmd::delegated_gate_context();
-            let projection = apcore::acl::GovernanceProjection::from_arguments(&input_value);
+            let projection = apcore::GovernanceProjection::from_arguments(&input_value);
             // `caller_id` is deliberately not passed: apcore makes it
             // unsettable by callers, and a top-level CLI call is always
             // `@external` (FE-14 section 4.3 / section 7 rule 2).

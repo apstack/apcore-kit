@@ -7,13 +7,20 @@ import logging
 import os
 import sys
 
-from apcore.events.emitter import ApCoreEvent
-from apcore.events.subscribers import StdoutSubscriber
-from apcore.observability.tracing import Span, StdoutExporter
-
 from apcore_kit.mcp import APCoreMCP, serve
+from apcore_kit.runtime import ApCoreEvent
 from tests.mcp.conftest import ModuleDescriptor
 from tests.mcp.test_serve_params import StubRegistry
+
+
+class _StdoutNoiseSubscriber:
+    """In-memory diagnostic subscriber that writes directly to ``stdout``."""
+
+    subscriber_type = "stdio-noise"
+    subscriber_id = "stdio-noise"
+
+    async def on_event(self, event: ApCoreEvent) -> None:
+        print(f"event-noise {event.event_type}")
 
 host_logger = logging.getLogger("held-stdout-host")
 host_logger.setLevel(logging.INFO)
@@ -36,8 +43,8 @@ class NoisyExecutor:
         sys.stdout.write("business-write\n")
         os.write(1, b"raw-fd-write\n")
         host_logger.info("held-host-log")
-        StdoutExporter().export(Span(trace_id="test-trace", name="trace-noise", start_time=0.0))
-        await StdoutSubscriber().on_event(ApCoreEvent("event-noise", module_id, "now", "info", {}))
+        print("trace-noise")
+        await _StdoutNoiseSubscriber().on_event(ApCoreEvent("event-noise", module_id, "now", "info", {}))
 
         async def background() -> None:
             await asyncio.sleep(0)

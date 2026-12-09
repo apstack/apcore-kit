@@ -255,7 +255,7 @@ def test_delegated_task_ownership_uses_subject_and_current_scope():
     from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
     from a2a.types import ListTasksRequest
     from apcore import Executor, Registry
-    from apcore.acl import ACL, ACLRule
+    from apcore import ACL, ACLRule
 
     class Module:
         description = "Return the operation result"

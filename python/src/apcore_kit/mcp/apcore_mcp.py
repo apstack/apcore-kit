@@ -65,8 +65,7 @@ def _load_config_bus_overrides(
     config_acl: object | None = None
     scalars: dict[str, object] = {}
     try:
-        from apcore.config import Config
-        from apcore.pipeline_config import build_strategy_from_config
+        from apcore_kit.config import Config, build_strategy_from_config
     except ImportError as exc:
         logger.debug("Config Bus not available, skipping: %s", exc)
         return {
@@ -87,9 +86,18 @@ def _load_config_bus_overrides(
     if load_pipeline:
         pipeline_config = config.get("mcp.pipeline")
         if pipeline_config and isinstance(pipeline_config, dict) and build_strategy_from_config is not None:
-            pipeline_strategy = build_strategy_from_config(pipeline_config, registry=registry)
+            # Governed Assembly Mode is mandatory for MCP: invalid YAML, unknown
+            # strategies, and PEP-weakening step edits always fail fast here.
+            pipeline_strategy = build_strategy_from_config(
+                pipeline_config,
+                registry=registry,
+                governed=True,
+            )
             if strategy:
-                logger.warning("YAML pipeline config overrides strategy parameter")
+                logger.warning(
+                    "Both an explicit strategy and a YAML mcp.pipeline section were supplied; "
+                    "the compiled mcp.pipeline strategy takes precedence over the strategy argument"
+                )
 
     mw_config = config.get("mcp.middleware")
     if mw_config and isinstance(mw_config, list):
@@ -504,7 +512,7 @@ class APCoreMCP:
         # explicit from_openapi()/openapi_backend() call required.
         openapi_config: Any | None = None
         try:
-            from apcore.config import Config
+            from apcore_kit.config import Config
 
             _config = Config.load()
             if _config:
@@ -524,10 +532,9 @@ class APCoreMCP:
 
             backend: Any = build_openapi_backend_from_config(openapi_config)
         elif isinstance(extensions_dir_or_backend, str | Path):
-            from apcore.discovery import Registry
+            from apcore_kit.toolkit import create_discovery_registry
 
-            backend = Registry(extensions_dir=str(extensions_dir_or_backend))
-            backend.discover()
+            backend = create_discovery_registry([extensions_dir_or_backend])
             if openapi_config:
                 from apcore_kit.mcp.openapi_backend import build_openapi_backend_from_config
 
@@ -610,12 +617,8 @@ class APCoreMCP:
         self._usage_collector: Any = None
         resolved_metrics: MetricsExporter | None
         if observability or metrics_collector is True:
-            from apcore.observability import (
-                MetricsCollector,
-                MetricsMiddleware,
-                UsageCollector,
-                UsageMiddleware,
-            )
+            from apcore.perception import UsageCollector, UsageMiddleware
+            from apcore_kit.ops import MetricsCollector, MetricsMiddleware
 
             mc: MetricsExporter
             if metrics_collector is True or metrics_collector is None or metrics_collector is False:
@@ -741,7 +744,7 @@ class APCoreMCP:
 
         async_bridge: Any = None
         if self._async_tasks:
-            from apcore.async_task import AsyncTaskManager
+            from apcore_kit.runtime import AsyncTaskManager
 
             from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
 
@@ -871,7 +874,9 @@ class APCoreMCP:
             return extra_routes
         from apcore_kit.mcp.explorer import create_usage_routes
 
-        extra_routes.extend(create_usage_routes(self._usage_collector, prefix=explorer_prefix))
+        extra_routes.extend(
+            create_usage_routes(self._usage_collector, prefix=explorer_prefix, module_ids=self._registry.list())
+        )
         return extra_routes
 
     def _build_serve_coro(

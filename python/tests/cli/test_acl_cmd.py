@@ -14,7 +14,8 @@ from unittest.mock import MagicMock
 
 import click
 import pytest
-from apcore import ACL, Executor, Registry, module
+from apcore import Executor, Registry, module
+from apcore_kit.config import ACL
 from click.testing import CliRunner
 
 from apcore_kit.cli.acl_cmd import register_acl_command
@@ -395,7 +396,7 @@ rules:
 
     def test_sync_and_async_columns_are_not_collapsed(self, tmp_path):
         """T-ACL-18: an async-only handler must render sync=no, async=yes."""
-        from apcore import ACL as _ACL
+        from apcore_kit.config import ACL as _ACL
 
         class _AsyncOnly:
             async def evaluate(self, value, context):  # pragma: no cover - never invoked

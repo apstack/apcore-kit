@@ -613,10 +613,10 @@ mod tests {
     fn acl_template_targets_match_real_sys_module_ids() {
         use std::sync::Arc;
 
-        use apcore::config::Config;
         use apcore::executor::Executor;
+        use apcore::register_sys_modules;
         use apcore::registry::Registry;
-        use apcore::sys_modules::register_sys_modules;
+        use apcore::Config;
 
         let registry = Arc::new(Registry::new());
         let mut config = Config::default();

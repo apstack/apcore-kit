@@ -406,7 +406,7 @@ impl Sandbox {
         // in-process.
         if let Some(acl) = executor.acl.as_deref() {
             let gate_ctx = crate::cli::acl_cmd::delegated_gate_context();
-            let projection = apcore::acl::GovernanceProjection::from_arguments(&input_data);
+            let projection = apcore::GovernanceProjection::from_arguments(&input_data);
             let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
             if decision.access == "deny" {
                 return Err(ModuleExecutionError::AclDenied {
@@ -815,7 +815,7 @@ mod tests {
         // spawning the subprocess. If this regresses to "spawn anyway", this
         // test would hang or error out on subprocess machinery instead of
         // returning promptly with `AclDenied`.
-        use apcore::acl::{ACLRule, ACL};
+        use apcore::{ACLRule, ACL};
 
         let rule = ACLRule::new(
             vec!["@external".to_string()],
@@ -846,7 +846,7 @@ mod tests {
         // `_sandboxed_execute` (and fail there for an unrelated, sandbox-
         // machinery reason — there is no real `denied.module` binary to run —
         // rather than being rejected by the ACL gate).
-        use apcore::acl::{ACLRule, ACL};
+        use apcore::{ACLRule, ACL};
 
         let rule = ACLRule::new(
             vec!["@external".to_string()],

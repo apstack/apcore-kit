@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 
-use apcore::config::Config;
 use apcore::executor::Executor;
 use apcore::registry::registry::Registry;
 use axum::Router;
@@ -227,7 +226,7 @@ impl APCoreA2A {
 /// invokes the discoverer with empty roots ("use defaults"); this wrapper
 /// substitutes the roots configured on the [`BackendSource::ExtensionsDir`].
 pub(crate) struct RootedDiscoverer {
-    inner: apcore::registry::DefaultDiscoverer,
+    inner: crate::toolkit::DefaultDiscoverer,
     roots: Vec<String>,
 }
 
@@ -250,7 +249,7 @@ impl apcore::registry::Discoverer for RootedDiscoverer {
 pub(crate) async fn discover_extensions(path: &Path) -> Result<Arc<Registry>, APCoreA2AError> {
     let registry = Arc::new(Registry::new());
     let discoverer = RootedDiscoverer {
-        inner: apcore::registry::DefaultDiscoverer::new(),
+        inner: crate::toolkit::DefaultDiscoverer::new(),
         roots: vec![path.to_string_lossy().to_string()],
     };
     registry
@@ -269,11 +268,11 @@ async fn resolve_backend(
     match source {
         BackendSource::ExtensionsDir(path) => {
             let registry = discover_extensions(&path).await?;
-            let executor = Arc::new(Executor::new(registry.clone(), Config::default()));
+            let executor = Arc::new(Executor::new(registry.clone(), apcore::Config::default()));
             Ok((executor, Some(registry)))
         }
         BackendSource::Registry(registry) => {
-            let executor = Arc::new(Executor::new(registry.clone(), Config::default()));
+            let executor = Arc::new(Executor::new(registry.clone(), apcore::Config::default()));
             Ok((executor, Some(registry)))
         }
         BackendSource::Executor(executor) => Ok((executor, None)),
@@ -287,7 +286,7 @@ async fn resolve_backend(
                 *options,
             )
             .await?;
-            let executor = Arc::new(Executor::new(registry.clone(), Config::default()));
+            let executor = Arc::new(Executor::new(registry.clone(), apcore::Config::default()));
             // The owned `Arc<Registry>` is returned rather than `None` because
             // `apcore::register_sys_modules` takes an owned `Arc<Registry>`
             // while `Executor::registry()` yields only a `&Registry`. Returning
@@ -349,9 +348,11 @@ pub async fn build_app_with_auth(
     if config.sys_modules {
         match &registry {
             Some(reg) => {
-                let mut sys_config = Config::default();
-                sys_config.set("sys_modules.enabled", serde_json::json!(true));
-                match apcore::register_sys_modules(reg.clone(), &executor, &sys_config, None) {
+                let mut options = crate::ops::RegisterSysModulesOptions::default();
+                options
+                    .initial_config
+                    .insert("sys_modules.enabled".to_string(), serde_json::json!(true));
+                match crate::ops::register_sys_modules(reg, options) {
                     Ok(_) => {
                         let ids: Vec<String> =
                             reg.list(None, Some("system."), None).into_iter().collect();

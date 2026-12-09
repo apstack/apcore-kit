@@ -11,12 +11,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use apcore::acl::ACL;
 use apcore::builtin_steps::BuiltinPostValidationPolicy;
 use apcore::cancel::CancelToken;
 use apcore::context::{Context, Identity};
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::{validate_against_schema, Executor as ApcoreExecutor};
+use apcore::ACL;
 use apcore::{
     BuiltinACLCheck, BuiltinApprovalGate, BuiltinCallChainGuard, BuiltinContextCreation,
     BuiltinExecute, BuiltinInputValidation, BuiltinMiddlewareAfter, BuiltinMiddlewareBefore,
@@ -419,13 +419,12 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    use apcore::config::Config;
     use apcore::registry::registry::Registry;
 
     use crate::a2a::adapters::schema::SchemaConverter;
 
     fn agent_executor() -> ApCoreAgentExecutor {
-        let executor = ApcoreExecutor::new(Arc::new(Registry::new()), Config::default());
+        let executor = ApcoreExecutor::new(Arc::new(Registry::new()), apcore::Config::default());
         ApCoreAgentExecutor::new(
             Arc::new(executor),
             PartConverter::new(SchemaConverter::new()),

@@ -59,5 +59,6 @@ export {
   UsageSummaryModule,
   registerOpsModules,
   registerSysModules,
+  registerSysModulesSync,
 } from "./sys-modules.js";
 export type { RegisterSysModulesOptions, ReloaderLike } from "./sys-modules.js";

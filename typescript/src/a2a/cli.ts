@@ -361,7 +361,7 @@ async function runServe(values: CliValues): Promise<void> {
     );
   }
 
-  const { Registry } = await import("apcore-js/full");
+  const { Registry } = await import("apcore-js");
   let registry: ApcoreRegistry;
 
   if (extensionsDir) {
@@ -372,7 +372,8 @@ async function runServe(values: CliValues): Promise<void> {
     if (!statSync(resolved).isDirectory()) {
       fail(`Not a directory: ${resolved}`);
     }
-    registry = new Registry({ extensionsDir: resolved });
+    const { createDiscoveryRegistry } = await import("../toolkit/index.js");
+    registry = await createDiscoveryRegistry([resolved]);
   } else {
     registry = new Registry();
   }

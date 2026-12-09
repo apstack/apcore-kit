@@ -43,7 +43,9 @@ const CLASS_TO_LABEL: Record<string, string> = {
   RetryMiddleware: "retry",
   RetryHintMiddleware: "retry",
   LoggingMiddleware: "logging",
+  ObsLoggingMiddleware: "logging",
   ErrorHistoryMiddleware: "error_history",
+  ErrorHistoryPerceptionMiddleware: "error_history",
 };
 
 function labels(instances: unknown[]): string[] {

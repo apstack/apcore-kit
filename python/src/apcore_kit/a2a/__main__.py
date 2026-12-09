@@ -187,10 +187,9 @@ def _run_serve(args: argparse.Namespace, openapi: object | None = None) -> None:
         if not extensions_dir.is_dir():
             print(f"Error: Not a directory: {extensions_dir}", file=sys.stderr)
             sys.exit(1)
-        from apcore.discovery import Registry
+        from apcore_kit.toolkit import create_discovery_registry
 
-        registry = Registry(extensions_dir=str(extensions_dir))
-        registry.discover()
+        registry = create_discovery_registry([extensions_dir])
 
     # `main()` resolved this already; only a direct call needs the fallback.
     if openapi is None:

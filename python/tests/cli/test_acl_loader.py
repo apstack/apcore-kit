@@ -377,7 +377,7 @@ class TestFactoryWiring:
         assert is_acl_attached() is True
 
     def test_prebuilt_acl_instance_is_attached_verbatim(self, workdir):
-        from apcore import ACL, ACLRule
+        from apcore_kit.config import ACL, ACLRule
 
         acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
         registry = MagicMock()
@@ -651,7 +651,7 @@ class TestAuditWiring:
         alone would also pass against a rebuild that installed a callback the
         `include_denied` filter happened to drop everything through.
         """
-        from apcore import ACL as _ACL
+        from apcore_kit.config import ACL as _ACL
 
         _write_acl_dir(workdir)
         _write_audit_config(workdir, enabled=False)
@@ -729,7 +729,7 @@ class TestAuditWiring:
 
     def test_embedder_supplied_acl_is_attached_unchanged(self, workdir, audit_path):
         """T-ACL-27c: identity, not equivalence — so it retains `reload()`."""
-        from apcore import ACL as _ACL
+        from apcore_kit.config import ACL as _ACL
 
         acl_dir = _write_acl_dir(workdir)
         supplied = _ACL.load(str(acl_dir / "global_acl.yaml"))

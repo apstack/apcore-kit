@@ -15,8 +15,8 @@
 
 use std::sync::Mutex;
 
-use apcore::acl::{GovernanceProjection, ACL};
 use apcore::{Context, Identity};
+use apcore::{GovernanceProjection, ACL};
 use clap::{Arg, ArgAction, Command};
 use serde_json::{Map, Value};
 
@@ -33,7 +33,7 @@ use crate::cli::{EXIT_ACL_DENIED, EXIT_CONFIG_NOT_FOUND, EXIT_INVALID_INPUT, EXI
 /// always `@external`. The CLI MUST NOT fabricate a `caller_id`; doing so
 /// would let any user assume any module's identity by passing a flag (spec
 /// section 4.3 / section 7 rule 2).
-pub const DEFAULT_CALLER: &str = apcore::acl::EXTERNAL_CALLER;
+pub const DEFAULT_CALLER: &str = apcore::EXTERNAL_CALLER;
 
 /// Default `Identity.type` when `--identity-id` is given without
 /// `--identity-type`.
@@ -903,7 +903,7 @@ fn resolve_acl_format(sub_m: &clap::ArgMatches, allowed: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apcore::acl::{ACLRule, ApprovalRequirement};
+    use apcore::{ACLRule, ApprovalRequirement};
 
     fn rule(callers: &[&str], targets: &[&str], effect: &str) -> ACLRule {
         ACLRule::new(
@@ -1375,6 +1375,7 @@ mod tests {
             policy_strict: false,
             all_control_modules_require_approval: false,
             unprotected_control_surface: false,
+            governed_assembly: false,
         };
         let out = render_status_table(&state, Some("./acl/global_acl.yaml"));
         for label in [

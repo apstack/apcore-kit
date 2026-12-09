@@ -131,7 +131,7 @@ def test_serve_zero_modules_exits_1(tmp_path, capsys):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls:
         mock_reg = MagicMock()
         mock_reg.list.return_value = []
         mock_registry_cls.return_value = mock_reg
@@ -185,7 +185,7 @@ def test_serve_auth_bearer_missing_key_exits_1(tmp_path, capsys, monkeypatch):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module"]
         mock_registry_cls.return_value = mock_reg
@@ -222,7 +222,7 @@ def test_serve_auth_bearer_with_key(tmp_path, monkeypatch):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module"]
         mock_registry_cls.return_value = mock_reg
@@ -258,7 +258,7 @@ def test_serve_auth_bearer_with_jwt_secret_env(tmp_path, monkeypatch, capsys):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module"]
         mock_registry_cls.return_value = mock_reg
@@ -297,7 +297,7 @@ def test_serve_runtime_error_exits_2(tmp_path, capsys):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module"]
         mock_registry_cls.return_value = mock_reg
@@ -335,7 +335,7 @@ def test_serve_keyboard_interrupt_exits_0(tmp_path):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module"]
         mock_registry_cls.return_value = mock_reg
@@ -375,7 +375,7 @@ def test_serve_calls_serve_with_correct_args(tmp_path):
         log_level="debug",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module", "other.module"]
         mock_registry_cls.return_value = mock_reg
@@ -427,7 +427,7 @@ def test_serve_default_url_constructed_from_host_port(tmp_path):
         log_level="info",
     )
 
-    with patch("apcore.discovery.Registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
+    with patch("apcore_kit.toolkit.create_discovery_registry") as mock_registry_cls, patch("apcore_kit.a2a.serve") as mock_serve:
         mock_reg = MagicMock()
         mock_reg.list.return_value = ["my.module"]
         mock_registry_cls.return_value = mock_reg

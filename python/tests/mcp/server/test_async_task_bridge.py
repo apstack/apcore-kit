@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from apcore import Context, Identity
-from apcore.async_task import AsyncTaskManager, TaskInfo, TaskStatus
+from apcore_kit.runtime import AsyncTaskManager, TaskInfo, TaskStatus
 from apcore.errors import ACLDeniedError, TaskLimitExceededError
 
 from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
@@ -465,7 +465,7 @@ async def test_submit_tool_accepts_null_and_empty_arguments(value: object) -> No
 @pytest.mark.asyncio
 async def test_scoped_background_task_rechecks_owner_and_current_access() -> None:
     from apcore import Context, Executor, Identity, Registry
-    from apcore.acl import ACL, ACLRule
+    from apcore import ACL, ACLRule
 
     class Module:
         description = "Return the operation result"

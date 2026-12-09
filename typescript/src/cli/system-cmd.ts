@@ -7,7 +7,7 @@
  */
 
 import { Command } from "commander";
-import { Config } from "apcore-js/config";
+import { Config } from "../config/index.js";
 import { checkApproval } from "./approval.js";
 import type { Executor, ModuleDescriptor } from "./cli.js";
 import { policyErrorDiagnostic } from "./error-output.js";

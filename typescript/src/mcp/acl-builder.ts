@@ -110,6 +110,8 @@ export interface AclConfigRule {
   approval?: string;
 }
 
+import { ACL } from "../config/index.js";
+
 export interface AclConfigSection {
   default_effect?: string;
   rules?: AclConfigRule[];
@@ -142,31 +144,6 @@ export async function buildAclFromConfig(
   const hasDefault = cfg.default_effect !== undefined;
   if (!hasRules && !hasDefault) {
     return null; // Empty config section — treat as no ACL
-  }
-
-  let apcore: Record<string, unknown>;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    apcore = (await import("apcore-js")) as any;
-  } catch (err) {
-    throw new Error(
-      `Config Bus 'mcp.acl' requires apcore-js>=0.18 with ACL support: ${
-        (err as Error).message
-      }`,
-    );
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ACL = (apcore.ACL ?? (apcore as any).default?.ACL) as
-    | {
-        new (
-          rules: AclConfigRule[],
-          defaultEffect?: string,
-        ): unknown;
-      }
-    | undefined;
-  if (!ACL) {
-    throw new Error("apcore-js does not export ACL");
   }
 
   const defaultEffect = (cfg.default_effect ?? "deny") as string;
@@ -256,7 +233,7 @@ export async function buildAclFromConfig(
     // message names "Rule 0" (its index within the throwaway list), which the
     // bridge prefix corrects to the real position.
     try {
-      new ACL([rule], defaultEffect);
+      new ACL({ rules: [rule as never], defaultEffect: defaultEffect as "allow" | "deny" });
     } catch (err) {
       throw wrapAclRuleError(err, `mcp.acl.rules[${idx}]`);
     }
@@ -264,7 +241,7 @@ export async function buildAclFromConfig(
   }
 
   try {
-    const acl = new ACL(rules, defaultEffect);
+    const acl = new ACL({ rules: rules as never, defaultEffect: defaultEffect as "allow" | "deny" });
     // Cross-language parity: the spec's `## Contract: build_acl_from_config`
     // Properties row states "logs at INFO on success" as a cross-language
     // guarantee. Only the Python bridge did this before now — TypeScript and

@@ -148,7 +148,7 @@ fn names_a_spec(merged: &serde_json::Map<String, Value>) -> bool {
 #[cfg(feature = "openapi")]
 fn openapi_config_section() -> Option<Value> {
     crate::a2a::server::factory::register_a2a_namespace();
-    let config = match apcore::config::Config::discover() {
+    let config = match crate::config::Config::discover() {
         Ok(config) => config,
         Err(error) => {
             // Not fatal: with no readable config there is simply no Config Bus
@@ -162,6 +162,7 @@ fn openapi_config_section() -> Option<Value> {
     config
         .get("apcore-a2a.openapi")
         .filter(|value| !value.is_null())
+        .cloned()
 }
 
 /// Resolve the OpenAPI backend settings, CLI flags over Config Bus.

@@ -12,6 +12,9 @@
  * and the matching middleware installed via `executor.use()`.
  */
 
+import { UsageCollector, UsageMiddleware } from "apcore-js/perception";
+
+import { MetricsCollector, MetricsMiddleware } from "../../ops/index.js";
 import type { MetricsExporter } from "./transport.js";
 
 /** Duck-typed collector shapes returned from apcore-js. */
@@ -86,65 +89,38 @@ export async function installObservability(
     return stack;
   }
 
-  let apcoreMod: Record<string, unknown>;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    apcoreMod = (await import("apcore-js/observability")) as any;
-  } catch {
-    console.warn(
-      "[apcore-mcp] observability requested but apcore-js is not installed; skipping auto-wire.",
-    );
-    return stack;
-  }
-  const apcore = apcoreMod;
-
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const executorAny = executor as any;
   const useFn = typeof executorAny.use === "function" ? executorAny.use.bind(executorAny) : null;
 
   if (wantMetrics && !hasPreMetrics) {
-    const MetricsCollector =
-      (apcore.MetricsCollector as new (buckets?: number[]) => MetricsExporter) ??
-      ((apcore as Record<string, unknown>).default as Record<string, unknown> | undefined)?.["MetricsCollector"];
-    const MetricsMiddleware = apcore.MetricsMiddleware as
-      | (new (collector: unknown) => unknown)
-      | undefined;
-    if (MetricsCollector) {
-      const collector = new (MetricsCollector as new (buckets?: number[]) => MetricsExporter)(
-        obsObj?.buckets,
+    const collector = new MetricsCollector(obsObj?.buckets);
+    stack.metricsCollector = collector;
+    if (useFn) {
+      const mw = new MetricsMiddleware(collector);
+      useFn(mw);
+      stack.middleware.push(mw);
+    } else {
+      console.warn(
+        "[apcore-mcp] Executor does not expose .use() — MetricsMiddleware not installed.",
       );
-      stack.metricsCollector = collector;
-      if (MetricsMiddleware && useFn) {
-        const mw = new MetricsMiddleware(collector);
-        useFn(mw);
-        stack.middleware.push(mw);
-      } else if (!useFn) {
-        console.warn(
-          "[apcore-mcp] Executor does not expose .use() — MetricsMiddleware not installed.",
-        );
-      }
     }
   }
 
   if (wantUsage) {
-    const UsageCollector = apcore.UsageCollector as
-      | (new (retentionHours?: number) => unknown)
-      | undefined;
-    const UsageMiddleware = apcore.UsageMiddleware as
-      | (new (collector: unknown) => unknown)
-      | undefined;
-    if (UsageCollector) {
-      const collector = new UsageCollector(obsObj?.retentionHours);
-      stack.usageCollector = collector;
-      if (UsageMiddleware && useFn) {
-        const mw = new UsageMiddleware(collector);
-        useFn(mw);
-        stack.middleware.push(mw);
-      } else if (!useFn) {
-        console.warn(
-          "[apcore-mcp] Executor does not expose .use() — UsageMiddleware not installed.",
-        );
-      }
+    const windowMs = obsObj?.retentionHours
+      ? obsObj.retentionHours * 60 * 60 * 1000
+      : undefined;
+    const collector = new UsageCollector(windowMs !== undefined ? { windowMs } : {});
+    stack.usageCollector = collector;
+    if (useFn) {
+      const mw = new UsageMiddleware(collector);
+      useFn(mw);
+      stack.middleware.push(mw);
+    } else {
+      console.warn(
+        "[apcore-mcp] Executor does not expose .use() — UsageMiddleware not installed.",
+      );
     }
   }
 

@@ -47,11 +47,11 @@ def _resolve_registry_and_executor(
     """
     # Path shortcut: "./extensions" → Registry + discover + Executor
     if isinstance(registry_or_executor, str | Path):
-        from apcore.discovery import Registry
         from apcore.executor import Executor
 
-        registry = Registry(extensions_dir=str(registry_or_executor))
-        registry.discover()
+        from apcore_kit.toolkit import create_discovery_registry
+
+        registry = create_discovery_registry([registry_or_executor])
         return registry, Executor(registry)
 
     has_list = hasattr(registry_or_executor, "list")

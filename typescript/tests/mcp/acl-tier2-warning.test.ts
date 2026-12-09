@@ -1,3 +1,4 @@
+import { ACL as KitACL } from "../../src/config/index.js";
 /**
  * FR-ACL-004 / PROTOCOL_SPEC §6.2.1 tier 2: rules that load cleanly and can
  * protect nothing.
@@ -63,13 +64,13 @@ describe("asyncServe() wires ACL.validateRules() into a startup warning", () => 
   it("logs the tier-2 warning for a real inert ACL rule", async () => {
     const apcore = await import("apcore-js");
     const registry = new apcore.Registry();
-    const acl = new apcore.ACL(
+    const acl = new KitACL({
       // ["$not", "*"] has legal §6.2.1 arity — exactly one operand — and
       // matches nothing: the identical fail-open the shape closure does not
       // catch, which is exactly what tier 2 exists to report.
-      [{ callers: ["*"], targets: ["$not", "*"], effect: "deny", description: "" }] as never,
-      "allow",
-    );
+      rules: [{ callers: ["*"], targets: ["$not", "*"], effect: "deny", description: "" }] as never,
+      defaultEffect: "allow",
+    });
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const app = await asyncServe(registry as never, { acl: acl as never });
@@ -87,10 +88,10 @@ describe("asyncServe() wires ACL.validateRules() into a startup warning", () => 
   it("logs nothing when every rule is well-formed and matches something", async () => {
     const apcore = await import("apcore-js");
     const registry = new apcore.Registry();
-    const acl = new apcore.ACL(
-      [{ callers: ["*"], targets: ["*"], effect: "allow", description: "" }] as never,
-      "deny",
-    );
+    const acl = new KitACL({
+      rules: [{ callers: ["*"], targets: ["*"], effect: "allow", description: "" }] as never,
+      defaultEffect: "deny",
+    });
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const app = await asyncServe(registry as never, { acl: acl as never });

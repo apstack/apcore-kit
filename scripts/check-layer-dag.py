@@ -28,7 +28,33 @@ FORBIDDEN_LAYERS: dict[str, set[str]] = {
     "config": {"runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"},
     "runtime": {"config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"},
     "ops": {"toolkit", "packs", "app", "mcp", "a2a", "cli", "prometheus-server"},
+    "toolkit": {"runtime", "ops", "packs", "app", "mcp", "a2a", "cli"},
+    "packs": {"config", "runtime", "ops", "app", "mcp", "a2a", "cli"},
+    "app": {"packs", "mcp", "a2a", "cli"},
+    "mcp": {"a2a", "cli", "packs", "app"},
+    "a2a": {"mcp", "cli", "packs", "app"},
+    "cli": {"mcp", "a2a", "packs", "app"},
 }
+
+# Modules the 0.35 migration ledger moves out of Core. Kit must not import them.
+MIGRATED_APCORE_MODULES: frozenset[str] = frozenset(
+    {
+        "acl",
+        "acl_handlers",
+        "acl_loader",
+        "async_task",
+        "bindings",
+        "compiler",
+        "config",
+        "discovery",
+        "events",
+        "extensions",
+        "full",
+        "observability",
+        "pipeline_config",
+        "sys_modules",
+    }
+)
 
 RETIRED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("FileOverridesStore", re.compile(r"\bFileOverridesStore\b")),
@@ -82,6 +108,8 @@ def _resolve_python_relative_layer(path: Path, level: int, module: str | None) -
 def check_python_layer(layer: str, violations: list[str]) -> None:
     layer_dir = REPO_ROOT / "python" / "src" / "apcore_kit" / layer
     if not layer_dir.exists():
+        if layer == "packs":
+            return
         violations.append(f"[python] missing layer directory: {layer_dir}")
         return
 
@@ -128,6 +156,16 @@ def check_python_layer(layer: str, violations: list[str]) -> None:
                             violations.append(
                                 f"[python private core] {rel}:{node.lineno} imports private '{mod}.{alias.name}'"
                             )
+                if len(parts) >= 2 and parts[0] == "apcore" and parts[1] in MIGRATED_APCORE_MODULES:
+                    violations.append(
+                        f"[python migrated-out] {rel}:{node.lineno} imports migrated module '{mod}'"
+                    )
+                if parts == ["apcore"]:
+                    for alias in node.names:
+                        if alias.name in {"Config", "ACL", "ACLRule", "AsyncTaskManager", "BindingLoader"}:
+                            violations.append(
+                                f"[python migrated-out] {rel}:{node.lineno} imports migrated symbol '{alias.name}' from apcore"
+                            )
 
         check_text_hygiene(rel, text, violations)
 
@@ -135,6 +173,8 @@ def check_python_layer(layer: str, violations: list[str]) -> None:
 def check_typescript_layer(layer: str, violations: list[str]) -> None:
     layer_dir = REPO_ROOT / "typescript" / "src" / layer
     if not layer_dir.exists():
+        if layer == "packs":
+            return
         violations.append(f"[typescript] missing layer directory: {layer_dir}")
         return
 
@@ -147,6 +187,12 @@ def check_typescript_layer(layer: str, violations: list[str]) -> None:
         for lineno, line in enumerate(text.splitlines(), start=1):
             for match in import_re.finditer(line):
                 spec = match.group(1)
+                if spec.startswith("apcore-js/"):
+                    migrated = spec[len("apcore-js/"):].split("/", 1)[0]
+                    if migrated in MIGRATED_APCORE_MODULES:
+                        violations.append(
+                            f"[ts migrated-out] {rel}:{lineno} imports migrated module '{spec}'"
+                        )
                 for forb in forbidden:
                     if spec == f"apcore-kit/{forb}" or spec.startswith(f"apcore-kit/{forb}/"):
                         violations.append(f"[ts DAG] {rel}:{lineno} imports forbidden layer '{forb}' via '{spec}'")
@@ -166,6 +212,8 @@ def _strip_rust_comments(text: str) -> str:
 def check_rust_layer(layer: str, violations: list[str]) -> None:
     layer_dir = REPO_ROOT / "rust" / "src" / layer
     if not layer_dir.exists():
+        if layer in {"packs", "toolkit"}:
+            return
         violations.append(f"[rust] missing layer directory: {layer_dir}")
         return
 
@@ -183,6 +231,10 @@ def check_rust_layer(layer: str, violations: list[str]) -> None:
                 target = match.group(1)
                 if target in forbidden:
                     violations.append(f"[rust DAG] {rel}:{lineno} references forbidden crate layer '{target}'")
+            for match in re.finditer(r"\bapcore::([a-zA-Z0-9_]+)", line):
+                target = match.group(1)
+                if target in MIGRATED_APCORE_MODULES:
+                    violations.append(f"[rust migrated-out] {rel}:{lineno} imports migrated module 'apcore::{target}'")
 
         for match in grouped_use_re.finditer(cleaned):
             body = match.group(1)
@@ -235,7 +287,11 @@ def check_rust_cargo_features(violations: list[str]) -> None:
         return
 
     features = _parse_cargo_features(cargo_path.read_text(encoding="utf-8"))
+    # `toolkit` is unconditional and `packs` is deferred in Rust; the rest of
+    # the host and surface layers expose an explicit Cargo feature.
     for layer, forbidden in FORBIDDEN_LAYERS.items():
+        if layer in {"toolkit", "packs"}:
+            continue
         if layer not in features:
             violations.append(f"[rust Cargo.toml] missing feature '{layer}'")
             continue
@@ -292,7 +348,17 @@ def check_assets(violations: list[str]) -> None:
 
 def main() -> int:
     violations: list[str] = []
-    for layer in ("config", "runtime", "ops"):
+    for layer in (
+        "config",
+        "runtime",
+        "ops",
+        "toolkit",
+        "packs",
+        "app",
+        "mcp",
+        "a2a",
+        "cli",
+    ):
         check_python_layer(layer, violations)
         check_typescript_layer(layer, violations)
         check_rust_layer(layer, violations)

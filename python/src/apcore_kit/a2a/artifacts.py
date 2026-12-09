@@ -24,7 +24,6 @@ from apcore.builtin_steps import (
     BuiltinModuleLookup,
     BuiltinOutputValidation,
     BuiltinReturnResult,
-    _BuiltinPostValidationPolicy,
 )
 from apcore.schema.hardening import validate_schema_dict
 from pydantic import ValidationError
@@ -62,7 +61,6 @@ _OTHER_CORE_STEPS = frozenset(
         BuiltinInputValidation,
         BuiltinMiddlewareBefore,
         BuiltinMiddlewareAfter,
-        _BuiltinPostValidationPolicy,
     }
 )
 

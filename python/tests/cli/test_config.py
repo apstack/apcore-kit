@@ -256,7 +256,7 @@ class TestNoUnusedNamespaceDefaults:
     """D9-007: Orphan config keys removed from apcore-cli namespace defaults."""
 
     def test_no_unused_namespace_defaults(self):
-        from apcore.config import _GLOBAL_NS_REGISTRY
+        from apcore_kit.config.config import _GLOBAL_NS_REGISTRY
 
         import apcore_kit.cli  # noqa: F401
 
@@ -268,7 +268,7 @@ class TestNoUnusedNamespaceDefaults:
             assert key not in defaults, f"Orphan key '{key}' should not be in apcore-cli namespace defaults"
 
     def test_consumed_defaults_still_present(self):
-        from apcore.config import _GLOBAL_NS_REGISTRY
+        from apcore_kit.config.config import _GLOBAL_NS_REGISTRY
 
         import apcore_kit.cli  # noqa: F401
 

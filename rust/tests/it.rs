@@ -135,9 +135,6 @@ mod a2a_client_integration;
 mod a2a_conformance;
 
 #[cfg(feature = "a2a")]
-#[path = "a2a/event_subscriber_conformance.rs"]
-mod a2a_event_subscriber_conformance;
-
 #[cfg(feature = "a2a")]
 #[path = "a2a/integration.rs"]
 mod a2a_integration;

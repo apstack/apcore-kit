@@ -2502,7 +2502,7 @@ async fn handle_call_inherits_traceparent_trace_id() {
 
 fn make_apcore_executor() -> Arc<apcore::executor::Executor> {
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
+    let config = Arc::new(apcore::Config::default());
     Arc::new(apcore::executor::Executor::new(registry, config))
 }
 
@@ -2534,7 +2534,7 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
     }
 
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
+    let config = Arc::new(apcore::Config::default());
 
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -2592,7 +2592,7 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
     }
 
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
+    let config = Arc::new(apcore::Config::default());
 
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("async".to_string(), json!(true));

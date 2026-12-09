@@ -16,11 +16,10 @@ import { exitWith } from "./exit.js";
 import {
   Context,
   createIdentity,
-  type ACL,
-  type ACLRule,
   type Identity,
   type RuleValidationFinding,
 } from "apcore-js";
+import type { ACL, ACLRule } from "../config/index.js";
 import yaml from "js-yaml";
 import { formatCsv, formatJsonl } from "../toolkit/index.js";
 import type { Executor, GovernanceState } from "./cli.js";

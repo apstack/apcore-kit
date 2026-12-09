@@ -416,7 +416,7 @@ class TestApprovalGateEndToEnd:
         """apcore >= 0.28.0 (spec v1.28.0 §6.1.6-§6.1.8): an ACL rule may require
         a human for a call whose module annotation says ``requires_approval: false``.
         The gate then fires on a module the CLI's own pre-check skips."""
-        from apcore.acl import ACL, ACLRule
+        from apcore_kit.config import ACL, ACLRule
 
         app = self._app_with_handler()
         app.executor.set_acl(
@@ -449,7 +449,7 @@ class TestApprovalGateEndToEnd:
     def test_preflight_reports_the_acl_sourced_requirement(self):
         """§7.9.5: ``validate()`` reports the governance-effective requirement,
         which is what ``apcli validate`` forwards as ``requires_approval``."""
-        from apcore.acl import ACL, ACLRule
+        from apcore_kit.config import ACL, ACLRule
 
         app = self._app_with_handler()
         app.executor.set_acl(
@@ -472,7 +472,7 @@ class TestApprovalGateEndToEnd:
         assert app.executor.validate("git.push", {"remote": "origin", "force": True}).requires_approval is True
 
     def _acl_with_argument_scoped_rule(self):
-        from apcore.acl import ACL, ACLRule
+        from apcore_kit.config import ACL, ACLRule
 
         return ACL(
             rules=[

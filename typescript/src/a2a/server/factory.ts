@@ -9,11 +9,10 @@ import {
 } from "@a2a-js/sdk/server";
 import { jsonRpcHandler, agentCardHandler, restHandler } from "@a2a-js/sdk/server/express";
 
-import { ErrorFormatterRegistry, ErrorHistoryMiddleware } from "apcore-js";
-import { Config } from "apcore-js/config";
-import { ErrorHistory } from "apcore-js/full";
-import { ObsLoggingMiddleware } from "apcore-js/observability";
-import { registerSysModules } from "apcore-js/sys-modules";
+import { ErrorFormatterRegistry } from "apcore-js";
+import { ErrorHistory, ErrorHistoryPerceptionMiddleware as ErrorHistoryMiddleware } from "apcore-js/perception";
+import { Config } from "../../config/index.js";
+import { ObsLoggingMiddleware, registerSysModules } from "../../ops/index.js";
 
 import { registerA2aNamespace } from "../config.js";
 import type { ArtifactLinkPolicy } from "../artifact-links.js";
@@ -210,7 +209,7 @@ export class A2AServerFactory {
   private partConverter = new PartConverter(this.schemaConverter);
   private registry?: Registry;
 
-  create(
+  async create(
     registry: Registry,
     executor: {
       callAsync(
@@ -220,7 +219,7 @@ export class A2AServerFactory {
       ): Promise<Record<string, unknown>>;
     },
     opts: A2AServerCreateOptions,
-  ): { app: Express; agentCard: AgentCard } {
+  ): Promise<{ app: Express; agentCard: AgentCard }> {
     this.registry = registry;
 
     // Wire apcore system modules + observability middleware onto the executor
@@ -255,7 +254,7 @@ export class A2AServerFactory {
           sys_modules: { ...nestedSys, ...topSys, enabled: true },
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        registerSysModules(registry as any, executor as any, new Config(sysData));
+        await registerSysModules(registry as any, { config: new Config(sysData) });
       } catch (e) {
         // Continue without sys modules — but say so. A bare `catch {}` here is
         // the same defect apcore-a2a#5 was made of: an outcome nobody can

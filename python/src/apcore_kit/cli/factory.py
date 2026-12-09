@@ -122,7 +122,7 @@ def create_cli(
                       (requires apcore-toolkit).
         registry: Pre-populated apcore Registry instance. When provided, skips
                   filesystem discovery entirely. Useful for frameworks that register
-                  modules at runtime (e.g. flowvane's bridge).
+                  modules at runtime (e.g. a host framework bridge).
         executor: Pre-built apcore Executor instance. When provided alongside
                   registry, skips Executor construction. If omitted but registry
                   is provided, an Executor is built from the given registry.
@@ -338,12 +338,12 @@ def create_cli(
 
         try:
             from apcore.executor import Executor as _Executor
-            from apcore.full import Registry as _Registry
+            from apcore_kit.toolkit import create_discovery_registry
 
-            registry = _Registry(extensions_dir=ext_dir)
+            registry = create_discovery_registry([ext_dir])
             try:
                 logger.debug("Loading extensions from %s", ext_dir)
-                count = registry.discover()
+                count = len(registry.list())
                 logger.info("Initialized apcore-cli with %d modules.", count)
             except Exception as e:
                 logger.warning("Discovery failed: %s", e)

@@ -19,7 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Command } from "commander";
 import { APCore } from "apcore-js";
-import { ACL } from "apcore-js/full";
+import { ACL } from "../../src/config/index.js";
 
 import { registerAclCommand } from "../../src/cli/acl-cmd.js";
 import {

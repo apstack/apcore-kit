@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 
-from apcore import ACL, ACLRule
+from apcore_kit.config import ACL, ACLRule
 
 from apcore_kit.mcp.apcore_mcp import _warn_acl_rules_that_protect_nothing
 

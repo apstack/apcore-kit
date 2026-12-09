@@ -19,7 +19,7 @@ def test_build_empty_returns_empty_list():
 
 
 def test_build_retry_middleware_with_defaults():
-    from apcore import RetryMiddleware
+    from apcore_kit.runtime import RetryMiddleware
 
     result = build_middleware_from_config([{"type": "retry"}])
     assert len(result) == 1
@@ -27,7 +27,7 @@ def test_build_retry_middleware_with_defaults():
 
 
 def test_build_retry_middleware_with_custom_config():
-    from apcore import RetryMiddleware
+    from apcore_kit.runtime import RetryMiddleware
 
     result = build_middleware_from_config([{"type": "retry", "max_retries": 5, "base_delay_ms": 50}])
     assert len(result) == 1
@@ -35,7 +35,7 @@ def test_build_retry_middleware_with_custom_config():
 
 
 def test_build_logging_middleware():
-    from apcore.observability.context_logger import ObsLoggingMiddleware
+    from apcore_kit.ops import ObsLoggingMiddleware
 
     result = build_middleware_from_config([{"type": "logging"}])
     assert len(result) == 1
@@ -43,7 +43,7 @@ def test_build_logging_middleware():
 
 
 def test_build_error_history_middleware_with_shorthand_keys():
-    from apcore import ErrorHistoryMiddleware
+    from apcore.perception import ErrorHistoryMiddleware
 
     result = build_middleware_from_config(
         [
@@ -59,8 +59,8 @@ def test_build_error_history_middleware_with_shorthand_keys():
 
 
 def test_build_multiple_in_order():
-    from apcore import RetryMiddleware
-    from apcore.observability.context_logger import ObsLoggingMiddleware
+    from apcore_kit.runtime import RetryMiddleware
+    from apcore_kit.ops import ObsLoggingMiddleware
 
     result = build_middleware_from_config([{"type": "retry"}, {"type": "logging"}])
     assert [type(m) for m in result] == [RetryMiddleware, ObsLoggingMiddleware]
@@ -123,7 +123,8 @@ def test_middleware_none_means_no_use_calls():
 
 
 def test_middleware_applied_to_new_executor():
-    from apcore import Registry, RetryMiddleware
+    from apcore import Registry
+    from apcore_kit.runtime import RetryMiddleware
 
     registry = Registry()
     mw = RetryMiddleware()
@@ -156,7 +157,8 @@ def test_middleware_on_executor_without_use_raises():
 
 def test_apcore_mcp_reads_config_bus_middleware():
     """APCoreMCP should load middleware from Config Bus `mcp.middleware`."""
-    from apcore import Registry, RetryMiddleware
+    from apcore import Registry
+    from apcore_kit.runtime import RetryMiddleware
 
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -168,7 +170,7 @@ def test_apcore_mcp_reads_config_bus_middleware():
     fake_config = MagicMock()
     fake_config.get.side_effect = lambda key, *a, **kw: config_data.get(key)
 
-    with patch("apcore.config.Config.load", return_value=fake_config):
+    with patch("apcore_kit.config.Config.load", return_value=fake_config):
         mcp = APCoreMCP(registry)
 
     mws = list(mcp._executor._middleware_manager._middlewares)
@@ -182,8 +184,9 @@ def test_apcore_mcp_merges_config_and_constructor_middleware():
     insertion order within equal priorities — caller supplies one of each source
     and verifies both show up in the manager.
     """
-    from apcore import Registry, RetryMiddleware
-    from apcore.observability.context_logger import ObsLoggingMiddleware
+    from apcore import Registry
+    from apcore_kit.runtime import RetryMiddleware
+    from apcore_kit.ops import ObsLoggingMiddleware
 
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -194,7 +197,7 @@ def test_apcore_mcp_merges_config_and_constructor_middleware():
     fake_config.get.side_effect = lambda key, *a, **kw: config_data.get(key)
 
     user_mw = ObsLoggingMiddleware()
-    with patch("apcore.config.Config.load", return_value=fake_config):
+    with patch("apcore_kit.config.Config.load", return_value=fake_config):
         mcp = APCoreMCP(registry, middleware=[user_mw])
 
     mws = list(mcp._executor._middleware_manager._middlewares)
@@ -204,14 +207,15 @@ def test_apcore_mcp_merges_config_and_constructor_middleware():
 
 def test_apcore_mcp_no_config_bus_still_works():
     """If Config.load() returns None, constructor still accepts middleware."""
-    from apcore import Registry, RetryMiddleware
+    from apcore import Registry
+    from apcore_kit.runtime import RetryMiddleware
 
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
     user_mw = RetryMiddleware()
 
-    with patch("apcore.config.Config.load", return_value=None):
+    with patch("apcore_kit.config.Config.load", return_value=None):
         mcp = APCoreMCP(registry, middleware=[user_mw])
 
     assert user_mw in list(mcp._executor._middleware_manager._middlewares)

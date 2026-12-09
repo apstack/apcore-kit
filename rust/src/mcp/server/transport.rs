@@ -196,9 +196,9 @@ pub trait MetricsExporter: Send + Sync {
 
 /// Blanket adapter: a shared apcore [`MetricsCollector`] already exposes a
 /// `export_prometheus()` method, so wrap it directly as a `MetricsExporter`.
-impl MetricsExporter for apcore::observability::metrics::MetricsCollector {
+impl MetricsExporter for apcore::MetricsCollector {
     fn export_prometheus(&self) -> String {
-        apcore::observability::metrics::MetricsCollector::export_prometheus(self)
+        apcore::MetricsCollector::export_prometheus(self)
     }
 }
 
@@ -209,7 +209,7 @@ pub trait UsageExporter: Send + Sync {
     fn export_json(&self) -> Value;
 }
 
-impl UsageExporter for apcore::observability::usage::UsageCollector {
+impl UsageExporter for apcore::UsageCollector {
     fn export_json(&self) -> Value {
         let summaries = self.get_all_summaries();
         serde_json::json!({

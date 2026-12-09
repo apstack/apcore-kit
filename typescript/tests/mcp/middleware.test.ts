@@ -7,6 +7,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolveExecutor } from "../../src/mcp/index.js";
 import { buildMiddlewareFromConfig } from "../../src/mcp/middleware-builder.js";
+import { RetryMiddleware } from "../../src/runtime/index.js";
+import { ObsLoggingMiddleware } from "../../src/ops/index.js";
+import { ErrorHistoryPerceptionMiddleware } from "apcore-js/perception";
 import type { Executor, Registry } from "../../src/mcp/types.js";
 
 // ---------------------------------------------------------------------------
@@ -21,30 +24,26 @@ describe("buildMiddlewareFromConfig()", () => {
   });
 
   it("builds a RetryMiddleware with defaults", async () => {
-    const apcore = await import("apcore-js");
     const result = await buildMiddlewareFromConfig([{ type: "retry" }]);
     expect(result).toHaveLength(1);
-    expect(result[0]).toBeInstanceOf(apcore.RetryMiddleware);
+    expect(result[0]).toBeInstanceOf(RetryMiddleware);
   });
 
   it("builds a RetryMiddleware with custom config (snake_case keys)", async () => {
-    const apcore = await import("apcore-js");
     const result = await buildMiddlewareFromConfig([
       { type: "retry", max_retries: 5, base_delay_ms: 50 },
     ]);
     expect(result).toHaveLength(1);
-    expect(result[0]).toBeInstanceOf(apcore.RetryMiddleware);
+    expect(result[0]).toBeInstanceOf(RetryMiddleware);
   });
 
   it("builds a LoggingMiddleware", async () => {
-    const apcore = await import("apcore-js");
     const result = await buildMiddlewareFromConfig([{ type: "logging" }]);
     expect(result).toHaveLength(1);
-    expect(result[0]).toBeInstanceOf(apcore.LoggingMiddleware);
+    expect(result[0]).toBeInstanceOf(ObsLoggingMiddleware);
   });
 
   it("builds an ErrorHistoryMiddleware with shorthand keys (snake_case)", async () => {
-    const apcore = await import("apcore-js");
     const result = await buildMiddlewareFromConfig([
       {
         type: "error_history",
@@ -53,17 +52,16 @@ describe("buildMiddlewareFromConfig()", () => {
       },
     ]);
     expect(result).toHaveLength(1);
-    expect(result[0]).toBeInstanceOf(apcore.ErrorHistoryMiddleware);
+    expect(result[0]).toBeInstanceOf(ErrorHistoryPerceptionMiddleware);
   });
 
   it("preserves order across multiple entries", async () => {
-    const apcore = await import("apcore-js");
     const result = await buildMiddlewareFromConfig([
       { type: "retry" },
       { type: "logging" },
     ]);
-    expect(result[0]).toBeInstanceOf(apcore.RetryMiddleware);
-    expect(result[1]).toBeInstanceOf(apcore.LoggingMiddleware);
+    expect(result[0]).toBeInstanceOf(RetryMiddleware);
+    expect(result[1]).toBeInstanceOf(ObsLoggingMiddleware);
   });
 
   it("throws on unknown type", async () => {
@@ -171,7 +169,7 @@ describe("resolveExecutor() middleware option", () => {
   it("applies middleware to a newly-created Executor from a bare Registry", async () => {
     const apcore = await import("apcore-js");
     const registry = new apcore.Registry();
-    const mw = new apcore.RetryMiddleware();
+    const mw = new RetryMiddleware();
 
     const executor = await resolveExecutor(
       registry as unknown as Registry,

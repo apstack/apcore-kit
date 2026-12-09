@@ -117,16 +117,18 @@ export class HealthSummaryModule {
   readonly inputSchema = { type: "object", additionalProperties: false, properties: {} };
   readonly outputSchema = {
     type: "object",
-    required: ["overall_status", "total_modules", "healthy", "degraded", "error", "disabled", "modules"],
+    required: ["overall_status", "project_name", "total_modules", "healthy", "degraded", "error", "disabled", "modules"],
   };
   readonly annotations = createAnnotations({ readonly: true, idempotent: true });
 
   private readonly _health: HealthModule;
   private readonly _registry: Registry;
+  private readonly _projectName: string;
 
-  constructor(health: HealthModule, registry: Registry) {
+  constructor(health: HealthModule, registry: Registry, projectName = "apcore") {
     this._health = health;
     this._registry = registry;
+    this._projectName = projectName || "apcore";
   }
 
   execute(): Record<string, unknown> {
@@ -141,6 +143,7 @@ export class HealthSummaryModule {
     const overallStatus = counts.error > 0 ? "error" : counts.degraded > 0 ? "degraded" : "healthy";
     return {
       overall_status: overallStatus,
+      project_name: this._projectName,
       total_modules: ids.length,
       ...counts,
       modules,
@@ -622,10 +625,10 @@ function extractTsSensitiveKeys(
   return [...new Set(keys)];
 }
 
-export async function registerSysModules(
+function buildSysModules(
   registry: Registry,
   options: RegisterSysModulesOptions = {},
-): Promise<string[]> {
+): Array<{ readonly moduleId: string }> {
   const state = options.toggleState ?? new ToggleState();
   let projectName = "apcore";
   if (options.config) {
@@ -644,7 +647,7 @@ export async function registerSysModules(
   });
   const modules: Array<{ readonly moduleId: string }> = [
     health,
-    new HealthSummaryModule(health, registry),
+    new HealthSummaryModule(health, registry, projectName),
     new ManifestModule(registry, options.authorizer),
     new ManifestFullModule(registry, options.authorizer, projectName),
     new ManifestSearchModule(registry, options.authorizer),
@@ -669,11 +672,47 @@ export async function registerSysModules(
       }),
     );
   }
+  return modules;
+}
 
+export async function registerSysModules(
+  registry: Registry,
+  options: RegisterSysModulesOptions = {},
+): Promise<string[]> {
   const registered: string[] = [];
-  for (const mod of modules) {
+  for (const mod of buildSysModules(registry, options)) {
     try {
       await registry.registerInternal(mod.moduleId, mod);
+      registered.push(mod.moduleId);
+    } catch (err) {
+      throw new SysModuleRegistrationError(
+        mod.moduleId,
+        err instanceof Error ? err : new Error(String(err)),
+      );
+    }
+  }
+  return registered;
+}
+
+/**
+ * Synchronous registration for host builders that must compose system modules
+ * before publishing a card or listener. Throws when a module's `onLoad` hook is
+ * asynchronous, because a partially-registered `system.*` set is never valid.
+ */
+export function registerSysModulesSync(
+  registry: Registry,
+  options: RegisterSysModulesOptions = {},
+): string[] {
+  const registered: string[] = [];
+  for (const mod of buildSysModules(registry, options)) {
+    try {
+      const pending = registry.registerInternal(mod.moduleId, mod);
+      if (pending && typeof (pending as PromiseLike<void>).then === "function") {
+        throw new Error(
+          `System module '${mod.moduleId}' has an asynchronous onLoad hook; ` +
+            "use the default asynchronous job scheduling instead",
+        );
+      }
       registered.push(mod.moduleId);
     } catch (err) {
       throw new SysModuleRegistrationError(

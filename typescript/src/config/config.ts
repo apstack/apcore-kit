@@ -13,6 +13,25 @@ import {
   ConfigNotFoundError,
 } from "apcore-js";
 
+interface NamespaceRegistration {
+  name: string;
+  envPrefix: string;
+  defaults: Record<string, unknown>;
+  hasSchema: boolean;
+}
+
+const GLOBAL_NS_REGISTRY = new Map<string, NamespaceRegistration>();
+
+export interface ConfigNamespaceOptions {
+  name: string;
+  schema?: object | string | null;
+  envPrefix?: string | null;
+  defaults?: Record<string, unknown> | null;
+  envStyle?: string | null;
+  maxDepth?: number | null;
+  envMap?: Record<string, string> | null;
+}
+
 export interface ConfigLoadOptions {
   filePath?: string;
   env?: Record<string, string | undefined>;
@@ -148,10 +167,61 @@ export class Config {
   private _data: Record<string, unknown>;
   private readonly _namespaces = new Map<string, Record<string, unknown>>();
   private readonly _projectRoot: string;
+  private _sourcePath: string | null = null;
 
   constructor(data?: Record<string, unknown>, projectRoot?: string) {
     this._data = deepMerge(DEFAULT_DATA as Record<string, unknown>, data ?? {});
     this._projectRoot = path.resolve(projectRoot ?? process.cwd());
+  }
+
+  /**
+   * Register a host namespace. Supports both Kit's positional form and the
+   * legacy Core object form used by downstream surface packages.
+   */
+  static registerNamespace(
+    nameOrOptions: string | ConfigNamespaceOptions,
+    defaults: Record<string, unknown> = {},
+  ): void {
+    const options: ConfigNamespaceOptions =
+      typeof nameOrOptions === "string"
+        ? { name: nameOrOptions, defaults }
+        : nameOrOptions;
+    const name = options.name;
+    if (!name || typeof name !== "string") {
+      throw new ConfigError("Namespace registration requires a non-empty name");
+    }
+    if (RESERVED_NAMESPACES.has(name)) {
+      throw new ConfigNamespaceReservedError(name);
+    }
+    const envPrefix = options.envPrefix ?? name.toUpperCase().replace(/-/g, "_");
+    if (envPrefix === "APCORE") {
+      throw new ConfigNamespaceReservedError(name);
+    }
+    if (GLOBAL_NS_REGISTRY.has(name)) {
+      const existing = GLOBAL_NS_REGISTRY.get(name)!;
+      if (existing.envPrefix !== envPrefix) {
+        throw new ConfigNamespaceDuplicateError(name);
+      }
+      return;
+    }
+    GLOBAL_NS_REGISTRY.set(name, {
+      name,
+      envPrefix,
+      defaults: { ...(options.defaults ?? {}) },
+      hasSchema: options.schema != null,
+    });
+  }
+
+  static registeredNamespaces(): Array<{
+    name: string;
+    envPrefix: string | null;
+    hasSchema: boolean;
+  }> {
+    return Array.from(GLOBAL_NS_REGISTRY.values()).map((entry) => ({
+      name: entry.name,
+      envPrefix: entry.envPrefix,
+      hasSchema: entry.hasSchema,
+    }));
   }
 
   static pathTypedKeys(): ReadonlySet<string> {
@@ -162,13 +232,25 @@ export class Config {
     return this._projectRoot;
   }
 
+  /** File this configuration was loaded from, or `null` for defaults/env only. */
+  get sourcePath(): string | null {
+    return this._sourcePath;
+  }
+
   resolvePath(key: string): string | undefined {
     const raw = this.get<string>(key);
     if (typeof raw !== "string" || !raw) return undefined;
     return path.isAbsolute(raw) ? raw : path.resolve(this._projectRoot, raw);
   }
 
-  static load(options: ConfigLoadOptions = {}): Config {
+  static load(
+    optionsOrPath: ConfigLoadOptions | string = {},
+    _legacyOptions: { validate?: boolean } = {},
+  ): Config {
+    const options: ConfigLoadOptions =
+      typeof optionsOrPath === "string"
+        ? { filePath: optionsOrPath }
+        : optionsOrPath;
     const env = options.env ?? process.env;
     const resolvedPath = options.filePath ?? env.APCORE_CONFIG_FILE;
     let doc: Record<string, unknown> = {};
@@ -191,6 +273,7 @@ export class Config {
     }
 
     const cfg = new Config(doc, projectRoot);
+    cfg._sourcePath = resolvedPath ? path.resolve(resolvedPath) : null;
     for (const [key, value] of Object.entries(env)) {
       if (typeof value !== "string" || !key.startsWith("APCORE_") || key === "APCORE_CONFIG_FILE") {
         continue;
@@ -205,6 +288,21 @@ export class Config {
       }
       if (dotPath) {
         cfg.set(dotPath, parseEnvScalar(value));
+      }
+    }
+    for (const ns of GLOBAL_NS_REGISTRY.values()) {
+      const prefix = `${ns.envPrefix}_`;
+      for (const [key, value] of Object.entries(env)) {
+        if (typeof value !== "string" || !key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length).toLowerCase().replace(/__/g, ".");
+        if (!rest) continue;
+        cfg.set(`${ns.name}.${rest}`, parseEnvScalar(value));
+      }
+      const current = cfg.get(ns.name);
+      if (current === undefined) {
+        cfg.set(ns.name, { ...ns.defaults });
+      } else if (isPlainObject(current)) {
+        cfg.set(ns.name, deepMerge(ns.defaults, current as Record<string, unknown>));
       }
     }
     return cfg;

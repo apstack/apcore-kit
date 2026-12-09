@@ -30,6 +30,8 @@ macro_rules! surface_message_loggers {
 
 #[cfg(feature = "a2a")]
 pub mod a2a;
+#[cfg(feature = "app")]
+pub mod app;
 #[cfg(feature = "cli")]
 pub mod cli;
 #[cfg(feature = "config")]

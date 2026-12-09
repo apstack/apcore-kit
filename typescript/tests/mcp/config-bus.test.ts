@@ -47,8 +47,8 @@ vi.mock("../../src/mcp/server/factory.js", () => ({
 
 const loadConfigSpy = vi.fn().mockReturnValue({ get: vi.fn().mockReturnValue(null) });
 
-vi.mock("apcore-js/config", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("apcore-js/config")>();
+vi.mock("../../src/config/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/config/index.js")>();
   return {
     ...actual,
     Config: {
@@ -191,7 +191,7 @@ describe("MCP project YAML through Core Config.load", () => {
         "  name: yaml-server",
       ].join("\n"));
       vi.stubEnv("APCORE_CONFIG_FILE", path);
-      const actual = await vi.importActual<typeof import("apcore-js/config")>("apcore-js/config");
+      const actual = await vi.importActual<typeof import("../../src/config/index.js")>("../../src/config/index.js");
       loadConfigSpy.mockImplementationOnce(() => actual.Config.load(undefined, { validate: false }));
 
       await serve(makeExecutor(makeRegistry()), { async: false });
@@ -216,7 +216,7 @@ describe("MCP project YAML through Core Config.load", () => {
       vi.stubEnv("APCORE_CONFIG_FILE", undefined);
       vi.stubEnv("HOME", directory);
       vi.stubEnv("XDG_CONFIG_HOME", directory);
-      const actual = await vi.importActual<typeof import("apcore-js/config")>("apcore-js/config");
+      const actual = await vi.importActual<typeof import("../../src/config/index.js")>("../../src/config/index.js");
       const config = actual.Config.load(undefined, { validate: false });
       expect(config.sourcePath).toBeNull();
       loadConfigSpy.mockReturnValueOnce(config);

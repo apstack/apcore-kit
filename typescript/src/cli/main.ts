@@ -58,7 +58,7 @@ import {
   warnStrategyBypassesAcl,
 } from "./acl-loader.js";
 import { ApcliGroup, setReservedGroupNames } from "./builtin-group.js";
-import type { ACL } from "apcore-js";
+import type { ACL } from "../config/index.js";
 import { BindingLoader, DisplayResolver } from "../toolkit/index.js";
 import type { ApcliConfig } from "./builtin-group.js";
 import { ExposureFilter } from "./exposure.js";
@@ -729,7 +729,7 @@ export function createCli(
 
   if (cliAcl && executor && typeof executor.setAcl === "function") {
     try {
-      executor.setAcl(cliAcl);
+      executor.setAcl(cliAcl as never);
       // Also held CLI-side: §4.10's delegated execution paths (`--sandbox`)
       // build their own executor and must be gated from the parent, which is
       // the only process that reliably holds the rule set.

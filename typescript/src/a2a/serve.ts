@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { Express } from "express";
-import { Config } from "apcore-js/config";
+import { Config } from "../config/index.js";
 import { A2AServerFactory } from "./server/factory.js";
 import type { Registry } from "./adapters/agent-card.js";
 import type { Authenticator } from "./auth/types.js";
@@ -174,7 +174,7 @@ export async function asyncServe(
   assertMethods("pushNotificationStore", opts.pushNotificationStore, ["save", "load", "delete"]);
 
   const factory = new A2AServerFactory();
-  const { app } = factory.create(registry, executor, {
+  const { app } = await factory.create(registry, executor, {
     name: resolvedName,
     description: resolvedDescription,
     version: resolvedVersion,

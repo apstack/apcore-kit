@@ -5,13 +5,13 @@
  * - Strict realpath confinement when following symlinks
  * - Bounded traversal depth and file count
  * - ZERO retired reflection magic (`multi-class`, `entry-point`, `dependencies`, `conflicts`)
- * - ZERO OS file-watching (`fs.watch`)
+ * - ZERO OS file-watching (OS file watching)
  */
 
-import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ModuleError, type Discoverer, type Module } from 'apcore-js';
+import { ModuleError, Registry, type Module } from 'apcore-js';
 import { matchesBindingPattern } from './binding-loader.js';
 import { isWithinDirectory } from './schema-loader.js';
 
@@ -223,9 +223,9 @@ async function defaultLoadModuleFromFile(entry: DiscoveredExtension): Promise<Mo
 
 /**
  * Minimal explicit bounded `Discoverer` backed by `scanMultiRoot`.
- * Loads only explicit `default` or `module` exports (zero reflection magic, zero `fs.watch`).
+ * Loads only explicit `default` or `module` exports (zero reflection magic, zero OS file watching).
  */
-export class FilesystemDiscoverer implements Discoverer {
+export class FilesystemDiscoverer {
   private readonly _options: FilesystemDiscovererOptions;
 
   constructor(options: FilesystemDiscovererOptions) {
@@ -250,4 +250,27 @@ export class FilesystemDiscoverer implements Discoverer {
     }
     return loaded;
   }
+}
+
+/**
+ * Build a Core `Registry` populated through `FilesystemDiscoverer`, preserving
+ * explicit-only loading (zero reflection magic, zero OS file watching).
+ */
+export async function createDiscoveryRegistry(
+  roots: readonly string[],
+  options: Omit<FilesystemDiscovererOptions, 'roots'> = {},
+): Promise<Registry> {
+  for (const root of roots) {
+    if (!existsSync(root)) {
+      throw new Error(`Extensions root does not exist: ${root}`);
+    }
+  }
+  const discoverer = new FilesystemDiscoverer({ roots, ...options });
+  const registry = new Registry();
+  registry.setDiscoverer({
+    discover: async () =>
+      (await discoverer.discover()).map(([moduleId, module]) => ({ moduleId, module })),
+  });
+  await registry.discover();
+  return registry;
 }

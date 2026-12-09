@@ -329,7 +329,7 @@ fn headers_from_config(value: Option<&Value>) -> Result<Option<HashMap<String, S
 /// startup — the base is a convenience, and a spec that resolves under CWD is
 /// what every pre-0.30.0 deployment already had.
 fn config_project_root() -> Option<String> {
-    match apcore::config::Config::discover() {
+    match crate::config::Config::discover() {
         Ok(config) => {
             let root = config.project_root();
             root.to_str().filter(|s| !s.is_empty()).map(str::to_string)

@@ -28,6 +28,10 @@
  * Unknown `type` throws so misconfiguration fails loudly at startup.
  */
 
+import { ErrorHistory, ErrorHistoryPerceptionMiddleware as ErrorHistoryMiddleware } from "apcore-js/perception";
+import { ObsLoggingMiddleware } from "../ops/index.js";
+import { RetryMiddleware } from "../runtime/index.js";
+
 export interface MiddlewareConfigEntry {
   type: string;
   [key: string]: unknown;
@@ -53,31 +57,6 @@ export async function buildMiddlewareFromConfig(
     return [];
   }
 
-  let apcore: Record<string, unknown>;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    apcore = (await import("apcore-js/full")) as any;
-  } catch (err) {
-    throw new Error(
-      `Config Bus 'mcp.middleware' requires apcore-js>=0.18 with middleware support: ${
-        (err as Error).message
-      }`,
-    );
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const resolve = <T>(name: string): T | undefined =>
-    (apcore[name] ?? (apcore as any).default?.[name]) as T | undefined;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const RetryMiddleware = resolve<any>("RetryMiddleware");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const LoggingMiddleware = resolve<any>("LoggingMiddleware");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ErrorHistoryMiddleware = resolve<any>("ErrorHistoryMiddleware");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ErrorHistory = resolve<any>("ErrorHistory");
-
   const instances: unknown[] = [];
   for (let idx = 0; idx < entries.length; idx += 1) {
     const entry = entries[idx];
@@ -93,10 +72,7 @@ export async function buildMiddlewareFromConfig(
 
     switch (type) {
       case "retry": {
-        if (!RetryMiddleware) {
-          throw new Error("apcore-js does not export RetryMiddleware");
-        }
-        // Map snake_case Config Bus keys → camelCase RetryConfig fields.
+        // Map snake_case Config Bus keys -> camelCase RetryConfig fields.
         const cfg: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(kwargs)) {
           cfg[snakeToCamel(k)] = v;
@@ -109,33 +85,14 @@ export async function buildMiddlewareFromConfig(
         break;
       }
       case "logging": {
-        if (!LoggingMiddleware) {
-          throw new Error("apcore-js does not export LoggingMiddleware");
-        }
-        const opts: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(kwargs)) {
-          opts[snakeToCamel(k)] = v;
-        }
-        instances.push(
-          Object.keys(opts).length
-            ? new LoggingMiddleware(opts)
-            : new LoggingMiddleware(),
-        );
+        instances.push(new ObsLoggingMiddleware());
         break;
       }
       case "error_history": {
-        if (!ErrorHistoryMiddleware || !ErrorHistory) {
-          throw new Error(
-            "apcore-js does not export ErrorHistoryMiddleware or ErrorHistory",
-          );
-        }
-        const maxPerModule = kwargs["max_entries_per_module"] as
-          | number
-          | undefined;
-        const maxTotal = kwargs["max_total_entries"] as number | undefined;
         const allowedKeys = new Set([
           "max_entries_per_module",
           "max_total_entries",
+          "max_entries",
         ]);
         const extra = Object.keys(kwargs).filter((k) => !allowedKeys.has(k));
         if (extra.length) {
@@ -145,7 +102,11 @@ export async function buildMiddlewareFromConfig(
               .join(", ")}`,
           );
         }
-        const history = new ErrorHistory(maxPerModule ?? 50, maxTotal ?? 1000);
+        const maxEntries =
+          (kwargs["max_total_entries"] as number | undefined) ??
+          (kwargs["max_entries_per_module"] as number | undefined) ??
+          (kwargs["max_entries"] as number | undefined);
+        const history = new ErrorHistory(maxEntries !== undefined ? { maxEntries } : {});
         instances.push(new ErrorHistoryMiddleware(history));
         break;
       }

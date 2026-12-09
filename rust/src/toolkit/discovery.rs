@@ -2,7 +2,7 @@
 //!
 //! Provides `scan_extensions`, `scan_multi_root`, and `DefaultDiscoverer` with
 //! ZERO retired reflection magic (`multi_class`, `entry_point`, `dependencies`,
-//! `conflicts`) and ZERO OS file watching (`filesystem_watch`)
+//! `conflicts`) and ZERO OS file watching (OS file watching)
 //! (0.3-layer-architecture.md §2.4, §4.5.4).
 
 #![allow(clippy::result_large_err)]

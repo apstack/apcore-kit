@@ -1,5 +1,6 @@
-import { Config } from 'apcore-js/config';
-import { registerSysModules } from 'apcore-js/sys-modules';
+import { ACL as KitACL } from "../../src/config/index.js";
+import { Config } from '../../src/config/index.js';
+import { registerSysModules } from '../../src/ops/index.js';
 /**
  * End-to-end: an ACL-sourced approval requirement gates a real MCP tools/call.
  *
@@ -84,8 +85,8 @@ async function buildExecutor(alias?: string) {
   await registry.register(MODULE_ID, new DeleteModule() as never, undefined,
     alias ? { display: { mcp: { alias } } } : undefined);
 
-  const acl = new apcore.ACL(
-    [
+  const acl = new KitACL({
+    rules: [
       // Narrow rule first (first-match-wins, PROTOCOL_SPEC §6.3): a recursive
       // delete is allowed but must be put to a human.
       {
@@ -98,8 +99,8 @@ async function buildExecutor(alias?: string) {
       // Broad rule: everything else this caller does is allowed outright.
       { callers: ["*"], targets: ["*"], effect: "allow" },
     ] as never,
-    "deny",
-  );
+    defaultEffect: "deny",
+  });
 
   const handler = new RecordingApprovalHandler();
   const executor = new apcore.Executor({
@@ -242,8 +243,8 @@ describe("ACL enforcement on apcore:// management resource reads", () => {
     const config = new Config({
       sys_modules: { enabled: true, events: { enabled: true } },
     });
-    registerSysModules(registry, executor, config, null);
-    executor.setAcl?.(new apcore.ACL([{ callers: ["*"], targets: ["system.*"], effect }], "deny"));
+    await registerSysModules(registry, { config });
+    executor.setAcl?.(new KitACL({ rules: [{ callers: ["*"], targets: ["system.*"], effect }] as never, defaultEffect: "deny" }));
 
     const factory = new MCPServerFactory();
     const { server, handlers } = mockServer();

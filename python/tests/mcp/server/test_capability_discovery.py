@@ -7,7 +7,8 @@ import json
 
 import httpx
 import pytest
-from apcore import ACL, ACLRule, Executor, Identity, ModuleAnnotations, Registry
+from apcore import Executor, Identity, ModuleAnnotations, Registry
+from apcore import ACL, ACLRule
 
 from apcore_kit.mcp import APCoreMCP
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession

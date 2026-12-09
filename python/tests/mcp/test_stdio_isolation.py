@@ -143,9 +143,9 @@ def test_cli_discovery_is_guarded(tmp_path: Path) -> None:
         from apcore_kit.mcp.__main__ import main
         class Registry:
             def __init__(self, **kwargs): print('registry constructor')
-            def discover(self): print('discovery'); return 1
+            def list(self): print('discovery'); return ['module']
         sys.argv = ['apcore-mcp', '--extensions-dir', {str(tmp_path)!r}]
-        with (patch('apcore.discovery.Registry', Registry),
+        with (patch('apcore_kit.toolkit.create_discovery_registry', lambda roots: Registry()),
               patch('apcore_kit.mcp.__main__.serve', lambda *a, **k: print('serve'))):
             main()
         print('restored')
@@ -261,14 +261,14 @@ def test_configuration_bootstrap_diagnostics_are_guarded() -> None:
     completed = run_script("""
         from unittest.mock import patch
         from apcore_kit.mcp import serve, APCoreMCP
-        import apcore
-        original_load = apcore.Config.load
+        from apcore_kit.config import Config
+        original_load = Config.load
         def noisy_load(*args, **kwargs):
             print('config diagnostic')
             return original_load(*args, **kwargs)
         async def run(): pass
         def construct(self, *args, **kwargs): self._registry = object(); self._output_format = None
-        with patch.object(apcore.Config, 'load', noisy_load), patch.object(APCoreMCP, '__init__', construct):
+        with patch.object(Config, 'load', noisy_load), patch.object(APCoreMCP, '__init__', construct):
             with patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run):
                 serve(object())
         print('restored')
@@ -371,7 +371,7 @@ def test_config_bus_transport_override_selects_output_policy(configured: str) ->
     requested = "streamable-http" if configured == "stdio" else "stdio"
     completed = run_script(f"""
         from unittest.mock import patch
-        import apcore
+        import apcore_kit.config as kit_config
         from apcore_kit.mcp import serve, APCoreMCP
         class Config:
             def get(self, key): return {configured!r} if key == 'mcp.transport' else None
@@ -381,7 +381,7 @@ def test_config_bus_transport_override_selects_output_policy(configured: str) ->
         def build(self, **kwargs):
             assert kwargs['transport'] == {configured!r}
             return run
-        with (patch.object(apcore.Config, 'load', lambda: Config()),
+        with (patch.object(kit_config.Config, 'load', lambda: Config()),
               patch.object(APCoreMCP, '__init__', construct), patch.object(APCoreMCP, '_build_serve_coro', build)):
             serve(object(), transport={requested!r})
         print('restored')
@@ -555,7 +555,7 @@ def test_threaded_server_finalizes_core_background_tasks_before_stdout_restore(s
     completed = run_script(f"""
         import asyncio, threading
         from unittest.mock import patch
-        from apcore.async_task import AsyncTaskManager
+        from apcore_kit.runtime import AsyncTaskManager
         from apcore_kit.mcp import MCPServer
         started = threading.Event()
         retained = []
@@ -635,24 +635,24 @@ def test_configuration_diagnostics_remain_guarded_after_other_owner_exits() -> N
     completed = run_script("""
         import threading
         from unittest.mock import patch
-        import apcore
+        from apcore_kit.config import Config
         from apcore_kit.mcp._stdio import configured_output, stdio_output
         entered = threading.Event(); release = threading.Event(); exited = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
                 entered.set(); assert release.wait(5)
             exited.set()
-        class Config:
+        class FakeConfig:
             def get(self, key): return 'streamable-http' if key == 'mcp.transport' else None
         def load():
             print('config-before-owner-exit')
             release.set(); assert exited.wait(5)
             print('config-after-owner-exit')
-            return Config()
+            return FakeConfig()
         thread = threading.Thread(target=own_stdio); thread.start()
         assert entered.wait(5)
         try:
-            with patch.object(apcore.Config, 'load', load):
+            with patch.object(Config, 'load', load):
                 with configured_output('streamable-http'):
                     print('http-normal-output')
         finally:
@@ -669,18 +669,18 @@ def test_config_bus_stdio_override_still_conflicts_with_other_owner() -> None:
     completed = run_script("""
         import threading
         from unittest.mock import patch
-        import apcore
+        from apcore_kit.config import Config
         from apcore_kit.mcp._stdio import configured_output, stdio_output
         entered = threading.Event(); release = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
                 entered.set(); assert release.wait(5)
-        class Config:
+        class FakeConfig:
             def get(self, key): return 'stdio' if key == 'mcp.transport' else None
         thread = threading.Thread(target=own_stdio); thread.start()
         assert entered.wait(5)
         try:
-            with patch.object(apcore.Config, 'load', lambda: Config()):
+            with patch.object(Config, 'load', lambda: FakeConfig()):
                 try:
                     with configured_output('streamable-http'):
                         raise AssertionError('configured stdio bypassed the owner')

@@ -6,6 +6,9 @@
  * `max_call_depth`, `$or`, `$not`, and three-valued fail-closed Kleene evaluation.
  */
 
+import fs from "node:fs";
+import path from "node:path";
+import yaml from "js-yaml";
 import {
   ACLRuleError,
   matchPattern,
@@ -41,6 +44,15 @@ export interface ACLDecision {
   readonly reason: string;
 }
 
+export interface ACLRuleFinding {
+  readonly ruleIndex: number;
+  readonly conditionPath: string;
+  readonly conditionKey: string | null;
+  readonly effect: string;
+  readonly syncResolvable: boolean;
+  readonly asyncResolvable: boolean;
+}
+
 export interface ACLVisibilityResult {
   readonly visible: boolean;
   readonly approvalRequired: boolean;
@@ -54,6 +66,34 @@ const VALID_ARGUMENT_PREDICATES = new Set([
   "allowed_keys",
   "denied_keys",
 ]);
+
+function patternArrayShape(patterns: readonly string[]): string | null {
+  if (patterns.length === 0) return "the array is empty";
+  const emptyIndex = patterns.indexOf("");
+  if (emptyIndex !== -1) return `element ${emptyIndex} is the empty string`;
+  const operators = new Set(["$or", "$not"]);
+  const strayIndex = patterns.findIndex((p, i) => i > 0 && operators.has(p));
+  if (strayIndex !== -1) return `'${patterns[strayIndex]}' appears at index ${strayIndex}`;
+  const first = patterns[0];
+  if (first === "$or" && patterns.length < 2) return "'$or' at index 0 must be followed by at least one pattern";
+  if (first === "$not" && patterns.length !== 2) return "'$not' at index 0 takes exactly one operand";
+  return null;
+}
+
+function normalizeInputs(options: unknown): Record<string, unknown> | null {
+  if (!options || typeof options !== "object") return null;
+  const record = options as Record<string, unknown>;
+  const candidate = "arguments" in record ? record["arguments"] : record;
+  if (!candidate || typeof candidate !== "object") return null;
+  const keys = (candidate as { keys?: unknown }).keys;
+  if (keys instanceof Set) {
+    return Object.fromEntries([...keys].map((key) => [String(key), true]));
+  }
+  if (Array.isArray(keys)) {
+    return Object.fromEntries(keys.map((key) => [String(key), true]));
+  }
+  return candidate as Record<string, unknown>;
+}
 
 function hasArgumentConditions(conditions: unknown): boolean {
   if (!conditions || typeof conditions !== "object" || Array.isArray(conditions)) {
@@ -124,6 +164,13 @@ function evaluateArgumentsSpec(
   return "match";
 }
 
+interface ConditionHandler {
+  evaluate: (expected: unknown, context?: Context | null) => boolean | Promise<boolean>;
+}
+
+const SYNC_CONDITION_HANDLERS = new Map<string, ConditionHandler>();
+const ASYNC_CONDITION_HANDLERS = new Map<string, ConditionHandler>();
+
 const KNOWN_CONDITION_KEYS = new Set([
   "$and",
   "$or",
@@ -158,7 +205,7 @@ function precheckConditionTree(conditions: unknown): boolean {
   if (!conditions || typeof conditions !== "object" || Array.isArray(conditions)) return false;
   const obj = conditions as Record<string, unknown>;
   for (const [k, v] of Object.entries(obj)) {
-    if (!KNOWN_CONDITION_KEYS.has(k)) return false;
+    if (!KNOWN_CONDITION_KEYS.has(k)) continue;
     if (k === "$and" || k === "$or") {
       if (!Array.isArray(v) || v.length === 0) return false;
       if (!v.every((branch) => precheckConditionTree(branch))) return false;
@@ -229,7 +276,13 @@ function evaluateCondition(
       }
       if (!anyMatch) return anyUnevaluable ? "unevaluable" : "no_match";
     } else {
-      return "unevaluable";
+      const handler = SYNC_CONDITION_HANDLERS.get(key);
+      if (!handler) return "unevaluable";
+      try {
+        return handler.evaluate(expected, context) ? "match" : "no_match";
+      } catch {
+        return "unevaluable";
+      }
     }
   }
   return "match";
@@ -304,8 +357,20 @@ function matchPatternList(patterns: readonly string[], candidate: string): boole
 }
 
 export class ACL {
-  readonly rules: readonly ACLRule[];
-  readonly defaultEffect: ACLEffect;
+  rules: readonly ACLRule[];
+  defaultEffect: ACLEffect;
+  private _yamlPath: string | null = null;
+  private _auditLogger: unknown = null;
+
+  /** Register a synchronous custom condition handler. */
+  static registerCondition(name: string, handler: ConditionHandler): void {
+    SYNC_CONDITION_HANDLERS.set(name, handler);
+  }
+
+  /** Register an asynchronous custom condition handler. */
+  static registerAsyncCondition(name: string, handler: ConditionHandler): void {
+    ASYNC_CONDITION_HANDLERS.set(name, handler);
+  }
 
   constructor(options: ACLOptions = {}) {
     const defaultEffect = options.defaultEffect ?? "deny";
@@ -318,11 +383,19 @@ export class ACL {
       if (rule.effect !== "allow" && rule.effect !== "deny") {
         throw new ACLRuleError(`Invalid ACL rule[${i}].effect: '${String(rule.effect)}'`);
       }
-      if (!Array.isArray(rule.callers) || rule.callers.length === 0 || !rule.callers.every((p) => typeof p === "string" && p.length > 0)) {
+      if (!Array.isArray(rule.callers) || !rule.callers.every((p) => typeof p === "string")) {
         throw new ACLRuleError(`ACL rule[${i}] must specify at least one valid string caller pattern`);
       }
-      if (!Array.isArray(rule.targets) || rule.targets.length === 0 || !rule.targets.every((p) => typeof p === "string" && p.length > 0)) {
+      if (!Array.isArray(rule.targets) || !rule.targets.every((p) => typeof p === "string")) {
         throw new ACLRuleError(`ACL rule[${i}] must specify at least one valid string target pattern`);
+      }
+      const callerShape = patternArrayShape(rule.callers);
+      if (callerShape) {
+        throw new ACLRuleError(`Rule ${i} 'callers' has an illegal pattern-array shape: ${callerShape}`);
+      }
+      const targetShape = patternArrayShape(rule.targets);
+      if (targetShape) {
+        throw new ACLRuleError(`Rule ${i} 'targets' has an illegal pattern-array shape: ${targetShape}`);
       }
       if (rule.effect === "deny" && rule.approval === "required") {
         throw new ACLRuleError(`ACL rule[${i}] cannot set approval='required' with effect='deny'`);
@@ -332,12 +405,226 @@ export class ACL {
     this.defaultEffect = defaultEffect;
   }
 
+  /** Load an ACL YAML file (official rule-engine schema, `$id` preserved). */
+  static load(yamlPath: string, auditLogger?: unknown): ACL {
+    if (!fs.existsSync(yamlPath)) {
+      throw new ACLRuleError(`ACL file not found: ${yamlPath}`);
+    }
+    let raw: unknown;
+    try {
+      raw = yaml.load(fs.readFileSync(yamlPath, "utf8"));
+    } catch (exc) {
+      throw new ACLRuleError(`Invalid YAML in ${yamlPath}: ${String(exc)}`);
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new ACLRuleError(`ACL config must be a mapping, got ${typeof raw}`);
+    }
+    const doc = raw as Record<string, unknown>;
+    const defaultEffect = (doc["default_effect"] ?? "deny") as unknown;
+    if (defaultEffect !== "allow" && defaultEffect !== "deny") {
+      throw new ACLRuleError(
+        `Invalid ACL default_effect: '${String(defaultEffect)}' (expected 'allow' or 'deny')`,
+      );
+    }
+    if (!("rules" in doc)) {
+      throw new ACLRuleError("ACL config missing required 'rules' key");
+    }
+    if (!Array.isArray(doc["rules"])) {
+      throw new ACLRuleError(`'rules' must be a list, got ${typeof doc["rules"]}`);
+    }
+    const known = new Set(["callers", "targets", "effect", "conditions", "approval", "description"]);
+    const rules: ACLRule[] = doc["rules"].map((entry, index) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new ACLRuleError(`ACL rule[${index}] must be a mapping`);
+      }
+      const rule = entry as Record<string, unknown>;
+      const unknown = Object.keys(rule).filter((key) => !known.has(key)).sort();
+      if (unknown.length > 0) {
+        throw new ACLRuleError(`Rule ${index} carries '${unknown[0]}'`);
+      }
+      if (!Array.isArray(rule["callers"])) {
+        throw new ACLRuleError(`ACL rule[${index}] must specify a 'callers' list`);
+      }
+      if (!Array.isArray(rule["targets"])) {
+        throw new ACLRuleError(`ACL rule[${index}] must specify a 'targets' list`);
+      }
+      const callerShape = patternArrayShape(rule["callers"] as string[]);
+      if (callerShape) {
+        throw new ACLRuleError(`Rule ${index} 'callers' has an illegal pattern-array shape: ${callerShape}`);
+      }
+      const targetShape = patternArrayShape(rule["targets"] as string[]);
+      if (targetShape) {
+        throw new ACLRuleError(`Rule ${index} 'targets' has an illegal pattern-array shape: ${targetShape}`);
+      }
+      const effect = rule["effect"];
+      if (effect !== "allow" && effect !== "deny") {
+        throw new ACLRuleError(`Rule ${index} has invalid effect '${String(effect)}'`);
+      }
+      const approval = rule["approval"];
+      if (
+        approval !== undefined &&
+        approval !== "required" &&
+        approval !== "not_required" &&
+        approval !== "none"
+      ) {
+        throw new ACLRuleError(`ACL rule[${index}] has invalid approval: '${String(approval)}'`);
+      }
+      if (rule["conditions"] !== undefined && (typeof rule["conditions"] !== "object" || Array.isArray(rule["conditions"]))) {
+        throw new ACLRuleError(`ACL rule[${index}] 'conditions' must be a mapping`);
+      }
+      return {
+        callers: rule["callers"] as string[],
+        targets: rule["targets"] as string[],
+        effect: effect as ACLEffect,
+        ...(rule["conditions"] !== undefined ? { conditions: rule["conditions"] as Record<string, unknown> } : {}),
+        ...(approval !== undefined ? { approval: approval as ACLRule["approval"] } : {}),
+        ...(typeof rule["description"] === "string" ? { description: rule["description"] } : {}),
+      };
+    });
+    const acl = new ACL({ rules, defaultEffect: defaultEffect as ACLEffect });
+    acl._yamlPath = yamlPath;
+    acl._auditLogger = auditLogger ?? null;
+    return acl;
+  }
+
+  /** Load the conventional `<acl.root>/global_acl.yaml` from a config host. */
+  static discover(config: {
+    get(key: string, fallback?: unknown): unknown;
+    resolvePath(key: string): string | undefined;
+  }): ACL | null {
+    const rawRoot = config.get("acl.root", "./acl");
+    if (rawRoot === null || rawRoot === undefined) return null;
+    const resolved = config.resolvePath(String(rawRoot === "" ? "./acl" : rawRoot));
+    if (!resolved) return null;
+    let policyPath = resolved;
+    if (!fs.existsSync(policyPath)) return null;
+    if (fs.statSync(policyPath).isDirectory()) {
+      policyPath = path.join(policyPath, "global_acl.yaml");
+      if (!fs.existsSync(policyPath)) return null;
+    }
+    return ACL.load(policyPath);
+  }
+
+  /** Structural findings for `apcore-cli acl validate` (diagnostics, never enforcement). */
+  validateRules(): ReadonlyArray<ACLRuleFinding> {
+    const known = new Set(["roles", "identity_types", "scopes", "max_call_depth", "arguments", "$or", "$and", "$not"]);
+    const findings: ACLRuleFinding[] = [];
+    const walk = (value: unknown, path: string, ruleIndex: number, effect: string): void => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+        if (key.startsWith("$") && key !== "$or" && key !== "$and" && key !== "$not") {
+          findings.push({
+            ruleIndex,
+            conditionPath: path ? `${path}.${key}` : key,
+            conditionKey: key,
+            effect,
+            syncResolvable: false,
+            asyncResolvable: false,
+          });
+          continue;
+        }
+        if (!known.has(key)) {
+          const syncResolvable = SYNC_CONDITION_HANDLERS.has(key);
+          const asyncResolvable = syncResolvable || ASYNC_CONDITION_HANDLERS.has(key);
+          findings.push({
+            ruleIndex,
+            conditionPath: path ? `${path}.${key}` : key,
+            conditionKey: key,
+            effect,
+            syncResolvable,
+            asyncResolvable,
+          });
+          continue;
+        }
+        walk(child, path ? `${path}.${key}` : key, ruleIndex, effect);
+        if (key === "$or" && Array.isArray(child)) {
+          child.forEach((item, index) => {
+            walk(item, `${path ? `${path}.` : ""}$or[${index}]`, ruleIndex, effect);
+          });
+        }
+        if (key === "$and" && Array.isArray(child)) {
+          child.forEach((item, index) => {
+            walk(item, `${path ? `${path}.` : ""}$and[${index}]`, ruleIndex, effect);
+          });
+        }
+      }
+    };
+    this.rules.forEach((rule, ruleIndex) => {
+      walk(rule.conditions ?? {}, "", ruleIndex, rule.effect);
+      for (const field of ["callers", "targets"] as const) {
+        const patterns = rule[field];
+        if (patterns[0] === "$not" && patterns[1] === "*") {
+          findings.push({
+            ruleIndex,
+            conditionPath: field,
+            conditionKey: null,
+            effect: rule.effect,
+            syncResolvable: false,
+            asyncResolvable: false,
+          });
+        }
+      }
+    });
+    return Object.freeze(findings) as ReadonlyArray<ACLRuleFinding>;
+  }
+
+  /** Re-read the YAML file this ACL was loaded from. */
+  reload(): void {
+    if (!this._yamlPath) return;
+    const next = ACL.load(this._yamlPath, this._auditLogger);
+    this.rules = next.rules;
+    this.defaultEffect = next.defaultEffect;
+  }
+
   checkAccess(
     callerId: string | null | undefined,
     targetId: string,
     context?: Context | null,
-    inputs?: Record<string, unknown> | null,
+    options?: unknown,
   ): ACLDecision {
+    const decision = this._decideAccess(callerId, targetId, context, options);
+    this._emitAudit(callerId, targetId, context, decision);
+    return decision;
+  }
+
+  private _emitAudit(
+    callerId: string | null | undefined,
+    targetId: string,
+    context: Context | null | undefined,
+    decision: ACLDecision,
+  ): void {
+    const logger = this._auditLogger;
+    if (typeof logger !== "function") return;
+    const identity = context?.identity;
+    const entry = {
+      timestamp: new Date().toISOString(),
+      caller_id: callerId ?? "@external",
+      target_id: targetId,
+      decision: decision.access,
+      reason: decision.reason,
+      matched_rule: decision.matchedRuleIndex === null ? null : (this.rules[decision.matchedRuleIndex]?.description ?? null),
+      matched_rule_index: decision.matchedRuleIndex,
+      identity_type: identity?.type ?? null,
+      roles: Array.isArray(identity?.roles) ? [...identity.roles] : [],
+      call_depth: context?.callChain?.length ?? 0,
+      trace_id: context?.traceId ?? null,
+      handler_error: null,
+      approval_required: decision.approvalRequired === true,
+    };
+    try {
+      (logger as (value: unknown) => void)(entry);
+    } catch {
+      // Auditing MUST NOT change an access decision.
+    }
+  }
+
+  private _decideAccess(
+    callerId: string | null | undefined,
+    targetId: string,
+    context?: Context | null,
+    options?: unknown,
+  ): ACLDecision {
+    const inputs = normalizeInputs(options);
     const effectiveCaller = callerId || "@external";
     const scopedIdentity = isScopeEnabledIdentity(context);
     let pendingApproval = false;

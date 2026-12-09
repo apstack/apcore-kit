@@ -26,6 +26,7 @@ import {
 } from 'apcore-js/perception';
 import {
   ACL,
+  ACLAuthorizer,
   Config,
   MiddlewareFactoryRegistry,
   compilePipelineConfig,
@@ -68,6 +69,7 @@ import {
   createPrometheusServer,
   registerToolkitErrorCodes,
   type PrometheusServerOptions,
+  type SchemaConfigLike,
 } from '../toolkit/index.js';
 
 export type OfficialKitLayer = 'config' | 'runtime' | 'ops' | 'toolkit';
@@ -247,7 +249,8 @@ export class APCoreApp {
    * Core's `UsageCollector`.
    */
   renderPrometheusMetrics(): string {
-    return renderPrometheusMetrics(this.metricsCollector, this.usageCollector);
+    if (!this.metricsCollector) return '';
+    return renderPrometheusMetrics(this.metricsCollector);
   }
 
   /**
@@ -303,7 +306,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     'toolkit',
   ];
   for (const layer of enabledLayers) {
-    const token = authority.mintToken(layer);
+    const token = authority.issue(layer);
     switch (layer) {
       case 'config':
         registerConfigErrorCodes(errorCodeRegistry, token);
@@ -332,9 +335,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   } else if (options.authorizer !== undefined) {
     authorizer = isAuthorizer(options.authorizer)
       ? options.authorizer
-      : new ACL(options.authorizer);
+      : new ACLAuthorizer(new ACL(options.authorizer));
   } else {
-    authorizer = new ACL({ defaultEffect: 'deny' });
+    authorizer = new ACLAuthorizer(new ACL({ defaultEffect: 'deny' }));
   }
 
   // 3. Registry
@@ -350,7 +353,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
 
   const middlewares: Middleware[] = [];
   if (options.middlewareConfig && options.middlewareConfig.length > 0) {
-    middlewares.push(...middlewareFactoryRegistry.buildMany(options.middlewareConfig));
+    middlewares.push(...middlewareFactoryRegistry.buildChain(options.middlewareConfig));
   }
 
   // 5. Ops observability collectors & middlewares
@@ -423,10 +426,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     : null;
 
   const reloader = options.candidateLoader
-    ? new ManagedReloader(registry, {
-        ...options.reloaderOptions,
-        candidateLoader: options.candidateLoader,
-      })
+    ? new ManagedReloader(registry, options.candidateLoader, options.reloaderOptions)
     : null;
 
   // 10. Ops sys_modules & UsageExporter
@@ -451,7 +451,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
 
   // 11. Toolkit loaders + Prometheus server callback composition
   const bindingLoader = new BindingLoader();
-  const schemaLoader = new SchemaLoader(config, options.schemasDir);
+  const schemaLoader = new SchemaLoader(config as unknown as SchemaConfigLike, options.schemasDir);
 
   let prometheusServer: Server | null = null;
   if (options.prometheusServer) {
@@ -459,7 +459,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
       typeof options.prometheusServer === 'object' ? options.prometheusServer : {};
     prometheusServer = createPrometheusServer({
       ...serverOpts,
-      renderMetrics: () => renderPrometheusMetrics(metricsCollector, usageCollector),
+      renderMetrics: () =>
+        metricsCollector ? renderPrometheusMetrics(metricsCollector) : '',
     });
   }
 

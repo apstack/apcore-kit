@@ -14,6 +14,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 
+import { Executor as CoreExecutor } from "apcore-js";
+import { createDiscoveryRegistry } from "../../toolkit/index.js";
 import { assertDelegatedAccess } from "../acl-loader.js";
 import type { Executor } from "../cli.js";
 import { ModuleExecutionError } from "../errors.js";
@@ -248,15 +250,6 @@ export class Sandbox {
  */
 export async function runSandboxRunner(moduleId: string): Promise<void> {
   const extensionsRoot = process.env.APCORE_EXTENSIONS_ROOT ?? "./extensions";
-  // Dynamic import avoids circular deps and keeps the sandbox runner
-  // isolated from the host CLI initialization code.
-  const apcore = await import("apcore-js/full").catch(() => {
-    process.stderr.write(
-      "sandbox runner: apcore-js is not available in the sandboxed environment.\n",
-    );
-    process.exit(1);
-  });
-  if (!apcore) return;
 
   let inputJson = "";
   for await (const chunk of process.stdin) {
@@ -278,9 +271,8 @@ export async function runSandboxRunner(moduleId: string): Promise<void> {
   // trustworthy gate anyway — the sandbox forwards a narrow environment
   // allowlist by design, so the child's view of the path is neither
   // guaranteed nor under the parent's control.
-  const registry = new apcore.Registry({ extensionsDir: extensionsRoot });
-  await registry.discover();
-  const executor = new apcore.Executor({ registry });
+  const registry = await createDiscoveryRegistry([extensionsRoot]);
+  const executor = new CoreExecutor({ registry });
   try {
     const result = await executor.call(moduleId, inputData);
     process.stdout.write(JSON.stringify(result));

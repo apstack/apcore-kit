@@ -8,7 +8,6 @@ pub mod artifacts;
 pub mod auth;
 pub mod cli;
 pub mod client;
-pub mod event_subscriber;
 pub mod explorer;
 #[cfg(feature = "openapi")]
 pub mod openapi_backend;
@@ -58,7 +57,6 @@ pub use crate::a2a::adapters::{
 
 // Re-exports: client
 pub use crate::a2a::client::{A2AClient, A2AClientError, AgentCardFetcher, ClientResult};
-pub use crate::a2a::event_subscriber::{register_a2a_subscriber, A2AEventSubscriber};
 
 // Re-exports: OpenAPI backend (feature `openapi`)
 #[cfg(feature = "openapi")]

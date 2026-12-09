@@ -177,17 +177,17 @@ describe("Explorer Router", () => {
 // ── HTML Structure Tests ────────────────────────────────────────────────────
 
 describe("Explorer HTML — Layout", () => {
-  it("contains header with title and A2A badge", () => {
+  it("contains header with title and A2A badge", async () => {
     expect(sharedHtml).toContain("APCore A2A Agent Explorer");
     expect(sharedHtml).toContain('class="badge"');
     expect(sharedHtml).toContain(">A2A<");
   });
 
-  it("contains agent name header placeholder", () => {
+  it("contains agent name header placeholder", async () => {
     expect(sharedHtml).toContain('id="agent-name-header"');
   });
 
-  it("contains sidebar with Agent Card and Skills sections", () => {
+  it("contains sidebar with Agent Card and Skills sections", async () => {
     expect(sharedHtml).toContain("Agent Card");
     expect(sharedHtml).toContain('id="card-info"');
     expect(sharedHtml).toContain("Skills");
@@ -195,104 +195,104 @@ describe("Explorer HTML — Layout", () => {
     expect(sharedHtml).toContain('id="skill-count"');
   });
 
-  it("contains two-column layout", () => {
+  it("contains two-column layout", async () => {
     expect(sharedHtml).toContain('class="layout"');
     expect(sharedHtml).toContain('class="sidebar"');
     expect(sharedHtml).toContain('class="main"');
   });
 
-  it("contains responsive breakpoint", () => {
+  it("contains responsive breakpoint", async () => {
     expect(sharedHtml).toContain("@media (max-width: 768px)");
     expect(sharedHtml).toContain("grid-template-columns: 1fr");
   });
 });
 
 describe("Explorer HTML — Auth Bar", () => {
-  it("contains auth bar with token input", () => {
+  it("contains auth bar with token input", async () => {
     expect(sharedHtml).toContain('class="auth-bar"');
     expect(sharedHtml).toContain('id="auth-token"');
     expect(sharedHtml).toContain("Authorization");
   });
 
-  it("contains auth status indicator", () => {
+  it("contains auth status indicator", async () => {
     expect(sharedHtml).toContain('id="auth-status"');
     expect(sharedHtml).toContain("No token");
     expect(sharedHtml).toContain("auth-unlocked");
   });
 
-  it("provides a bearer token entry hint", () => {
+  it("provides a bearer token entry hint", async () => {
     expect(sharedHtml).toContain("Paste a bearer token");
   });
 
-  it("has auth-locked and auth-unlocked CSS classes", () => {
+  it("has auth-locked and auth-unlocked CSS classes", async () => {
     expect(sharedHtml).toContain(".auth-locked");
     expect(sharedHtml).toContain(".auth-unlocked");
   });
 });
 
 describe("Explorer HTML — Message Composer", () => {
-  it("contains Message Composer card", () => {
+  it("contains Message Composer card", async () => {
     expect(sharedHtml).toContain("Message Composer");
   });
 
-  it("contains skill selector", () => {
+  it("contains skill selector", async () => {
     expect(sharedHtml).toContain('id="skill-select"');
   });
 
-  it("contains message textarea", () => {
+  it("contains message textarea", async () => {
     expect(sharedHtml).toContain('id="message-input"');
     expect(sharedHtml).toContain("text or JSON parts array");
   });
 
-  it("contains context ID input", () => {
+  it("contains context ID input", async () => {
     expect(sharedHtml).toContain('id="context-id"');
     expect(sharedHtml).toContain("Auto-generated if empty");
   });
 
-  it("contains Send and Stream buttons", () => {
+  it("contains Send and Stream buttons", async () => {
     expect(sharedHtml).toContain("sendMessage()");
     expect(sharedHtml).toContain("Send (message/send)");
     expect(sharedHtml).toContain("streamMessage()");
     expect(sharedHtml).toContain("Stream (message/stream)");
   });
 
-  it("contains Clear button", () => {
+  it("contains Clear button", async () => {
     expect(sharedHtml).toContain("clearComposer()");
     expect(sharedHtml).toContain("Clear");
   });
 
-  it("contains result area and cURL container", () => {
+  it("contains result area and cURL container", async () => {
     expect(sharedHtml).toContain('id="send-result"');
     expect(sharedHtml).toContain('id="send-curl"');
   });
 
-  it("contains composer status bar", () => {
+  it("contains composer status bar", async () => {
     expect(sharedHtml).toContain('id="composer-status"');
   });
 });
 
 describe("Explorer HTML — SSE Stream Viewer", () => {
-  it("contains SSE Stream Viewer card", () => {
+  it("contains SSE Stream Viewer card", async () => {
     expect(sharedHtml).toContain("SSE Stream Viewer");
   });
 
-  it("contains events container", () => {
+  it("contains events container", async () => {
     expect(sharedHtml).toContain('id="sse-events"');
     expect(sharedHtml).toContain("No stream events yet.");
   });
 
-  it("contains clear SSE button", () => {
+  it("contains clear SSE button", async () => {
     expect(sharedHtml).toContain("clearSSE()");
   });
 
-  it("has event type CSS classes", () => {
+  it("has event type CSS classes", async () => {
     expect(sharedHtml).toContain(".et-status");
     expect(sharedHtml).toContain(".et-artifact");
     expect(sharedHtml).toContain(".et-error");
     expect(sharedHtml).toContain(".et-other");
   });
 
-  it("has state badge CSS classes", () => {
+  it("has state badge CSS classes", async () => {
     expect(sharedHtml).toContain(".s-working");
     expect(sharedHtml).toContain(".s-completed");
     expect(sharedHtml).toContain(".s-failed");
@@ -302,27 +302,27 @@ describe("Explorer HTML — SSE Stream Viewer", () => {
 });
 
 describe("Explorer HTML — Task Viewer", () => {
-  it("contains Task Viewer card", () => {
+  it("contains Task Viewer card", async () => {
     expect(sharedHtml).toContain("Task Viewer");
   });
 
-  it("contains task ID input", () => {
+  it("contains task ID input", async () => {
     expect(sharedHtml).toContain('id="task-id-input"');
     expect(sharedHtml).toContain("Enter task ID");
   });
 
-  it("contains Fetch and Cancel buttons", () => {
+  it("contains Fetch and Cancel buttons", async () => {
     expect(sharedHtml).toContain("getTask()");
     expect(sharedHtml).toContain("Fetch (tasks/get)");
     expect(sharedHtml).toContain("cancelTask()");
     expect(sharedHtml).toContain("Cancel (tasks/cancel)");
   });
 
-  it("contains task result area", () => {
+  it("contains task result area", async () => {
     expect(sharedHtml).toContain('id="task-result"');
   });
 
-  it("contains task status bar", () => {
+  it("contains task status bar", async () => {
     expect(sharedHtml).toContain('id="task-status"');
   });
 });
@@ -330,24 +330,24 @@ describe("Explorer HTML — Task Viewer", () => {
 // ── JavaScript Function Tests ───────────────────────────────────────────────
 
 describe("Explorer HTML — JavaScript functions", () => {
-  it("contains init function that fetches agent-card", () => {
+  it("contains init function that fetches agent-card", async () => {
     expect(sharedHtml).toContain("async function init()");
     expect(sharedHtml).toContain('EXPLORER_PREFIX + "/agent-card"');
   });
 
-  it("contains renderCard function", () => {
+  it("contains renderCard function", async () => {
     expect(sharedHtml).toContain("function renderCard(card)");
   });
 
-  it("contains renderSkills function", () => {
+  it("contains renderSkills function", async () => {
     expect(sharedHtml).toContain("function renderSkills(skills)");
   });
 
-  it("contains populateSkillSelect function", () => {
+  it("contains populateSkillSelect function", async () => {
     expect(sharedHtml).toContain("function populateSkillSelect(skills)");
   });
 
-  it("contains esc function for HTML escaping", () => {
+  it("contains esc function for HTML escaping", async () => {
     expect(sharedHtml).toContain("function esc(s)");
     expect(sharedHtml).toContain("&amp;");
     expect(sharedHtml).toContain("&lt;");
@@ -355,111 +355,111 @@ describe("Explorer HTML — JavaScript functions", () => {
     expect(sharedHtml).toContain("&quot;");
   });
 
-  it("contains getAuthHeaders function using auth-token input", () => {
+  it("contains getAuthHeaders function using auth-token input", async () => {
     expect(sharedHtml).toContain("function getAuthHeaders()");
     expect(sharedHtml).toContain("authInput.value.trim()");
   });
 
-  it("contains buildMessageParams function", () => {
+  it("contains buildMessageParams function", async () => {
     expect(sharedHtml).toContain("function buildMessageParams(skillId, text, contextId)");
     expect(sharedHtml).toContain("metadata: { skillId }");
   });
 
-  it("contains sendMessage function with JSON-RPC message/send", () => {
+  it("contains sendMessage function with JSON-RPC message/send", async () => {
     expect(sharedHtml).toContain("async function sendMessage()");
     expect(sharedHtml).toContain('"message/send"');
   });
 
-  it("contains streamMessage function with JSON-RPC message/stream", () => {
+  it("contains streamMessage function with JSON-RPC message/stream", async () => {
     expect(sharedHtml).toContain("function streamMessage()");
     expect(sharedHtml).toContain('"message/stream"');
   });
 
-  it("contains appendSSEEvent function", () => {
+  it("contains appendSSEEvent function", async () => {
     expect(sharedHtml).toContain("function appendSSEEvent(type, dataStr)");
   });
 
-  it("contains getTask function with JSON-RPC tasks/get", () => {
+  it("contains getTask function with JSON-RPC tasks/get", async () => {
     expect(sharedHtml).toContain("async function getTask()");
     expect(sharedHtml).toContain('"tasks/get"');
   });
 
-  it("contains cancelTask function with JSON-RPC tasks/cancel", () => {
+  it("contains cancelTask function with JSON-RPC tasks/cancel", async () => {
     expect(sharedHtml).toContain("async function cancelTask()");
     expect(sharedHtml).toContain('"tasks/cancel"');
   });
 
-  it("contains generateId function", () => {
+  it("contains generateId function", async () => {
     expect(sharedHtml).toContain("function generateId()");
     expect(sharedHtml).toContain("crypto.randomUUID");
   });
 
-  it("contains taskStateBadge function", () => {
+  it("contains taskStateBadge function", async () => {
     expect(sharedHtml).toContain("function taskStateBadge(state)");
   });
 
-  it("contains clearComposer function that also clears cURL", () => {
+  it("contains clearComposer function that also clears cURL", async () => {
     expect(sharedHtml).toContain("function clearComposer()");
     expect(sharedHtml).toContain('getElementById("send-curl").innerHTML = ""');
   });
 
-  it("contains clearSSE function", () => {
+  it("contains clearSSE function", async () => {
     expect(sharedHtml).toContain("function clearSSE()");
   });
 });
 
 describe("Explorer HTML — Auth bar JavaScript", () => {
-  it("contains updateAuthStatus function", () => {
+  it("contains updateAuthStatus function", async () => {
     expect(sharedHtml).toContain("function updateAuthStatus()");
   });
 
-  it("sets Token set text when token present", () => {
+  it("sets Token set text when token present", async () => {
     expect(sharedHtml).toContain('"Token set"');
     expect(sharedHtml).toContain('"auth-status auth-locked"');
   });
 
-  it("sets No token text when token empty", () => {
+  it("sets No token text when token empty", async () => {
     expect(sharedHtml).toContain('"No token"');
     expect(sharedHtml).toContain('"auth-status auth-unlocked"');
   });
 
-  it("keeps the token in the page without writing browser storage", () => {
+  it("keeps the token in the page without writing browser storage", async () => {
     expect(sharedHtml).not.toContain("sessionStorage");
     expect(sharedHtml).not.toContain("localStorage");
   });
 
-  it("listens for input events on auth-token", () => {
+  it("listens for input events on auth-token", async () => {
     expect(sharedHtml).toContain('authInput.addEventListener("input", updateAuthStatus)');
   });
 
-  it("auto-prepends Bearer prefix when missing", () => {
+  it("auto-prepends Bearer prefix when missing", async () => {
     expect(sharedHtml).toContain('token.toLowerCase().startsWith("bearer ")');
     expect(sharedHtml).toContain('"Bearer " + token');
   });
 });
 
 describe("Explorer HTML — cURL generation", () => {
-  it("contains buildCurlCommand function", () => {
+  it("contains buildCurlCommand function", async () => {
     expect(sharedHtml).toContain("function buildCurlCommand(body)");
   });
 
-  it("generates curl -X POST command", () => {
+  it("generates curl -X POST command", async () => {
     expect(sharedHtml).toContain("curl -X POST");
   });
 
-  it("includes Content-Type header in cURL", () => {
+  it("includes Content-Type header in cURL", async () => {
     expect(sharedHtml).toContain("Content-Type: application/json");
   });
 
-  it("includes Authorization header when token set", () => {
+  it("includes Authorization header when token set", async () => {
     expect(sharedHtml).toContain("Authorization:");
   });
 
-  it("contains renderCurl function", () => {
+  it("contains renderCurl function", async () => {
     expect(sharedHtml).toContain("function renderCurl(parentEl, body)");
   });
 
-  it("renders cURL section with copy button via JS template", () => {
+  it("renders cURL section with copy button via JS template", async () => {
     expect(sharedHtml).toContain("curl-section");
     expect(sharedHtml).toContain("curl-block");
     expect(sharedHtml).toContain("curl-cmd");
@@ -467,55 +467,55 @@ describe("Explorer HTML — cURL generation", () => {
     expect(sharedHtml).toContain(">Copy<");
   });
 
-  it("uses navigator.clipboard for copy", () => {
+  it("uses navigator.clipboard for copy", async () => {
     expect(sharedHtml).toContain("navigator.clipboard.writeText");
   });
 
-  it("shows Copied! feedback after successful copy", () => {
+  it("shows Copied! feedback after successful copy", async () => {
     expect(sharedHtml).toContain('"Copied!"');
   });
 
-  it("sendMessage renders cURL in finally block", () => {
+  it("sendMessage renders cURL in finally block", async () => {
     expect(sharedHtml).toContain('getElementById("send-curl")');
     expect(sharedHtml).toContain("renderCurl(curlContainer, body)");
   });
 
-  it("has CSS styles for curl-block", () => {
+  it("has CSS styles for curl-block", async () => {
     expect(sharedHtml).toContain(".curl-block");
     expect(sharedHtml).toContain(".copy-btn");
   });
 });
 
 describe("Explorer HTML — Keyboard shortcuts", () => {
-  it("registers Ctrl+Enter / Cmd+Enter shortcut", () => {
+  it("registers Ctrl+Enter / Cmd+Enter shortcut", async () => {
     expect(sharedHtml).toContain('addEventListener("keydown"');
     expect(sharedHtml).toContain("e.ctrlKey || e.metaKey");
     expect(sharedHtml).toContain('e.key === "Enter"');
   });
 
-  it("triggers sendMessage when focused on message-input", () => {
+  it("triggers sendMessage when focused on message-input", async () => {
     expect(sharedHtml).toContain('focused.id === "message-input"');
     expect(sharedHtml).toContain("sendMessage()");
   });
 });
 
 describe("Explorer HTML — SSE stream parsing", () => {
-  it("uses ReadableStream reader for SSE", () => {
+  it("uses ReadableStream reader for SSE", async () => {
     expect(sharedHtml).toContain("res.body.getReader()");
     expect(sharedHtml).toContain("new TextDecoder()");
   });
 
-  it("auto-populates task ID from stream events", () => {
+  it("auto-populates task ID from stream events", async () => {
     expect(sharedHtml).toContain('getElementById("task-id-input").value');
   });
 
-  it("extracts state for badge rendering", () => {
+  it("extracts state for badge rendering", async () => {
     expect(sharedHtml).toContain("const event = parsed?.result ?? parsed;");
     expect(sharedHtml).toContain("event?.statusUpdate?.status?.state");
     expect(sharedHtml).toContain("event?.status?.state");
   });
 
-  it("auto-scrolls events container", () => {
+  it("auto-scrolls events container", async () => {
     expect(sharedHtml).toContain("eventsDiv.scrollTop = eventsDiv.scrollHeight");
   });
 });
@@ -538,7 +538,7 @@ describe("Explorer integration with A2AServerFactory", () => {
       callAsync: async () => ({ result: "ok" }),
     };
     const factory = new A2AServerFactory();
-    const { app } = factory.create(registry, executor, {
+    const { app } = await factory.create(registry, executor, {
       name: "TestAgent",
       description: "Test",
       version: "1.0.0",

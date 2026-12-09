@@ -170,7 +170,7 @@ class TestWarnIfUnprotectedControlSurface:
 
 
 def _sys_modules_config(*, events_enabled: bool = True):
-    from apcore.config import Config
+    from apcore_kit.config import Config
 
     return Config(
         data={
@@ -185,7 +185,7 @@ def _sys_modules_config(*, events_enabled: bool = True):
 class TestEndToEndWithRealApcore:
     def test_unprotected_system_control_warns_on_build(self, caplog: pytest.LogCaptureFixture) -> None:
         from apcore import Executor, Registry
-        from apcore.sys_modules.registration import register_sys_modules
+        from apcore_kit.ops import register_sys_modules
 
         from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -193,7 +193,7 @@ class TestEndToEndWithRealApcore:
         from apcore.policy import ExecutionPolicy
 
         executor = Executor(registry=registry, policy=ExecutionPolicy(strict=False))
-        register_sys_modules(registry=registry, executor=executor, config=_sys_modules_config())
+        register_sys_modules(registry=registry, config=_sys_modules_config())
 
         mcp = APCoreMCP(executor, async_tasks=False)
         with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
@@ -214,14 +214,15 @@ class TestEndToEndWithRealApcore:
         assert "system.control.reload_module" in tool_names
 
     def test_acl_protected_control_surface_does_not_warn(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore import ACL, ACLRule, Executor, Registry
-        from apcore.sys_modules.registration import register_sys_modules
+        from apcore import Executor, Registry
+        from apcore_kit.config import ACL, ACLRule
+        from apcore_kit.ops import register_sys_modules
 
         from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
         executor = Executor(registry=registry)
-        register_sys_modules(registry=registry, executor=executor, config=_sys_modules_config())
+        register_sys_modules(registry=registry, config=_sys_modules_config())
 
         acl = ACL(
             rules=[
@@ -258,14 +259,14 @@ class TestEndToEndWithRealApcore:
         fully-functional tools list and resource handlers -- the extension is
         purely additive discovery, never a behaviour gate (apstack/apcore-mcp#16)."""
         from apcore import Executor, Registry
-        from apcore.sys_modules.registration import register_sys_modules
+        from apcore_kit.ops import register_sys_modules
         from mcp import types as mcp_types
 
         from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
         executor = Executor(registry=registry)
-        register_sys_modules(registry=registry, executor=executor, config=_sys_modules_config())
+        register_sys_modules(registry=registry, config=_sys_modules_config())
 
         mcp = APCoreMCP(executor, async_tasks=False)
         server, router, tools, init_options, version = mcp._build_server_components()

@@ -112,6 +112,7 @@ export {
 export type { SchemaConfigLike } from './schema-loader.js';
 export {
   FilesystemDiscoverer,
+  createDiscoveryRegistry,
   scanExtensions,
   scanMultiRoot,
 } from './discovery.js';

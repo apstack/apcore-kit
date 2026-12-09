@@ -17,7 +17,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACLDeniedError, Context, createIdentity } from "apcore-js";
-import { ACL } from "apcore-js/full";
+import { ACL } from "../config/index.js";
 import type { AuditEntry, AuditLogger as AclAuditCallback } from "apcore-js";
 import { ConfigResolver, DEFAULTS } from "./config.js";
 import { EXIT_CODES } from "./errors.js";

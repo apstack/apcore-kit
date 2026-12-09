@@ -192,8 +192,8 @@ pub struct APCoreMCPConfig {
     /// Enable the built-in observability middleware stack.
     ///
     /// When `true`, the builder constructs a shared apcore
-    /// [`MetricsCollector`](apcore::observability::metrics::MetricsCollector)
-    /// plus [`UsageCollector`](apcore::observability::usage::UsageCollector)
+    /// [`MetricsCollector`](apcore::MetricsCollector)
+    /// plus [`UsageCollector`](apcore::UsageCollector)
     /// and installs the corresponding middleware on the executor. The
     /// metrics collector is also exposed at `/metrics` (Prometheus) and the
     /// usage collector at `/usage` (JSON summaries).
@@ -344,7 +344,7 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
     /// the router put in the real context was therefore discarded before the
     /// pipeline ran — including the elicit call id the approval gate needs to
     /// prompt a human, which is why interactive approval could never work on a
-    /// CLI-launched server (callpact#29).
+    /// CLI-launched server (host integration #29).
     ///
     /// Passing the context through is what preserves the shared `Context.data`
     /// map: apcore clones the context into the `PipelineContext` and on into
@@ -423,9 +423,9 @@ pub struct APCoreMCP {
     authenticator: Option<Arc<dyn Authenticator>>,
     metrics_collector: Option<Arc<dyn MetricsExporter>>,
     /// Auto-instantiated apcore metrics collector (when `observability=true`).
-    auto_metrics: Option<Arc<apcore::observability::metrics::MetricsCollector>>,
+    auto_metrics: Option<Arc<apcore::MetricsCollector>>,
     /// Auto-instantiated apcore usage collector (when `observability=true`).
-    auto_usage: Option<Arc<apcore::observability::usage::UsageCollector>>,
+    auto_usage: Option<Arc<apcore::UsageCollector>>,
     /// Reserved — accepted by builder but not yet passed to
     /// `ExecutionRouter::new_with_formatter` (requires converting to
     /// `Arc<dyn Fn>` or taking `&mut self`).
@@ -1865,10 +1865,7 @@ impl APCoreMCPBuilder {
                 // execution observe the same module set. (The previous
                 // "Registry is not Clone" limitation no longer applies — sharing
                 // via `Arc` sidesteps it.)
-                let executor = Arc::new(Executor::new(
-                    Arc::clone(&reg),
-                    apcore::config::Config::default(),
-                ));
+                let executor = Arc::new(Executor::new(Arc::clone(&reg), apcore::Config::default()));
                 (Some(reg), executor)
             }
             BackendSource::Executor(exec) => (None, exec),
@@ -1963,8 +1960,8 @@ impl APCoreMCPBuilder {
         // middleware on the executor. The collectors are retained for
         // later exposure at `/metrics` and `/usage`.
         let (auto_metrics, auto_usage) = if self.config.observability {
-            use apcore::observability::metrics::{MetricsCollector, MetricsMiddleware};
-            use apcore::observability::usage::{UsageCollector, UsageMiddleware};
+            use apcore::{MetricsCollector, MetricsMiddleware};
+            use apcore::{UsageCollector, UsageMiddleware};
 
             let metrics = Arc::new(MetricsCollector::new());
             let usage = Arc::new(UsageCollector::new());
@@ -2530,9 +2527,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use apcore::config::Config;
     use apcore::module::{Module, ModuleAnnotations};
     use apcore::registry::ModuleDescriptor;
+    use apcore::Config;
     use serde_json::json;
 
     // -- Test helpers ---------------------------------------------------------
@@ -3078,7 +3075,7 @@ mod tests {
         let default_strategy = if default_allows_stream {
             apcore::builtin_steps::build_standard_strategy()
         } else {
-            apcore::pipeline_config::build_strategy_from_config(&json!({
+            apcore::build_strategy_from_config(&json!({
                 "configure": {"context_creation": {"match_modules": ["demo.unary"]}}
             }))
             .unwrap()
@@ -5463,7 +5460,7 @@ mod tests {
         );
     }
 
-    // ── callpact#29: interactive approval end to end ────────────────────────────
+    // ── host integration #29: interactive approval end to end ────────────────────────────
     //
     // These drive the REAL shipped path: `ApcoreExecutorAdapter` ->
     // `apcore::Executor` -> apcore's own approval gate ->
@@ -5708,7 +5705,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Reaching elicitation the way a transport does (callpact#29)
+    // Reaching elicitation the way a transport does (host integration #29)
     // -----------------------------------------------------------------------
 
     /// Stands in for the transport's outbound half.
@@ -6109,7 +6106,7 @@ mod tests {
         let (executor, registry) = acl_gated_executor(Arc::clone(&seen));
         let mut config = Config::default();
         config.set("sys_modules.enabled", json!(true));
-        apcore::sys_modules::register_sys_modules(registry, &executor, &config, None).unwrap();
+        apcore::register_sys_modules(registry, &executor, &config, None).unwrap();
         let bridge = APCoreMCP::builder()
             .backend(Arc::new(executor))
             .build()
@@ -6183,7 +6180,7 @@ mod tests {
         config.set("sys_modules.events.enabled", json!(true));
         let mut executor = Executor::new(Arc::clone(&registry), Arc::new(Config::default()));
 
-        apcore::sys_modules::register_sys_modules(Arc::clone(&registry), &executor, &config, None)
+        apcore::register_sys_modules(Arc::clone(&registry), &executor, &config, None)
             .expect("register_sys_modules should succeed");
 
         executor.set_acl(

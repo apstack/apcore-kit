@@ -115,19 +115,57 @@ def _as_jsonable(obj: Any) -> Any:
     return obj
 
 
-def create_usage_routes(collector: Any, *, prefix: str = "/explorer") -> list[Route]:
-    """Build JSON usage endpoints backed by an apcore ``UsageCollector``.
+def create_usage_routes(collector: Any, *, prefix: str = "/explorer", module_ids: Any = None) -> list[Route]:
+    """Build JSON usage endpoints backed by a usage collector.
 
-    Routes (mounted at ``{prefix}/api``):
-    - ``GET {prefix}/api/usage?period=24h`` → list of :class:`ModuleUsageSummary`
-    - ``GET {prefix}/api/usage/{module_id}?period=24h`` → :class:`ModuleUsageDetail`
+    Supports Core 0.35's bounded ``UsageCollector.summary()`` snapshot and the
+    legacy rich ``get_summary`` / ``get_module`` accessors. Routes (mounted at
+    ``{prefix}/api``):
+
+    - ``GET {prefix}/api/usage?period=24h`` -> per-module summaries
+    - ``GET {prefix}/api/usage/{module_id}?period=24h`` -> module detail
+
+    When the collector exposes only the Core 0.35 snapshot API, pass
+    ``module_ids`` (typically ``registry.list()``) so the summary route can
+    enumerate modules.
     """
     base = prefix.rstrip("/") + "/api/usage"
+
+    def _snapshot(module_id: str | None) -> dict[str, Any]:
+        summary = collector.summary(module_id)
+        snapshot = asdict(summary) if is_dataclass(summary) and not isinstance(summary, type) else dict(summary)
+        total = snapshot.get("total_calls", 0)
+        errors = snapshot.get("error_count", 0)
+        avg_latency = snapshot.get("avg_latency_ms", 0.0)
+        return {
+            "module_id": module_id,
+            "call_count": total,
+            "error_count": errors,
+            "error_rate": snapshot.get("error_rate", 0.0),
+            "avg_latency_ms": avg_latency,
+            "unique_callers": 0,
+            "trend": "stable",
+        }
+
+    def _summaries(period: str) -> list[Any]:
+        if hasattr(collector, "get_summary"):
+            return collector.get_summary(period=period)
+        ids = list(module_ids or ())
+        return [_snapshot(mid) for mid in ids]
+
+    def _detail_payload(module_id: str, period: str) -> dict[str, Any]:
+        if hasattr(collector, "get_module"):
+            detail = collector.get_module(module_id, period=period)
+            return asdict(detail) if is_dataclass(detail) and not isinstance(detail, type) else detail
+        payload = _snapshot(module_id)
+        payload["callers"] = []
+        payload["hourly_distribution"] = []
+        return payload
 
     async def _summary(request: Request) -> JSONResponse:
         period = request.query_params.get("period", "24h")
         try:
-            summaries = collector.get_summary(period=period)
+            summaries = _summaries(period)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return JSONResponse({"period": period, "modules": _as_jsonable(summaries)})
@@ -136,7 +174,7 @@ def create_usage_routes(collector: Any, *, prefix: str = "/explorer") -> list[Ro
         module_id = request.path_params["module_id"]
         period = request.query_params.get("period", "24h")
         try:
-            detail = collector.get_module(module_id, period=period)
+            detail = _detail_payload(module_id, period)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return JSONResponse(_as_jsonable(detail))

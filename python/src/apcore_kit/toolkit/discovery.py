@@ -8,10 +8,14 @@ file watcher).
 
 from __future__ import annotations
 
+import importlib.util
+import inspect
 import logging
 import os
-from collections.abc import Sequence
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path, PurePath
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from apcore.errors import ErrorCodes, InvalidInputError
@@ -21,11 +25,17 @@ from apcore.utils.pattern import match_glob
 from apcore_kit.toolkit.schema_loader import load_metadata_file
 
 if TYPE_CHECKING:
+    from apcore.registry import Registry
+
     from apcore_kit.config import Config
 
 __all__ = [
+    "DefaultDiscoverer",
     "FilesystemDiscoverer",
+    "ModuleLoader",
+    "create_discovery_registry",
     "load_id_map",
+    "load_module_from_file",
     "scan_extensions",
     "scan_multi_root",
 ]
@@ -236,6 +246,7 @@ class FilesystemDiscoverer:
         id_map_path: str | Path | None = None,
     ) -> None:
         self._config = config
+        self._explicit_roots = roots is not None
         self._roots = self._normalize_roots(roots, config)
         self._max_depth = (
             int(config.get("extensions.max_depth", max_depth))
@@ -299,7 +310,7 @@ class FilesystemDiscoverer:
                 path = config.resolve_path(cfg_path)
         return load_id_map(path) if path is not None else {}
 
-    def discover(self, path_filter: str | Sequence[str] | None = None) -> list[DiscoveredModule]:
+    def scan(self, path_filter: str | Sequence[str] | None = None) -> list[DiscoveredModule]:
         """Scan configured roots, apply optional path filter and ID overrides, and reject ``ephemeral.*``."""
         has_namespace = any("namespace" in r for r in self._roots)
         if len(self._roots) > 1 or has_namespace:
@@ -381,3 +392,163 @@ class FilesystemDiscoverer:
             if rel_path and rel_path in self._id_map:
                 dm.canonical_id = self._id_map[rel_path]["id"]
         self._reject_ephemeral(discovered)
+
+
+# ---------------------------------------------------------------------------
+# Minimal explicit module loading
+# ---------------------------------------------------------------------------
+
+ModuleLoader = Callable[[Path, dict[str, Any] | None], Any]
+
+
+def _module_like(candidate: Any) -> bool:
+    """Return True when *candidate* looks like a live APCore module instance."""
+    return candidate is not None and callable(getattr(candidate, "execute", None)) and hasattr(candidate, "input_schema")
+
+
+def _module_class(candidate: Any) -> bool:
+    """Return True when *candidate* is a class implementing the module contract."""
+    return (
+        inspect.isclass(candidate)
+        and callable(getattr(candidate, "execute", None))
+        and hasattr(candidate, "input_schema")
+        and hasattr(candidate, "output_schema")
+    )
+
+
+def _is_exported_class(candidate: Any, module_name: str) -> bool:
+    return inspect.isclass(candidate) and getattr(candidate, "__module__", None) == module_name
+
+
+def _resolve_module_from_namespace(loaded: ModuleType, meta: dict[str, Any] | None) -> Any:
+    for attr in ("module", "default", "MODULE"):
+        candidate = getattr(loaded, attr, None)
+        if _module_like(candidate):
+            return candidate
+        if isinstance(candidate, type) and _module_class(candidate) and getattr(candidate, "__module__", None) == loaded.__name__:
+            return candidate()
+
+    if meta and isinstance(meta.get("entry_point"), str):
+        class_name = meta["entry_point"].split(":")[-1]
+        cls = getattr(loaded, class_name, None)
+        if cls is None or not _module_class(cls):
+            raise InvalidInputError(
+                message=f"Entry point class '{class_name}' not found in {loaded.__name__}",
+                code=ErrorCodes.MODULE_LOAD_ERROR,
+            )
+        return cls()
+
+    candidates = [
+        obj
+        for name, obj in inspect.getmembers(loaded)
+        if _is_exported_class(obj, loaded.__name__) and _module_class(obj)
+    ]
+    if len(candidates) == 1:
+        return candidates[0]()
+    if not candidates:
+        return None
+    names = sorted(cls.__name__ for cls in candidates)
+    raise InvalidInputError(
+        message=f"Ambiguous entry point: multiple module classes found: {names}",
+        code=ErrorCodes.MODULE_LOAD_ERROR,
+    )
+
+
+def load_module_from_file(file_path: str | Path, meta: dict[str, Any] | None = None) -> Any:
+    """Import a single Python module file and return its live module instance.
+
+    Only explicit ``module`` / ``default`` / ``MODULE`` bindings or a single
+    locally declared module class are accepted. Import failures propagate as
+    ``MODULE_LOAD_ERROR`` to the caller so discovery can skip the candidate.
+    """
+    path = Path(file_path)
+    module_name = f"apcore_kit_discovery_{abs(hash(path.resolve()))}"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise InvalidInputError(
+            message=f"Unable to create an import spec for {path}",
+            code=ErrorCodes.MODULE_LOAD_ERROR,
+        )
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = loaded
+    try:
+        spec.loader.exec_module(loaded)
+        return _resolve_module_from_namespace(loaded, meta)
+    except InvalidInputError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - surfaced as a discovery diagnostic
+        raise InvalidInputError(
+            message=f"Failed to load module candidate '{path}': {exc}",
+            code=ErrorCodes.MODULE_LOAD_ERROR,
+        ) from exc
+    finally:
+        sys.modules.pop(module_name, None)
+
+
+class DefaultDiscoverer(FilesystemDiscoverer):
+    """Minimal bound ``Discoverer`` loading only explicit module entry points.
+
+    Implements Core ``Registry``'s ``Discoverer`` protocol: :meth:`discover`
+    returns ``{"module_id": ..., "module": <instance>}`` entries, so a host can
+    inject it with ``registry.set_discoverer(...)`` and retain zero reflection
+    magic (no ``multi_class``, ``entry_point`` guessing, dependency graph, or
+    OS file watcher).
+    """
+
+    def __init__(
+        self,
+        roots: Sequence[str | Path | dict[str, Any]] | None = None,
+        *,
+        config: Config | None = None,
+        module_loader: ModuleLoader | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(roots, config=config, **kwargs)
+        self._module_loader = module_loader or (
+            lambda path, meta: load_module_from_file(path, meta)
+        )
+
+    def discover(self, roots: list[str] | None = None) -> list[dict[str, Any]]:
+        """Load explicit modules from *roots* (or the configured roots)."""
+        discoverer = self
+        if roots and not self._explicit_roots:
+            discoverer = DefaultDiscoverer(
+                list(roots),
+                config=self._config,
+                module_loader=self._module_loader,
+                max_depth=self._max_depth,
+                follow_symlinks=self._follow_symlinks,
+                ignore_patterns=list(self._ignore_patterns),
+            )
+
+        loaded: list[dict[str, Any]] = []
+        for candidate in discoverer.scan():
+            meta = discoverer.load_companion_metadata(candidate) if candidate.meta_path else None
+            try:
+                module = discoverer._module_loader(candidate.file_path, meta)
+            except Exception as exc:  # noqa: BLE001 - one bad file must not abort discovery
+                logger.warning("Failed to load module candidate '%s': %s", candidate.file_path, exc)
+                continue
+            if module is None:
+                logger.warning("No explicit module entry point found in '%s'", candidate.file_path)
+                continue
+            loaded.append({"module_id": candidate.canonical_id, "module": module})
+        return loaded
+
+
+def create_discovery_registry(
+    roots: Sequence[str | Path | dict[str, Any]] | None = None,
+    *,
+    config: Config | None = None,
+    module_loader: ModuleLoader | None = None,
+    path_filter: str | Sequence[str] | None = None,
+    **kwargs: Any,
+) -> Registry:
+    """Build a Core ``Registry`` populated through :class:`DefaultDiscoverer`."""
+    from apcore.registry import Registry
+
+    discoverer = DefaultDiscoverer(roots, config=config, module_loader=module_loader, **kwargs)
+    registry = Registry()
+    registry.set_discoverer(discoverer)
+    registry.discover(path_filter=path_filter)
+    return registry

@@ -13,6 +13,16 @@ from apcore import __version__ as __version__
 from apcore import ACL as ACL
 from apcore import ACLRule as ACLRule
 from apcore import APCore as APCore
+from apcore import APCoreOptions as APCoreOptions
+from apcore import ObservationEvent as ObservationEvent
+from apcore import Observer as Observer
+from apcore import ObserverRegistry as ObserverRegistry
+from apcore import ConfigKeyRestrictedError as ConfigKeyRestrictedError
+from apcore import InMemoryRefResolver as InMemoryRefResolver
+from apcore import OFFICIAL_LAYER_IDS as OFFICIAL_LAYER_IDS
+from apcore import OFFICIAL_LAYER_RESERVED_CODES as OFFICIAL_LAYER_RESERVED_CODES
+from apcore import OfficialLayerAuthority as OfficialLayerAuthority
+from apcore import OfficialLayerToken as OfficialLayerToken
 from apcore import AsyncBoundModule as AsyncBoundModule
 from apcore import ApprovalDeniedError as ApprovalDeniedError
 from apcore import ApprovalHandler as ApprovalHandler
@@ -69,6 +79,46 @@ from apcore import StreamExecution as StreamExecution
 from apcore import StreamingModule as StreamingModule
 from apcore import TraceContext as TraceContext
 from apcore import UnregisterOptions as UnregisterOptions
+from apcore import AllowAllAuthorizer as AllowAllAuthorizer
+from apcore import ApprovalBinding as ApprovalBinding
+from apcore import ApprovalConsumeResult as ApprovalConsumeResult
+from apcore import ApprovalVerification as ApprovalVerification
+from apcore import AuditAck as AuditAck
+from apcore import AuditFailurePolicy as AuditFailurePolicy
+from apcore import AuditOutcome as AuditOutcome
+from apcore import AuditPhase as AuditPhase
+from apcore import AuditPostCommitError as AuditPostCommitError
+from apcore import AuditRecord as AuditRecord
+from apcore import AuditRecoveryPayload as AuditRecoveryPayload
+from apcore import AuditReservationError as AuditReservationError
+from apcore import AuditSink as AuditSink
+from apcore import AuditStatus as AuditStatus
+from apcore import AuthorizationDecision as AuthorizationDecision
+from apcore import AuthorizationPhase as AuthorizationPhase
+from apcore import AuthorizationRequest as AuthorizationRequest
+from apcore import Authorizer as Authorizer
+from apcore import AuthorizerVisibilityDecision as AuthorizerVisibilityDecision
+from apcore import CallbackAuthorizer as CallbackAuthorizer
+from apcore import CancelReason as CancelReason
+from apcore import Clock as Clock
+from apcore import DecisionVerdict as DecisionVerdict
+from apcore import DenyAllAuthorizer as DenyAllAuthorizer
+from apcore import ExecutionState as ExecutionState
+from apcore import FakeClock as FakeClock
+from apcore import GenerationHandle as GenerationHandle
+from apcore import GovernedApprovalHandler as GovernedApprovalHandler
+from apcore import GovernedConfig as GovernedConfig
+from apcore import InMemoryAuditSink as InMemoryAuditSink
+from apcore import InMemoryGovernedApprovalHandler as InMemoryGovernedApprovalHandler
+from apcore import InvocationSnapshot as InvocationSnapshot
+from apcore import ModuleOutcome as ModuleOutcome
+from apcore import NoopAuditSink as NoopAuditSink
+from apcore import ReloadReservation as ReloadReservation
+from apcore import StaticAllowlistAuthorizer as StaticAllowlistAuthorizer
+from apcore import SystemClock as SystemClock
+from apcore import VisibilityHint as VisibilityHint
+from apcore import deadline_race_error_code as deadline_race_error_code
+from apcore import safe_check_visibility as safe_check_visibility
 from apcore import call as call
 from apcore import call_async as call_async
 from apcore import close as close
@@ -87,6 +137,16 @@ __all__ = [
     "ACL",
     "ACLRule",
     "APCore",
+    "APCoreOptions",
+    "ObservationEvent",
+    "Observer",
+    "ObserverRegistry",
+    "ConfigKeyRestrictedError",
+    "InMemoryRefResolver",
+    "OFFICIAL_LAYER_IDS",
+    "OFFICIAL_LAYER_RESERVED_CODES",
+    "OfficialLayerAuthority",
+    "OfficialLayerToken",
     "AsyncBoundModule",
     "ApprovalDeniedError",
     "ApprovalHandler",
@@ -143,6 +203,46 @@ __all__ = [
     "StreamingModule",
     "TraceContext",
     "UnregisterOptions",
+    "AllowAllAuthorizer",
+    "ApprovalBinding",
+    "ApprovalConsumeResult",
+    "ApprovalVerification",
+    "AuditAck",
+    "AuditFailurePolicy",
+    "AuditOutcome",
+    "AuditPhase",
+    "AuditPostCommitError",
+    "AuditRecord",
+    "AuditRecoveryPayload",
+    "AuditReservationError",
+    "AuditSink",
+    "AuditStatus",
+    "AuthorizationDecision",
+    "AuthorizationPhase",
+    "AuthorizationRequest",
+    "Authorizer",
+    "AuthorizerVisibilityDecision",
+    "CallbackAuthorizer",
+    "CancelReason",
+    "Clock",
+    "DecisionVerdict",
+    "DenyAllAuthorizer",
+    "ExecutionState",
+    "FakeClock",
+    "GenerationHandle",
+    "GovernedApprovalHandler",
+    "GovernedConfig",
+    "InMemoryAuditSink",
+    "InMemoryGovernedApprovalHandler",
+    "InvocationSnapshot",
+    "ModuleOutcome",
+    "NoopAuditSink",
+    "ReloadReservation",
+    "StaticAllowlistAuthorizer",
+    "SystemClock",
+    "VisibilityHint",
+    "deadline_race_error_code",
+    "safe_check_visibility",
     "call",
     "call_async",
     "close",

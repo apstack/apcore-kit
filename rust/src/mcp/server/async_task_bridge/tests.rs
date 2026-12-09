@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 fn make_executor() -> Arc<Executor> {
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
+    let config = Arc::new(apcore::Config::default());
     Arc::new(Executor::new(registry, config))
 }
 
@@ -44,7 +44,7 @@ fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -
     }
 
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
+    let config = Arc::new(apcore::Config::default());
 
     let mut metadata = HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -630,7 +630,7 @@ async fn preview_meta_tool_returns_predicted_changes() {
     }
 
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
+    let config = Arc::new(apcore::Config::default());
     let descriptor = apcore::registry::ModuleDescriptor {
         module_id: "demo.preview".to_string(),
         name: None,
@@ -773,7 +773,7 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
         None,
     );
     let mut executor =
-        apcore::executor::Executor::new(registry, Arc::new(apcore::config::Config::default()));
+        apcore::executor::Executor::new(registry, Arc::new(apcore::Config::default()));
     executor.set_acl(acl);
     executor
 }

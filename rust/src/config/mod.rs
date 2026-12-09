@@ -13,8 +13,11 @@ pub mod errors;
 pub mod middleware_registry;
 pub mod pipeline;
 
-pub use acl::{ACLAuthorizer, ACLDecision, ACLEffect, ACLRule, ACLVisibilityResult, ACL};
-pub use config::Config;
+pub use acl::{
+    ACLAuthorizer, ACLDecision, ACLEffect, ACLRule, ACLVisibilityResult, ApprovalRequirement,
+    AuditEntry, AuditLogger, GovernanceProjection, ACL, EXTERNAL_CALLER,
+};
+pub use config::{Config, EnvStyle, NamespaceRegistration};
 pub use errors::{register_config_error_codes, CONFIG_ERROR_CODES};
 pub use middleware_registry::{MiddlewareFactory, MiddlewareFactoryRegistry};
 pub use pipeline::{

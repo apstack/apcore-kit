@@ -19,7 +19,7 @@ import { RegistryListener } from "./server/listener.js";
 import { TransportManager } from "./server/transport.js";
 import { withStdioOutput, type StdioOutputLease } from "./server/stdio-output.js";
 import { loadMcpConfig } from "./config.js";
-import type { Config } from "apcore-js/config";
+import { compilePipelineConfig } from "../config/index.js";
 import { registerMcpFormatter } from "./adapters/mcp-error-formatter.js";
 import type { MetricsExporter } from "./server/transport.js";
 import { installObservability, type ObservabilityFlag } from "./server/observability.js";
@@ -167,7 +167,7 @@ export async function resolveExecutor(
   options?: {
     approvalHandler?: unknown;
     strategy?: string;
-    pipelineConfig?: Config;
+    compiledPipeline?: unknown;
     middleware?: unknown[];
     acl?: unknown;
   },
@@ -181,8 +181,10 @@ export async function resolveExecutor(
         `strategy='${options.strategy}' ignored: input is already an Executor instance.`,
       );
     }
-    if (options?.pipelineConfig) {
-      console.warn("mcp.pipeline ignored: input is already an Executor instance.");
+    if (options?.compiledPipeline) {
+      console.warn(
+        "mcp.pipeline validated against Core PEP invariants but ignored: input is already an Executor instance.",
+      );
     }
     executor = registryOrExecutor as Executor;
   } else {
@@ -198,16 +200,15 @@ export async function resolveExecutor(
         if (options?.approvalHandler) {
           executorOpts.approvalHandler = options.approvalHandler;
         }
-        if (options?.strategy) {
+        if (options?.compiledPipeline) {
+          executorOpts.strategy = options.compiledPipeline;
+        } else if (options?.strategy) {
           executorOpts.strategy = options.strategy;
-        }
-        if (options?.pipelineConfig) {
-          executorOpts.config = options.pipelineConfig;
         }
         executor = new ExecutorClass(executorOpts) as Executor;
       }
     } catch (error) {
-      if (options?.pipelineConfig) throw error;
+      if (options?.compiledPipeline) throw error;
       // apcore-js not installed — fall through to error.
     }
     if (!executor) {
@@ -488,7 +489,7 @@ async function loadConfigBusOverrides(
   callerAcl: unknown | undefined,
 ): Promise<{
   resolvedStrategy: string | undefined;
-  pipelineConfig?: Config;
+  compiledPipeline?: unknown;
   combinedMiddleware: unknown[];
   effectiveAcl: unknown | null;
   configOpenapi: unknown | null;
@@ -501,14 +502,17 @@ async function loadConfigBusOverrides(
   const configBusDefaults: ConfigBusDefaults = {};
   const config = loadMcpConfig();
   const pipeline = config.get("mcp.pipeline");
-  let pipelineConfig: Config | undefined;
+  let compiledPipeline: unknown | undefined;
   if (pipeline && typeof pipeline === "object" && Object.keys(pipeline).length > 0) {
     if (resolvedStrategy) {
       console.warn("mcp.pipeline takes precedence over the supplied strategy name.");
     }
-    // Let Core assemble the configured steps with the new Executor's own providers.
-    config.set("pipeline", pipeline);
-    pipelineConfig = config;
+    // Validate and compile through the shared Kit config seam under mandatory
+    // Governed Assembly Mode: invalid YAML, unknown strategies, and PEP-weakening
+    // step edits fail fast even when a prebuilt Executor is supplied.
+    compiledPipeline = compilePipelineConfig(pipeline as Record<string, unknown>, {
+      governed: true,
+    }).strategy;
     resolvedStrategy = undefined;
   }
   // Load declarative middleware from Config Bus (`mcp.middleware`).
@@ -570,7 +574,7 @@ async function loadConfigBusOverrides(
   // Caller-supplied ACL wins over Config Bus.
   const effectiveAcl = callerAcl !== undefined ? callerAcl : configAcl;
 
-  return { resolvedStrategy, pipelineConfig, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot: config.projectRoot, configBusDefaults };
+  return { resolvedStrategy, compiledPipeline, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot: config.projectRoot, configBusDefaults };
 }
 
 /**
@@ -823,7 +827,7 @@ async function serveInternal(
   const origError = console.error;
 
   // ── F-040: YAML Pipeline Config via Config Bus ─────────────────────
-  const { resolvedStrategy, pipelineConfig, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
+  const { resolvedStrategy, compiledPipeline, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
     await loadConfigBusOverrides(strategy, callerMiddleware, callerAcl);
 
   const transport = optTransport ?? configBusDefaults.transport ?? "stdio";
@@ -893,7 +897,7 @@ async function serveInternal(
     const executor = await resolveExecutor(resolvedBackend, {
       approvalHandler: scopedApproval?.handler ?? effectiveApprovalHandler,
       strategy: resolvedStrategy,
-      pipelineConfig,
+      compiledPipeline,
       middleware: combinedMiddleware,
       acl: effectiveAcl,
     });
@@ -1186,7 +1190,7 @@ export async function asyncServe(
   const origError = console.error;
 
   // ── F-040: YAML Pipeline Config via Config Bus ─────────────────────
-  const { resolvedStrategy, pipelineConfig, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
+  const { resolvedStrategy, compiledPipeline, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
     await loadConfigBusOverrides(strategy, callerMiddleware, callerAcl);
 
   // PRD F-054 Acceptance Criterion 1: `mcp.openapi.spec` alone, with no
@@ -1240,7 +1244,7 @@ export async function asyncServe(
   const executor = await resolveExecutor(resolvedBackend, {
     approvalHandler: scopedApproval?.handler ?? effectiveApprovalHandler,
     strategy: resolvedStrategy,
-    pipelineConfig,
+    compiledPipeline,
     middleware: combinedMiddleware,
     acl: effectiveAcl,
   });

@@ -32,6 +32,7 @@ import type {
   Executor,
   OpenAIToolDef,
 } from "./types.js";
+import { createDiscoveryRegistry } from "../toolkit/index.js";
 import type { Authenticator } from "./auth/types.js";
 import type { MetricsExporter } from "./server/transport.js";
 import type { ObservabilityFlag } from "./server/observability.js";
@@ -313,19 +314,10 @@ export class APCoreMCP {
     }
 
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const apcore = await import("apcore-js/full") as any;
-      const RegistryClass = apcore.Registry ?? apcore.default?.Registry;
-      if (!RegistryClass) {
-        throw new Error("Cannot find Registry class in apcore-js");
-      }
-      const registry = new RegistryClass({ extensionsDir: this._extensionsDir });
-      if (typeof registry.discover === "function") {
-        await registry.discover();
-      }
-      this._registry = registry as Registry;
-      this._backend = registry as RegistryOrExecutor;
-      return registry;
+      const registry = await createDiscoveryRegistry([this._extensionsDir]);
+      this._registry = registry as unknown as Registry;
+      this._backend = registry as unknown as RegistryOrExecutor;
+      return registry as unknown as RegistryOrExecutor;
     } catch (err) {
       throw new Error(
         `Failed to create Registry from extensions dir "${this._extensionsDir}". ` +

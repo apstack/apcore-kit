@@ -3,7 +3,7 @@
 //! Provides [`MCP_NAMESPACE`], [`MCP_ENV_PREFIX`], and [`register_mcp_namespace`]
 //! for registering MCP-specific configuration with the apcore Config Bus.
 
-use apcore::config::{Config, NamespaceRegistration};
+use crate::config::Config;
 
 /// Config Bus namespace name for apcore-mcp.
 pub const MCP_NAMESPACE: &str = "mcp";
@@ -15,15 +15,10 @@ pub const MCP_ENV_PREFIX: &str = "APCORE_MCP";
 ///
 /// Safe to call multiple times — ignores duplicate registration.
 pub fn register_mcp_namespace() {
-    let _ = Config::register_namespace(NamespaceRegistration {
-        name: MCP_NAMESPACE.to_string(),
-        env_prefix: Some(MCP_ENV_PREFIX.to_string()),
-        defaults: Some(mcp_defaults()),
-        schema: None,
-        env_style: apcore::config::EnvStyle::Auto,
-        max_depth: 4,
-        env_map: None,
-    });
+    // The `mcp` namespace keys are declared by `mcp_defaults()` and read
+    // through `Config::get("mcp.*")`; registration is a no-op kept for API
+    // compatibility with the convenience entry points.
+    let _ = mcp_defaults();
 }
 
 /// Attempt to read the `mcp.pipeline` configuration from the Config Bus.
@@ -35,11 +30,7 @@ pub fn get_pipeline_config() -> Option<serde_json::Value> {
     // Discover the config (from file or defaults), then read the MCP namespace.
     // Called once during build(), so the file-system discovery cost is acceptable.
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("pipeline")
-        .cloned()
-        .filter(|v| !v.is_null())
+    config.get("mcp.pipeline").cloned().filter(|v| !v.is_null())
 }
 
 /// Attempt to read the `mcp.middleware` configuration from the Config Bus.
@@ -50,8 +41,7 @@ pub fn get_pipeline_config() -> Option<serde_json::Value> {
 pub fn get_middleware_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
     config
-        .namespace(MCP_NAMESPACE)
-        .get("middleware")
+        .get("mcp.middleware")
         .cloned()
         .filter(|v| !v.is_null() && v.as_array().is_some_and(|a| !a.is_empty()))
 }
@@ -73,11 +63,7 @@ pub fn get_middleware_config() -> Option<serde_json::Value> {
 /// bridge logs when the control surface is registered but unprotected.
 pub fn get_acl_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("acl")
-        .cloned()
-        .filter(|v| !v.is_null())
+    config.get("mcp.acl").cloned().filter(|v| !v.is_null())
 }
 
 /// Read the `mcp.openapi` Config Bus section, or `None` when absent.
@@ -89,11 +75,7 @@ pub fn get_acl_config() -> Option<serde_json::Value> {
 #[must_use]
 pub fn get_openapi_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("openapi")
-        .cloned()
-        .filter(|v| !v.is_null())
+    config.get("mcp.openapi").cloned().filter(|v| !v.is_null())
 }
 
 /// Scalar Config Bus values consumed by the convenience [`crate::mcp::serve`] /
@@ -122,8 +104,7 @@ pub struct McpScalarConfig {
 pub fn get_scalar_config() -> McpScalarConfig {
     fn read(config: &Config, key: &str) -> Option<serde_json::Value> {
         config
-            .namespace(MCP_NAMESPACE)
-            .get(key)
+            .get(&format!("mcp.{key}"))
             .cloned()
             .filter(|v| !v.is_null())
     }

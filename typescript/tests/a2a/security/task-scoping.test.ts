@@ -50,8 +50,8 @@ const bearerIsPrincipal: Authenticator = {
   securitySchemes: () => ({ bearerAuth: { type: "http", scheme: "bearer" } }),
 };
 
-function makeApp(auth?: Authenticator, taskStore?: TaskStore): Express {
-  const { app } = new A2AServerFactory().create(
+async function makeApp(auth?: Authenticator, taskStore?: TaskStore): Promise<Express> {
+  const { app } = await new A2AServerFactory().create(
     makeRegistry(),
     { callAsync: vi.fn().mockResolvedValue({ result: "ok" }) },
     {
@@ -160,7 +160,7 @@ describe("verified delegated A2A task authority", () => {
     }, secret);
   }
 
-  it("validates the signed issuer, audience and time window before selecting a current actor", () => {
+  it("validates the signed issuer, audience and time window before selecting a current actor", async () => {
     const current = auth.authenticate({ authorization: `Bearer ${signed()}` });
     expect(current?.roles).toEqual(["runner"]);
     expect(current?.rootSubject.roles).toEqual(["subject-role"]);
@@ -183,7 +183,7 @@ describe("verified delegated A2A task authority", () => {
       callers: ["@external"], targets: [skillId], effect: "allow",
       conditions: { scopes: ["write"], roles: ["runner"], subject_roles: ["subject-role"] },
     }]) });
-    const { app } = new A2AServerFactory().create(registry as never, executor, {
+    const { app } = await new A2AServerFactory().create(registry as never, executor, {
       name: "Scoped Agent", description: "d", version: "1", url: "http://localhost",
       auth, pushNotifications: true,
     });
@@ -225,7 +225,7 @@ describe("verified delegated A2A task authority", () => {
       { callers: ["@external"], targets: [skillId], effect: "allow", conditions: { scopes: ["write"] } },
       { callers: ["@external"], targets: [readSkill], effect: "allow", conditions: { scopes: ["read"] } },
     ]) });
-    const { app } = new A2AServerFactory().create(registry as never, executor, {
+    const { app } = await new A2AServerFactory().create(registry as never, executor, {
       name: "Scoped Agent", description: "d", version: "1", url: "http://localhost",
       auth, taskStore: new SingleRowStore(),
     });
@@ -261,7 +261,7 @@ describe("verified delegated A2A task authority", () => {
 describe("task scoping", () => {
   describe("reads", () => {
     it("hides another principal's task behind the same response as an unknown id", async () => {
-      const app = makeApp(bearerIsPrincipal);
+      const app = await makeApp(bearerIsPrincipal);
       const aliceTask = await submit(app, ALICE, "m-alice");
 
       const own = await rpc(app, ALICE, "GetTask", { id: aliceTask });
@@ -280,7 +280,7 @@ describe("task scoping", () => {
     });
 
     it("lists only the caller's own tasks", async () => {
-      const app = makeApp(bearerIsPrincipal);
+      const app = await makeApp(bearerIsPrincipal);
       const aliceOne = await submit(app, ALICE, "m-a1");
       const aliceTwo = await submit(app, ALICE, "m-a2");
       const bobTask = await submit(app, BOB, "m-b1");
@@ -295,7 +295,7 @@ describe("task scoping", () => {
     });
 
     it("scopes cancel to the owner", async () => {
-      const app = makeApp(bearerIsPrincipal);
+      const app = await makeApp(bearerIsPrincipal);
       const aliceTask = await submit(app, ALICE, "m-alice");
 
       const denied = (await rpc(app, BOB, "CancelTask", { id: aliceTask })).error;
@@ -307,7 +307,7 @@ describe("task scoping", () => {
   describe("push notification configs", () => {
     it("scopes set to the owner", async () => {
       // The worst of the six: a redirect of somebody else's terminal statusUpdate.
-      const app = makeApp(bearerIsPrincipal);
+      const app = await makeApp(bearerIsPrincipal);
       const aliceTask = await submit(app, ALICE, "m-alice");
 
       const owner = await rpc(app, ALICE, "CreateTaskPushNotificationConfig", {
@@ -325,7 +325,7 @@ describe("task scoping", () => {
     });
 
     it("scopes get and delete to the owner", async () => {
-      const app = makeApp(bearerIsPrincipal);
+      const app = await makeApp(bearerIsPrincipal);
       const aliceTask = await submit(app, ALICE, "m-alice");
       const created = await rpc(app, ALICE, "CreateTaskPushNotificationConfig", {
         taskId: aliceTask,
@@ -348,7 +348,7 @@ describe("task scoping", () => {
     });
 
     it("scopes list to the owner", async () => {
-      const app = makeApp(bearerIsPrincipal);
+      const app = await makeApp(bearerIsPrincipal);
       const aliceTask = await submit(app, ALICE, "m-alice");
 
       expect(
@@ -363,7 +363,7 @@ describe("task scoping", () => {
       // resolveUserScope falls back to a single bucket when userName is empty.
       // A single-tenant deployment is therefore unaffected by this change, and
       // configuring auth is what turns scoping on.
-      const app = makeApp();
+      const app = await makeApp();
       const taskId = await submit(app, "", "m-anon-1");
 
       const other = await rpc(app, "someone-else", "GetTask", { id: taskId });
@@ -375,7 +375,7 @@ describe("task scoping", () => {
 
 
 it("paginates unfiltered and filtered results using live JSON-RPC with caller isolation", async () => {
-  const app = makeApp(bearerIsPrincipal);
+  const app = await makeApp(bearerIsPrincipal);
   const card = await request(await serverFor(app)).get("/.well-known/agent-card.json");
   expect(card.body.capabilities).toMatchObject({ streaming: true, pushNotifications: true, extendedAgentCard: true });
   const extended = await rpc(app, ALICE, "GetExtendedAgentCard", {});
@@ -423,7 +423,7 @@ it.each(["anonymous", "scoped"])("includes the exact status timestamp boundary i
     ...bearerIsPrincipal,
     authenticate: () => createIdentity(ALICE, "user", [], {}, { scopes: ["read"] }),
   } : undefined;
-  const { app } = new A2AServerFactory().create(registry as never, executor, {
+  const { app } = await new A2AServerFactory().create(registry as never, executor, {
     name: "Timestamp Agent", description: "d", version: "1", url: "http://localhost", auth,
   });
 
@@ -473,7 +473,7 @@ it("compares fractional timestamps in an explicitly provided SDK store", async (
       status: { state, timestamp: `2026-02-01T02:00:00.000000${fraction}Z` },
     }, context);
   }
-  const app = makeApp(undefined, store);
+  const app = await makeApp(undefined, store);
   const filter = { statusTimestampAfter: "2026-02-01T03:00:00.000000002+01:00" };
   const list = vi.spyOn(InMemoryTaskStore.prototype, "list");
   try {
@@ -494,7 +494,7 @@ it("compares fractional timestamps in an explicitly provided SDK store", async (
 it("passes the original timestamp filter to a custom store", async () => {
   const backing = new InMemoryTaskStore();
   const list = vi.fn(backing.list.bind(backing));
-  const app = makeApp(undefined, {
+  const app = await makeApp(undefined, {
     load: backing.load.bind(backing), save: backing.save.bind(backing), list,
   });
   const statusTimestampAfter = "2026-02-01T03:00:00.000000002+01:00";

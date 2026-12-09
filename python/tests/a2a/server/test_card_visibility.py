@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from apcore.acl import ACL, ACLRule
+from apcore_kit.config import ACL, ACLRule
 from apcore.context import Identity
 
 from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder

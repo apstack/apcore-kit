@@ -40,7 +40,7 @@ import {
   registerOpenApiModules,
 } from "../internal/openapi-registration.js";
 import { Registry } from "apcore-js";
-import { Config } from "apcore-js/config";
+import { Config } from "../config/index.js";
 import {
   HTTPProxyRegistryWriter,
   OpenAPIScanner,

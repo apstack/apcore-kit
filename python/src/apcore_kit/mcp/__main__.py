@@ -287,10 +287,10 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     # directory first, then OpenAPI operations — so a collision report names
     # the OpenAPI side, which is the one the operator can rename with a prefix.
     if extensions_dir is not None:
-        from apcore import Registry as DiscoveryRegistry
+        from apcore_kit.toolkit import create_discovery_registry
 
-        registry = DiscoveryRegistry(extensions_dir=str(extensions_dir))
-        num_modules = registry.discover()
+        registry = create_discovery_registry([extensions_dir])
+        num_modules = len(registry.list())
         if num_modules == 0:
             logger.warning("No modules discovered in '%s'.", extensions_dir)
         else:

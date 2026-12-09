@@ -265,7 +265,7 @@ class _AclOnlyExecutor:
 def _acl_from(spec: dict[str, Any] | None) -> Any:
     if not spec:
         return None
-    from apcore.acl import ACL, ACLRule
+    from apcore_kit.config import ACL, ACLRule
 
     # apcore-python spells `approval` as a plain string defaulting to
     # "not_required"; apcore-rust uses an `ApprovalRequirement` enum. The fixture

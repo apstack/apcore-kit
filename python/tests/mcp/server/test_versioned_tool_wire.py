@@ -8,7 +8,8 @@ from contextlib import asynccontextmanager
 
 import anyio
 import pytest
-from apcore import ACL, ACLRule, Executor, Registry
+from apcore import Executor, Registry
+from apcore_kit.config import ACL, ACLRule
 from mcp import ClientSession
 
 from apcore_kit.mcp import APCoreMCP

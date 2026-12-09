@@ -25,7 +25,7 @@ import type { AddressInfo } from "node:net";
 
 const state = vi.hoisted(() => ({ projectRoot: undefined as string | undefined }));
 
-vi.mock("apcore-js/config", async (importOriginal) => {
+vi.mock("../../src/config/index.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const Config = { load: () => ({ projectRoot: state.projectRoot }) };
   return {

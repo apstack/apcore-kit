@@ -36,7 +36,7 @@ prometheus-server = [
     "tokio/macros", "tokio/net", "tokio/rt", "tokio/sync",
 ]
 mcp = [
-    "apcore/config", "apcore/sys-modules", "http-proxy", "device-auth",
+    "config", "runtime", "ops", "http-proxy", "device-auth",
     "dep:axum", "dep:base64", "dep:clap", "dep:futures", "dep:hyper",
     "dep:jsonwebtoken", "dep:jsonschema", "dep:mcp-embedded-ui", "dep:referencing",
     "dep:rustix", "dep:schemars", "dep:sha2", "dep:strum", "dep:strum_macros",
@@ -45,7 +45,7 @@ mcp = [
     "serde_json/float_roundtrip", "tokio/full", "tokio-stream/io-util",
 ]
 a2a = [
-    "core-discovery", "apcore/sys-modules", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
+    "config", "runtime", "ops", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
     "dep:clap", "dep:futures-util", "dep:hyper", "dep:jsonwebtoken",
     "dep:reqwest", "dep:schemars", "dep:tokio", "dep:tokio-stream",
     "dep:tower", "dep:tower-http", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
@@ -54,14 +54,15 @@ a2a = [
 # A2A OpenAPI is opt-in. The shared proxy also serves MCP and the CLI.
 openapi = ["http-proxy"]
 cli = [
-    "apcore/config", "http-proxy", "device-auth", "dep:aes-gcm", "dep:anyhow",
+    "config", "runtime", "ops", "apcore/config", "http-proxy", "device-auth", "dep:aes-gcm", "dep:anyhow",
     "dep:base64", "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs",
     "dep:gethostname", "dep:jsonschema", "dep:keyring", "dep:libc", "dep:nix",
     "dep:pbkdf2", "dep:sha2", "dep:tempfile", "dep:tracing-subscriber", "clap/string",
     "jsonschema/default", "tokio/rt-multi-thread", "tokio/macros", "tokio/process",
     "tokio/io-util", "tokio/io-std", "tokio/signal",
 ]
-all = ["config", "runtime", "ops", "mcp", "a2a", "cli", "openapi", "prometheus-server"]
+app = ["config", "runtime", "ops", "prometheus-server", "tokio/rt-multi-thread", "tokio/net"]
+all = ["config", "runtime", "ops", "mcp", "a2a", "cli", "openapi", "prometheus-server", "app"]
 test-support = []
 # Passthroughs for Core capabilities. A crate that depends on apcore-kit alone
 # cannot otherwise enable Core's optional features.

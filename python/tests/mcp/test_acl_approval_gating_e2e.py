@@ -29,7 +29,7 @@ from typing import Any
 import anyio
 import pytest
 from apcore import Executor, Registry
-from apcore.acl import ACL, ACLRule
+from apcore import ACL, ACLRule
 from apcore.approval import ApprovalRequest, ApprovalResult
 from mcp import ClientSession
 from mcp import types as mcp_types
@@ -137,13 +137,12 @@ async def test_call_not_matching_the_rule_is_not_gated() -> None:
 
 @pytest.mark.parametrize("async_tasks", [True, False])
 async def test_initialize_advertises_call_approval_preflight_when_available(async_tasks: bool) -> None:
-    from apcore.config import Config
-    from apcore.sys_modules.registration import register_sys_modules
+    from apcore_kit.config import Config
+    from apcore_kit.ops import register_sys_modules
 
     executor, handler = _build_executor()
     register_sys_modules(
         registry=executor.registry,
-        executor=executor,
         config=Config(data={"sys_modules": {"enabled": True}}),
     )
     mcp = APCoreMCP(executor, async_tasks=async_tasks)
@@ -198,14 +197,13 @@ async def test_initialize_advertises_call_approval_preflight_when_available(asyn
 
 def _system_server(acl_effect: str) -> Server:
     """A real executor + real ACL, with the management resources registered."""
-    from apcore.config import Config
-    from apcore.sys_modules.registration import register_sys_modules
+    from apcore_kit.config import Config
+    from apcore_kit.ops import register_sys_modules
 
     registry = Registry()
     executor = Executor(registry=registry)
     register_sys_modules(
         registry=registry,
-        executor=executor,
         config=Config(data={"sys_modules": {"enabled": True, "events": {"enabled": True, "subscribers": []}}}),
     )
     executor.set_acl(

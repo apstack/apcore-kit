@@ -236,7 +236,8 @@ impl FileRefResolver {
 
         if let Some(ref rf) = root_file {
             let root_key = rf.to_string_lossy().into_owned();
-            docs.entry(root_key).or_insert_with(|| rewritten_root.clone());
+            docs.entry(root_key)
+                .or_insert_with(|| rewritten_root.clone());
         }
 
         let core_resolver = InMemoryRefResolver::new(docs, self.max_depth);
@@ -325,51 +326,46 @@ impl FileRefResolver {
         let Some(root) = physical_root else {
             return Err(ModuleError::new(
                 ErrorCode::SchemaNotFound,
-                format!(
-                    "External schema reference '{ref_str}' requires a configured schemas_dir"
-                ),
+                format!("External schema reference '{ref_str}' requires a configured schemas_dir"),
             ));
         };
 
-        let (target_file, effective_pointer) = if let Some(rest) =
-            doc_part.strip_prefix(CANONICAL_SCHEME)
-        {
-            // Canonical form: `apcore://common.types.error/ErrorDetail`
-            let (mod_id, def_pointer) = match rest.split_once('/') {
-                Some((m, def)) if !def.is_empty() => (m, format!("/$defs/{def}")),
-                _ => (rest, String::new()),
-            };
-            if !is_valid_canonical_module_id(mod_id) {
-                return Err(ModuleError::new(
-                    ErrorCode::SchemaNotFound,
-                    format!("Invalid canonical schema reference: '{ref_str}'"),
-                ));
-            }
-            let rel = mod_id.replace('.', "/");
-            let file = resolve_candidate_with_suffixes(root, &root.join(&rel), ref_str)?;
-            let ptr = match pointer {
-                Some(p) if !p.is_empty() => p.to_string(),
-                _ => def_pointer,
-            };
-            (file, ptr)
-        } else {
-            // Relative file path (e.g. `./common.schema.yaml` or `sub/types.yaml`).
-            let base_dir = current_file
-                .and_then(Path::parent)
-                .unwrap_or(root);
-            let raw_target = base_dir.join(doc_part);
-            let file = if raw_target.extension().is_some() {
-                contained_schema_file(root, &raw_target)?.ok_or_else(|| {
-                    ModuleError::new(
+        let (target_file, effective_pointer) =
+            if let Some(rest) = doc_part.strip_prefix(CANONICAL_SCHEME) {
+                // Canonical form: `apcore://common.types.error/ErrorDetail`
+                let (mod_id, def_pointer) = match rest.split_once('/') {
+                    Some((m, def)) if !def.is_empty() => (m, format!("/$defs/{def}")),
+                    _ => (rest, String::new()),
+                };
+                if !is_valid_canonical_module_id(mod_id) {
+                    return Err(ModuleError::new(
                         ErrorCode::SchemaNotFound,
-                        format!("Referenced schema file not found: '{ref_str}'"),
-                    )
-                })?
+                        format!("Invalid canonical schema reference: '{ref_str}'"),
+                    ));
+                }
+                let rel = mod_id.replace('.', "/");
+                let file = resolve_candidate_with_suffixes(root, &root.join(&rel), ref_str)?;
+                let ptr = match pointer {
+                    Some(p) if !p.is_empty() => p.to_string(),
+                    _ => def_pointer,
+                };
+                (file, ptr)
             } else {
-                resolve_candidate_with_suffixes(root, &raw_target, ref_str)?
+                // Relative file path (e.g. `./common.schema.yaml` or `sub/types.yaml`).
+                let base_dir = current_file.and_then(Path::parent).unwrap_or(root);
+                let raw_target = base_dir.join(doc_part);
+                let file = if raw_target.extension().is_some() {
+                    contained_schema_file(root, &raw_target)?.ok_or_else(|| {
+                        ModuleError::new(
+                            ErrorCode::SchemaNotFound,
+                            format!("Referenced schema file not found: '{ref_str}'"),
+                        )
+                    })?
+                } else {
+                    resolve_candidate_with_suffixes(root, &raw_target, ref_str)?
+                };
+                (file, pointer.unwrap_or("").to_string())
             };
-            (file, pointer.unwrap_or("").to_string())
-        };
 
         let doc_key = target_file.to_string_lossy().into_owned();
         if loaded_files.insert(target_file.clone()) {
@@ -605,11 +601,7 @@ impl SchemaLoader {
         }
     }
 
-    fn wrap_native(
-        module_id: &str,
-        input_schema: Value,
-        output_schema: Value,
-    ) -> SchemaDefinition {
+    fn wrap_native(module_id: &str, input_schema: Value, output_schema: Value) -> SchemaDefinition {
         SchemaDefinition {
             module_id: module_id.to_string(),
             description: String::new(),
@@ -621,10 +613,7 @@ impl SchemaLoader {
         }
     }
 
-    fn value_to_schema_def(
-        module_id: &str,
-        value: Value,
-    ) -> Result<SchemaDefinition, ModuleError> {
+    fn value_to_schema_def(module_id: &str, value: Value) -> Result<SchemaDefinition, ModuleError> {
         if value.get("input_schema").is_some() && value.get("output_schema").is_some() {
             return serde_json::from_value::<SchemaDefinition>(value).map_err(|e| {
                 ModuleError::new(

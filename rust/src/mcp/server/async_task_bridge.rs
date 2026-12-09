@@ -28,10 +28,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use apcore::async_task::{AsyncTaskManager, TaskInfo, TaskStatus};
 use apcore::executor::Executor as ApcoreExecutor;
 use apcore::registry::registry::Registry;
 use apcore::registry::ModuleDescriptor;
+use apcore::{AsyncTaskManager, TaskInfo, TaskStatus};
 use apcore::{Context, Identity};
 use serde_json::{json, Value};
 

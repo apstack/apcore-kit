@@ -927,8 +927,8 @@ impl BindingLoader {
             let auto_mode = match obj.get("auto_schema") {
                 None | Some(Value::Null) => None,
                 Some(raw) => {
-                    let parsed_auto: AutoSchemaValue =
-                        serde_json::from_value(raw.clone()).map_err(|e| {
+                    let parsed_auto: AutoSchemaValue = serde_json::from_value(raw.clone())
+                        .map_err(|e| {
                             ModuleError::new(
                                 ErrorCode::BindingFileInvalid,
                                 format!("Invalid auto_schema for '{module_id}': {e}"),
@@ -1019,8 +1019,8 @@ impl BindingLoader {
                         .collect()
                 })
                 .unwrap_or_default();
-            let annotations = Self::parse_annotations(obj.get("annotations"), &module_id)
-                .unwrap_or_default();
+            let annotations =
+                Self::parse_annotations(obj.get("annotations"), &module_id).unwrap_or_default();
             let examples = Self::parse_examples(obj.get("examples"), &module_id);
             let metadata: HashMap<String, Value> = obj
                 .get("metadata")

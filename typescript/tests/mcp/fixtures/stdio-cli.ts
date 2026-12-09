@@ -1,5 +1,5 @@
-import { Config } from "apcore-js/config";
-import { Registry } from "apcore-js/full";
+import { Config } from "../../../src/config/index.js";
+import { Registry } from "apcore-js";
 // Instrument configuration construction without replacing the real SDK Config.
 const load = Config.load;
 Config.load = (...args: Parameters<typeof load>) => {

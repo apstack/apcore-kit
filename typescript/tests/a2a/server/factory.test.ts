@@ -40,9 +40,9 @@ const baseOpts = {
 
 describe("A2AServerFactory", () => {
   describe("create", () => {
-    it("returns Express app and AgentCard", () => {
+    it("returns Express app and AgentCard", async () => {
       const factory = new A2AServerFactory();
-      const { app, agentCard } = factory.create(
+      const { app, agentCard } = await factory.create(
         makeRegistry(),
         makeExecutor(),
         baseOpts,
@@ -71,7 +71,7 @@ describe("A2AServerFactory", () => {
       },
     });
     expect(registry.list()).toContain("test.stall");
-    const { app } = new A2AServerFactory().create(
+    const { app } = await new A2AServerFactory().create(
       registry as unknown as Registry, new Executor({ registry }), { ...baseOpts, executionTimeout: 0.1 },
     );
     try {
@@ -120,7 +120,7 @@ describe("A2AServerFactory", () => {
     }
 
     const taskStore = new DelayedTaskStore();
-    const { app } = new A2AServerFactory().create(makeRegistry(), {
+    const { app } = await new A2AServerFactory().create(makeRegistry(), {
       async callAsync() {
         await releaseExecutor.promise;
         return { answer: "late" };
@@ -170,7 +170,7 @@ describe("A2AServerFactory", () => {
   describe("agent card endpoint", () => {
     it("serves the A2A 1.0 primary endpoint /.well-known/agent-card.json", async () => {
       const factory = new A2AServerFactory();
-      const { app } = factory.create(makeRegistry(), makeExecutor(), baseOpts);
+      const { app } = await factory.create(makeRegistry(), makeExecutor(), baseOpts);
 
       const res = await request(app).get("/.well-known/agent-card.json");
 
@@ -181,7 +181,7 @@ describe("A2AServerFactory", () => {
 
     it("serves the A2A 0.3 alias /.well-known/agent.json", async () => {
       const factory = new A2AServerFactory();
-      const { app } = factory.create(makeRegistry(), makeExecutor(), baseOpts);
+      const { app } = await factory.create(makeRegistry(), makeExecutor(), baseOpts);
 
       const res = await request(app).get("/.well-known/agent.json");
 
@@ -193,7 +193,7 @@ describe("A2AServerFactory", () => {
   describe("health endpoint", () => {
     it("returns healthy status", async () => {
       const factory = new A2AServerFactory();
-      const { app } = factory.create(makeRegistry(), makeExecutor(), baseOpts);
+      const { app } = await factory.create(makeRegistry(), makeExecutor(), baseOpts);
 
       const res = await request(app).get("/health");
 
@@ -208,7 +208,7 @@ describe("A2AServerFactory", () => {
   describe("metrics endpoint", () => {
     it("returns metrics when enabled", async () => {
       const factory = new A2AServerFactory();
-      const { app } = factory.create(makeRegistry(), makeExecutor(), {
+      const { app } = await factory.create(makeRegistry(), makeExecutor(), {
         ...baseOpts,
         metrics: true,
       });
@@ -223,7 +223,7 @@ describe("A2AServerFactory", () => {
 
     it("returns 404 when metrics disabled", async () => {
       const factory = new A2AServerFactory();
-      const { app } = factory.create(makeRegistry(), makeExecutor(), baseOpts);
+      const { app } = await factory.create(makeRegistry(), makeExecutor(), baseOpts);
 
       const res = await request(app).get("/metrics");
       expect(res.status).toBe(404);
@@ -231,10 +231,10 @@ describe("A2AServerFactory", () => {
   });
 
   describe("registerModule", () => {
-    it("calls registry.register and invalidates cache", () => {
+    it("calls registry.register and invalidates cache", async () => {
       const factory = new A2AServerFactory();
       const registry = makeRegistry();
-      factory.create(registry, makeExecutor(), baseOpts);
+      await factory.create(registry, makeExecutor(), baseOpts);
 
       factory.registerModule("new-module", {
         module_id: "new-module",

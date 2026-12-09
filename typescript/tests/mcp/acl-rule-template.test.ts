@@ -1,5 +1,6 @@
-import { Config } from "apcore-js/config";
-import { registerSysModules } from "apcore-js/sys-modules";
+import { ACL as KitACL } from "../../src/config/index.js";
+import { Config } from "../../src/config/index.js";
+import { registerSysModules } from "../../src/ops/index.js";
 /**
  * Tests for the ACL rule template shipped in `src/acl-builder.ts`'s doc
  * comment (apstack/apcore-mcp#14) and the `approval` rule field
@@ -50,7 +51,7 @@ describe("ACL rule template targets match registered system.* module ids", () =>
     const config = new Config({
       sys_modules: { enabled: true, events: { enabled: true } },
     });
-    registerSysModules(registry, executor, config, null);
+    await registerSysModules(registry, { config });
 
     const registeredIds: string[] = registry.list({ visibility: ["public", "hidden"] });
     expect(registeredIds.length).toBeGreaterThan(0);
@@ -94,7 +95,7 @@ describe("buildAclFromConfig() approval field", () => {
         },
       ],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("omitting approval still builds an ACL (unchanged default behaviour)", async () => {
@@ -102,7 +103,7 @@ describe("buildAclFromConfig() approval field", () => {
     const acl = await buildAclFromConfig({
       rules: [{ callers: ["*"], targets: ["public.*"], effect: "allow" }],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("accepts approval: 'not_required' — the same closed set apcore-js accepts", async () => {
@@ -121,7 +122,7 @@ describe("buildAclFromConfig() approval field", () => {
         },
       ],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("rejects an approval value outside the closed set", async () => {

@@ -110,8 +110,8 @@ def test_warns_when_the_control_surface_is_unprotected(registry_with_a_user_modu
     invocability are separate questions, and this warning is what stops the card
     rule being mistaken for a fix to the second.
     """
-    from apcore import register_sys_modules
-    from apcore.config import Config
+    from apcore_kit.ops import register_sys_modules
+    from apcore_kit.config import Config
 
     registry = registry_with_a_user_module
     from apcore.policy import ExecutionPolicy
@@ -119,8 +119,7 @@ def test_warns_when_the_control_surface_is_unprotected(registry_with_a_user_modu
     executor = Executor(registry, policy=ExecutionPolicy(strict=False))
     register_sys_modules(
         registry,
-        executor,
-        Config(data={"sys_modules": {"enabled": True, "events": {"enabled": True}}}),
+        config=Config(data={"sys_modules": {"enabled": True, "events": {"enabled": True}}}),
     )
     assert executor.governance_state().unprotected_control_surface is True, "precondition"
 

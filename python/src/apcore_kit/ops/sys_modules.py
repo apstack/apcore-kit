@@ -194,9 +194,10 @@ class HealthSummaryModule:
     }
     annotations = ModuleAnnotations(readonly=True, idempotent=True)
 
-    def __init__(self, health_module: HealthModule, registry: Any) -> None:
+    def __init__(self, health_module: HealthModule, registry: Any, project_name: str = "apcore") -> None:
         self._health = health_module
         self._registry = registry
+        self._project_name = project_name
 
     def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
         module_ids = sorted(self._registry.list())
@@ -214,6 +215,7 @@ class HealthSummaryModule:
             overall = "healthy"
         return {
             "overall_status": overall,
+            "project_name": self._project_name,
             "total_modules": len(module_ids),
             **counts,
             "modules": details,
@@ -653,7 +655,7 @@ def register_sys_modules(
     health = HealthModule(registry, metrics_collector=metrics_collector, toggle_state=state)
     modules: list[Any] = [
         health,
-        HealthSummaryModule(health, registry),
+        HealthSummaryModule(health, registry, project_name=project_name),
         ManifestModule(registry, authorizer=authorizer),
         ManifestFullModule(registry, authorizer=authorizer, project_name=project_name),
         ManifestSearchModule(registry, authorizer=authorizer),
