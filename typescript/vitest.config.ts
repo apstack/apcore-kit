@@ -1,11 +1,23 @@
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-const entry = (path: string) => fileURLToPath(new URL(`./src/${path}/index.ts`, import.meta.url));
+const entry = (p: string) => fileURLToPath(new URL(`./src/${p}/index.ts`, import.meta.url));
+const localApcoreDir = process.env.APCORE_JS_LOCAL_DIR;
+const localApcoreAliases = localApcoreDir
+  ? [
+      { find: /^apcore-js$/, replacement: path.resolve(localApcoreDir, "dist/index.js") },
+      { find: /^apcore-js\/core$/, replacement: path.resolve(localApcoreDir, "dist/core.js") },
+      { find: /^apcore-js\/perception$/, replacement: path.resolve(localApcoreDir, "dist/perception/index.js") },
+      { find: /^apcore-js\/context-keys$/, replacement: path.resolve(localApcoreDir, "dist/context-keys.js") },
+      { find: /^apcore-js\/full$/, replacement: path.resolve(localApcoreDir, "dist/full.js") },
+    ]
+  : [];
 
 export default defineConfig({
   resolve: {
     alias: [
+      ...localApcoreAliases,
       { find: /^apcore-kit$/, replacement: entry("toolkit") },
       { find: /^apcore-kit\/toolkit\/browser$/, replacement: entry("toolkit/browser") },
       { find: /^apcore-kit\/core$/, replacement: entry("core") },
@@ -15,7 +27,7 @@ export default defineConfig({
           replacement: entry(`core/${name}`),
         }),
       ),
-      ...["toolkit", "mcp", "a2a", "cli"].map((surface) => ({
+      ...["config", "runtime", "ops", "toolkit", "mcp", "a2a", "cli"].map((surface) => ({
         find: new RegExp(`^apcore-kit/${surface}$`),
         replacement: entry(surface),
       })),

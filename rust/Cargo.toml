@@ -25,6 +25,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+config = []
+runtime = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
+ops = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
 http-proxy = ["dep:reqwest", "dep:tokio"]
 device-auth = ["dep:reqwest", "dep:tokio", "dep:futures-timer"]
 prometheus-server = [
@@ -58,7 +61,7 @@ cli = [
     "jsonschema/default", "tokio/rt-multi-thread", "tokio/macros", "tokio/process",
     "tokio/io-util", "tokio/io-std", "tokio/signal",
 ]
-all = ["mcp", "a2a", "cli", "openapi", "prometheus-server"]
+all = ["config", "runtime", "ops", "mcp", "a2a", "cli", "openapi", "prometheus-server"]
 test-support = []
 # Passthroughs for Core capabilities. A crate that depends on apcore-kit alone
 # cannot otherwise enable Core's optional features.
@@ -155,6 +158,11 @@ tracing-subscriber = "0.3"
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "host_layers"
+path = "tests/host_layers.rs"
+required-features = ["config", "runtime", "ops"]
 
 [[test]]
 name = "mcp_openapi_backend_option_plumbing"

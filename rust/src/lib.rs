@@ -32,10 +32,16 @@ macro_rules! surface_message_loggers {
 pub mod a2a;
 #[cfg(feature = "cli")]
 pub mod cli;
+#[cfg(feature = "config")]
+pub mod config;
 #[cfg(any(feature = "mcp", feature = "a2a"))]
 mod internal;
 #[cfg(feature = "mcp")]
 pub mod mcp;
+#[cfg(feature = "ops")]
+pub mod ops;
+#[cfg(feature = "runtime")]
+pub mod runtime;
 pub mod toolkit;
 
 #[cfg(all(test, feature = "mcp", feature = "cli"))]

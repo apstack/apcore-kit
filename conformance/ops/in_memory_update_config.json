@@ -1,0 +1,41 @@
+{
+  "$schema": "https://apcore.dev/schemas/conformance-fixture.schema.json",
+  "id": "in_memory_update_config",
+  "version": "0.3.0",
+  "spec_ref": "docs/spec/0.3-layer-architecture.md#44-ops",
+  "description": "Pure in-memory system.control.update_config without disk overrides persistence.",
+  "cases": [
+    {
+      "id": "updates_key_in_memory_without_writing_files",
+      "input": { "key": "executor.default_timeout", "value": 45000 },
+      "expected": {
+        "success": true,
+        "key": "executor.default_timeout",
+        "new_value": 45000,
+        "disk_writes": 0
+      }
+    },
+    {
+      "id": "rejects_restricted_acl_key_with_config_key_restricted",
+      "input": { "key": "acl.rules", "value": [] },
+      "expected": {
+        "error_code": "CONFIG_KEY_RESTRICTED"
+      }
+    },
+    {
+      "id": "rejects_restricted_sys_modules_key_with_config_key_restricted",
+      "input": { "key": "sys_modules.enabled", "value": false },
+      "expected": {
+        "error_code": "CONFIG_KEY_RESTRICTED"
+      }
+    },
+    {
+      "id": "redacts_sensitive_key_values_in_response",
+      "input": { "key": "app.api_secret", "value": "super-secret-token" },
+      "expected": {
+        "success": true,
+        "new_value": "***REDACTED***"
+      }
+    }
+  ]
+}

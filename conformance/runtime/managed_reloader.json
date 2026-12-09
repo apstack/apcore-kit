@@ -1,0 +1,62 @@
+{
+  "$schema": "https://apcore.dev/schemas/conformance-fixture.schema.json",
+  "id": "managed_reloader",
+  "version": "0.3.0",
+  "spec_ref": "docs/spec/0.3-layer-architecture.md#43-runtime",
+  "description": "ManagedReloader operating strictly through public Core Registry hooks with injected candidate loader and explicit ReloadTimeoutPolicy.",
+  "cases": [
+    {
+      "id": "idle_reload_commits_and_increments_generation",
+      "scenario": "idle_replace",
+      "expected": {
+        "outcome": "reloaded",
+        "generation_incremented": true,
+        "new_impl_active": true
+      }
+    },
+    {
+      "id": "candidate_loader_failure_aborts_cleanly_preserving_old_generation",
+      "scenario": "candidate_load_error",
+      "expected": {
+        "outcome": "aborted",
+        "generation_unchanged": true,
+        "admissions_reopened": true,
+        "old_impl_active": true
+      }
+    },
+    {
+      "id": "invalid_candidate_schema_aborts_cleanly_preserving_old_generation",
+      "scenario": "candidate_invalid_schema",
+      "expected": {
+        "outcome": "aborted",
+        "generation_unchanged": true,
+        "admissions_reopened": true,
+        "old_impl_active": true
+      }
+    },
+    {
+      "id": "drain_timeout_abort_policy_restores_admissions_and_invokes_callback",
+      "scenario": "timeout_abort",
+      "timeout_policy": "abort",
+      "expected": {
+        "outcome": "aborted",
+        "on_drain_aborted_called": true,
+        "generation_unchanged": true,
+        "admissions_reopened": true,
+        "in_flight_cancelled": false
+      }
+    },
+    {
+      "id": "drain_timeout_cancel_policy_cancels_generation_and_commits_after_lease_release",
+      "scenario": "timeout_cancel_and_drain",
+      "timeout_policy": "cancel_and_drain",
+      "expected": {
+        "outcome": "reloaded",
+        "in_flight_cancelled": true,
+        "cancel_reason": "host_shutdown",
+        "generation_incremented": true,
+        "new_impl_active": true
+      }
+    }
+  ]
+}

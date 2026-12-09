@@ -1,0 +1,29 @@
+{
+  "profile": "observability",
+  "description": "Observability hardening cross-language conformance: pluggable storage, BatchSpanProcessor, O(log N) ErrorHistory eviction, error fingerprinting, configurable redaction, and K8s/Prometheus integration hooks (Issue #43).",
+  "test_cases": [
+    {
+      "id": "prometheus_format_includes_required_metrics",
+      "description": "PrometheusExporter.export returns text containing the three required apcore metric names.",
+      "input": {
+        "collector_state": {
+          "apcore_module_calls_total": 42,
+          "apcore_module_errors_total": 3,
+          "apcore_module_duration_seconds_observations": [
+            0.01,
+            0.05,
+            0.12
+          ]
+        }
+      },
+      "expected": {
+        "output_contains": [
+          "apcore_module_calls_total",
+          "apcore_module_errors_total",
+          "apcore_module_duration_seconds"
+        ],
+        "format": "prometheus_text"
+      }
+    }
+  ]
+}

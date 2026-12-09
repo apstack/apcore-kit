@@ -1,0 +1,44 @@
+{
+  "$schema": "https://apcore.dev/schemas/conformance-fixture.schema.json",
+  "id": "official_layer_error_codes",
+  "version": "0.3.0",
+  "spec_ref": "docs/spec/0.3-layer-architecture.md#22-cross-layer-core-contracts-binding-all-kit-layers",
+  "description": "Official Kit layer error code registration via Core host-authorized ErrorCodeRegistry.register_official_layer.",
+  "cases": [
+    {
+      "id": "config_layer_registers_all_reserved_codes",
+      "layer_id": "config",
+      "expected_codes": [
+        "CONFIG_NOT_FOUND",
+        "CONFIG_INVALID",
+        "CONFIG_KEY_RESTRICTED",
+        "CONFIG_NAMESPACE_DUPLICATE",
+        "CONFIG_NAMESPACE_RESERVED",
+        "CONFIG_ENV_PREFIX_CONFLICT",
+        "CONFIG_MOUNT_ERROR",
+        "CONFIG_BIND_ERROR",
+        "CONFIG_ENV_MAP_CONFLICT",
+        "ACL_RULE_ERROR"
+      ]
+    },
+    {
+      "id": "runtime_layer_registers_all_reserved_codes",
+      "layer_id": "runtime",
+      "expected_codes": [
+        "CIRCUIT_OPEN",
+        "CIRCUIT_BREAKER_OPEN",
+        "TASK_LIMIT_EXCEEDED",
+        "TASK_STORE_UNAVAILABLE",
+        "REAPER_ALREADY_RUNNING"
+      ]
+    },
+    {
+      "id": "ops_layer_registers_all_reserved_codes",
+      "layer_id": "ops",
+      "expected_codes": [
+        "SYS_MODULE_REGISTRATION_FAILED",
+        "SYS_MODULES_DISABLED"
+      ]
+    }
+  ]
+}

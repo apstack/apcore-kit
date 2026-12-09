@@ -47,6 +47,18 @@
       "types": "./dist/core/context-keys/index.d.ts",
       "import": "./dist/core/context-keys/index.js"
     },
+    "./config": {
+      "types": "./dist/config/index.d.ts",
+      "import": "./dist/config/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/index.d.ts",
+      "import": "./dist/runtime/index.js"
+    },
+    "./ops": {
+      "types": "./dist/ops/index.d.ts",
+      "import": "./dist/ops/index.js"
+    },
     "./toolkit": {
       "types": "./dist/toolkit/index.d.ts",
       "import": "./dist/toolkit/index.js"
