@@ -404,10 +404,9 @@ impl Sandbox {
         // without the projection, so passing either as `None` would leave
         // those rule classes silently inert on this path while they fire
         // in-process.
-        if let Some(acl) = executor.acl.as_deref() {
+        if let Some(acl) = executor.acl_provider.as_deref() {
             let gate_ctx = crate::cli::acl_cmd::delegated_gate_context();
-            let projection = apcore::GovernanceProjection::from_arguments(&input_data);
-            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
+            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&input_data));
             if decision.access == "deny" {
                 return Err(ModuleExecutionError::AclDenied {
                     module_id: module_id.to_string(),

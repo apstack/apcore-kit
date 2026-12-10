@@ -2077,10 +2077,18 @@ fn t_acl_27c_an_embedder_supplied_acl_is_attached_unchanged() {
     let mut executor = Executor::new(std::sync::Arc::new(Registry::new()), Config::default());
     executor.set_acl(embedder_acl);
 
-    // Recover the exact instance the executor holds. Nothing else cloned the
-    // Arc, so this is that instance and not a copy of it.
-    let held = executor.acl.take().expect("an ACL is attached");
-    let mut held = (*held).clone();
+    // Recover the exact instance the executor holds through the provider
+    // downcast hook.
+    let provider = executor
+        .acl_provider
+        .take()
+        .expect("an ACL is attached");
+    let held = provider
+        .as_any()
+        .downcast_ref::<ACL>()
+        .expect("provider is the Kit ACL")
+        .clone();
+    let mut held = held;
 
     assert!(
         !has_audit_logger(&held),

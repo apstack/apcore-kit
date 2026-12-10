@@ -4559,7 +4559,7 @@ mod tests {
         // caller-did-not-set-ACL path — if tests are run with a config file
         // that defines acl, this assertion is skipped.
         if crate::mcp::config::get_acl_config().is_none() {
-            assert!(exec.acl.is_none(), "expected no ACL when none supplied");
+            assert!(exec.acl_provider.is_none(), "expected no ACL when none supplied");
         }
     }
 

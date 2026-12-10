@@ -156,18 +156,9 @@ impl ApCoreAgentExecutor {
 
     /// The ACL provider backing this executor, if one is configured.
     ///
-    /// Returns a provider-only assembly as well as the legacy concrete-ACL
-    /// path, so an Agent Card built from a host that injected only an
-    /// `Authorizer`/Kit rule engine still filters denied and approval-gated
-    /// skills.
+    /// Returns the provider-only assembly installed on the executor.
     pub fn acl(&self) -> Option<Arc<dyn AclProvider>> {
-        if let Some(provider) = self.executor.acl_provider.as_ref() {
-            return Some(Arc::clone(provider));
-        }
-        self.executor
-            .acl
-            .clone()
-            .map(|acl| acl as Arc<dyn AclProvider>)
+        self.executor.acl_provider.as_ref().map(Arc::clone)
     }
 
     /// Whether this executor runs in Governed Assembly Mode.

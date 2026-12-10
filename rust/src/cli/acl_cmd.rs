@@ -734,7 +734,10 @@ pub fn status_exit_code(state: &apcore::GovernanceState, strict: bool) -> i32 {
 /// the ACL itself is read back off the executor so `status` and `list` cannot
 /// disagree about what is attached.
 pub fn dispatch_acl(matches: &clap::ArgMatches, executor: &apcore::Executor, source: Option<&str>) {
-    let acl: Option<&ACL> = executor.acl.as_deref();
+    let acl: Option<&ACL> = executor
+        .acl_provider
+        .as_ref()
+        .and_then(|provider| provider.as_any().downcast_ref::<ACL>());
     match matches.subcommand() {
         Some(("list", sub_m)) => {
             let fmt = resolve_acl_format(sub_m, &["table", "json", "csv", "yaml", "jsonl"]);

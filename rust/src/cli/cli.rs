@@ -1765,7 +1765,7 @@ async fn run_module_dispatch(
     // fires only when an ACL is actually attached.
     crate::cli::acl_cmd::warn_if_strategy_bypasses_acl(
         strategy_name.as_deref(),
-        apcore_executor.acl.is_some(),
+        apcore_executor.acl_provider.is_some(),
     );
 
     // FE-14 §4.3: `--identity-id` / `--identity-type` / `--role` build the
@@ -1933,7 +1933,7 @@ async fn run_module_dispatch(
     // neither guaranteed nor trustworthy.
     let mut acl_requires_approval = false;
     if bypasses_executor_acl(script_executable.is_some(), use_sandbox) {
-        if let Some(acl) = apcore_executor.acl.as_deref() {
+        if let Some(acl) = apcore_executor.acl_provider.as_deref() {
             // The gate MUST supply both a context and the argument projection.
             // PROTOCOL_SPEC 6.5 makes every conditional rule a non-match
             // without a context, and apcore's pipeline creates one at Step 1
@@ -1942,11 +1942,11 @@ async fn run_module_dispatch(
             // fire in-process. `arguments`-scoped rules go inert the same way
             // without the projection.
             let gate_ctx = crate::cli::acl_cmd::delegated_gate_context();
-            let projection = apcore::GovernanceProjection::from_arguments(&input_value);
             // `caller_id` is deliberately not passed: apcore makes it
             // unsettable by callers, and a top-level CLI call is always
-            // `@external` (FE-14 section 4.3 / section 7 rule 2).
-            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
+            // `@external` (FE-14 section 4.3 / section 7 rule 2). The
+            // provider projects the argument map itself.
+            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&input_value));
             if decision.access == "deny" {
                 return Err(errors.fail(
                     crate::cli::EXIT_ACL_DENIED,
