@@ -539,6 +539,86 @@ async fn agent_card_advertises_only_acl_allowed_skills() {
 }
 
 #[tokio::test]
+async fn agent_card_filters_through_a_governed_authorizer_only() {
+    // No Kit ACL and no concrete Core ACL: the card must still reflect the
+    // governed `Authorizer`, hiding denied and approval-gated skills from the
+    // anonymous public card.
+    use apcore::authorizer::{
+        AccessDecision, AuthorizationRequest, Authorizer, VisibilityDecision, VisibilityHint,
+    };
+    use apcore::config::Config;
+    use apcore::executor::Executor;
+    use apcore::governed::GovernedConfig;
+    use apcore::registry::ModuleDescriptor;
+
+    #[derive(Debug)]
+    struct CardAuthorizer;
+
+    #[async_trait]
+    impl Authorizer for CardAuthorizer {
+        async fn authorize(
+            &self,
+            request: &AuthorizationRequest,
+        ) -> Result<AccessDecision, ModuleError> {
+            Ok(match request.module_id.as_str() {
+                "test.guard" if request.context.identity.is_none() => {
+                    AccessDecision::deny("anonymous caller")
+                }
+                "test.slow" => {
+                    AccessDecision::new(apcore::authorizer::DecisionVerdict::RequireApproval)
+                }
+                _ => AccessDecision::allow(),
+            })
+        }
+
+        fn check_visibility(
+            &self,
+            module_id: &str,
+            _descriptor: &ModuleDescriptor,
+            context: &Context<Value>,
+        ) -> Result<VisibilityDecision, ModuleError> {
+            Ok(match module_id {
+                "test.guard" if context.identity.is_none() => {
+                    VisibilityDecision::denied("anonymous caller")
+                }
+                "test.slow" => VisibilityDecision::new(true, VisibilityHint::RequiresApproval),
+                _ => VisibilityDecision::new(true, VisibilityHint::Allowed),
+            })
+        }
+    }
+
+    let mut governed = GovernedConfig::default();
+    governed.authorizer = Some(Arc::new(CardAuthorizer));
+    let executor = Executor::new(echo_registry(), Config::default()).with_governed(governed);
+
+    let (router, _card) = build_app(
+        BackendSource::Executor(Arc::new(executor)),
+        APCoreA2AConfig::default(),
+    )
+    .await
+    .expect("build app");
+
+    let req = Request::builder()
+        .uri("/.well-known/agent-card.json")
+        .body(Body::empty())
+        .unwrap();
+    let card = body_json(router.oneshot(req).await.unwrap()).await;
+
+    let mut ids: Vec<&str> = card["skills"]
+        .as_array()
+        .expect("skills array")
+        .iter()
+        .filter_map(|s| s["id"].as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        vec!["test.echo", "test.internal"],
+        "denied and approval-gated skills stay off the anonymous card"
+    );
+}
+
+#[tokio::test]
 async fn agent_card_is_unfiltered_when_no_acl_is_configured() {
     let req = Request::builder()
         .uri("/.well-known/agent-card.json")

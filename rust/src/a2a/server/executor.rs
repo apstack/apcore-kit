@@ -184,21 +184,10 @@ impl ApCoreAgentExecutor {
     ) -> bool {
         let context = self.acl_context(identity.cloned());
         let child = context.child(skill_id);
-        let Some(descriptor) = self
-            .executor
-            .get_callable_descriptor(skill_id, None, Some(&child))
-        else {
+        let Some(hint) = self.executor.callable_access_hint(skill_id, Some(&child)) else {
             return false;
         };
-        if hide_approval_gated
-            && descriptor
-                .annotations
-                .as_ref()
-                .is_some_and(|annotations| annotations.requires_approval)
-        {
-            return false;
-        }
-        true
+        !(hide_approval_gated && hint == apcore::capability::AccessHint::RequiresApproval)
     }
 
     /// Check current scoped access using the Core pipeline's silent discovery gate.
