@@ -4,7 +4,6 @@
 //   * D-27 — `record()` honors an optional explicit timestamp;
 //            trend is computed from samples (current vs previous period
 //            counts); summary accepts a period filter.
-//   * Issue #43 §1 — optional `StorageBackend` for cross-process persistence.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
