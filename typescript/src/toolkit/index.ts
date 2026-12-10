@@ -300,3 +300,9 @@ export { createPrometheusServer } from './prometheus-server.js';
 export type { PrometheusServerOptions } from './prometheus-server.js';
 export { readDelegatedJwtAuthority, validateDelegatedClaims } from './auth/delegated-jwt.js';
 export type { DelegatedClaims, DelegatedJwtAuthority } from './auth/delegated-jwt.js';
+
+export { RemoteCallError, RemoteRouteError, routeRemote } from './remote-routing.js';
+export type { RemoteProvenance, RemoteRouteOptions, RemoteRouteResult } from './remote-routing.js';
+
+export { SkillSync, SkillSyncError } from './skill-sync.js';
+export type { SkillSyncOptions, SyncTarget } from './skill-sync.js';

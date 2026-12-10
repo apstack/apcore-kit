@@ -399,3 +399,11 @@ mod usage_exporter_conformance;
 
 #[path = "system_modules_hardening_conformance.rs"]
 mod system_modules_hardening_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/remote_routing_conformance.rs"]
+mod toolkit_remote_routing_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/skill_sync_conformance.rs"]
+mod toolkit_skill_sync_conformance;

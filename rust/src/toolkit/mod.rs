@@ -63,11 +63,13 @@ pub mod openapi_scanner;
 pub mod output;
 #[cfg(feature = "prometheus-server")]
 pub mod prometheus_server;
+pub mod remote_routing;
 pub mod resolve_target;
 pub mod scanner;
 pub mod schema_loader;
 pub mod schema_utils;
 pub mod serializers;
+pub mod skill_sync;
 pub mod tui_view_model;
 pub mod types;
 

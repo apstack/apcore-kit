@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use apcore::context::{Context, Identity};
-use apcore::errors::ModuleError;
-use apcore::module::{Module, ModuleAnnotations};
+use apcore::module::Module;
 use apcore::registry::registry::Registry;
 use apcore_kit::ops::{
     AuditStore, HealthModule, HealthSummaryModule, InMemoryAuditStore, ManifestFullModule,

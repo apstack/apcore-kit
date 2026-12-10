@@ -50,6 +50,8 @@ from apcore_kit.toolkit.errors import (
     BindingStrictSchemaIncompatibleError,
     register_toolkit_error_codes,
 )
+from apcore_kit.toolkit.skill_sync import SkillSync, SkillSyncError, SyncTarget
+from apcore_kit.toolkit.remote_routing import RemoteCallError, RemoteRouteError, RemoteRouteResult, route_remote
 from apcore_kit.toolkit.openai_strict import (
     SUPPORTED_FORMATS,
     UNSUPPORTED_KEYWORDS,
@@ -140,6 +142,13 @@ from apcore_kit.toolkit.serializers import annotations_to_dict, module_to_dict, 
 from apcore_kit.toolkit.types import ScannedModule, clone_module, create_scanned_module
 
 __all__ = [
+    "SkillSync",
+    "SkillSyncError",
+    "SyncTarget",
+    "RemoteCallError",
+    "RemoteRouteError",
+    "RemoteRouteResult",
+    "route_remote",
     "AIEnhancer",
     "AuthError",
     "AuthorizationDeniedError",
