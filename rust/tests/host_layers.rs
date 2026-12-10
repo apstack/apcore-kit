@@ -1602,3 +1602,127 @@ async fn app_with_acl_builds_a_governed_authorizer_assembly() {
         .expect_err("denied call");
     assert_eq!(denied.code, ErrorCode::ACLDenied);
 }
+
+#[tokio::test]
+async fn event_naming_fixture_registry_cases() {
+    let raw = std::fs::read_to_string(conformance_dir("runtime").join("event_naming.json"))
+        .expect("event_naming.json");
+    let fixture: Value = serde_json::from_str(&raw).expect("parse fixture");
+    let cases: std::collections::HashMap<&str, &Value> = fixture["test_cases"]
+        .as_array()
+        .expect("test_cases")
+        .iter()
+        .map(|case| (case["id"].as_str().expect("id"), case))
+        .collect();
+
+    let drive = |pattern: &str, actions: &[&Value]| {
+        let pattern = pattern.to_string();
+        let actions: Vec<(String, String)> = actions
+            .iter()
+            .map(|action| {
+                (
+                    action["action"].as_str().expect("action").to_string(),
+                    action["target_id"].as_str().expect("target_id").to_string(),
+                )
+            })
+            .collect();
+        async move {
+            let emitter = EventEmitter::new();
+            let events = Arc::new(Mutex::new(Vec::new()));
+            emitter.subscribe(Arc::new(CaptureSub {
+                pattern,
+                fail: false,
+                events: Arc::clone(&events),
+            }));
+            let registry = Registry::new();
+            let seeded: std::collections::HashSet<String> = actions
+                .iter()
+                .filter(|(action, _)| action == "registry.register")
+                .map(|(_, id)| id.clone())
+                .collect();
+            for (action, id) in &actions {
+                if action == "registry.unregister" && !seeded.contains(id) {
+                    register_simple(&registry, id, "seed");
+                }
+            }
+            let observer = attach_registry_observer(&registry, emitter.clone());
+            for (action, id) in &actions {
+                match action.as_str() {
+                    "registry.register" => register_simple(&registry, id, "v1"),
+                    "registry.unregister" => {
+                        let _ = registry.unregister(id);
+                    }
+                    other => panic!("unhandled action {other}"),
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            registry.remove_observer(observer);
+            let events = events.lock().unwrap().clone();
+            events
+        }
+    };
+
+    for id in [
+        "canonical_module_registered",
+        "canonical_module_unregistered",
+        "legacy_names_are_not_emitted",
+    ] {
+        let case = cases[id];
+        let events = drive("apcore.registry.*", &[&case["trigger"]]).await;
+        let expected = &case["expected"];
+        if let Some(canonical) = expected.get("canonical_event") {
+            let event_type = canonical["event_type"].as_str().expect("event_type");
+            assert!(
+                events.iter().any(|event| event.event_type == event_type),
+                "[{id}] missing {event_type}"
+            );
+            let module_id = canonical["data_contains"]["module_id"]
+                .as_str()
+                .expect("module_id");
+            assert!(
+                events
+                    .iter()
+                    .any(|event| event.data["module_id"] == module_id),
+                "[{id}] missing module_id in payload"
+            );
+        }
+        for wanted in expected["events"].as_array().into_iter().flatten() {
+            let event_type = wanted["event_type"].as_str().expect("event_type");
+            assert!(
+                events.iter().any(|event| event.event_type == event_type),
+                "[{id}] missing {event_type}"
+            );
+        }
+        for forbidden in expected["forbidden_event_types"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let event_type = forbidden.as_str().expect("event_type");
+            assert!(
+                events.iter().all(|event| event.event_type != event_type),
+                "[{id}] emitted forbidden {event_type}"
+            );
+        }
+    }
+
+    let glob = cases["glob_subscription_registry"];
+    let actions: Vec<&Value> = glob["trigger_sequence"]
+        .as_array()
+        .expect("trigger_sequence")
+        .iter()
+        .collect();
+    let events = drive(
+        glob["subscription_pattern"].as_str().expect("pattern"),
+        &actions,
+    )
+    .await;
+    let actual: Vec<&str> = events.iter().map(|event| event.event_type.as_str()).collect();
+    let expected: Vec<&str> = glob["expected"]["received_event_types"]
+        .as_array()
+        .expect("received_event_types")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(actual, expected, "[glob_subscription_registry]");
+}
