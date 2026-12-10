@@ -407,3 +407,11 @@ mod toolkit_remote_routing_conformance;
 #[cfg(feature = "toolkit")]
 #[path = "toolkit/skill_sync_conformance.rs"]
 mod toolkit_skill_sync_conformance;
+
+#[cfg(feature = "mcp")]
+#[path = "mcp/schema_and_redaction_conformance.rs"]
+mod mcp_schema_and_redaction_conformance;
+
+#[cfg(feature = "mcp")]
+#[path = "mcp/input_contract_conformance.rs"]
+mod mcp_input_contract_conformance;
