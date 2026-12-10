@@ -2,7 +2,7 @@
  * Push-style `UsageExporter` consuming Core `apcore-js` `UsageCollector`.
  */
 
-import type { UsageCollector } from "apcore-js";
+import type { UsageCollector } from "./usage.js";
 
 export interface UsageExporter {
   export(summary: Record<string, unknown>): void | Promise<void>;
@@ -95,8 +95,15 @@ export class PeriodicUsageExporter {
 
   private async _tick(): Promise<void> {
     try {
-      const allStats = this._collector.getAllStats();
-      await this._exporter.export({ modules: allStats });
+      const collector = this._collector as unknown as {
+        getSummary?: () => unknown;
+        getAllStats?: () => unknown;
+      };
+      const summaries =
+        typeof collector.getSummary === "function"
+          ? collector.getSummary()
+          : collector.getAllStats?.();
+      await this._exporter.export({ modules: summaries });
     } catch {
       // Never crash the periodic loop on export errors.
     }

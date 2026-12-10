@@ -18,7 +18,7 @@ from typing import Any
 from apcore.context import Context
 from apcore.errors import ErrorCodeRegistry, OfficialLayerAuthority
 from apcore.executor import Executor
-from apcore.perception import UsageCollector, UsageMiddleware
+from apcore_kit.ops import UsageCollector, UsageMiddleware
 from apcore.registry import Registry
 
 __all__ = [

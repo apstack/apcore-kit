@@ -20,10 +20,7 @@ import {
   type Middleware,
   type RegistryOptions,
 } from 'apcore-js';
-import {
-  UsageCollector,
-  UsageMiddleware,
-} from 'apcore-js/perception';
+import { UsageCollector, UsageMiddleware } from '../ops/usage.js';
 import {
   ACL,
   ACLAuthorizer,

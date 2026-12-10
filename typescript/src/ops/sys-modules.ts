@@ -18,13 +18,14 @@ import {
   type Authorizer,
   type ModuleDescriptor,
   type Registry,
-  type UsageCollector,
 } from "apcore-js";
 import type { AuditStore } from "./audit.js";
 import { auditPayloadExtras, extractCallerId } from "./identity.js";
 import type { MetricsCollector } from "./metrics.js";
 import { ToggleFeatureModule, ToggleState, type OpsEventEmitterLike } from "./toggle.js";
 import { UpdateConfigModule, type ConfigStoreLike } from "./update-config.js";
+import { UsageCollector } from "./usage.js";
+import { UsageModule, UsageSummaryModule } from "./usage-modules.js";
 
 /** Glob-dialect A25 matcher: `*` and `?` only; brackets and other chars are literals. */
 function matchGlobA25(pattern: string, target: string): boolean {
@@ -326,83 +327,6 @@ export class ManifestSearchModule {
   }
 }
 
-export class UsageModule {
-  readonly moduleId = "system.usage.module";
-  readonly description = "Return usage summary for a single module.";
-  readonly inputSchema = {
-    type: "object",
-    required: ["module_id"],
-    additionalProperties: false,
-    properties: {
-      module_id: { type: "string", minLength: 1 },
-      period: { type: "string" },
-    },
-  };
-  readonly outputSchema = { type: "object", required: ["module_id", "call_count", "error_count"] };
-  readonly annotations = createAnnotations({ readonly: true, idempotent: true });
-
-  private readonly _registry: Registry;
-  private readonly _usage: UsageCollector | null;
-
-  constructor(registry: Registry, usageCollector?: UsageCollector | null) {
-    this._registry = registry;
-    this._usage = usageCollector ?? null;
-  }
-
-  execute(inputs: Record<string, unknown>): Record<string, unknown> {
-    const moduleId = inputs.module_id;
-    if (typeof moduleId !== "string" || !moduleId) {
-      throw new InvalidInputError("module_id must be a non-empty string");
-    }
-    if (!this._registry.get(moduleId)) {
-      throw new ModuleNotFoundError(moduleId);
-    }
-    if (this._usage) {
-      const stats = this._usage.getStats(moduleId);
-      return {
-        module_id: moduleId,
-        call_count: stats.callCount,
-        error_count: stats.errorCount,
-        avg_latency_ms: stats.avgDurationMs,
-      };
-    }
-    return { module_id: moduleId, call_count: 0, error_count: 0, avg_latency_ms: 0 };
-  }
-}
-
-export class UsageSummaryModule {
-  readonly moduleId = "system.usage.summary";
-  readonly description = "Return aggregated usage statistics across all modules.";
-  readonly inputSchema = {
-    type: "object",
-    additionalProperties: false,
-    properties: { period: { type: "string" } },
-  };
-  readonly outputSchema = { type: "object", required: ["total_calls", "total_errors", "modules"] };
-  readonly annotations = createAnnotations({ readonly: true, idempotent: true });
-
-  private readonly _registry: Registry;
-  private readonly _usage: UsageCollector | null;
-
-  constructor(registry: Registry, usageCollector?: UsageCollector | null) {
-    this._registry = registry;
-    this._usage = usageCollector ?? null;
-  }
-
-  execute(): Record<string, unknown> {
-    const single = new UsageModule(this._registry, this._usage);
-    let totalCalls = 0;
-    let totalErrors = 0;
-    const modules = [...this._registry.list()].sort().map((mid) => {
-      const info = single.execute({ module_id: mid });
-      totalCalls += Number(info.call_count ?? 0);
-      totalErrors += Number(info.error_count ?? 0);
-      return info;
-    });
-    return { total_calls: totalCalls, total_errors: totalErrors, modules };
-  }
-}
-
 const ALLOWED_RELOAD_KEYS = new Set(["module_id", "path_filter", "reason", "timeout_ms"]);
 
 export class ReloadModule {
@@ -645,14 +569,15 @@ function buildSysModules(
     metricsCollector: options.metricsCollector,
     toggleState: state,
   });
+  const usageCollector = options.usageCollector ?? new UsageCollector();
   const modules: Array<{ readonly moduleId: string }> = [
     health,
     new HealthSummaryModule(health, registry, projectName),
     new ManifestModule(registry, options.authorizer),
     new ManifestFullModule(registry, options.authorizer, projectName),
     new ManifestSearchModule(registry, options.authorizer),
-    new UsageModule(registry, options.usageCollector),
-    new UsageSummaryModule(registry, options.usageCollector),
+    new UsageModule(registry, usageCollector),
+    new UsageSummaryModule(usageCollector),
   ];
   if (options.includeControl ?? true) {
     modules.push(

@@ -28,6 +28,8 @@ from apcore_kit.ops.identity import audit_payload_extras, extract_caller_id
 from apcore_kit.ops.metrics import MetricsCollector
 from apcore_kit.ops.toggle import ToggleFeatureModule, ToggleState, _emit_event
 from apcore_kit.ops.update_config import UpdateConfigModule
+from apcore_kit.ops.usage_collector import UsageCollector as KitUsageCollector
+from apcore_kit.ops.usage_modules import UsageModule, UsageSummaryModule
 
 __all__ = [
     "HealthModule",
@@ -362,96 +364,6 @@ class ManifestSearchModule:
         return {"items": items, "next_cursor": None}
 
 
-class UsageModule:
-    """`system.usage.module` — usage metrics for a single module via Core `perception.UsageCollector`."""
-
-    module_id = "system.usage.module"
-    description = "Return usage summary for a single module."
-    input_schema: dict[str, Any] = {
-        "type": "object",
-        "required": ["module_id"],
-        "additionalProperties": False,
-        "properties": {
-            "module_id": {"type": "string", "minLength": 1},
-            "period": {"type": "string"},
-        },
-    }
-    output_schema: dict[str, Any] = {"type": "object", "required": ["module_id", "call_count", "error_count"]}
-    annotations = ModuleAnnotations(readonly=True, idempotent=True)
-
-    def __init__(self, registry: Any, usage_collector: Any | None = None) -> None:
-        self._registry = registry
-        self._usage = usage_collector
-
-    def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
-        module_id = inputs.get("module_id")
-        if not isinstance(module_id, str) or not module_id:
-            raise InvalidInputError("module_id must be a non-empty string")
-        if self._registry.get(module_id) is None:
-            raise ModuleNotFoundError(module_id)
-        period = inputs.get("period", "24h")
-        if self._usage is not None and hasattr(self._usage, "summary"):
-            summary = self._usage.summary(module_id)
-            return {
-                "module_id": module_id,
-                "call_count": getattr(summary, "total_calls", 0),
-                "error_count": getattr(summary, "error_count", 0),
-                "avg_latency_ms": getattr(summary, "avg_latency_ms", 0.0),
-                "p99_latency_ms": getattr(summary, "p99_latency_ms", 0.0),
-            }
-        if self._usage is not None and hasattr(self._usage, "get_usage"):
-            summary = self._usage.get_usage(module_id, period=period)
-            return {
-                "module_id": module_id,
-                "call_count": getattr(summary, "call_count", 0),
-                "error_count": getattr(summary, "error_count", 0),
-                "avg_latency_ms": getattr(summary, "avg_latency_ms", 0.0),
-                "p99_latency_ms": getattr(summary, "p99_latency_ms", 0.0),
-            }
-        return {
-            "module_id": module_id,
-            "call_count": 0,
-            "error_count": 0,
-            "avg_latency_ms": 0.0,
-            "p99_latency_ms": 0.0,
-        }
-
-
-class UsageSummaryModule:
-    """`system.usage.summary` — aggregated usage summary across modules."""
-
-    module_id = "system.usage.summary"
-    description = "Return aggregated usage statistics across all modules."
-    input_schema: dict[str, Any] = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {"period": {"type": "string"}},
-    }
-    output_schema: dict[str, Any] = {"type": "object", "required": ["total_calls", "total_errors", "modules"]}
-    annotations = ModuleAnnotations(readonly=True, idempotent=True)
-
-    def __init__(self, registry: Any, usage_collector: Any | None = None) -> None:
-        self._registry = registry
-        self._usage = usage_collector
-
-    def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
-        period = inputs.get("period", "24h")
-        per_module: list[dict[str, Any]] = []
-        total_calls = 0
-        total_errors = 0
-        usage_mod = UsageModule(self._registry, self._usage)
-        for mid in sorted(self._registry.list()):
-            info = usage_mod.execute({"module_id": mid, "period": period}, context)
-            total_calls += int(info["call_count"])
-            total_errors += int(info["error_count"])
-            per_module.append(info)
-        return {
-            "total_calls": total_calls,
-            "total_errors": total_errors,
-            "modules": per_module,
-        }
-
-
 class ReloadModule:
     """`system.control.reload_module` — single or glob-filtered reload delegating to an optional `ModuleReloader`."""
 
@@ -653,14 +565,15 @@ def register_sys_modules(
 
     resolved_sensitive = _extract_config_sensitive_keys(config, sensitive_keys)
     health = HealthModule(registry, metrics_collector=metrics_collector, toggle_state=state)
+    resolved_usage = usage_collector if usage_collector is not None else KitUsageCollector()
     modules: list[Any] = [
         health,
         HealthSummaryModule(health, registry, project_name=project_name),
         ManifestModule(registry, authorizer=authorizer),
         ManifestFullModule(registry, authorizer=authorizer, project_name=project_name),
         ManifestSearchModule(registry, authorizer=authorizer),
-        UsageModule(registry, usage_collector=usage_collector),
-        UsageSummaryModule(registry, usage_collector=usage_collector),
+        UsageModule(registry, resolved_usage),
+        UsageSummaryModule(resolved_usage),
     ]
     if include_control:
         modules.extend(

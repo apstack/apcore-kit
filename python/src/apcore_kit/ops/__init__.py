@@ -28,6 +28,7 @@ from apcore_kit.ops.metrics import (
     MetricsMiddleware,
     render_prometheus_metrics,
 )
+from apcore_kit.ops.usage_modules import UsageModule, UsageSummaryModule
 from apcore_kit.ops.sys_modules import (
     HealthModule,
     HealthSummaryModule,
@@ -46,6 +47,7 @@ from apcore_kit.ops.toggle import (
     check_module_disabled,
     is_module_disabled,
 )
+from apcore_kit.ops.usage_collector import UsageCollector, UsageMiddleware
 from apcore_kit.ops.update_config import (
     RESTRICTED_CONFIG_PREFIXES,
     UpdateConfigModule,

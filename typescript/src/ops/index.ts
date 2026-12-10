@@ -45,6 +45,16 @@ export {
 } from "./logging.js";
 export type { ContextLoggerOptions, LogSink, RedactionConfigOptions } from "./logging.js";
 
+export { UsageCollector, UsageMiddleware } from "./usage.js";
+export type {
+  CallerUsageSummary,
+  HourlyBucket,
+  ModuleUsageDetail,
+  ModuleUsageSummary,
+  UsageCollectorOptions,
+  UsageRecord,
+} from "./usage.js";
+export { UsageModule, UsageSummaryModule } from "./usage-modules.js";
 export { NoopUsageExporter, PeriodicUsageExporter } from "./usage-exporter.js";
 export type { PeriodicUsageExporterOptions, UsageExporter } from "./usage-exporter.js";
 
@@ -55,8 +65,6 @@ export {
   ManifestModule,
   ManifestSearchModule,
   ReloadModule,
-  UsageModule,
-  UsageSummaryModule,
   registerOpsModules,
   registerSysModules,
   registerSysModulesSync,
