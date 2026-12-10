@@ -419,3 +419,7 @@ mod mcp_input_contract_conformance;
 #[cfg(feature = "cli")]
 #[path = "cli/cli_parity_conformance.rs"]
 mod cli_parity_conformance;
+
+#[cfg(feature = "mcp")]
+#[path = "mcp/request_cancellation_conformance.rs"]
+mod mcp_request_cancellation_conformance;
