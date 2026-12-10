@@ -21,7 +21,6 @@ from jsonschema.exceptions import SchemaError as JsonSchemaError
 from pydantic import BaseModel, ConfigDict, create_model, model_validator
 from pydantic_core import PydanticCustomError
 
-from apcore.version import _negotiate_document_version
 from apcore.errors import SchemaNotFoundError, SchemaParseError
 from apcore.schema.hardening import content_hash
 from apcore.schema.ref_resolver import InMemoryRefResolver
@@ -40,6 +39,29 @@ logger = logging.getLogger(__name__)
 
 _MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 
+
+
+#: Document-version floors pinned by the Core protocol spec. Kept local rather
+#: than importing Core's private constants; the Toolkit loader only needs to
+#: choose the right compatibility line before calling public ``negotiate_version``.
+_LEGACY_DOCUMENT_VERSION = "1.66.0"
+_CURRENT_DOCUMENT_VERSION = "2.1.0"
+
+
+def _negotiate_document_version(declared: str) -> None:
+    """Reject an incompatible schema document version at load time."""
+    import re
+
+    from apcore.version import VersionIncompatibleError, negotiate_version
+
+    normalized = declared.strip()
+    if re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", normalized):
+        normalized += ".0"
+    supported = _LEGACY_DOCUMENT_VERSION if normalized.startswith("1.") else _CURRENT_DOCUMENT_VERSION
+    try:
+        negotiate_version(normalized, supported)
+    except ValueError as exc:
+        raise VersionIncompatibleError(declared, supported, "Invalid semantic version") from exc
 
 class _SourceSchemaModel(BaseModel):
     """A Pydantic model that validates against and exposes its exact source JSON Schema."""
