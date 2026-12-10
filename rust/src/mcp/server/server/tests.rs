@@ -185,9 +185,8 @@ fn registry_or_executor_registry_variant() {
 
 #[test]
 fn registry_or_executor_executor_variant() {
-    let exec = Arc::new(apcore::executor::Executor::new(
+    let exec = Arc::new(apcore::executor::Executor::new_default(
         apcore::registry::registry::Registry::new(),
-        apcore::Config::default(),
     ));
     let roe = RegistryOrExecutor::Executor(exec);
     assert!(matches!(roe, RegistryOrExecutor::Executor(_)));

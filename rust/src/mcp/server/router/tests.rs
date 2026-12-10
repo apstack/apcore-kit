@@ -2502,8 +2502,7 @@ async fn handle_call_inherits_traceparent_trace_id() {
 
 fn make_apcore_executor() -> Arc<apcore::executor::Executor> {
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::Config::default());
-    Arc::new(apcore::executor::Executor::new(registry, config))
+    Arc::new(apcore::executor::Executor::new_default(registry))
 }
 
 /// Build an executor with a single async-hinted module pre-registered.
@@ -2534,7 +2533,6 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
     }
 
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::Config::default());
 
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -2560,7 +2558,7 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
         .register(module_id, Box::new(AsyncDummyModule), descriptor)
         .expect("register async module");
 
-    Arc::new(apcore::executor::Executor::new(registry, config))
+    Arc::new(apcore::executor::Executor::new_default(registry))
 }
 
 /// Build an executor whose single async-hinted module echoes the context
@@ -2592,7 +2590,6 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
     }
 
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::Config::default());
 
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -2616,7 +2613,7 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
     registry
         .register(module_id, Box::new(IdentityEchoModule), descriptor)
         .expect("register async module");
-    Arc::new(apcore::executor::Executor::new(registry, config))
+    Arc::new(apcore::executor::Executor::new_default(registry))
 }
 
 /// [A-D-FA-7] The async-bridge branch of `handle_call` resolved identity

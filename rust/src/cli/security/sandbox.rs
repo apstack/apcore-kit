@@ -824,8 +824,7 @@ mod tests {
         );
         let acl = ACL::try_new(vec![rule], "allow", None).expect("well-formed ACL");
 
-        let mut executor =
-            apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+        let mut executor = apcore::Executor::new_default(apcore::Registry::new());
         executor.set_acl(acl);
 
         let sandbox = Sandbox::new(true, 5);
@@ -855,8 +854,7 @@ mod tests {
         );
         let acl = ACL::try_new(vec![rule], "allow", None).expect("well-formed ACL");
 
-        let mut executor =
-            apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+        let mut executor = apcore::Executor::new_default(apcore::Registry::new());
         executor.set_acl(acl);
 
         // Very short timeout: we only care that the ACL gate did not reject

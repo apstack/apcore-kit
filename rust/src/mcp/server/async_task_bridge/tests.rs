@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 fn make_executor() -> Arc<Executor> {
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::Config::default());
-    Arc::new(Executor::new(registry, config))
+    Arc::new(Executor::new_default(registry))
 }
 
 /// Build an executor with an async-hinted module pre-registered under
@@ -44,7 +43,6 @@ fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -
     }
 
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::Config::default());
 
     let mut metadata = HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -73,7 +71,7 @@ fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -
         .register(module_id, Box::new(AsyncDummyModule), descriptor)
         .expect("register async module");
 
-    Arc::new(Executor::new(registry, config))
+    Arc::new(Executor::new_default(registry))
 }
 
 #[test]
@@ -630,7 +628,6 @@ async fn preview_meta_tool_returns_predicted_changes() {
     }
 
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::Config::default());
     let descriptor = apcore::registry::ModuleDescriptor {
         module_id: "demo.preview".to_string(),
         name: None,
@@ -652,7 +649,7 @@ async fn preview_meta_tool_returns_predicted_changes() {
         .register("demo.preview", Box::new(PreviewableModule), descriptor)
         .expect("register previewable module");
 
-    let executor = Arc::new(apcore::executor::Executor::new(registry, config));
+    let executor = Arc::new(apcore::executor::Executor::new_default(registry));
     let bridge = AsyncTaskBridge::new(executor);
     let result = bridge
         .handle_meta_tool(

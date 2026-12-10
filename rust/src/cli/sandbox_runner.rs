@@ -55,8 +55,7 @@ pub async fn run_sandbox_subprocess() -> Result<(), anyhow::Error> {
     crate::cli::cli::set_executables(discoverer.executables_snapshot());
 
     // Build executor from the now-populated registry.
-    let config = apcore::Config::default();
-    let executor = apcore::Executor::new(std::sync::Arc::new(registry), config);
+    let executor = apcore::Executor::new_default(std::sync::Arc::new(registry));
     let result = executor.call(&module_id, input_data, None, None).await?;
 
     // Write JSON result to stdout.

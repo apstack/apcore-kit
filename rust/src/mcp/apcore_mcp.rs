@@ -2530,7 +2530,6 @@ mod tests {
 
     use apcore::module::{Module, ModuleAnnotations};
     use apcore::registry::ModuleDescriptor;
-    use apcore::Config;
     use serde_json::json;
 
     // -- Test helpers ---------------------------------------------------------
@@ -2649,7 +2648,7 @@ mod tests {
         registry
             .register("demo.reference", Box::new(module), descriptor)
             .unwrap();
-        let executor = Arc::new(Executor::new(registry, Arc::new(Config::default())));
+        let executor = Arc::new(Executor::new_default(registry));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(executor))
             .build()
@@ -2858,7 +2857,7 @@ mod tests {
             "allow",
         );
         rule.conditions = Some(json!({"roles":["reader"]}));
-        let mut executor = Executor::new(Arc::clone(&registry), Config::default());
+        let mut executor = Executor::new_default(Arc::clone(&registry));
         executor.set_acl(apcore::ACL::new(
             vec![conditional_deny.clone(), rule.clone()],
             "deny",
@@ -3111,7 +3110,7 @@ mod tests {
         } else {
             "standard"
         };
-        let mut executor = Executor::with_strategy(registry, Config::default(), default_strategy);
+        let mut executor = Executor::with_strategy_default(registry, default_strategy);
         executor.set_acl(apcore::ACL::new(vec![rule], "deny", None));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(Arc::new(executor)))
@@ -3246,10 +3245,8 @@ mod tests {
         use tower::ServiceExt;
 
         const SECRET: &str = "mcp-delegation-wire-test";
-        let mut executor = Executor::new(
-            make_test_registry(vec![("demo.echo", "Echo", vec![])]),
-            Config::default(),
-        );
+        let mut executor =
+            Executor::new_default(make_test_registry(vec![("demo.echo", "Echo", vec![])]));
         let mut grant =
             apcore::ACLRule::new(vec!["@external".into()], vec!["demo.echo".into()], "allow");
         grant.conditions =
@@ -3328,8 +3325,7 @@ mod tests {
     fn phase_b_requires_the_builtin_approval_gate_for_default_and_traced_calls() {
         use crate::mcp::approval_store::InMemoryApprovalStore;
 
-        let executor =
-            Executor::with_strategy_name(Registry::new(), Config::default(), "internal").unwrap();
+        let executor = Executor::with_strategy_name_default(Registry::new(), "internal").unwrap();
         let default = APCoreMCP::builder()
             .backend(Arc::new(executor))
             .approval_store(Arc::new(InMemoryApprovalStore::new()))
@@ -3447,7 +3443,7 @@ mod tests {
             }
         }
 
-        let mut executor = Executor::new(registry, Config::default());
+        let mut executor = Executor::new_default(registry);
         if final_scope {
             executor
                 .set_policy_evaluator(Some(Arc::new(RequireFinalApproval)))
@@ -3694,7 +3690,7 @@ mod tests {
             .unwrap()
             .annotations
             .is_some_and(|annotations| annotations.streaming));
-        let mut config = Config::default();
+        let mut config = apcore::Config::default();
         config.set("stream.max_merge_depth", json!(1));
         let executor = Executor::new(registry, config);
         executor
@@ -3834,7 +3830,7 @@ mod tests {
     /// Create a test APCoreMCP with default config and an empty registry.
     fn make_test_apcore_mcp() -> APCoreMCP {
         let registry = Arc::new(make_test_registry(vec![]));
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         APCoreMCP {
             config: APCoreMCPConfig::default(),
             standalone_registry: Some(registry),
@@ -3855,7 +3851,7 @@ mod tests {
     /// Create a test APCoreMCP with a specific version.
     fn make_test_apcore_mcp_with_version(version: &str) -> APCoreMCP {
         let registry = Arc::new(make_test_registry(vec![]));
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         APCoreMCP {
             config: APCoreMCPConfig {
                 version: Some(version.to_string()),
@@ -3887,7 +3883,7 @@ mod tests {
                 vec!["public".to_string(), "private".to_string()],
             ),
         ]));
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         APCoreMCP {
             config: APCoreMCPConfig {
                 tags: Some(tags),
@@ -3915,7 +3911,7 @@ mod tests {
             ("my_tool.b", "Tool B", vec![]),
             ("other.c", "Tool C", vec![]),
         ]));
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         APCoreMCP {
             config: APCoreMCPConfig {
                 prefix: Some(prefix.to_string()),
@@ -3942,7 +3938,7 @@ mod tests {
             ("mod.a", "Module A", vec!["api".to_string()]),
             ("mod.b", "Module B", vec!["internal".to_string()]),
         ]));
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         APCoreMCP {
             config: APCoreMCPConfig::default(),
             standalone_registry: Some(registry),
@@ -4004,7 +4000,7 @@ mod tests {
     #[test]
     fn from_arc_executor_creates_executor_variant() {
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let source = BackendSource::from(exec.clone());
         assert!(matches!(source, BackendSource::Executor(_)));
     }
@@ -4238,7 +4234,7 @@ mod tests {
     #[test]
     fn builder_with_executor_backend_succeeds() {
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let result = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .build();
@@ -4252,7 +4248,7 @@ mod tests {
         // [L-3] A known strategy preset must resolve and be retained on the
         // built APCoreMCP so the trace path can apply it.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .strategy("testing")
@@ -4269,7 +4265,7 @@ mod tests {
         // [L-3] An unknown strategy name is logged and ignored rather than
         // failing the build (executor keeps its default strategy).
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .strategy("does-not-exist")
@@ -4287,7 +4283,7 @@ mod tests {
         // list must include the __apcore_approval_check meta-tool.
         use crate::mcp::approval_store::InMemoryApprovalStore;
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let store = Arc::new(InMemoryApprovalStore::new());
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -4310,7 +4306,7 @@ mod tests {
         // [H-1] Without an approval handler, the approval meta-tool must NOT
         // be advertised.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .build()
@@ -4330,7 +4326,7 @@ mod tests {
     fn builder_middleware_setter_installs_on_executor() {
         use apcore::RetryMiddleware;
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         APCoreMCP::builder()
             .backend(BackendSource::Executor(exec.clone()))
             .middleware(Box::new(RetryMiddleware::new(Default::default())))
@@ -4347,7 +4343,7 @@ mod tests {
     fn builder_middleware_batch_installs_all_in_order() {
         use apcore::{LoggingMiddleware, RetryMiddleware};
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         APCoreMCP::builder()
             .backend(BackendSource::Executor(exec.clone()))
             .middleware_batch(vec![
@@ -4374,7 +4370,7 @@ mod tests {
         // builder surfaces this as a `Config` error; we verify the happy path
         // here by inspecting the MCP instance's executor.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let acl = ACL::new(
             vec![ACLRule::new(
                 vec!["role:admin".to_string()],
@@ -4441,7 +4437,7 @@ mod tests {
             .finish();
 
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         // ["$not", "*"] has legal §6.2.1 arity (exactly one operand) and
         // matches nothing — the identical fail-open the shape closure alone
         // does not catch, which is exactly what tier 2 exists to report.
@@ -4495,7 +4491,7 @@ mod tests {
             .finish();
 
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         let acl = ACL::new(
             vec![ACLRule::new(
                 vec!["*".to_string()],
@@ -4526,7 +4522,7 @@ mod tests {
     #[test]
     fn builder_without_acl_leaves_executor_acl_unset() {
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
         APCoreMCP::builder()
             .backend(BackendSource::Executor(exec.clone()))
             .build()
@@ -4703,7 +4699,7 @@ mod tests {
 
     fn make_test_apcore_mcp_with_transport(transport: &str) -> APCoreMCP {
         let registry = Arc::new(make_test_registry(vec![]));
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         APCoreMCP {
             config: APCoreMCPConfig {
                 transport: transport.to_string(),
@@ -4954,7 +4950,7 @@ mod tests {
 
     #[test]
     fn observability_flag_auto_wires_collectors() {
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         let mcp = APCoreMCP::builder()
             .backend(executor)
             .name("obs-test")
@@ -4973,7 +4969,7 @@ mod tests {
 
     #[test]
     fn observability_off_does_not_wire_collectors() {
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         let mcp = APCoreMCP::builder()
             .backend(executor)
             .name("obs-off")
@@ -4986,7 +4982,7 @@ mod tests {
     #[test]
     fn observability_metrics_has_export_prometheus() {
         use crate::mcp::server::transport::MetricsExporter;
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         let mcp = APCoreMCP::builder()
             .backend(executor)
             .name("obs-prom")
@@ -5005,7 +5001,7 @@ mod tests {
     #[test]
     fn observability_usage_exposes_summaries() {
         use crate::mcp::server::transport::UsageExporter;
-        let executor = Arc::new(Executor::new(Registry::new(), Config::default()));
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         let mcp = APCoreMCP::builder()
             .backend(executor)
             .name("obs-usage")
@@ -5193,7 +5189,7 @@ mod tests {
         // APCoreMCPBuilder must have require_auth=false (not the default true).
         // We test via the builder directly since serve() blocks on network I/O.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let mut builder = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5218,7 +5214,7 @@ mod tests {
         // [Ru-C1] When ServeConfig.require_auth = Some(true), the built APCoreMCP
         // must have require_auth=true.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let mut builder = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5237,7 +5233,7 @@ mod tests {
     fn serve_config_redact_output_forwarded_to_builder() {
         // [Ru-C1] ServeConfig.redact_output must be forwarded.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let mut builder = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5260,7 +5256,7 @@ mod tests {
             JWTAuthenticator::new("secret", None, None, None, None, None, Some(true)),
         );
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let builder = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5277,7 +5273,7 @@ mod tests {
     fn serve_config_exempt_paths_forwarded_to_builder() {
         // [Ru-C1] ServeConfig.exempt_paths must be forwarded.
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let paths: Vec<String> = vec!["/health".to_string(), "/metrics".to_string()];
         let path_set: std::collections::HashSet<String> = paths.into_iter().collect();
@@ -5388,7 +5384,7 @@ mod tests {
 
         let handler: Arc<dyn ApprovalHandler + Send + Sync> = Arc::new(NoOpApproval);
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5447,7 +5443,7 @@ mod tests {
 
         let store = Arc::new(InMemoryApprovalStore::new());
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5470,7 +5466,7 @@ mod tests {
 
         let store = Arc::new(InMemoryApprovalStore::new());
         let reg = Registry::new();
-        let exec = Arc::new(Executor::new(reg, Config::default()));
+        let exec = Arc::new(Executor::new_default(reg));
 
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
@@ -5599,7 +5595,7 @@ mod tests {
             .register("demo.gated", Box::new(GatedModule { executed }), descriptor)
             .expect("register gated module");
 
-        let mut executor = Executor::new(registry, Arc::new(Config::default()));
+        let mut executor = Executor::new_default(registry);
         // `None`: the handler is built outside the router and never sees a
         // session. This is precisely the construction that used to reject
         // every call, and it must now resolve the live callback per request.
@@ -6060,7 +6056,7 @@ mod tests {
         )
         .expect("ACL should build");
 
-        let mut executor = Executor::new(Arc::clone(&registry), Arc::new(Config::default()));
+        let mut executor = Executor::new_default(Arc::clone(&registry));
         executor.set_acl(acl);
         executor.set_approval_handler(Box::new(RecordingApprovalHandler { seen }));
         (executor, registry)
@@ -6204,10 +6200,10 @@ mod tests {
     /// carries a single `system.*` rule with `effect`.
     fn system_resource_server(effect: &str) -> crate::mcp::server::server::MCPServer {
         let registry = Arc::new(apcore::registry::registry::Registry::default());
-        let mut config = Config::default();
+        let mut config = apcore::Config::default();
         config.set("sys_modules.enabled", json!(true));
         config.set("sys_modules.events.enabled", json!(true));
-        let mut executor = Executor::new(Arc::clone(&registry), Arc::new(Config::default()));
+        let mut executor = Executor::new_default(Arc::clone(&registry));
 
         apcore::register_sys_modules(Arc::clone(&registry), &executor, &config, None)
             .expect("register_sys_modules should succeed");

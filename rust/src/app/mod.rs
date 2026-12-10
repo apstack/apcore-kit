@@ -179,8 +179,7 @@ impl AppBuilder {
         let mut middleware_registry = MiddlewareFactoryRegistry::new();
         register_builtin_middleware_factories(&mut middleware_registry);
 
-        let core_config: Arc<apcore::Config> = Arc::new(apcore::Config::default());
-        let mut executor = Executor::new(Arc::clone(&registry), core_config);
+        let mut executor = Executor::new_default(Arc::clone(&registry));
         if let Some(governed) = self.governed {
             executor = executor.with_governed(governed);
         }
