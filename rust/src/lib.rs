@@ -47,6 +47,7 @@ pub mod runtime;
 #[cfg(feature = "toolkit")]
 pub mod toolkit;
 
+pub mod packs;
 #[cfg(all(test, feature = "mcp", feature = "cli"))]
 #[path = "../tests/schema_retrieval.rs"]
 mod schema_retrieval_tests;

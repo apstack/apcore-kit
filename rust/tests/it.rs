@@ -423,3 +423,11 @@ mod cli_parity_conformance;
 #[cfg(feature = "mcp")]
 #[path = "mcp/request_cancellation_conformance.rs"]
 mod mcp_request_cancellation_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/pack_canonical_json_conformance.rs"]
+mod toolkit_pack_canonical_json_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/pack_ed25519_conformance.rs"]
+mod toolkit_pack_ed25519_conformance;

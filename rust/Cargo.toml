@@ -42,7 +42,7 @@ prometheus-server = [
 ]
 mcp = [
     "config", "runtime", "ops", "toolkit", "http-proxy", "device-auth",
-    "dep:axum", "dep:base64", "dep:clap", "dep:futures", "dep:hyper",
+    "dep:axum", "dep:clap", "dep:futures", "dep:hyper",
     "dep:jsonwebtoken", "dep:jsonschema", "dep:mcp-embedded-ui", "dep:referencing",
     "dep:rustix", "dep:schemars", "dep:sha2", "dep:strum", "dep:strum_macros",
     "dep:subtle", "dep:tokio-stream", "dep:tower", "dep:tracing-subscriber",
@@ -60,7 +60,7 @@ a2a = [
 openapi = ["http-proxy"]
 cli = [
     "config", "runtime", "ops", "toolkit", "apcore/config", "http-proxy", "device-auth", "dep:aes-gcm", "dep:anyhow",
-    "dep:base64", "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs",
+    "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs",
     "dep:gethostname", "dep:jsonschema", "dep:keyring", "dep:libc", "dep:nix",
     "dep:pbkdf2", "dep:sha2", "dep:tempfile", "dep:tracing-subscriber", "clap/string",
     "jsonschema/default", "tokio/rt-multi-thread", "tokio/macros", "tokio/process",
@@ -94,7 +94,8 @@ aes-gcm = { version = "0.10", optional = true }
 anyhow = { version = "1", optional = true }
 async-stream = { version = "0.3", optional = true }
 axum = { version = "0.8", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = "0.22"
+ed25519-dalek = "2"
 clap = { version = "4", features = ["derive", "env"], optional = true }
 clap_complete = { version = "4", optional = true }
 comfy-table = { version = "7", optional = true }
