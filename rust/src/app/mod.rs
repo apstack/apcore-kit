@@ -92,6 +92,7 @@ pub struct AppBuilder {
     registry: Option<Arc<Registry>>,
     config: Option<Arc<Config>>,
     governed: Option<apcore::governed::GovernedConfig>,
+    approval_handler: Option<Box<dyn apcore::approval::ApprovalHandler>>,
     candidate_loader: Option<crate::runtime::CandidateLoader>,
     disable_metrics: bool,
     disable_usage: bool,
@@ -122,6 +123,15 @@ impl AppBuilder {
     #[must_use]
     pub fn with_governed(mut self, governed: apcore::governed::GovernedConfig) -> Self {
         self.governed = Some(governed);
+        self
+    }
+
+    #[must_use]
+    pub fn with_approval_handler(
+        mut self,
+        handler: Box<dyn apcore::approval::ApprovalHandler>,
+    ) -> Self {
+        self.approval_handler = Some(handler);
         self
     }
 
@@ -183,6 +193,9 @@ impl AppBuilder {
         if let Some(governed) = self.governed {
             executor = executor.with_governed(governed);
         }
+        if let Some(handler) = self.approval_handler {
+            executor.set_approval_handler(handler);
+        }
 
         let metrics = if self.disable_metrics {
             None
@@ -221,6 +234,10 @@ impl AppBuilder {
                     reloader,
                 ))) as Arc<dyn OpsReloadHandler>);
             }
+            let settings_executor = Arc::clone(&executor);
+            options.settings_cb = Some(Arc::new(move |path, value| {
+                settings_executor.update_setting(path, value)
+            }));
             register_sys_modules(&registry, options)?
         } else {
             Vec::new()

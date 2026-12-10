@@ -22,6 +22,7 @@ use apcore::module::{Module, ModuleAnnotations};
 use apcore::perception::UsageCollector;
 use apcore::registry::{ModuleDescriptor, Registry};
 
+use apcore_kit::app::AppBuilder;
 use apcore_kit::config::{
     build_strategy_from_config, compile_pipeline_config, register_config_error_codes,
     ACLAuthorizer, ACLEffect, ACLRule, Config, MiddlewareFactoryRegistry, PipelineCompileOptions,
@@ -1449,4 +1450,110 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
         .filter_map(Value::as_str)
         .collect();
     assert_eq!(Config::path_typed_keys(), expected_paths);
+}
+
+// ---------------------------------------------------------------------------
+// App composition: update_config reaches the executor settings
+// ---------------------------------------------------------------------------
+
+struct SlowModule;
+
+#[async_trait]
+impl Module for SlowModule {
+    fn input_schema(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+    fn output_schema(&self) -> Value {
+        json!({"type": "object"})
+    }
+    fn description(&self) -> &'static str {
+        "Sleep long enough to trip a short timeout"
+    }
+    fn annotations(&self) -> ModuleAnnotations {
+        ModuleAnnotations::default()
+    }
+    async fn execute(&self, _inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Ok(json!({"ok": true}))
+    }
+}
+
+#[tokio::test]
+async fn app_update_config_changes_the_next_call_timeout() {
+    let registry = Arc::new(Registry::new());
+    registry
+        .register_module("demo.slow", Box::new(SlowModule))
+        .expect("register");
+    let app = AppBuilder::new()
+        .with_registry(Arc::clone(&registry))
+        .with_approval_handler(Box::new(apcore::approval::AutoApproveHandler))
+        .build()
+        .expect("app builds");
+
+    let ctx = Context::anonymous();
+    let updated = app
+        .executor
+        .call(
+            "system.control.update_config",
+            json!({"key": "executor.default_timeout", "value": 10, "reason": "test"}),
+            Some(&ctx),
+            None,
+        )
+        .await
+        .expect("update accepted");
+    assert_eq!(updated["success"], true);
+    assert_eq!(app.executor.settings().default_timeout, 10);
+
+    let error = app
+        .executor
+        .call("demo.slow", json!({}), Some(&ctx), None)
+        .await
+        .expect_err("the next call must use the updated timeout");
+    assert_eq!(error.code, ErrorCode::ModuleTimeout);
+}
+
+#[tokio::test]
+async fn app_update_config_does_not_change_an_in_flight_call() {
+    let registry = Arc::new(Registry::new());
+    registry
+        .register_module("demo.slow", Box::new(SlowModule))
+        .expect("register");
+    let app = AppBuilder::new()
+        .with_registry(Arc::clone(&registry))
+        .with_approval_handler(Box::new(apcore::approval::AutoApproveHandler))
+        .build()
+        .expect("app builds");
+    let executor = Arc::clone(&app.executor);
+    let ctx = Context::anonymous();
+
+    // The first call captures the default 30s timeout before the update.
+    let in_flight = {
+        let executor = Arc::clone(&executor);
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            executor
+                .call("demo.slow", json!({}), Some(&ctx), None)
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    executor
+        .call(
+            "system.control.update_config",
+            json!({"key": "executor.default_timeout", "value": 5, "reason": "test"}),
+            Some(&ctx),
+            None,
+        )
+        .await
+        .expect("update accepted");
+
+    in_flight
+        .await
+        .expect("join")
+        .expect("the in-flight call keeps its captured timeout");
+    let error = executor
+        .call("demo.slow", json!({}), Some(&ctx), None)
+        .await
+        .expect_err("the next call uses the shorter timeout");
+    assert_eq!(error.code, ErrorCode::ModuleTimeout);
 }

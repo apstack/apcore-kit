@@ -237,19 +237,21 @@ impl Module for UpdateConfigModule {
             .unwrap_or("")
             .to_string();
 
+        // Hold the values lock across validation and commit so a concurrent
+        // update cannot be acknowledged in a different order than the map
+        // write, and a rejected callback leaves the previous value intact.
         let old_val = {
             let mut guard = self
                 .values
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard
-                .insert(key.to_string(), new_val.clone())
-                .unwrap_or(Value::Null)
+            let previous = guard.get(key).cloned().unwrap_or(Value::Null);
+            if let Some(callback) = &self.settings_cb {
+                callback(key, &new_val)?;
+            }
+            guard.insert(key.to_string(), new_val.clone());
+            previous
         };
-
-        if let Some(callback) = &self.settings_cb {
-            callback(key, &new_val)?;
-        }
 
         let shown_old = redact_config_value(&old_val, key, &self.sensitive_keys);
         let shown_new = redact_config_value(&new_val, key, &self.sensitive_keys);
@@ -328,5 +330,31 @@ mod settings_callback_tests {
                 .as_slice(),
             &[("executor.default_timeout".to_string(), json!(42))]
         );
+    }
+}
+
+#[cfg(test)]
+mod settings_callback_failure_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejected_settings_update_leaves_the_value_unchanged() {
+        let module = UpdateConfigModule::new(HashMap::new(), None, None).with_settings_callback(
+            Arc::new(|key, _value| {
+                Err(ModuleError::new(
+                    ErrorCode::ConfigInvalid,
+                    format!("rejected {key}"),
+                ))
+            }),
+        );
+        let error = module
+            .execute(
+                json!({"key": "executor.default_timeout", "value": 42}),
+                &Context::anonymous(),
+            )
+            .await
+            .expect_err("invalid update must fail");
+        assert_eq!(error.code, ErrorCode::ConfigInvalid);
+        assert_eq!(module.get_value("executor.default_timeout"), None);
     }
 }

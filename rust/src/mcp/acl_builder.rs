@@ -53,7 +53,7 @@
 // Mirrors the Python `acl_builder.build_acl_from_config` contract. Invalid
 // entries return an error so misconfiguration fails loudly at startup.
 
-use crate::config::{ACLEffect, ACLRule, ApprovalRequirement, ACL};
+use crate::config::{ACLRule, ApprovalRequirement, ACL};
 use serde_json::Value;
 
 use crate::mcp::apcore_mcp::APCoreMCPError;
