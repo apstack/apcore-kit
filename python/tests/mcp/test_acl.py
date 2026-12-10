@@ -189,7 +189,7 @@ def test_apcore_mcp_reads_acl_from_config_bus():
     # Python stores it as a private attribute; read via either path.
     acl_value = acl_attr() if callable(acl_attr) else acl_attr
     if acl_value is None:
-        acl_value = getattr(mcp._executor, "_acl", None)
+        acl_value = getattr(mcp._executor, "_acl_provider", None)
     assert acl_value is not None and isinstance(acl_value, ACL)
 
 
@@ -224,7 +224,7 @@ def test_apcore_mcp_caller_acl_overrides_config_bus():
     acl_getter = getattr(mcp._executor, "acl", None)
     acl_value = acl_getter() if callable(acl_getter) else acl_getter
     if acl_value is None:
-        acl_value = getattr(mcp._executor, "_acl", None)
+        acl_value = getattr(mcp._executor, "_acl_provider", None)
     assert acl_value is explicit_acl
 
 

@@ -200,8 +200,7 @@ def mock_executor():
     # answers `check`/`check_access`, so `card_visibility.executor_acl` would
     # take it for a real ACL and (correctly) fail closed on its unreadable
     # verdict, emptying every card in this file.
-    executor.acl = None
-    executor._acl = None
+    executor._acl_provider = None
     return executor
 
 

@@ -59,7 +59,7 @@ class _Executor:
     """The minimum surface :mod:`card_visibility` reads off an apcore Executor."""
 
     def __init__(self, acl: ACL | None = None) -> None:
-        self._acl = acl
+        self._acl_provider = acl
 
 
 def _card(registry: _Registry):

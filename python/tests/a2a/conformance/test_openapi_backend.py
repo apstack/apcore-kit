@@ -259,7 +259,7 @@ class _AclOnlyExecutor:
     """The minimum surface `card_visibility` reads off an apcore Executor."""
 
     def __init__(self, acl: Any = None) -> None:
-        self._acl = acl
+        self._acl_provider = acl
 
 
 def _acl_from(spec: dict[str, Any] | None) -> Any:

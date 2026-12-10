@@ -80,14 +80,13 @@ def is_system_skill(skill_id: str) -> bool:
 def executor_acl(executor: Any) -> Any | None:
     """The apcore ACL backing ``executor``, if one is configured.
 
-    apcore-python exposes ``set_acl`` but no getter, so this reads the public
-    attribute when one appears upstream and falls back to the private field.
-    Returning ``None`` means "no ACL configured", which is the common case and
-    leaves every card unfiltered.
+    apcore-python exposes ``set_acl`` but no getter, so this reads the private
+    provider field. Returning ``None`` means "no ACL configured", which is the
+    common case and leaves every card unfiltered.
     """
-    for attribute in ("acl", "_acl"):
+    for attribute in ("_acl_provider",):
         acl = getattr(executor, attribute, None)
-        if acl is not None and hasattr(acl, "check"):
+        if acl is not None and (hasattr(acl, "check") or hasattr(acl, "check_access")):
             return acl
     return None
 
