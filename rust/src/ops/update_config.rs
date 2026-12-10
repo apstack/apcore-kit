@@ -109,10 +109,14 @@ fn redact_config_value(value: &Value, path: &str, sensitive_keys: &HashSet<Strin
     }
 }
 
+pub type SettingsUpdateCallback =
+    Arc<dyn Fn(&str, &Value) -> Result<(), ModuleError> + Send + Sync>;
+
 pub struct UpdateConfigModule {
     values: Mutex<HashMap<String, Value>>,
     audit_store: Option<Arc<dyn AuditStore>>,
     event_cb: Option<OpsEventCallback>,
+    settings_cb: Option<SettingsUpdateCallback>,
     sensitive_keys: HashSet<String>,
 }
 
@@ -133,8 +137,15 @@ impl UpdateConfigModule {
             values: Mutex::new(initial),
             audit_store,
             event_cb,
+            settings_cb: None,
             sensitive_keys: HashSet::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_settings_callback(mut self, callback: SettingsUpdateCallback) -> Self {
+        self.settings_cb = Some(callback);
+        self
     }
 
     #[must_use]
@@ -236,6 +247,10 @@ impl Module for UpdateConfigModule {
                 .unwrap_or(Value::Null)
         };
 
+        if let Some(callback) = &self.settings_cb {
+            callback(key, &new_val)?;
+        }
+
         let shown_old = redact_config_value(&old_val, key, &self.sensitive_keys);
         let shown_new = redact_config_value(&new_val, key, &self.sensitive_keys);
 
@@ -279,5 +294,39 @@ impl Module for UpdateConfigModule {
             "old_value": shown_old,
             "new_value": shown_new,
         }))
+    }
+}
+
+#[cfg(test)]
+mod settings_callback_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn accepted_update_reaches_the_executor_settings_callback() {
+        let seen = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let sink = Arc::clone(&seen);
+        let module = UpdateConfigModule::new(HashMap::new(), None, None).with_settings_callback(
+            Arc::new(move |key, value| {
+                sink.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((key.to_string(), value.clone()));
+                Ok(())
+            }),
+        );
+
+        module
+            .execute(
+                json!({"key": "executor.default_timeout", "value": 42}),
+                &Context::anonymous(),
+            )
+            .await
+            .expect("update accepted");
+
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_slice(),
+            &[("executor.default_timeout".to_string(), json!(42))]
+        );
     }
 }

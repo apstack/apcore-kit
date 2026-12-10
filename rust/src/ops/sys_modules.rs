@@ -944,6 +944,7 @@ pub struct RegisterSysModulesOptions {
     pub authorizer: Option<Arc<dyn Authorizer>>,
     pub audit_store: Option<Arc<dyn AuditStore>>,
     pub event_cb: Option<OpsEventCallback>,
+    pub settings_cb: Option<crate::ops::update_config::SettingsUpdateCallback>,
     pub include_control: Option<bool>,
 }
 
@@ -1052,14 +1053,18 @@ pub fn register_sys_modules(
         ));
         entries.push((
             "system.control.update_config",
-            Box::new(
-                UpdateConfigModule::new(
+            Box::new({
+                let module = UpdateConfigModule::new(
                     options.initial_config,
                     options.audit_store.clone(),
                     options.event_cb.clone(),
                 )
-                .with_sensitive_keys(sensitive_keys),
-            ),
+                .with_sensitive_keys(sensitive_keys);
+                match options.settings_cb.clone() {
+                    Some(callback) => module.with_settings_callback(callback),
+                    None => module,
+                }
+            }),
         ));
         entries.push((
             "system.control.reload_module",

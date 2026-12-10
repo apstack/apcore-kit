@@ -11,12 +11,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use apcore::acl_provider::AclProvider;
 use apcore::builtin_steps::BuiltinPostValidationPolicy;
 use apcore::cancel::CancelToken;
 use apcore::context::{Context, Identity};
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::{validate_against_schema, Executor as ApcoreExecutor};
-use apcore::ACL;
 use apcore::{
     BuiltinACLCheck, BuiltinApprovalGate, BuiltinCallChainGuard, BuiltinContextCreation,
     BuiltinExecute, BuiltinInputValidation, BuiltinMiddlewareAfter, BuiltinMiddlewareBefore,
@@ -154,10 +154,20 @@ impl ApCoreAgentExecutor {
         Duration::from_secs(self.execution_timeout_secs)
     }
 
-    /// The apcore ACL backing this executor, if one is configured. Lets the
-    /// Agent Card advertise only the skills a caller is allowed to invoke.
-    pub fn acl(&self) -> Option<Arc<ACL>> {
-        self.executor.acl.clone()
+    /// The ACL provider backing this executor, if one is configured.
+    ///
+    /// Returns a provider-only assembly as well as the legacy concrete-ACL
+    /// path, so an Agent Card built from a host that injected only an
+    /// `Authorizer`/Kit rule engine still filters denied and approval-gated
+    /// skills.
+    pub fn acl(&self) -> Option<Arc<dyn AclProvider>> {
+        if let Some(provider) = self.executor.acl_provider.as_ref() {
+            return Some(Arc::clone(provider));
+        }
+        self.executor
+            .acl
+            .clone()
+            .map(|acl| acl as Arc<dyn AclProvider>)
     }
 
     /// Check current scoped access using the Core pipeline's silent discovery gate.

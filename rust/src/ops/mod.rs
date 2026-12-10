@@ -29,7 +29,10 @@ pub use sys_modules::{
 pub use toggle::{
     check_module_disabled, is_module_disabled, OpsEventCallback, ToggleFeatureModule, ToggleState,
 };
-pub use update_config::{is_restricted_config_key, UpdateConfigModule, RESTRICTED_CONFIG_PREFIXES};
+pub use update_config::{
+    is_restricted_config_key, SettingsUpdateCallback, UpdateConfigModule,
+    RESTRICTED_CONFIG_PREFIXES,
+};
 pub use usage_exporter::{
     ModuleIdsProvider, NoopUsageExporter, PeriodicUsageExporter, UsageExporter,
 };
