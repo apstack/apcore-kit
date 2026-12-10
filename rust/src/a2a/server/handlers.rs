@@ -199,6 +199,17 @@ fn acl_filtered_card(
         return filtered;
     }
     let Some(acl) = executor.acl() else {
+        if executor.is_governed() {
+            let mut filtered = card.clone();
+            if let Some(skills) = filtered.get_mut("skills").and_then(Value::as_array_mut) {
+                skills.retain(|skill| {
+                    skill.get("id").and_then(Value::as_str).is_some_and(|id| {
+                        executor.authorizer_skill_visible(id, identity, hide_approval_gated)
+                    })
+                });
+            }
+            return filtered;
+        }
         return card.clone();
     };
     let base = executor.acl_context(identity.cloned());

@@ -170,6 +170,37 @@ impl ApCoreAgentExecutor {
             .map(|acl| acl as Arc<dyn AclProvider>)
     }
 
+    /// Whether this executor runs in Governed Assembly Mode.
+    pub(crate) fn is_governed(&self) -> bool {
+        self.executor.governed_config().is_some()
+    }
+
+    /// Whether a governed `Authorizer` assembly exposes this skill.
+    pub(crate) fn authorizer_skill_visible(
+        &self,
+        skill_id: &str,
+        identity: Option<&Identity>,
+        hide_approval_gated: bool,
+    ) -> bool {
+        let context = self.acl_context(identity.cloned());
+        let child = context.child(skill_id);
+        let Some(descriptor) = self
+            .executor
+            .get_callable_descriptor(skill_id, None, Some(&child))
+        else {
+            return false;
+        };
+        if hide_approval_gated
+            && descriptor
+                .annotations
+                .as_ref()
+                .is_some_and(|annotations| annotations.requires_approval)
+        {
+            return false;
+        }
+        true
+    }
+
     /// Check current scoped access using the Core pipeline's silent discovery gate.
     pub(crate) fn scoped_skill_visible(&self, skill_id: &str, identity: &Identity) -> bool {
         let ctx = self.acl_context(Some(identity.clone()));
