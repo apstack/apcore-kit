@@ -16,7 +16,7 @@ __all__ = ["PackManager"]
 _SAFE_INTEGER = 9_007_199_254_740_991
 _KNOWN_CATALOG = {
     "schema_version", "source_id", "channel", "scope", "sequence",
-    "issued_at", "expires_at", "packs", "signature",
+    "issued_at", "expires_at", "packs", "signature", "revoked_packs",
 }
 _KNOWN_PACK = {
     "id", "publisher_id", "kind", "version", "sequence", "compat_range",
@@ -49,7 +49,8 @@ def _unsigned_hash(document: Mapping[str, Any]) -> str:
 
 
 def _entry_hash(entry: Mapping[str, Any]) -> str:
-    return hashlib.sha256(canonicalize_json(json.dumps(entry)).encode()).hexdigest()
+    payload = {key: value for key, value in entry.items() if not key.startswith("_")}
+    return hashlib.sha256(canonicalize_json(json.dumps(payload)).encode()).hexdigest()
 
 
 def _version_tuple(text: str) -> tuple[int, int, int, bool]:
@@ -93,8 +94,18 @@ class PackManager:
     staged: dict[str, dict[str, Any]] = field(default_factory=dict)
     selected: dict[str, dict[str, Any]] = field(default_factory=dict)
     installed: dict[str, set[str]] = field(default_factory=dict)
+    install_order: list[str] = field(default_factory=list)
     history: dict[str, dict[int, dict[str, Any]]] = field(default_factory=dict)
     pinned_sources: set[str] = field(default_factory=set)
+    lease_holds: dict[str, str] = field(default_factory=dict)
+    lease_names: dict[str, str] = field(default_factory=dict)
+    offline: bool = False
+    offline_policy: str = "strict"
+    index_corrupted: bool = False
+    lock_blocked: bool = False
+    quarantine: list[str] = field(default_factory=list)
+    evidence_key: str = "active"
+    revoked_versions: set[str] = field(default_factory=set)
     leases: int = 0
     diagnostics: dict[str, str] = field(default_factory=dict)
 
@@ -216,8 +227,23 @@ class PackManager:
                 continue
             candidates.append(entry)
 
+        for revoked in document.get("revoked_packs", []):
+            if not isinstance(revoked, dict):
+                raise _error("PACK_INVALID_MANIFEST", "revoked pack")
+            selected = self.selected.get(revoked.get("id"))
+            if selected and selected.get("version") == revoked.get("version"):
+                if revoked.get("sha256") and revoked["sha256"] != selected["artifact"]["sha256"]:
+                    continue
+                selected["_revoked"] = True
+                self.revoked_versions.add(selected["version"])
+                for version in self.history.get(revoked.get("id"), {}).values():
+                    if version.get("version") == revoked.get("version"):
+                        version["_revoked"] = True
+
         if save_candidate is not None and candidates:
-            self.candidates[save_candidate] = candidates[0]
+            candidate = dict(candidates[0])
+            candidate["_evidence_key"] = (document.get("signature") or {}).get("key_id", "active")
+            self.candidates[save_candidate] = candidate
 
         result: dict[str, Any] = {
             "catalog_sequence": catalog_seq,
@@ -232,7 +258,15 @@ class PackManager:
             result["candidate_sequence"] = candidate["sequence"]
             result["entry_sequence"] = candidate["sequence"]
             result["entry_sha256"] = _entry_hash(candidate)
-            result["candidate_action"] = "install"
+            selected = self.selected.get(candidate["id"])
+            result["candidate_action"] = (
+                "current" if selected and selected.get("version") == candidate.get("version") else "install"
+            )
+            result["revoked_versions"] = sorted(
+                candidate["version"] for candidate in self.selected.values() if candidate.get("_revoked")
+            )
+        if self.selected:
+            result["selected_sequence"] = next(iter(self.selected.values())).get("sequence")
         elif packs:
             result["entry_sequence"] = self.entry_watermarks.get(
                 (source_id, packs[0].get("id", "")), (0, ""))[0]
@@ -248,15 +282,29 @@ class PackManager:
         candidate["_source_id"] = source_id
         self.staged[candidate["id"]] = candidate
         self.history.setdefault(candidate["id"], {})[candidate["sequence"]] = candidate
+        self.evidence_key = candidate.get("_evidence_key", self.evidence_key)
         self.installed.setdefault(source_id, set()).add(candidate["artifact"]["sha256"])
+        digest = candidate["artifact"]["sha256"]
+        if digest not in self.install_order:
+            self.install_order.append(digest)
         return self._state(source_id)
 
     def activate(self, pack_id: str, sequence: int, *, consent_granted: bool = False, source_id: str = "official") -> dict[str, Any]:
+        watermark = self.entry_watermarks.get(("official", pack_id), (0, ""))[0]
+        if sequence < watermark:
+            raise _error("PACK_ROLLBACK_DETECTED")
         candidate = self.staged.get(pack_id)
         if candidate is None or candidate["sequence"] != sequence:
             raise _error("PACK_STALE_CANDIDATE")
         if not consent_granted and candidate.get("permissions"):
             raise _error("PACK_CONSENT_REQUIRED")
+        source_id = candidate.get("_source_id", "official")
+        watermark = self.entry_watermarks.get((source_id, pack_id), (0, ""))[0]
+        if sequence < watermark:
+            raise _error("PACK_ROLLBACK_DETECTED")
+        revoked_keys = set(self.source(source_id).get("revoked_key_ids") or [])
+        if candidate.get("_evidence_key") in revoked_keys:
+            raise _error("PACK_KEY_REVOKED")
         self.selected[pack_id] = candidate
         self.pinned_sources.add(candidate.get("_source_id", "official"))
         return {"selected_sequence": sequence}
@@ -265,6 +313,8 @@ class PackManager:
         candidate = self.history.get(pack_id, {}).get(sequence)
         if candidate is None:
             raise _error("PACK_STALE_CANDIDATE")
+        if candidate.get("_revoked"):
+            raise _error("PACK_REVOKED")
         current = self.selected.get(pack_id)
         current_permissions = set(current.get("permissions", [])) if current else set()
         added = set(candidate.get("permissions", [])) - current_permissions
@@ -286,5 +336,90 @@ class PackManager:
             absent.extend(sorted(digests - selected_digests))
         return {"absent_digests": absent}
 
+    def snapshot(self, pack_ids: list[str]) -> dict[str, Any]:
+        if self.index_corrupted:
+            raise _error("PACK_INDEX_CORRUPTED")
+        if self.lock_blocked:
+            raise _error("PACK_LOCK_TIMEOUT")
+        now = _parse_time(self.now_utc)
+        stale = False
+        digests = []
+        for pack_id in pack_ids:
+            candidate = self.selected.get(pack_id)
+            if candidate is None:
+                raise _error("PACK_NOT_FOUND")
+            if candidate.get("_revoked"):
+                raise _error("PACK_REVOKED")
+            expired = now > _parse_time(candidate["expires_at"])
+            if self.offline:
+                if expired and self.offline_policy != "allow_stale_offline":
+                    raise _error("PACK_MANIFEST_EXPIRED")
+                if self.offline_policy != "allow_stale_offline":
+                    raise _error("PACK_DOWNLOAD_FAILED")
+                stale = stale or expired
+            elif expired:
+                raise _error("PACK_MANIFEST_EXPIRED")
+            digests.append(candidate["artifact"]["sha256"])
+        return {"snapshot_digests": digests, "snapshot_stale": stale}
+
+    def acquire_lease(self, name: str, pack_ids: list[str]) -> dict[str, Any]:
+        result = self.snapshot(pack_ids)
+        digest = result["snapshot_digests"][0]
+        self.lease_names[name] = digest
+        self.leases += 1
+        return {**result, "lease_count": self.leases}
+
+    def release(self, name: str) -> None:
+        if name in self.lease_names:
+            del self.lease_names[name]
+            self.leases = max(0, self.leases - 1)
+
+    def prune(self, referenced_digests: list[str] | None = None) -> dict[str, Any]:
+        if self.index_corrupted:
+            raise _error("PACK_INDEX_CORRUPTED")
+        referenced = set(referenced_digests or []) | set(self.lease_names.values())
+        selected_digests = {c["artifact"]["sha256"] for c in self.selected.values()}
+        present, absent = [], []
+        for source_id, digests in list(self.installed.items()):
+            keep = set()
+            for digest in digests:
+                if digest in selected_digests or digest in referenced:
+                    keep.add(digest)
+                    if digest not in present:
+                        present.append(digest)
+                else:
+                    absent.append(digest)
+            self.installed[source_id] = keep
+        present = [digest for digest in self.install_order if digest in present]
+        return {
+            "present_digests": present,
+            "absent_digests": sorted(set(absent)),
+            "lease_count": self.leases,
+            "revoked_versions": sorted(self.revoked_versions),
+        }
+
+    def list_state(self) -> dict[str, Any]:
+        if self.index_corrupted:
+            raise _error("PACK_INDEX_CORRUPTED")
+        present = [digest for digest in self.install_order if digest in {d for digests in self.installed.values() for d in digests}]
+        history = self.history.get("acme/prompts-core", {})
+        return {
+            "installed_sequences": sorted(history),
+            "selected_sequence": self.selected.get("acme/prompts-core", {}).get("sequence"),
+            "present_digests": present,
+            "package_count": len(present),
+            "lease_count": self.leases,
+            "evidence_key_id": self.evidence_key,
+        }
+
     def _state(self, source_id: str) -> dict[str, Any]:
+        present = sorted(self.installed.get(source_id, set()))
+        return {
+            "installed_sequences": sorted(self.history.get("acme/prompts-core", {})),
+            "selected_sequence": self.selected.get("acme/prompts-core", {}).get("sequence"),
+            "present_digests": present,
+            "package_count": len(present),
+            "entry_sequence": self.entry_watermarks.get((source_id, "acme/prompts-core"), (None, ""))[0],
+            "evidence_key_id": self.evidence_key,
+        }
         return {"installed_sequences": sorted({c["sequence"] for c in self.staged.values()})}
