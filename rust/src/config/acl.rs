@@ -32,6 +32,16 @@ const VALID_ARGUMENT_PREDICATES: &[&str] = &[
 
 pub const EXTERNAL_CALLER: &str = "@external";
 
+#[derive(Debug, Clone)]
+pub struct ACLRuleFinding {
+    pub rule_index: usize,
+    pub condition_path: String,
+    pub condition_key: Option<String>,
+    pub effect: String,
+    pub sync_resolvable: bool,
+    pub async_resolvable: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalRequirement {
@@ -119,6 +129,15 @@ pub enum ACLEffect {
     Deny,
 }
 
+impl std::fmt::Display for ACLEffect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        })
+    }
+}
+
 impl PartialEq<&str> for ACLEffect {
     fn eq(&self, other: &&str) -> bool {
         matches!(
@@ -149,6 +168,12 @@ impl ACLRule {
     #[must_use]
     pub fn requires_approval(&self) -> bool {
         self.approval_required || self.approval == Some(ApprovalRequirement::Required)
+    }
+
+    /// Alias matching Core's `ACLRule::approval_required()`.
+    #[must_use]
+    pub fn approval_required(&self) -> bool {
+        self.requires_approval()
     }
 
     /// Build a rule from its three required fields.
@@ -608,8 +633,72 @@ impl std::fmt::Debug for ACL {
     }
 }
 
+impl apcore::acl_provider::AclProvider for ACL {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn check_access(
+        &self,
+        caller_id: Option<&str>,
+        target_id: &str,
+        context: Option<&Context<Value>>,
+        inputs: Option<&Value>,
+    ) -> apcore::acl_provider::AccessDecision {
+        let decision = ACL::check_access(self, caller_id, target_id, context, inputs);
+        apcore::acl_provider::AccessDecision::new(
+            match decision.access {
+                ACLEffect::Allow => "allow",
+                ACLEffect::Deny => "deny",
+            },
+            decision.approval_required,
+            decision.matched_rule_index,
+            decision.reason,
+        )
+    }
+
+    fn evaluate_visibility(
+        &self,
+        caller_id: Option<&str>,
+        target_id: &str,
+        context: Option<&Context<Value>>,
+    ) -> Option<apcore::capability::AccessHint> {
+        let visibility = ACL::evaluate_visibility(self, caller_id, target_id, context);
+        if !visibility.visible {
+            return None;
+        }
+        if visibility.approval_conditional {
+            Some(apcore::capability::AccessHint::Conditional)
+        } else if visibility.approval_required {
+            Some(apcore::capability::AccessHint::RequiresApproval)
+        } else {
+            Some(apcore::capability::AccessHint::Allowed)
+        }
+    }
+}
+
+impl From<&str> for ACLEffect {
+    fn from(value: &str) -> Self {
+        if value == "allow" {
+            Self::Allow
+        } else {
+            Self::Deny
+        }
+    }
+}
+
+impl From<String> for ACLEffect {
+    fn from(value: String) -> Self {
+        Self::from(value.as_str())
+    }
+}
+
 impl ACL {
-    pub fn new(rules: Vec<ACLRule>, default_effect: ACLEffect) -> Result<Self, ModuleError> {
+    pub fn new(
+        rules: Vec<ACLRule>,
+        default_effect: impl Into<ACLEffect>,
+    ) -> Result<Self, ModuleError> {
+        let default_effect = default_effect.into();
         for (idx, rule) in rules.iter().enumerate() {
             if rule.callers.is_empty() {
                 return Err(ModuleError::new(
@@ -649,6 +738,16 @@ impl ACL {
             audit_logger: None,
             source_path: None,
         })
+    }
+
+    /// Fallible constructor accepting a string effect and an ignored audit slot
+    /// for source compatibility with the legacy Core signature.
+    pub fn try_new(
+        rules: Vec<ACLRule>,
+        default_effect: impl Into<ACLEffect>,
+        _audit: Option<AuditLogger>,
+    ) -> Result<Self, ModuleError> {
+        Self::new(rules, default_effect)
     }
 
     /// Load an ACL YAML document.
@@ -823,6 +922,91 @@ impl ACL {
         Ok(())
     }
 
+    /// Structural findings for `apcli acl validate` (diagnostics only).
+    #[must_use]
+    pub fn validate_rules(&self) -> Vec<ACLRuleFinding> {
+        #[derive(Clone)]
+        struct Frame<'a> {
+            value: &'a Value,
+            path: String,
+        }
+        let known = [
+            "roles",
+            "identity_types",
+            "scopes",
+            "max_call_depth",
+            "arguments",
+            "$or",
+            "$and",
+            "$not",
+        ];
+        let mut findings = Vec::new();
+        for (index, rule) in self.rules.iter().enumerate() {
+            if let Some(conditions) = rule.conditions.as_ref() {
+                let mut stack = vec![Frame {
+                    value: conditions,
+                    path: String::new(),
+                }];
+                while let Some(frame) = stack.pop() {
+                    let Some(object) = frame.value.as_object() else {
+                        continue;
+                    };
+                    for (key, value) in object {
+                        let path = if frame.path.is_empty() {
+                            key.clone()
+                        } else {
+                            format!("{}.{key}", frame.path)
+                        };
+                        if !known.contains(&key.as_str()) {
+                            findings.push(ACLRuleFinding {
+                                rule_index: index,
+                                condition_path: path,
+                                condition_key: Some(key.clone()),
+                                effect: rule.effect.to_string(),
+                                sync_resolvable: false,
+                                async_resolvable: false,
+                            });
+                            continue;
+                        }
+                        if key == "$or" || key == "$and" {
+                            if let Some(branches) = value.as_array() {
+                                for (branch_index, branch) in branches.iter().enumerate() {
+                                    stack.push(Frame {
+                                        value: branch,
+                                        path: format!("{path}[{branch_index}]"),
+                                    });
+                                }
+                            }
+                        } else if key == "$not" {
+                            stack.push(Frame { value, path });
+                        }
+                    }
+                }
+            }
+            for field in ["callers", "targets"] {
+                let patterns = if field == "callers" {
+                    &rule.callers
+                } else {
+                    &rule.targets
+                };
+                if patterns.len() == 2
+                    && patterns.first().is_some_and(|value| value == "$not")
+                    && patterns.get(1).is_some_and(|value| value == "*")
+                {
+                    findings.push(ACLRuleFinding {
+                        rule_index: index,
+                        condition_path: field.to_string(),
+                        condition_key: None,
+                        effect: rule.effect.to_string(),
+                        sync_resolvable: false,
+                        async_resolvable: false,
+                    });
+                }
+            }
+        }
+        findings
+    }
+
     #[must_use]
     pub fn default_effect(&self) -> &'static str {
         match self.default_effect {
@@ -866,6 +1050,18 @@ impl ACL {
             },
             None,
         )
+    }
+
+    /// Boolean compatibility accessor (fails closed on approval).
+    #[must_use]
+    pub fn check(
+        &self,
+        caller_id: Option<&str>,
+        target_id: &str,
+        context: Option<&Context<Value>>,
+    ) -> bool {
+        let decision = self.check_access(caller_id, target_id, context, None);
+        decision.access == ACLEffect::Allow && !decision.approval_required
     }
 
     /// Structured access check (and one audit entry per call).

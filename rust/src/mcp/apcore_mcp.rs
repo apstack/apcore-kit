@@ -714,7 +714,12 @@ impl APCoreMCP {
     /// no free-text reason field; the message is built here, matching the
     /// Python and TypeScript bridges' wording exactly.
     fn warn_acl_rules_that_protect_nothing(&self) {
-        let Some(acl) = self.executor.acl.as_ref() else {
+        let Some(acl) = self
+            .executor
+            .acl_provider
+            .as_ref()
+            .and_then(|provider| provider.as_any().downcast_ref::<crate::config::ACL>())
+        else {
             return;
         };
         for finding in acl.validate_rules() {
@@ -1429,6 +1434,29 @@ pub struct AsyncServeOptions {
 
 // ---- APCoreMCPBuilder -------------------------------------------------------
 
+/// Convert either the Kit rule engine or the legacy Core ACL into a provider.
+pub trait IntoMcpAclProvider {
+    fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider>;
+}
+
+impl IntoMcpAclProvider for crate::config::ACL {
+    fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider> {
+        Arc::new(self)
+    }
+}
+
+impl IntoMcpAclProvider for Arc<crate::config::ACL> {
+    fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider> {
+        self
+    }
+}
+
+impl IntoMcpAclProvider for apcore::ACL {
+    fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider> {
+        Arc::new(self)
+    }
+}
+
 /// Builder for [`APCoreMCP`].
 #[derive(Default)]
 pub struct APCoreMCPBuilder {
@@ -1449,7 +1477,7 @@ pub struct APCoreMCPBuilder {
     /// Optional apcore `ACL` to install via `executor.set_acl()` after the
     /// backend Executor is resolved. When `None`, Config Bus `mcp.acl` is
     /// consulted instead. Caller-supplied ACL takes precedence over Config Bus.
-    acl: Option<apcore::ACL>,
+    acl: Option<Arc<dyn apcore::acl_provider::AclProvider>>,
 }
 
 impl APCoreMCPBuilder {
@@ -1643,8 +1671,8 @@ impl APCoreMCPBuilder {
     /// after the backend Executor is resolved via `executor.set_acl()`,
     /// which uses interior mutability (apcore >= 0.18.2), so it works with
     /// a shared `Arc<Executor>`.
-    pub fn acl(mut self, acl: apcore::ACL) -> Self {
-        self.acl = Some(acl);
+    pub fn acl(mut self, acl: impl IntoMcpAclProvider) -> Self {
+        self.acl = Some(acl.into_provider());
         self
     }
 
@@ -1926,11 +1954,12 @@ impl APCoreMCPBuilder {
         }
 
         // ── Install ACL (caller-supplied wins; else Config Bus) ───────────
-        let effective_acl = match self.acl {
+        let effective_acl: Option<Arc<dyn apcore::acl_provider::AclProvider>> = match self.acl {
             Some(a) => Some(a),
             None => {
                 let cfg_value = crate::mcp::config::get_acl_config();
                 crate::mcp::acl_builder::build_acl_from_config(cfg_value.as_ref())?
+                    .map(|acl| Arc::new(acl) as Arc<dyn apcore::acl_provider::AclProvider>)
             }
         };
         if let Some(acl) = effective_acl {
@@ -1941,7 +1970,7 @@ impl APCoreMCPBuilder {
             // without breaking aliasing, so we surface a config-time error
             // rather than silently dropping it.
             match Arc::get_mut(&mut executor) {
-                Some(exec_mut) => exec_mut.set_acl(acl),
+                Some(exec_mut) => exec_mut.set_acl_provider(acl),
                 None => {
                     return Err(APCoreMCPError::Config(
                         "failed to install ACL: Executor Arc is already shared — \
@@ -4363,7 +4392,7 @@ mod tests {
 
     #[test]
     fn builder_acl_setter_installs_on_executor() {
-        use apcore::{ACLRule, ACL};
+        use crate::config::{ACLRule, ACL};
         // apcore 0.19.0: `Executor::set_acl` takes `&mut self`. To install an
         // ACL through `APCoreMCPBuilder`, the backend Executor Arc must be
         // unique — do NOT hold a clone across the call to `build()`. The
@@ -4378,16 +4407,21 @@ mod tests {
                 "allow",
             )],
             "deny",
-            None,
-        );
+        )
+        .unwrap();
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .acl(acl)
             .build()
             .expect("build should succeed");
-        let installed = mcp.executor().acl.as_ref();
-        assert!(installed.is_some(), "expected ACL on executor");
-        assert_eq!(installed.unwrap().rules().len(), 1);
+        let installed = mcp.executor().acl_provider.as_ref();
+        assert!(installed.is_some(), "expected ACL provider on executor");
+        let kit_acl = installed
+            .unwrap()
+            .as_any()
+            .downcast_ref::<crate::config::ACL>()
+            .expect("kit ACL provider");
+        assert_eq!(kit_acl.rules().len(), 1);
     }
 
     // ── FR-ACL-004 / §6.2.1 tier 2: rules that load cleanly and can protect
@@ -4428,7 +4462,7 @@ mod tests {
 
     #[test]
     fn build_server_components_warns_on_inert_acl_rule_with_real_field_names() {
-        use apcore::{ACLRule, ACL};
+        use crate::config::{ACLRule, ACL};
 
         let buffer = Arc::new(std::sync::Mutex::new(Vec::new()));
         let subscriber = tracing_subscriber::fmt()
@@ -4448,8 +4482,8 @@ mod tests {
                 "deny",
             )],
             "allow",
-            None,
-        );
+        )
+        .unwrap();
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .acl(acl)

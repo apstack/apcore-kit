@@ -15,8 +15,8 @@
 
 use std::sync::Mutex;
 
+use apcore::{ACLRule, AccessDecision, GovernanceProjection, ACL, EXTERNAL_CALLER};
 use apcore::{Context, Identity};
-use apcore::{GovernanceProjection, ACL};
 use clap::{Arg, ArgAction, Command};
 use serde_json::{Map, Value};
 
@@ -33,7 +33,7 @@ use crate::cli::{EXIT_ACL_DENIED, EXIT_CONFIG_NOT_FOUND, EXIT_INVALID_INPUT, EXI
 /// always `@external`. The CLI MUST NOT fabricate a `caller_id`; doing so
 /// would let any user assume any module's identity by passing a flag (spec
 /// section 4.3 / section 7 rule 2).
-pub const DEFAULT_CALLER: &str = apcore::EXTERNAL_CALLER;
+pub const DEFAULT_CALLER: &str = EXTERNAL_CALLER;
 
 /// Default `Identity.type` when `--identity-id` is given without
 /// `--identity-type`.
@@ -376,7 +376,7 @@ pub fn condition_keys(conditions: Option<&Value>) -> Vec<String> {
     keys
 }
 
-fn approval_label(rule: &apcore::ACLRule) -> &'static str {
+fn approval_label(rule: &ACLRule) -> &'static str {
     match rule.approval {
         Some(a) if a.is_required() => "required",
         _ => "not_required",
@@ -402,7 +402,7 @@ pub fn list_payload(acl: Option<&ACL>, source: Option<&str>) -> Value {
     })
 }
 
-fn rule_row((index, rule): (usize, &apcore::ACLRule)) -> Value {
+fn rule_row((index, rule): (usize, &ACLRule)) -> Value {
     serde_json::json!({
         "index": index,
         "effect": rule.effect,
@@ -480,7 +480,7 @@ fn render_list_table(acl: Option<&ACL>, source: Option<&str>) -> String {
         let conditions = condition_keys(rule.conditions.as_ref());
         table.add_row(vec![
             index.to_string(),
-            rule.effect.clone(),
+            rule.effect.to_string(),
             approval_label(rule).to_string(),
             rule.callers.join(", "),
             rule.targets.join(", "),
@@ -635,8 +635,8 @@ pub fn render_status_table(state: &apcore::GovernanceState, source: Option<&str>
 pub fn render_check_table(
     target: &str,
     caller: &str,
-    decision: &apcore::AccessDecision,
-    rules: &[apcore::ACLRule],
+    decision: &AccessDecision,
+    rules: &[ACLRule],
 ) -> String {
     let matched = decision.matched_rule_index.and_then(|i| {
         rules.get(i).map(|r| match &r.description {
@@ -663,7 +663,7 @@ pub fn render_check_table(
 
 /// The JSON body of `apcli acl check`.
 #[must_use]
-pub fn check_payload(target: &str, caller: &str, decision: &apcore::AccessDecision) -> Value {
+pub fn check_payload(target: &str, caller: &str, decision: &AccessDecision) -> Value {
     serde_json::json!({
         "target": target,
         "caller": caller,
@@ -695,7 +695,7 @@ pub fn check_payload(target: &str, caller: &str, decision: &apcore::AccessDecisi
 /// and conflating "needs a human" with "denied" would make the exit code
 /// unusable for the scripted policy checks this command exists for.
 #[must_use]
-pub fn check_exit_code(decision: &apcore::AccessDecision) -> i32 {
+pub fn check_exit_code(decision: &AccessDecision) -> i32 {
     if decision.access == "deny" {
         EXIT_ACL_DENIED
     } else {

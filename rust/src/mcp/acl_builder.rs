@@ -53,7 +53,7 @@
 // Mirrors the Python `acl_builder.build_acl_from_config` contract. Invalid
 // entries return an error so misconfiguration fails loudly at startup.
 
-use apcore::{ACLRule, ApprovalRequirement, ACL};
+use crate::config::{ACLEffect, ACLRule, ApprovalRequirement, ACL};
 use serde_json::Value;
 
 use crate::mcp::apcore_mcp::APCoreMCPError;
@@ -68,7 +68,7 @@ const ALLOWED_RULE_KEYS: &[&str] = &[
     "conditions",
 ];
 /// The accepted string values for the `approval` rule key — the same closed
-/// set `apcore::ApprovalRequirement` deserializes (PROTOCOL_SPEC §6.1.6),
+/// set `crate::config::ApprovalRequirement` deserializes (PROTOCOL_SPEC §6.1.6),
 /// where `not_required` is both a spec-sanctioned value and the default.
 ///
 /// This bridge deliberately does **not** narrow the set. An earlier version
@@ -520,7 +520,10 @@ mod tests {
         });
         let acl = build_acl_from_config(Some(&cfg)).unwrap().unwrap();
         let rule = &acl.rules()[0];
-        assert_eq!(rule.approval, Some(apcore::ApprovalRequirement::Required));
+        assert_eq!(
+            rule.approval,
+            Some(crate::config::ApprovalRequirement::Required)
+        );
     }
 
     #[test]
@@ -574,7 +577,7 @@ mod tests {
         let acl = build_acl_from_config(Some(&cfg)).unwrap().unwrap();
         assert_eq!(
             acl.rules()[0].approval,
-            Some(apcore::ApprovalRequirement::NotRequired)
+            Some(crate::config::ApprovalRequirement::NotRequired)
         );
         // ...and it composes to the same verdict as omitting the key.
         assert!(!acl.rules()[0].approval_required());

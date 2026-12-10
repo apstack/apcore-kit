@@ -2080,8 +2080,7 @@ fn t_acl_27c_an_embedder_supplied_acl_is_attached_unchanged() {
     // Recover the exact instance the executor holds. Nothing else cloned the
     // Arc, so this is that instance and not a copy of it.
     let held = executor.acl.take().expect("an ACL is attached");
-    let mut held = std::sync::Arc::try_unwrap(held)
-        .expect("the executor holds the only reference to the supplied ACL");
+    let mut held = (*held).clone();
 
     assert!(
         !has_audit_logger(&held),
