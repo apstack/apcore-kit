@@ -177,6 +177,7 @@ impl Module for HealthModule {
         ModuleAnnotations {
             readonly: true,
             idempotent: true,
+            open_world: false,
             ..Default::default()
         }
     }
@@ -199,6 +200,7 @@ impl Module for HealthModule {
 pub struct HealthSummaryModule {
     health: Arc<HealthModule>,
     registry: Arc<Registry>,
+    project_name: String,
 }
 
 impl std::fmt::Debug for HealthSummaryModule {
@@ -211,7 +213,20 @@ impl std::fmt::Debug for HealthSummaryModule {
 impl HealthSummaryModule {
     #[must_use]
     pub fn new(health: Arc<HealthModule>, registry: Arc<Registry>) -> Self {
-        Self { health, registry }
+        Self {
+            health,
+            registry,
+            project_name: "apcore".to_string(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_project_name(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if !name.is_empty() {
+            self.project_name = name;
+        }
+        self
     }
 }
 
@@ -224,7 +239,7 @@ impl Module for HealthSummaryModule {
     fn output_schema(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["overall_status", "total_modules", "healthy", "degraded", "error", "disabled", "modules"]
+            "required": ["overall_status", "project_name", "total_modules", "healthy", "degraded", "error", "disabled", "modules"]
         })
     }
 
@@ -236,6 +251,7 @@ impl Module for HealthSummaryModule {
         ModuleAnnotations {
             readonly: true,
             idempotent: true,
+            open_world: false,
             ..Default::default()
         }
     }
@@ -264,6 +280,7 @@ impl Module for HealthSummaryModule {
         };
         Ok(json!({
             "overall_status": overall,
+            "project_name": self.project_name,
             "total_modules": ids.len(),
             "healthy": healthy,
             "degraded": degraded,
@@ -642,6 +659,7 @@ impl Module for ReloadModule {
             destructive: false,
             idempotent: true,
             requires_approval: true,
+            open_world: false,
             ..Default::default()
         }
     }
@@ -852,10 +870,10 @@ pub fn register_sys_modules(
         ),
         (
             "system.health.summary",
-            Box::new(HealthSummaryModule::new(
-                health_for_summary,
-                Arc::clone(registry),
-            )),
+            Box::new(
+                HealthSummaryModule::new(health_for_summary, Arc::clone(registry))
+                    .with_project_name(project_name.clone()),
+            ),
         ),
         (
             "system.manifest.module",

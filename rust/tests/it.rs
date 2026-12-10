@@ -396,3 +396,6 @@ mod usage_contract_conformance;
 
 #[path = "usage_exporter_conformance.rs"]
 mod usage_exporter_conformance;
+
+#[path = "system_modules_hardening_conformance.rs"]
+mod system_modules_hardening_conformance;

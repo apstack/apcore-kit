@@ -207,6 +207,7 @@ impl Module for UpdateConfigModule {
             destructive: false,
             idempotent: true,
             requires_approval: true,
+            open_world: false,
             ..Default::default()
         }
     }

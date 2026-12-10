@@ -168,6 +168,7 @@ impl Module for ToggleFeatureModule {
             destructive: true,
             idempotent: true,
             requires_approval: true,
+            open_world: false,
             ..Default::default()
         }
     }

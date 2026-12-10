@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::ops::usage::UsageCollector;
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::module::Module;
+use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::Registry;
 
 /// Hour-key format, identical to `UsageCollector::bucket_key`
@@ -144,6 +144,15 @@ impl Module for UsageSummaryModule {
         "Usage overview with trend detection across all modules"
     }
 
+    fn annotations(&self) -> ModuleAnnotations {
+        ModuleAnnotations {
+            readonly: true,
+            idempotent: true,
+            open_world: false,
+            ..Default::default()
+        }
+    }
+
     fn input_schema(&self) -> serde_json::Value {
         json!({
             "type": "object",
@@ -255,6 +264,15 @@ impl UsageModule {
 impl Module for UsageModule {
     fn description(&self) -> &'static str {
         "Detailed usage for a single module with caller breakdown"
+    }
+
+    fn annotations(&self) -> ModuleAnnotations {
+        ModuleAnnotations {
+            readonly: true,
+            idempotent: true,
+            open_world: false,
+            ..Default::default()
+        }
     }
 
     fn input_schema(&self) -> serde_json::Value {

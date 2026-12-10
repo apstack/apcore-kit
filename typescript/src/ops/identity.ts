@@ -35,8 +35,10 @@ const IDENTITY_RESERVED_KEYS = new Set([
 
 export function extractCallerId(context?: Context | null): string {
   const caller = context?.callerId;
-  if (!caller || typeof caller !== "string") return "@external";
-  return caller;
+  if (typeof caller === "string" && caller) return caller;
+  const identityId = context?.identity?.id;
+  if (typeof identityId === "string" && identityId) return identityId;
+  return "@external";
 }
 
 function redactIdentityAttr(name: string, value: unknown): unknown {

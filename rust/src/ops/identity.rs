@@ -35,10 +35,17 @@ const IDENTITY_RESERVED_KEYS: &[&str] = &[
 
 #[must_use]
 pub fn extract_caller_id(context: Option<&Context<Value>>) -> String {
-    match context.and_then(|c| c.caller_id.as_deref()) {
-        Some(c) if !c.is_empty() => c.to_string(),
-        _ => "@external".to_string(),
+    if let Some(caller) = context.and_then(|c| c.caller_id.as_deref()) {
+        if !caller.is_empty() {
+            return caller.to_string();
+        }
     }
+    if let Some(identity) = context.and_then(|c| c.identity.as_ref()) {
+        if !identity.id().is_empty() {
+            return identity.id().to_string();
+        }
+    }
+    "@external".to_string()
 }
 
 fn is_sensitive_attr(name: &str) -> bool {

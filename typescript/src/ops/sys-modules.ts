@@ -73,7 +73,7 @@ export class HealthModule {
     type: "object",
     required: ["module_id", "status", "error_rate", "total_calls", "error_calls"],
   };
-  readonly annotations = createAnnotations({ readonly: true, idempotent: true });
+  readonly annotations = createAnnotations({ readonly: true, idempotent: true, openWorld: false });
 
   private readonly _registry: Registry;
   private readonly _metrics: MetricsCollector | null;
@@ -120,7 +120,7 @@ export class HealthSummaryModule {
     type: "object",
     required: ["overall_status", "project_name", "total_modules", "healthy", "degraded", "error", "disabled", "modules"],
   };
-  readonly annotations = createAnnotations({ readonly: true, idempotent: true });
+  readonly annotations = createAnnotations({ readonly: true, idempotent: true, openWorld: false });
 
   private readonly _health: HealthModule;
   private readonly _registry: Registry;
@@ -358,6 +358,7 @@ export class ReloadModule {
     destructive: false,
     idempotent: true,
     requiresApproval: true,
+    openWorld: false,
   });
 
   private readonly _registry: Registry;

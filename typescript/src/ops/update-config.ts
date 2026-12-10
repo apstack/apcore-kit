@@ -159,6 +159,7 @@ export class UpdateConfigModule {
     destructive: false,
     idempotent: true,
     requiresApproval: true,
+    openWorld: false,
   });
 
   private readonly _backing: ConfigStoreLike | Record<string, unknown> | null;

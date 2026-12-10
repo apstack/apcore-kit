@@ -101,6 +101,7 @@ export class ToggleFeatureModule {
     destructive: true,
     idempotent: true,
     requiresApproval: true,
+    openWorld: false,
   });
 
   private readonly _registry: Registry;
