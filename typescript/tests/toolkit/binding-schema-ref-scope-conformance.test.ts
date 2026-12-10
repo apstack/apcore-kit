@@ -2,7 +2,7 @@
  * Cross-language conformance driver for `binding_schema_ref_scope.json`.
  *
  * `schema_ref` resolution lives in the target-loading `BindingLoader`, which
- * Kit surfaces through `apcore-kit/core/full`; `apcore-kit/toolkit`'s loader is
+ * Kit surfaces through `apcore-js/full`; `apcore-kit/toolkit`'s loader is
  * metadata-only and deliberately does not read referenced schema files. The
  * driver pins the three authorized roots (declaring directory, conventional
  * sibling `schemas/`, configured `schema.root`) and the three rejection paths.
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as yaml from 'js-yaml';
 import { ModuleError } from 'apcore-js';
-import { BindingLoader, Config, Registry } from 'apcore-kit/core/full';
+import { BindingLoader, Config, Registry } from 'apcore-js/full';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),

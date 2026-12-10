@@ -4,7 +4,7 @@
  *
  * Fixture cases are written as real YAML binding files and loaded through the
  * public target-loading `BindingLoader`, exactly as an application would. The
- * loader used here is the Core re-export `apcore-kit/core/full`: Kit's
+ * loader used here is the Core re-export `apcore-js/full`: Kit's
  * `apcore-kit/toolkit` `BindingLoader` is metadata-only and has no schema
  * inference or registry-registration path, so it cannot drive the two
  * inference cases at all. That limitation is stated here rather than worked
@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as yaml from 'js-yaml';
 import { ModuleError } from 'apcore-js';
-import { BindingLoader, Registry } from 'apcore-kit/core/full';
+import { BindingLoader, Registry } from 'apcore-js/full';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),

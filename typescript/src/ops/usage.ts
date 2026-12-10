@@ -262,7 +262,7 @@ export class UsageCollector {
     const cutoffKey = bucketKey(cutoff);
     const mod = this._data.get(moduleId);
     if (!mod) return;
-    for (const [bk, records] of mod) {
+    for (const bk of mod.keys()) {
       if (bk < cutoffKey) {
         mod.delete(bk);
       }

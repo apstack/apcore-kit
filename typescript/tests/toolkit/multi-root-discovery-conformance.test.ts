@@ -10,7 +10,7 @@
  * they collide, so the namespace is observable rather than cosmetic.
  *
  * As with `id_map_from_config.json`, discovery runs through the
- * `apcore-kit/core/full` re-export because Kit's `apcore-kit/config`
+ * `apcore-js/full` re-export because Kit's `apcore-kit/config`
  * `resolvePath` is key-shaped while Core discovery calls it with a value.
  */
 
@@ -22,7 +22,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import yaml from 'js-yaml';
 
 import { fileURLToPath } from 'node:url';
-import { Config, Registry } from 'apcore-kit/core/full';
+import { Config, Registry } from 'apcore-js/full';
 
 interface MultiRootCase {
   readonly id: string;

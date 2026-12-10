@@ -22,7 +22,7 @@ export default defineConfig({
       { find: /^apcore-kit\/toolkit\/browser$/, replacement: entry("toolkit/browser") },
       { find: /^apcore-kit\/mcp\/openai$/, replacement: fileURLToPath(new URL("./src/mcp/openai.ts", import.meta.url)) },
       { find: /^apcore-kit\/core$/, replacement: entry("core") },
-      ...["full", "config", "discovery", "events", "sys-modules", "observability", "compiler", "context-keys"].map(
+      ...["context-keys"].map(
         (name) => ({
           find: new RegExp(`^apcore-kit/core/${name}$`),
           replacement: entry(`core/${name}`),

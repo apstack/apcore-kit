@@ -1059,38 +1059,6 @@ impl ACL {
         &self.rules
     }
 
-    /// Project this ACL into Core's legacy `ACL` value for `Executor::set_acl`
-    /// while both call paths exist during the 0.35 bridge.
-    #[cfg(feature = "cli")]
-    #[must_use]
-    pub fn to_core_acl(&self) -> apcore::ACL {
-        let rules = self
-            .rules
-            .iter()
-            .map(|rule| {
-                let mut core_rule = apcore::ACLRule::new(
-                    rule.callers.clone(),
-                    rule.targets.clone(),
-                    match rule.effect {
-                        ACLEffect::Allow => "allow",
-                        ACLEffect::Deny => "deny",
-                    },
-                );
-                core_rule.description = rule.description.clone();
-                core_rule.conditions = rule.conditions.clone();
-                core_rule
-            })
-            .collect();
-        apcore::ACL::new(
-            rules,
-            match self.default_effect {
-                ACLEffect::Allow => "allow",
-                ACLEffect::Deny => "deny",
-            },
-            None,
-        )
-    }
-
     /// Boolean compatibility accessor (fails closed on approval).
     #[must_use]
     pub fn check(

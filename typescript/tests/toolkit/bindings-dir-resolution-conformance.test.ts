@@ -5,7 +5,7 @@
  * Fixture source: conformance/toolkit/fixtures/bindings_dir_resolution.json
  * (canonical, read in place — never vendored).
  *
- * Kit's target-loading binding loader is the `apcore-kit/core/full` re-export;
+ * Kit's target-loading binding loader is the `apcore-js/full` re-export;
  * `apcore-kit/toolkit`'s `BindingLoader` is metadata-only and has no
  * `loadBindingDir` entry point. The fixture is still driven from the Kit test
  * home, through the Kit-owned re-export, so the contract stays pinned here.
@@ -85,7 +85,7 @@ import {
   BindingLoader,
   Config,
   Registry,
-} from 'apcore-kit/core/full';
+} from 'apcore-js/full';
 
 // ---------------------------------------------------------------------------
 // Fixture loading

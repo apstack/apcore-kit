@@ -36,12 +36,6 @@ function fail(code: string, message = code): never {
   throw new PackError(code, message);
 }
 
-function strictBase64(value: string): Buffer {
-  const decoded = Buffer.from(value, "base64");
-  if (decoded.toString("base64") !== value) fail("PACK_INVALID_MANIFEST", "invalid base64");
-  return decoded;
-}
-
 function safePath(name: string, limits: ArchiveLimits, isDir = false): string {
   if (name.includes("\0") || name.includes("\\")) fail("PACK_UNSAFE_PATH", name);
   if (name.normalize("NFC") !== name) fail("PACK_UNSAFE_PATH", name);

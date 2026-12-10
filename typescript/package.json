@@ -15,34 +15,6 @@
       "types": "./dist/core/index.d.ts",
       "import": "./dist/core/index.js"
     },
-    "./core/full": {
-      "types": "./dist/core/full/index.d.ts",
-      "node": "./dist/core/full/index.js"
-    },
-    "./core/config": {
-      "types": "./dist/core/config/index.d.ts",
-      "node": "./dist/core/config/index.js"
-    },
-    "./core/discovery": {
-      "types": "./dist/core/discovery/index.d.ts",
-      "node": "./dist/core/discovery/index.js"
-    },
-    "./core/sys-modules": {
-      "types": "./dist/core/sys-modules/index.d.ts",
-      "node": "./dist/core/sys-modules/index.js"
-    },
-    "./core/events": {
-      "types": "./dist/core/events/index.d.ts",
-      "node": "./dist/core/events/index.js"
-    },
-    "./core/observability": {
-      "types": "./dist/core/observability/index.d.ts",
-      "import": "./dist/core/observability/index.js"
-    },
-    "./core/compiler": {
-      "types": "./dist/core/compiler/index.d.ts",
-      "node": "./dist/core/compiler/index.js"
-    },
     "./core/context-keys": {
       "types": "./dist/core/context-keys/index.d.ts",
       "import": "./dist/core/context-keys/index.js"

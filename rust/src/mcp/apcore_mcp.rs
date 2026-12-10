@@ -1434,7 +1434,7 @@ pub struct AsyncServeOptions {
 
 // ---- APCoreMCPBuilder -------------------------------------------------------
 
-/// Convert either the Kit rule engine or the legacy Core ACL into a provider.
+/// Convert the Kit rule engine into an `AclProvider`.
 pub trait IntoMcpAclProvider {
     fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider>;
 }
@@ -1448,12 +1448,6 @@ impl IntoMcpAclProvider for crate::config::ACL {
 impl IntoMcpAclProvider for Arc<crate::config::ACL> {
     fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider> {
         self
-    }
-}
-
-impl IntoMcpAclProvider for apcore::ACL {
-    fn into_provider(self) -> Arc<dyn apcore::acl_provider::AclProvider> {
-        Arc::new(self)
     }
 }
 
@@ -4516,7 +4510,7 @@ mod tests {
 
     #[test]
     fn build_server_components_is_silent_when_every_acl_rule_matches_something() {
-        use apcore::{ACLRule, ACL};
+        use crate::config::{ACLRule, ACL};
 
         let buffer = Arc::new(std::sync::Mutex::new(Vec::new()));
         let subscriber = tracing_subscriber::fmt()
@@ -4533,8 +4527,8 @@ mod tests {
                 "allow",
             )],
             "deny",
-            None,
-        );
+        )
+        .expect("kit ACL");
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(exec))
             .acl(acl)

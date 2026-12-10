@@ -6,7 +6,7 @@
  * loader works, which was never the question: the mechanism was implemented in
  * all three SDKs and the CONFIG KEY reached none of them.
  *
- * The driver uses `apcore-kit/core/full`'s `Config`/`Registry`. Kit's own
+ * The driver uses `apcore-js/full`'s `Config`/`Registry`. Kit's own
  * `apcore-kit/config` `Config.resolvePath` takes a key, while Core discovery
  * passes a configured value, so the two are not interchangeable for this path;
  * the Kit-owned Core re-export is the public surface that honours §9.2 here.
@@ -20,7 +20,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import yaml from 'js-yaml';
 
 import { fileURLToPath } from 'node:url';
-import { Config, Registry } from 'apcore-kit/core/full';
+import { Config, Registry } from 'apcore-js/full';
 
 interface IdMapCase {
   readonly id: string;

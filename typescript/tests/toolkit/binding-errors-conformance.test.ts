@@ -7,7 +7,7 @@
  * itself. Two codes are not expressible through the toolkit classes shipped
  * today: `BindingSchemaModeConflictError` accepts only `(moduleId, reason)` and
  * `BindingSchemaInferenceFailedError` is not exported. Those are driven through
- * the Core re-export `apcore-kit/core/full`, and the toolkit gap is recorded in
+ * the Core re-export `apcore-js/full`, and the toolkit gap is recorded in
  * an `it.todo` below rather than hidden by a test-local message string.
  */
 
@@ -24,7 +24,7 @@ import {
 import {
   BindingSchemaInferenceFailedError,
   BindingSchemaModeConflictError,
-} from 'apcore-kit/core/full';
+} from 'apcore-js/full';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),

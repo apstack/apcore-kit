@@ -79,7 +79,7 @@ function fallbackReason(
   if (
     error.status !== null &&
     fallbackOnStatusCodes.includes(error.status) &&
-    (error.dispatchState === "not_dispatched" || error.dispatchState === "unknown") &&
+    error.dispatchState === "unknown" &&
     repeatability === "safe_to_repeat"
   ) {
     return "remote_unavailable";

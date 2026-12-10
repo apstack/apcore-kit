@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as yaml from 'js-yaml';
-import { BindingLoader, Registry } from 'apcore-kit/core/full';
+import { BindingLoader, Registry } from 'apcore-js/full';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),

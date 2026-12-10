@@ -39,7 +39,7 @@ resolve separate Core copies. Your lockfile records the exact version you build 
 | Component | Python | TypeScript | Rust |
 | --- | --- | --- | --- |
 | Core (re-export) | `apcore_kit.core` | `apcore-kit/core` | `apcore_kit::core` |
-| Core submodule | `apcore_kit.core.registry` | `apcore-kit/core/discovery` | `apcore_kit::core::registry` |
+| Core submodule | `apcore_kit.core.registry` | `apcore-kit/core/context-keys` | `apcore_kit::core::registry` |
 | Toolkit | `apcore_kit.toolkit` | `apcore-kit` or `apcore-kit/toolkit` | `apcore_kit::toolkit` |
 | Toolkit (browser/worker) | — | `apcore-kit/toolkit/browser` | — |
 | MCP | `apcore_kit.mcp` | `apcore-kit/mcp` | `apcore_kit::mcp` |
@@ -63,7 +63,7 @@ depends on the Kit.
 | Language | Example |
 | --- | --- |
 | Python | `from apcore_kit.core import APCore, Registry`<br>`from apcore_kit.core.registry import Registry` |
-| TypeScript | `import { APCore } from "apcore-kit/core"`<br>`import { Config } from "apcore-kit/core/config"` |
+| TypeScript | `import { APCore } from "apcore-kit/core"`<br>`import { Config } from "apcore-kit/config"` |
 | Rust | `use apcore_kit::core::{APCore, Registry};` |
 
 Three limits are deliberate:
@@ -73,14 +73,15 @@ Three limits are deliberate:
   paths but export the original Core objects. The tree is generated from the locked
   Core by `scripts/gen-core-forwarders.py`; private paths such as `apcore._sync_bridge`
   are not mirrored.
-- **TypeScript mirrors Core's export map.** `apcore-kit/core` is the portable entry;
-  `apcore-kit/core/full`, `/config`, `/discovery`, `/sys-modules`, `/events`, and
-  `/compiler` keep Core's `node`-only condition, so a browser bundle fails at build time
-  rather than at runtime. `/core/observability` and `/core/context-keys` stay portable.
+- **TypeScript keeps only the portable mirrors.** `apcore-kit/core` and
+  `apcore-kit/core/context-keys` re-export `apcore-js`. The Node-only passthroughs
+  (`./core/full`, `./core/config`, `./core/discovery`, `./core/sys-modules`,
+  `./core/events`, `./core/compiler`, `./core/observability`) are retired in 0.3.0;
+  import their replacements from `apcore-kit/config`, `apcore-kit/runtime`,
+  `apcore-kit/ops`, and `apcore-kit/toolkit`.
 - **Rust re-exports the crate** as `apcore_kit::core`, so `apcore_kit::core::…` is
-  literally `apcore::…`. Cargo resolves features per crate: enable the `core-*` features
-  below to switch on Core capabilities, because a crate that does not depend on `apcore`
-  cannot enable them itself.
+  literally `apcore::…`. `core-macros` remains as the one Core feature forwarder;
+  enable it when you use the `#[module]` macro through the Kit alias.
 
 !!! warning "Rust's `#[module]` macro still defaults to `::apcore`"
     The upstream attribute macro expands to `::apcore::…`. In a crate without a direct
@@ -100,11 +101,6 @@ capability you use.
 
 | Extra | Adds |
 | --- | --- |
-| `core-config` | Core configuration (`apcore[config]`) |
-| `core-discovery` | Core discovery (`apcore[discovery]`) |
-| `core-events` | Core event subscribers (`apcore[events]`) |
-| `core-observability` | Core OpenTelemetry exporters (`apcore[observability]`) |
-| `core-full` | Every Core extra (`apcore[all]`) |
 | `mcp` | MCP server (`mcp`), schema validation, embedded UI, Starlette/uvicorn, PyJWT |
 | `a2a` | A2A server and client (`a2a-sdk[http-server]`), Starlette/uvicorn, httpx, PyJWT |
 | `cli` | CLI runtime (Click, Rich), schema validation, keyring, cryptography, httpx |
@@ -117,13 +113,12 @@ capability you use.
 ```bash
 pip install apcore-kit                     # Core + Toolkit
 pip install 'apcore-kit[mcp]'              # + MCP
-pip install 'apcore-kit[core-discovery]'   # + Core discovery
 pip install 'apcore-kit[mcp,a2a,cli]'      # + all adapters
 pip install 'apcore-kit[all]'              # everything
 ```
 
-In Python, the MCP, A2A, and CLI extras declare `apcore[config,discovery]` because they use
-Core's configuration and discovery features.
+In Python, configuration and discovery live in the Kit's `config` and `toolkit` layers;
+the MCP, A2A, and CLI extras compose those layers rather than Core's retired extras.
 
 ## Rust features
 
@@ -132,14 +127,7 @@ binaries, optional Toolkit services, and Core capabilities.
 
 | Feature | Enables |
 | --- | --- |
-| `core-config` | Core configuration (`apcore/config`) |
-| `core-discovery` | Core discovery (`apcore/discovery`) |
-| `core-events` | Core events (`apcore/events`) |
-| `core-events-file` | Core's file event subscriber (`apcore/events-file`) |
 | `core-macros` | Core's `#[module]` attribute macro (`apcore/macros`) |
-| `core-observability` | Core OpenTelemetry support (`apcore/observability`) |
-| `core-sys-modules` | Core system modules (`apcore/sys-modules`) |
-| `core-full` | Core's `full` profile (`apcore/full`); enable `core-macros` separately |
 | `mcp` | MCP adapter and the `apcore-mcp` binary |
 | `a2a` | A2A adapter, client, and the `apcore-a2a` binary |
 | `cli` | CLI adapter and the `apcore-cli` binary |
