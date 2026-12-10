@@ -236,10 +236,9 @@ impl EventEmitter {
 
 fn map_observation(obs: &ObservationEvent) -> (String, &'static str) {
     match obs.event_type.as_str() {
-        "registry.register" | "registry.registered" => (
-            "apcore.registry.module_registered".into(),
-            "info",
-        ),
+        "registry.register" | "registry.registered" => {
+            ("apcore.registry.module_registered".into(), "info")
+        }
         "registry.unregister" | "registry.unregistered" => {
             ("apcore.registry.module_unregistered".into(), "info")
         }

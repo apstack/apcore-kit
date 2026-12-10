@@ -334,3 +334,9 @@ mod config_pipeline_section_wiring;
 
 #[path = "config/redaction_config.rs"]
 mod config_redaction;
+
+#[path = "usage_contract_conformance.rs"]
+mod usage_contract_conformance;
+
+#[path = "usage_exporter_conformance.rs"]
+mod usage_exporter_conformance;

@@ -11,11 +11,12 @@ use async_trait::async_trait;
 use chrono::Utc;
 use serde_json::{json, Value};
 
+use crate::ops::usage::UsageCollector;
+use crate::ops::usage_modules::{UsageModule, UsageSummaryModule};
 use apcore::authorizer::Authorizer;
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{Module, ModuleAnnotations};
-use apcore::perception::UsageCollector;
 use apcore::registry::{ModuleDescriptor, Registry};
 
 use crate::ops::audit::{AuditEntry, AuditStore};
@@ -573,141 +574,6 @@ impl Module for ManifestSearchModule {
     }
 }
 
-pub struct UsageModule {
-    registry: Arc<Registry>,
-    usage: Option<Arc<UsageCollector>>,
-}
-
-impl std::fmt::Debug for UsageModule {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UsageModule").finish_non_exhaustive()
-    }
-}
-
-impl UsageModule {
-    #[must_use]
-    pub fn new(registry: Arc<Registry>, usage: Option<Arc<UsageCollector>>) -> Self {
-        Self { registry, usage }
-    }
-}
-
-#[async_trait]
-impl Module for UsageModule {
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "required": ["module_id"],
-            "additionalProperties": false,
-            "properties": {
-                "module_id": { "type": "string", "minLength": 1 },
-                "period": { "type": "string" }
-            }
-        })
-    }
-    fn output_schema(&self) -> Value {
-        json!({ "type": "object", "required": ["module_id", "call_count", "error_count"] })
-    }
-    fn description(&self) -> &'static str {
-        "Return usage summary for a single module."
-    }
-    fn annotations(&self) -> ModuleAnnotations {
-        ModuleAnnotations {
-            readonly: true,
-            idempotent: true,
-            ..Default::default()
-        }
-    }
-    async fn execute(&self, inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
-        let Some(mid) = inputs.get("module_id").and_then(Value::as_str) else {
-            return Err(ModuleError::invalid_input(
-                "module_id must be a non-empty string",
-            ));
-        };
-        if self.registry.get(mid)?.is_none() {
-            return Err(ModuleError::new(
-                ErrorCode::ModuleNotFound,
-                format!("Module '{mid}' not found"),
-            ));
-        }
-        if let Some(u) = &self.usage {
-            let s = u.get_stats(mid);
-            return Ok(json!({
-                "module_id": mid,
-                "call_count": s.call_count,
-                "error_count": s.error_count,
-                "avg_latency_ms": s.avg_duration_ms,
-            }));
-        }
-        Ok(json!({
-            "module_id": mid,
-            "call_count": 0,
-            "error_count": 0,
-            "avg_latency_ms": 0.0,
-        }))
-    }
-}
-
-pub struct UsageSummaryModule {
-    registry: Arc<Registry>,
-    usage: Option<Arc<UsageCollector>>,
-}
-
-impl std::fmt::Debug for UsageSummaryModule {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UsageSummaryModule").finish_non_exhaustive()
-    }
-}
-
-impl UsageSummaryModule {
-    #[must_use]
-    pub fn new(registry: Arc<Registry>, usage: Option<Arc<UsageCollector>>) -> Self {
-        Self { registry, usage }
-    }
-}
-
-#[async_trait]
-impl Module for UsageSummaryModule {
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "additionalProperties": false,
-            "properties": { "period": { "type": "string" } }
-        })
-    }
-    fn output_schema(&self) -> Value {
-        json!({ "type": "object", "required": ["total_calls", "total_errors", "modules"] })
-    }
-    fn description(&self) -> &'static str {
-        "Return aggregated usage statistics across all modules."
-    }
-    fn annotations(&self) -> ModuleAnnotations {
-        ModuleAnnotations {
-            readonly: true,
-            idempotent: true,
-            ..Default::default()
-        }
-    }
-    async fn execute(&self, _inputs: Value, ctx: &Context<Value>) -> Result<Value, ModuleError> {
-        let single = UsageModule::new(Arc::clone(&self.registry), self.usage.clone());
-        let mut ids = self.registry.list(None, None, None);
-        ids.sort();
-        let mut total_calls = 0u64;
-        let mut total_errors = 0u64;
-        let mut modules = Vec::with_capacity(ids.len());
-        for mid in &ids {
-            let info = single.execute(json!({ "module_id": mid }), ctx).await?;
-            total_calls += info.get("call_count").and_then(Value::as_u64).unwrap_or(0);
-            total_errors += info.get("error_count").and_then(Value::as_u64).unwrap_or(0);
-            modules.push(info);
-        }
-        Ok(json!({
-            "total_calls": total_calls,
-            "total_errors": total_errors,
-            "modules": modules,
-        }))
-    }
-}
-
 const ALLOWED_RELOAD_KEYS: &[&str] = &["module_id", "path_filter", "reason", "timeout_ms"];
 
 pub struct ReloadModule {
@@ -972,6 +838,9 @@ pub fn register_sys_modules(
         Some(Arc::clone(&state)),
     ));
 
+    let usage_collector = options
+        .usage_collector
+        .unwrap_or_else(|| Arc::new(UsageCollector::new()));
     let mut entries: Vec<(&str, Box<dyn Module>)> = vec![
         (
             "system.health.module",
@@ -1013,15 +882,12 @@ pub fn register_sys_modules(
             "system.usage.module",
             Box::new(UsageModule::new(
                 Arc::clone(registry),
-                options.usage_collector.clone(),
+                (*usage_collector).clone(),
             )),
         ),
         (
             "system.usage.summary",
-            Box::new(UsageSummaryModule::new(
-                Arc::clone(registry),
-                options.usage_collector,
-            )),
+            Box::new(UsageSummaryModule::new((*usage_collector).clone())),
         ),
     ];
 

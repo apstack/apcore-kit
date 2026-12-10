@@ -10,9 +10,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ops::usage::{UsageCollector, UsageMiddleware};
 use apcore::errors::{ErrorCodeRegistry, ModuleError};
 use apcore::executor::Executor;
-use apcore::perception::{UsageCollector, UsageMiddleware};
 use apcore::registry::Registry;
 use async_trait::async_trait;
 
@@ -242,10 +242,10 @@ impl AppBuilder {
         let usage = if self.disable_usage {
             None
         } else {
-            Some(Arc::new(UsageCollector::new(60_000, None)))
+            Some(Arc::new(UsageCollector::new()))
         };
         if let Some(collector) = usage.as_ref() {
-            executor.use_middleware(Box::new(UsageMiddleware::new(Arc::clone(collector), None)))?;
+            executor.use_middleware(Box::new(UsageMiddleware::new((**collector).clone())))?;
         }
 
         let reloader = self

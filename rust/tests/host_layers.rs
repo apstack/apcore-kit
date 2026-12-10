@@ -1717,7 +1717,10 @@ async fn event_naming_fixture_registry_cases() {
         &actions,
     )
     .await;
-    let actual: Vec<&str> = events.iter().map(|event| event.event_type.as_str()).collect();
+    let actual: Vec<&str> = events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect();
     let expected: Vec<&str> = glob["expected"]["received_event_types"]
         .as_array()
         .expect("received_event_types")
