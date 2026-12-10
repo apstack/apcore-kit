@@ -41,6 +41,27 @@ __all__ = [
 ]
 
 
+_logger = logging.getLogger("apcore")
+
+_SECURITY_STEPS = frozenset({"acl_check", "approval_gate"})
+
+
+def _warn_removed_security_steps(pipeline_config: dict[str, Any]) -> None:
+    removed = [name for name in pipeline_config.get("remove", []) if name in _SECURITY_STEPS]
+    if not removed:
+        return
+    _logger.warning(
+        "pipeline.remove takes %s out of the execution pipeline. Until spec v1.43.0 a "
+        "`pipeline:` section was accepted and then ignored, so this removal may not have "
+        "been in effect before this release even though it was configured. "
+        "%s. See PROTOCOL_SPEC 5.16 requirement 7.",
+        " and ".join(repr(name) for name in removed),
+        "Inter-module calls are no longer access-checked"
+        if "acl_check" in removed
+        else "Calls requiring approval are no longer gated",
+    )
+
+
 class PipelineConfigurationError(ModuleError):
     """Raised when declarative `mcp.pipeline` configuration is invalid or violates Governed PEP invariants."""
 
@@ -168,6 +189,8 @@ def compile_pipeline_config(
                 f"missing required PEP steps {missing}"
             )
 
+    _warn_removed_security_steps(pipeline_config)
+
     # Process `remove` list
     remove_list = pipeline_config.get("remove", [])
     if remove_list is not None:
@@ -255,8 +278,15 @@ def compile_pipeline_config(
                 raise PipelineConfigurationError(f"pipeline.configure['{step_name}'] must be a mapping")
             unknown_fields = sorted(k for k in fields if k not in _CONFIGURABLE_STEP_FIELDS)
             if unknown_fields:
+                hint = ""
+                if any(field in {"requires", "provides"} for field in unknown_fields):
+                    hint = (
+                        "; requires/provides are part of the step's capability contract "
+                        "and are declared by the step implementation, never by config"
+                    )
                 raise PipelineConfigurationError(
-                    f"Unknown configurable field(s) for step '{step_name}': {', '.join(unknown_fields)}"
+                    f"Unknown configurable field(s) for step '{step_name}': "
+                    f"{', '.join(unknown_fields)}{hint}"
                 )
             if opts.governed and step_name in PROTECTED_PEP_STEPS:
                 if fields.get("ignore_errors") is True or "match_modules" in fields:

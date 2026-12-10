@@ -21,6 +21,7 @@ from jsonschema.exceptions import SchemaError as JsonSchemaError
 from pydantic import BaseModel, ConfigDict, create_model, model_validator
 from pydantic_core import PydanticCustomError
 
+from apcore.version import _negotiate_document_version
 from apcore.errors import SchemaNotFoundError, SchemaParseError
 from apcore.schema.hardening import content_hash
 from apcore.schema.ref_resolver import InMemoryRefResolver
@@ -402,6 +403,9 @@ class SchemaLoader:
         for field_name in ("input_schema", "output_schema", "description"):
             if field_name not in data:
                 raise SchemaParseError(message=f"Missing required field: {field_name} in schema for '{module_id}'")
+
+        if "version" in data:
+            _negotiate_document_version(str(data["version"]))
 
         definitions = dict(data.get("definitions", {}))
         definitions.update(data.get("$defs", {}))

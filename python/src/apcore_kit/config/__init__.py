@@ -6,7 +6,15 @@ Depends strictly on `apcore` (Core) — zero `runtime`, `ops`, `toolkit`, `packs
 
 from __future__ import annotations
 
-from apcore_kit.config.acl import ACL, ACLRule, AccessDecision, AuditEntry, RuleValidationFinding, VisibilityDecision
+from apcore_kit.config.acl import (
+    ACL,
+    AUDIT_EVENT_NAME,
+    ACLRule,
+    AccessDecision,
+    AuditEntry,
+    RuleValidationFinding,
+    VisibilityDecision,
+)
 from apcore_kit.config.acl_handlers import ACLConditionHandler, ConditionOutcome
 from apcore_kit.config.authorizer import ACLAuthorizer
 from apcore_kit.config.config import Config, discover_config_file
@@ -41,6 +49,7 @@ from apcore_kit.config.pipeline import (
 
 __all__ = [
     "ACL",
+    "AUDIT_EVENT_NAME",
     "ACLAuthorizer",
     "ACLConditionHandler",
     "ACLRule",

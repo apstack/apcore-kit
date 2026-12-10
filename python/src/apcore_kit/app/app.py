@@ -201,13 +201,20 @@ def create_app(
         raw_pipeline = pipeline_config
         if raw_pipeline is None and cfg is not None:
             cfg_pipeline = cfg.get("mcp.pipeline")
+            if not isinstance(cfg_pipeline, dict):
+                # PROTOCOL_SPEC §5.16 requirements 6-7: the loaded top-level
+                # `pipeline:` section must reach the strategy the executor
+                # runs, not only the `mcp.pipeline` alias.
+                cfg_pipeline = cfg.get("pipeline")
             if isinstance(cfg_pipeline, dict):
                 raw_pipeline = cfg_pipeline
         if raw_pipeline is not None:
             compile_res = compile_pipeline_config(
                 raw_pipeline,
-                reg,
-                options=PipelineCompileOptions(governed=governed),
+                options=PipelineCompileOptions(
+                    governed=governed,
+                    strategy_kwargs={"registry": reg, "config": cfg},
+                ),
             )
             compiled_strategy = compile_res.strategy
 
