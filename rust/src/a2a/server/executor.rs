@@ -424,7 +424,7 @@ mod tests {
     use crate::a2a::adapters::schema::SchemaConverter;
 
     fn agent_executor() -> ApCoreAgentExecutor {
-        let executor = ApcoreExecutor::new(Arc::new(Registry::new()), apcore::Config::default());
+        let executor = ApcoreExecutor::new_default(Arc::new(Registry::new()));
         ApCoreAgentExecutor::new(
             Arc::new(executor),
             PartConverter::new(SchemaConverter::new()),

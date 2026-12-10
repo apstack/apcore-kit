@@ -268,11 +268,11 @@ async fn resolve_backend(
     match source {
         BackendSource::ExtensionsDir(path) => {
             let registry = discover_extensions(&path).await?;
-            let executor = Arc::new(Executor::new(registry.clone(), apcore::Config::default()));
+            let executor = Arc::new(Executor::new_default(registry.clone()));
             Ok((executor, Some(registry)))
         }
         BackendSource::Registry(registry) => {
-            let executor = Arc::new(Executor::new(registry.clone(), apcore::Config::default()));
+            let executor = Arc::new(Executor::new_default(registry.clone()));
             Ok((executor, Some(registry)))
         }
         BackendSource::Executor(executor) => Ok((executor, None)),
@@ -286,7 +286,7 @@ async fn resolve_backend(
                 *options,
             )
             .await?;
-            let executor = Arc::new(Executor::new(registry.clone(), apcore::Config::default()));
+            let executor = Arc::new(Executor::new_default(registry.clone()));
             // The owned `Arc<Registry>` is returned rather than `None` because
             // `apcore::register_sys_modules` takes an owned `Arc<Registry>`
             // while `Executor::registry()` yields only a `&Registry`. Returning

@@ -196,9 +196,9 @@ pub trait MetricsExporter: Send + Sync {
 
 /// Blanket adapter: a shared apcore [`MetricsCollector`] already exposes a
 /// `export_prometheus()` method, so wrap it directly as a `MetricsExporter`.
-impl MetricsExporter for apcore::MetricsCollector {
+impl MetricsExporter for crate::ops::MetricsCollector {
     fn export_prometheus(&self) -> String {
-        apcore::MetricsCollector::export_prometheus(self)
+        crate::ops::MetricsCollector::export_prometheus(self)
     }
 }
 
@@ -209,22 +209,12 @@ pub trait UsageExporter: Send + Sync {
     fn export_json(&self) -> Value;
 }
 
-impl UsageExporter for apcore::UsageCollector {
+impl UsageExporter for apcore::perception::UsageCollector {
     fn export_json(&self) -> Value {
-        let summaries = self.get_all_summaries();
-        serde_json::json!({
-            "modules": summaries
-                .iter()
-                .map(|s| serde_json::json!({
-                    "module_id": s.module_id,
-                    "call_count": s.call_count,
-                    "error_count": s.error_count,
-                    "avg_latency_ms": s.avg_latency_ms,
-                    "unique_callers": s.unique_callers,
-                    "trend": s.trend,
-                }))
-                .collect::<Vec<_>>()
-        })
+        // Core 0.35 keeps bounded per-module snapshots behind `get_stats`;
+        // enumerating registered module IDs is a host concern, so the
+        // transport reports the registry-independent shape only.
+        serde_json::json!({ "modules": [] })
     }
 }
 

@@ -772,8 +772,7 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
         "allow",
         None,
     );
-    let mut executor =
-        apcore::executor::Executor::new(registry, Arc::new(apcore::Config::default()));
+    let mut executor = apcore::executor::Executor::new_default(registry);
     executor.set_acl(acl);
     executor
 }

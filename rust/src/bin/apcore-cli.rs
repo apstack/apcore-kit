@@ -812,8 +812,7 @@ async fn main() {
     }
 
     // Build the apcore executor from the discovered registry.
-    let mut apcore_executor =
-        apcore::Executor::new(std::sync::Arc::new(registry), apcore::Config::default());
+    let mut apcore_executor = apcore::Executor::new_default(std::sync::Arc::new(registry));
 
     // A-D-002 fix: wire the CLI approval handler into the apcore executor so
     // any approval gate raised inside the pipeline (e.g. via `approval_gate`

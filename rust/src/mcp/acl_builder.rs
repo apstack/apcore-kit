@@ -614,20 +614,25 @@ mod tests {
         use std::sync::Arc;
 
         use apcore::executor::Executor;
-        use apcore::register_sys_modules;
         use apcore::registry::Registry;
-        use apcore::Config;
+
+        use crate::ops::RegisterSysModulesOptions;
 
         let registry = Arc::new(Registry::new());
-        let mut config = Config::default();
-        config.set("sys_modules.enabled", json!(true));
+        let mut options = RegisterSysModulesOptions::default();
+        options
+            .initial_config
+            .insert("sys_modules.enabled".to_string(), json!(true));
+        options.include_control = Some(true);
         // Control modules (system.control.*) only register with events
         // enabled — needed so the "system.control.*" pattern below has a
         // real module id to match.
-        config.set("sys_modules.events.enabled", json!(true));
-        let executor = Executor::new(Arc::clone(&registry), Config::default());
+        options
+            .initial_config
+            .insert("sys_modules.events.enabled".to_string(), json!(true));
+        let _executor = Executor::new_default(Arc::clone(&registry));
 
-        register_sys_modules(Arc::clone(&registry), &executor, &config, None)
+        crate::ops::register_sys_modules(&registry, options)
             .expect("register_sys_modules should succeed with sys_modules.enabled=true");
 
         let registered_ids = registry.list(None, None, None);

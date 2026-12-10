@@ -423,9 +423,9 @@ pub struct APCoreMCP {
     authenticator: Option<Arc<dyn Authenticator>>,
     metrics_collector: Option<Arc<dyn MetricsExporter>>,
     /// Auto-instantiated apcore metrics collector (when `observability=true`).
-    auto_metrics: Option<Arc<apcore::MetricsCollector>>,
+    auto_metrics: Option<Arc<crate::ops::MetricsCollector>>,
     /// Auto-instantiated apcore usage collector (when `observability=true`).
-    auto_usage: Option<Arc<apcore::UsageCollector>>,
+    auto_usage: Option<Arc<apcore::perception::UsageCollector>>,
     /// Reserved — accepted by builder but not yet passed to
     /// `ExecutionRouter::new_with_formatter` (requires converting to
     /// `Arc<dyn Fn>` or taking `&mut self`).
@@ -1865,7 +1865,7 @@ impl APCoreMCPBuilder {
                 // execution observe the same module set. (The previous
                 // "Registry is not Clone" limitation no longer applies — sharing
                 // via `Arc` sidesteps it.)
-                let executor = Arc::new(Executor::new(Arc::clone(&reg), apcore::Config::default()));
+                let executor = Arc::new(Executor::new_default(Arc::clone(&reg)));
                 (Some(reg), executor)
             }
             BackendSource::Executor(exec) => (None, exec),
@@ -1960,19 +1960,20 @@ impl APCoreMCPBuilder {
         // middleware on the executor. The collectors are retained for
         // later exposure at `/metrics` and `/usage`.
         let (auto_metrics, auto_usage) = if self.config.observability {
-            use apcore::{MetricsCollector, MetricsMiddleware};
-            use apcore::{UsageCollector, UsageMiddleware};
+            use apcore::perception::UsageMiddleware;
+
+            use crate::ops::{MetricsCollector, MetricsMiddleware};
 
             let metrics = Arc::new(MetricsCollector::new());
-            let usage = Arc::new(UsageCollector::new());
+            let usage = Arc::new(apcore::perception::UsageCollector::new(60_000, None));
 
             executor
-                .use_middleware(Box::new(MetricsMiddleware::new((*metrics).clone())))
+                .use_middleware(Box::new(MetricsMiddleware::new(Arc::clone(&metrics), 500)))
                 .map_err(|e| {
                     APCoreMCPError::Config(format!("failed to install MetricsMiddleware: {e}"))
                 })?;
             executor
-                .use_middleware(Box::new(UsageMiddleware::new((*usage).clone())))
+                .use_middleware(Box::new(UsageMiddleware::new(Arc::clone(&usage), None)))
                 .map_err(|e| {
                     APCoreMCPError::Config(format!("failed to install UsageMiddleware: {e}"))
                 })?;
@@ -2858,10 +2859,35 @@ mod tests {
         );
         rule.conditions = Some(json!({"roles":["reader"]}));
         let mut executor = Executor::new(Arc::clone(&registry), Config::default());
-        executor.set_acl(apcore::ACL::new(vec![conditional_deny, rule], "deny", None));
-        let mut sys_config = Config::default();
-        sys_config.set("sys_modules.enabled", json!(true));
-        apcore::register_sys_modules(Arc::clone(&registry), &executor, &sys_config, None).unwrap();
+        executor.set_acl(apcore::ACL::new(
+            vec![conditional_deny.clone(), rule.clone()],
+            "deny",
+            None,
+        ));
+        let mut kit_conditional = crate::config::ACLRule::new(
+            vec!["@external".into()],
+            vec!["demo.conditional".into()],
+            "deny",
+        );
+        kit_conditional.conditions = Some(json!({"arguments":{"has_key":["mode"]}}));
+        let mut kit_rule = crate::config::ACLRule::new(
+            vec!["@external".into()],
+            vec!["demo.*".into(), "system.manifest.search".into()],
+            "allow",
+        );
+        kit_rule.conditions = Some(json!({"roles":["reader"]}));
+        let kit_acl = crate::config::ACL::new(
+            vec![kit_conditional, kit_rule],
+            crate::config::ACLEffect::Deny,
+        )
+        .unwrap();
+        let mut options = crate::ops::RegisterSysModulesOptions::default();
+        options
+            .initial_config
+            .insert("sys_modules.enabled".to_string(), json!(true));
+        options.include_control = Some(true);
+        options.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(kit_acl)));
+        crate::ops::register_sys_modules(&registry, options).unwrap();
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(Arc::new(executor)))
             .build()
@@ -6104,9 +6130,12 @@ mod tests {
 
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (executor, registry) = acl_gated_executor(Arc::clone(&seen));
-        let mut config = Config::default();
-        config.set("sys_modules.enabled", json!(true));
-        apcore::register_sys_modules(registry, &executor, &config, None).unwrap();
+        let mut options = crate::ops::RegisterSysModulesOptions::default();
+        options
+            .initial_config
+            .insert("sys_modules.enabled".to_string(), json!(true));
+        options.include_control = Some(true);
+        crate::ops::register_sys_modules(&registry, options).unwrap();
         let bridge = APCoreMCP::builder()
             .backend(Arc::new(executor))
             .build()

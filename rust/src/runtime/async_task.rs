@@ -134,6 +134,11 @@ pub struct AsyncTaskManager {
 impl AsyncTaskManager {
     #[must_use]
     pub fn new(executor: Arc<dyn TaskExecutor>, max_concurrent: usize) -> Self {
+        let max_concurrent = if max_concurrent == 0 {
+            usize::MAX
+        } else {
+            max_concurrent
+        };
         Self {
             executor,
             max_concurrent: max_concurrent.max(1),

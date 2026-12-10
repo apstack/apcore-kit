@@ -547,6 +547,9 @@ impl Module for ManifestSearchModule {
             else {
                 continue;
             };
+            if access_hint == "conditional" {
+                continue;
+            }
             if !tag.is_empty() && !desc.tags.iter().any(|t| t == tag) {
                 continue;
             }
