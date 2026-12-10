@@ -306,19 +306,44 @@ fn has_nonempty_top_level_scopes(cond: Option<&Value>) -> bool {
 }
 
 fn match_pattern_list(patterns: &[String], candidate: &str) -> bool {
+    match_pattern_list_with_context(patterns, candidate, None)
+}
+
+/// Pattern-list matcher with the identity-dependent `@system` principal.
+///
+/// `@system` matches a call whose identity type is `system` (PROTOCOL_SPEC
+/// §6.2, `@system` synthetic principal) — the caller string is never literally
+/// `@system`. It is handled here rather than in `match_pattern` so the rule
+/// works unchanged inside `$not` and `!` composition.
+fn match_pattern_list_with_context(
+    patterns: &[String],
+    candidate: &str,
+    context: Option<&Context<Value>>,
+) -> bool {
     if patterns.is_empty() {
         return false;
     }
+    let matches = |pattern: &str| {
+        if pattern == "@system" {
+            context
+                .and_then(|ctx| ctx.identity.as_ref())
+                .is_some_and(|identity| identity.identity_type() == "system")
+        } else if pattern == EXTERNAL_CALLER {
+            candidate == EXTERNAL_CALLER
+        } else {
+            match_pattern(pattern, candidate)
+        }
+    };
     if patterns[0] == "$not" {
-        return !patterns[1..].iter().any(|p| match_pattern(p, candidate));
+        return !patterns[1..].iter().any(|pattern| matches(pattern));
     }
     let mut positive_matched = false;
-    for pat in patterns {
-        if let Some(neg) = pat.strip_prefix('!') {
-            if match_pattern(neg, candidate) {
+    for pattern in patterns {
+        if let Some(negated) = pattern.strip_prefix('!') {
+            if matches(negated) {
                 return false;
             }
-        } else if match_pattern(pat, candidate) {
+        } else if matches(pattern) {
             positive_matched = true;
         }
     }
@@ -809,10 +834,24 @@ impl ACL {
                     format!("ACL rule[{index}] must be a mapping"),
                 )
             })?;
-            if let Some(unknown) = rule.keys().find(|key| !known.contains(&key.as_str())) {
+            let unknown: Vec<&str> = rule
+                .keys()
+                .map(String::as_str)
+                .filter(|key| !known.contains(key))
+                .collect();
+            if !unknown.is_empty() {
+                // §6.1 rule-key closure: report EVERY unknown key, not just the
+                // first. Stopping at the first forces an operator into one
+                // restart per typo, and a reserved-plus-invented pair is the
+                // shape this fixture uses to make that visible.
+                let named = unknown
+                    .iter()
+                    .map(|key| format!("'{key}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return Err(ModuleError::new(
                     ErrorCode::ACLRuleError,
-                    format!("Rule {index} carries '{unknown}'"),
+                    format!("Rule {index} carries {named}"),
                 ));
             }
             let callers = rule
@@ -1126,7 +1165,8 @@ impl ACL {
         let mut pending_approval = false;
 
         for (idx, rule) in self.rules.iter().enumerate() {
-            let caller_ok = match_pattern_list(&rule.callers, effective_caller);
+            let caller_ok =
+                match_pattern_list_with_context(&rule.callers, effective_caller, context);
             let target_ok = match_pattern_list(&rule.targets, target_id);
             if !caller_ok || !target_ok {
                 continue;
@@ -1218,7 +1258,8 @@ impl ACL {
         let mut pending_approval = false;
 
         for rule in &self.rules {
-            let caller_ok = match_pattern_list(&rule.callers, effective_caller);
+            let caller_ok =
+                match_pattern_list_with_context(&rule.callers, effective_caller, context);
             let target_ok = match_pattern_list(&rule.targets, target_id);
             if !caller_ok || !target_ok {
                 continue;

@@ -277,3 +277,60 @@ mod cli_test_validate;
 #[cfg(feature = "core-macros")]
 #[path = "core_reexport.rs"]
 mod core_reexport;
+
+// ---------------------------------------------------------------------------
+// Migrated `conformance/config` fixtures.
+//
+// Drivers adapted from Core's conformance suite. The stateful environment /
+// namespace / working-directory drivers are separate test binaries (see
+// Cargo.toml) because they mutate process-wide state and must not race the
+// shared `it` binary.
+// ---------------------------------------------------------------------------
+
+#[path = "config/common.rs"]
+mod config_fixture_common;
+
+#[cfg(feature = "config")]
+#[path = "config/acl_evaluation.rs"]
+mod config_acl_evaluation;
+
+#[path = "config/acl_argument_scoped_approval.rs"]
+mod config_acl_argument_scoped_approval;
+
+#[path = "config/acl_audit_delivery.rs"]
+mod config_acl_audit_delivery;
+
+#[path = "config/acl_effect_value_closure.rs"]
+mod config_acl_effect_value_closure;
+
+#[path = "config/acl_handler_error.rs"]
+mod config_acl_handler_error;
+
+#[path = "config/acl_pattern_arity.rs"]
+mod config_acl_pattern_arity;
+
+#[path = "config/acl_root_discovery.rs"]
+mod config_acl_root_discovery;
+
+#[cfg(feature = "config")]
+#[path = "config/acl_rule_key_closure.rs"]
+mod config_acl_rule_key_closure;
+
+#[cfg(feature = "config")]
+#[path = "config/config_defaults.rs"]
+mod config_defaults;
+
+#[path = "config/config_key_governance.rs"]
+mod config_key_governance;
+
+#[path = "config/document_version_negotiation.rs"]
+mod config_document_version_negotiation;
+
+#[path = "config/pipeline_failfast_config.rs"]
+mod config_pipeline_failfast;
+
+#[path = "config/pipeline_section_wiring.rs"]
+mod config_pipeline_section_wiring;
+
+#[path = "config/redaction_config.rs"]
+mod config_redaction;

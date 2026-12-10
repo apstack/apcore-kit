@@ -156,6 +156,24 @@ tracing-subscriber = "0.3"
 name = "it"
 path = "tests/it.rs"
 
+# Stateful `conformance/config` drivers. They mutate process-wide environment,
+# namespace registrations or the working directory, so each owns a process.
+[[test]]
+name = "allow_unknown_namespaces_conformance"
+path = "tests/allow_unknown_namespaces_conformance.rs"
+
+[[test]]
+name = "config_env_conformance"
+path = "tests/config_env_conformance.rs"
+
+[[test]]
+name = "config_project_root_conformance"
+path = "tests/config_project_root_conformance.rs"
+
+[[test]]
+name = "env_prefix_dispatch_conformance"
+path = "tests/env_prefix_dispatch_conformance.rs"
+
 [[test]]
 name = "host_layers"
 path = "tests/host_layers.rs"
