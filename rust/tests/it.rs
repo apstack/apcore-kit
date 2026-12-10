@@ -415,3 +415,7 @@ mod mcp_schema_and_redaction_conformance;
 #[cfg(feature = "mcp")]
 #[path = "mcp/input_contract_conformance.rs"]
 mod mcp_input_contract_conformance;
+
+#[cfg(feature = "cli")]
+#[path = "cli/cli_parity_conformance.rs"]
+mod cli_parity_conformance;
