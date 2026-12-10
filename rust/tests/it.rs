@@ -431,3 +431,15 @@ mod toolkit_pack_canonical_json_conformance;
 #[cfg(feature = "toolkit")]
 #[path = "toolkit/pack_ed25519_conformance.rs"]
 mod toolkit_pack_ed25519_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/pack_archive_conformance.rs"]
+mod toolkit_pack_archive_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/pack_anti_rollback_conformance.rs"]
+mod toolkit_pack_anti_rollback_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/pack_lifecycle_conformance.rs"]
+mod toolkit_pack_lifecycle_conformance;

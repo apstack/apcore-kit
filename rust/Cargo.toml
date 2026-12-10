@@ -96,6 +96,9 @@ async-stream = { version = "0.3", optional = true }
 axum = { version = "0.8", optional = true }
 base64 = "0.22"
 ed25519-dalek = "2"
+flate2 = "1"
+tar = "0.4"
+unicode-normalization = "0.1"
 clap = { version = "4", features = ["derive", "env"], optional = true }
 clap_complete = { version = "4", optional = true }
 comfy-table = { version = "7", optional = true }
