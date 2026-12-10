@@ -491,10 +491,20 @@ export class ACL {
   static discover(config: {
     get(key: string, fallback?: unknown): unknown;
     resolvePath(key: string): string | undefined;
+    readonly projectRoot?: string;
   }): ACL | null {
     const rawRoot = config.get("acl.root", "./acl");
     if (rawRoot === null || rawRoot === undefined) return null;
-    const resolved = config.resolvePath(String(rawRoot === "" ? "./acl" : rawRoot));
+    // `Config.resolvePath()` is key-oriented: it reads the key and resolves the
+    // value against the project root. Passing the VALUE here read `get("acl")`
+    // instead, so discovery returned null for every real configuration.
+    let resolved = config.resolvePath("acl.root");
+    if (!resolved) {
+      const fallback = rawRoot === "" ? "./acl" : String(rawRoot);
+      resolved = path.isAbsolute(fallback)
+        ? fallback
+        : path.resolve(config.projectRoot ?? process.cwd(), fallback);
+    }
     if (!resolved) return null;
     let policyPath = resolved;
     if (!fs.existsSync(policyPath)) return null;
