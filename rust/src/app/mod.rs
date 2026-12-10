@@ -126,6 +126,38 @@ impl AppBuilder {
         self
     }
 
+    /// Install a governed `Authorizer` as the app's sole access-control source.
+    ///
+    /// This is the 0.35 assembly path: hosts supply a Core `Authorizer` (the
+    /// Kit `ACLAuthorizer` adapts the official ACL rule engine) instead of the
+    /// legacy concrete-ACL bridge.
+    #[must_use]
+    pub fn with_authorizer(mut self, authorizer: Arc<dyn apcore::authorizer::Authorizer>) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.authorizer = Some(authorizer);
+        self.governed = Some(governed);
+        self
+    }
+
+    /// Install the official Kit ACL rule engine through `ACLAuthorizer`.
+    #[must_use]
+    pub fn with_acl(self, acl: crate::config::ACL) -> Self {
+        self.with_authorizer(Arc::new(crate::config::ACLAuthorizer::new(acl)))
+    }
+
+    /// Install the governed-mode audit sink.
+    ///
+    /// Governed assembly fails closed without one, so a host using
+    /// [`Self::with_authorizer`] or [`Self::with_acl`] must supply a sink or
+    /// explicitly choose a fail-open policy.
+    #[must_use]
+    pub fn with_audit_sink(mut self, sink: Arc<dyn apcore::audit::AuditSink>) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.audit_sink = Some(sink);
+        self.governed = Some(governed);
+        self
+    }
+
     #[must_use]
     pub fn with_approval_handler(
         mut self,

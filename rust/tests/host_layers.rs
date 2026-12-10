@@ -1557,3 +1557,48 @@ async fn app_update_config_does_not_change_an_in_flight_call() {
         .expect_err("the next call uses the shorter timeout");
     assert_eq!(error.code, ErrorCode::ModuleTimeout);
 }
+
+#[tokio::test]
+async fn app_with_acl_builds_a_governed_authorizer_assembly() {
+    let acl = ACL::new(
+        vec![ACLRule {
+            callers: vec!["*".into()],
+            targets: vec!["demo.allowed".into()],
+            effect: ACLEffect::Allow,
+            conditions: None,
+            approval: None,
+            approval_required: false,
+            description: None,
+        }],
+        ACLEffect::Deny,
+    )
+    .expect("acl");
+    let registry = Arc::new(Registry::new());
+    registry
+        .register_module("demo.allowed", Box::new(SimpleModule::new("ok")))
+        .expect("register allowed");
+    registry
+        .register_module("demo.denied", Box::new(SimpleModule::new("no")))
+        .expect("register denied");
+    let app = AppBuilder::new()
+        .with_registry(registry)
+        .with_acl(acl)
+        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .build()
+        .expect("app builds");
+    assert!(app.executor.governed_config().is_some());
+
+    let ctx = Context::anonymous();
+    let output = app
+        .executor
+        .call("demo.allowed", json!({}), Some(&ctx), None)
+        .await
+        .expect("allowed call");
+    assert_eq!(output["v"], "ok");
+    let denied = app
+        .executor
+        .call("demo.denied", json!({}), Some(&ctx), None)
+        .await
+        .expect_err("denied call");
+    assert_eq!(denied.code, ErrorCode::ACLDenied);
+}
