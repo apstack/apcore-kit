@@ -12,6 +12,62 @@ mod mcp_common;
 #[path = "toolkit/common/mod.rs"]
 mod toolkit_common;
 
+#[cfg(feature = "runtime")]
+#[path = "runtime/common.rs"]
+mod runtime_fixture_common;
+
+#[cfg(feature = "runtime")]
+#[path = "runtime/async_task_cancellation_conformance.rs"]
+mod runtime_async_task_cancellation_conformance;
+
+#[cfg(feature = "runtime")]
+#[path = "runtime/async_task_evolution_conformance.rs"]
+mod runtime_async_task_evolution_conformance;
+
+#[cfg(feature = "runtime")]
+#[path = "runtime/event_delivery_conformance.rs"]
+mod runtime_event_delivery_conformance;
+
+#[cfg(feature = "runtime")]
+#[path = "runtime/middleware_hardening_conformance.rs"]
+mod runtime_middleware_hardening_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/fixture_support.rs"]
+mod toolkit_fixture_support;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/binding_errors_conformance.rs"]
+mod toolkit_binding_errors_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/binding_file_validation_conformance.rs"]
+mod toolkit_binding_file_validation_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/binding_schema_ref_scope_conformance.rs"]
+mod toolkit_binding_schema_ref_scope_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/binding_yaml_canonical_conformance.rs"]
+mod toolkit_binding_yaml_canonical_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/bindings_dir_resolution_conformance.rs"]
+mod toolkit_bindings_dir_resolution_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/id_map_from_config_conformance.rs"]
+mod toolkit_id_map_from_config_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/multi_root_discovery_conformance.rs"]
+mod toolkit_multi_root_discovery_conformance;
+
+#[cfg(feature = "toolkit")]
+#[path = "toolkit/openai_strict_compat_conformance.rs"]
+mod toolkit_openai_strict_compat_conformance;
+
 #[path = "toolkit/annotation_conformance.rs"]
 mod toolkit_annotation_conformance;
 
