@@ -399,6 +399,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   // 7. Executor
   const executor = new Executor({
     registry,
+    config,
     authorizer: authorizer ?? undefined,
     approvalHandler: options.approvalHandler,
     auditSink: options.auditSink,

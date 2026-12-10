@@ -12,6 +12,7 @@ import pytest
 from apcore.authorizer import DenyAllAuthorizer
 from apcore.context import Context, Identity
 from apcore.errors import (
+    ModuleTimeoutError,
     ConfigKeyRestrictedError,
     ErrorCodeRegistry,
     ModuleNotFoundError,
@@ -374,3 +375,96 @@ async def test_ops_hardening_nested_redaction_visibility_and_reloader_truthiness
     reload_ok = ReloadModule(reg, reloader=ok_rel)
     with pytest.raises(InvalidInputError):
         await reload_ok.execute({"module_id": "system.control.reload_module"})
+
+
+@pytest.mark.asyncio
+async def test_app_update_config_changes_the_next_call_timeout() -> None:
+    import asyncio as _asyncio
+
+    from apcore.approval import AutoApproveHandler
+    from apcore.context import Context
+    from apcore.module import ModuleAnnotations
+    from apcore_kit.app import create_app
+    from apcore_kit.config import Config
+
+    class SlowModule:
+        description = "Sleep past the configured timeout"
+        input_schema: dict[str, Any] = {"type": "object", "properties": {}}
+        output_schema: dict[str, Any] = {"type": "object"}
+        annotations = ModuleAnnotations()
+
+        async def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
+            await _asyncio.sleep(0.2)
+            return {"ok": True}
+
+    config = Config()
+    config.set("executor.default_timeout", 30_000)
+    app = create_app(
+        config=config,
+        approval_handler=AutoApproveHandler(),
+        enable_runtime=False,
+        enable_toolkit=False,
+        enable_metrics=False,
+        enable_task_manager=False,
+        enable_context_logger=False,
+    )
+    app.registry.register("demo.slow", SlowModule())
+    context = Context.create()
+
+    updated = await app.executor.call_async(
+        "system.control.update_config",
+        {"key": "executor.default_timeout", "value": 50, "reason": "test"},
+        context,
+    )
+    assert updated["success"] is True
+    assert config.get("executor.default_timeout") == 50
+
+    with pytest.raises(ModuleTimeoutError):
+        await app.executor.call_async("demo.slow", {}, Context.create())
+
+
+@pytest.mark.asyncio
+async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
+    import asyncio as _asyncio
+
+    from apcore.approval import AutoApproveHandler
+    from apcore.context import Context
+    from apcore.module import ModuleAnnotations
+    from apcore_kit.app import create_app
+    from apcore_kit.config import Config
+
+    class SlowModule:
+        description = "Sleep past the original timeout"
+        input_schema: dict[str, Any] = {"type": "object", "properties": {}}
+        output_schema: dict[str, Any] = {"type": "object"}
+        annotations = ModuleAnnotations()
+
+        async def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
+            await _asyncio.sleep(0.15)
+            return {"ok": True}
+
+    config = Config()
+    config.set("executor.default_timeout", 30_000)
+    app = create_app(
+        config=config,
+        approval_handler=AutoApproveHandler(),
+        enable_runtime=False,
+        enable_toolkit=False,
+        enable_metrics=False,
+        enable_task_manager=False,
+        enable_context_logger=False,
+    )
+    app.registry.register("demo.slow", SlowModule())
+    context = Context.create()
+
+    in_flight = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create()))
+    await _asyncio.sleep(0.02)
+    await app.executor.call_async(
+        "system.control.update_config",
+        {"key": "executor.default_timeout", "value": 20, "reason": "test"},
+        context,
+    )
+    # The started call captured the original timeout.
+    assert (await in_flight) == {"ok": True}
+    with pytest.raises(ModuleTimeoutError):
+        await app.executor.call_async("demo.slow", {}, Context.create())
