@@ -237,10 +237,10 @@ export interface ObservableCoreTarget {
 }
 
 const OBSERVATION_MAP: Readonly<Record<string, readonly [string, string]>> = Object.freeze({
-  "registry.register": ["apcore.module.registered", "info"],
-  "registry.registered": ["apcore.module.registered", "info"],
-  "registry.unregister": ["apcore.module.unregistered", "info"],
-  "registry.unregistered": ["apcore.module.unregistered", "info"],
+  "registry.register": ["apcore.registry.module_registered", "info"],
+  "registry.registered": ["apcore.registry.module_registered", "info"],
+  "registry.unregister": ["apcore.registry.module_unregistered", "info"],
+  "registry.unregistered": ["apcore.registry.module_unregistered", "info"],
   "registry.replaced": ["apcore.module.reloaded", "info"],
   "registry.disabled": ["apcore.module.disabled", "warn"],
   "registry.enabled": ["apcore.module.enabled", "info"],
@@ -260,13 +260,17 @@ export function attachEventEmitter(
   const observer: Observer = (obs: ObservationEvent) => {
     const mapped = OBSERVATION_MAP[obs.eventType];
     const [eventType, severity] = mapped ?? [`apcore.${obs.eventType}`, "info"];
+    const payload = { ...obs.payload };
+    if (obs.moduleId !== null && payload.module_id === undefined) {
+      payload.module_id = obs.moduleId;
+    }
     emitter.emit(
       Object.freeze({
         eventType,
         moduleId: obs.moduleId,
         timestamp: new Date().toISOString(),
         severity,
-        data: Object.freeze({ ...obs.payload }),
+        data: Object.freeze(payload),
       }),
     );
   };

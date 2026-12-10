@@ -236,9 +236,12 @@ impl EventEmitter {
 
 fn map_observation(obs: &ObservationEvent) -> (String, &'static str) {
     match obs.event_type.as_str() {
-        "registry.register" | "registry.registered" => ("apcore.module.registered".into(), "info"),
+        "registry.register" | "registry.registered" => (
+            "apcore.registry.module_registered".into(),
+            "info",
+        ),
         "registry.unregister" | "registry.unregistered" => {
-            ("apcore.module.unregistered".into(), "info")
+            ("apcore.registry.module_unregistered".into(), "info")
         }
         "registry.replaced" => ("apcore.module.reloaded".into(), "info"),
         "registry.disabled" => ("apcore.module.disabled".into(), "warn"),
@@ -260,12 +263,18 @@ fn map_observation(obs: &ObservationEvent) -> (String, &'static str) {
 pub fn attach_registry_observer(registry: &Registry, emitter: EventEmitter) -> u64 {
     let observer: Observer = Arc::new(move |obs: &ObservationEvent| {
         let (event_type, severity) = map_observation(obs);
+        let mut payload = obs.payload.clone();
+        if let (Some(module_id), Some(object)) = (obs.module_id.as_ref(), payload.as_object_mut()) {
+            object
+                .entry("module_id".to_string())
+                .or_insert_with(|| serde_json::Value::String(module_id.clone()));
+        }
         emitter.emit(ApCoreEvent {
             event_type,
             module_id: obs.module_id.clone(),
             timestamp: Utc::now().to_rfc3339(),
             severity: severity.to_string(),
-            data: obs.payload.clone(),
+            data: payload,
         });
     });
     registry.add_observer(observer)
@@ -279,12 +288,18 @@ pub fn attach_executor_observer(
 ) -> u64 {
     let observer: Observer = Arc::new(move |obs: &ObservationEvent| {
         let (event_type, severity) = map_observation(obs);
+        let mut payload = obs.payload.clone();
+        if let (Some(module_id), Some(object)) = (obs.module_id.as_ref(), payload.as_object_mut()) {
+            object
+                .entry("module_id".to_string())
+                .or_insert_with(|| serde_json::Value::String(module_id.clone()));
+        }
         emitter.emit(ApCoreEvent {
             event_type,
             module_id: obs.module_id.clone(),
             timestamp: Utc::now().to_rfc3339(),
             severity: severity.to_string(),
-            data: obs.payload.clone(),
+            data: payload,
         });
     });
     executor.add_observer(observer)

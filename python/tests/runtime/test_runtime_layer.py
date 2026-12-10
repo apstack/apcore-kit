@@ -225,13 +225,13 @@ def test_event_emitter_delivery_dlq_and_observer_bridge() -> None:
     dlq_received: list[ApCoreEvent] = []
 
     class _GoodSub:
-        event_pattern = "apcore.module.*"
+        event_pattern = "apcore.registry.*"
 
         async def on_event(self, event: ApCoreEvent) -> None:
             received.append(event)
 
     class _FailingSub:
-        event_pattern = "apcore.module.*"
+        event_pattern = "apcore.registry.*"
         retry = EventRetryConfig(max_attempts=2, initial_backoff_ms=1, max_backoff_ms=2)
 
         async def on_event(self, event: ApCoreEvent) -> None:
@@ -254,7 +254,7 @@ def test_event_emitter_delivery_dlq_and_observer_bridge() -> None:
     detach()
     emitter.shutdown(timeout=2.0)
 
-    assert any(e.event_type == "apcore.module.registered" and e.module_id == "demo.evt" for e in received)
+    assert any(e.event_type == "apcore.registry.module_registered" and e.module_id == "demo.evt" for e in received)
     assert len(dlq_received) >= 1
     assert dlq_received[0].data["attempt_count"] == 2
 

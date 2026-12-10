@@ -218,13 +218,13 @@ describe("apcore-kit/runtime host layer", () => {
     const dlq: ApCoreEvent[] = [];
 
     emitter.subscribe({
-      eventPattern: "apcore.module.*",
+      eventPattern: "apcore.registry.*",
       onEvent: (evt) => {
         received.push(evt);
       },
     });
     emitter.subscribe({
-      eventPattern: "apcore.module.*",
+      eventPattern: "apcore.registry.*",
       retry: { maxAttempts: 2, initialBackoffMs: 1, maxBackoffMs: 2 },
       onEvent: () => {
         throw new Error("boom");
@@ -244,7 +244,7 @@ describe("apcore-kit/runtime host layer", () => {
     detach();
     await emitter.shutdown();
 
-    expect(received.some((e) => e.eventType === "apcore.module.registered" && e.moduleId === "demo.evt")).toBe(true);
+    expect(received.some((e) => e.eventType === "apcore.registry.module_registered" && e.moduleId === "demo.evt")).toBe(true);
     expect(dlq.length).toBeGreaterThanOrEqual(1);
     expect(dlq[0]!.data.attempt_count).toBe(2);
 

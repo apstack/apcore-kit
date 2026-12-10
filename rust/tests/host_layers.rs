@@ -629,12 +629,12 @@ async fn runtime_resilience_events_observer_and_async_task() {
     let good_events = Arc::new(Mutex::new(Vec::new()));
     let dlq_events = Arc::new(Mutex::new(Vec::new()));
     emitter.subscribe(Arc::new(CaptureSub {
-        pattern: "apcore.module.*".into(),
+        pattern: "apcore.registry.*".into(),
         fail: false,
         events: Arc::clone(&good_events),
     }));
     emitter.subscribe(Arc::new(CaptureSub {
-        pattern: "apcore.module.*".into(),
+        pattern: "apcore.registry.*".into(),
         fail: true,
         events: Arc::new(Mutex::new(Vec::new())),
     }));
@@ -654,7 +654,7 @@ async fn runtime_resilience_events_observer_and_async_task() {
         .lock()
         .unwrap()
         .iter()
-        .any(|e| e.event_type == "apcore.module.registered"
+        .any(|e| e.event_type == "apcore.registry.module_registered"
             && e.module_id.as_deref() == Some("demo.evt")));
     assert!(!dlq_events.lock().unwrap().is_empty());
 

@@ -411,10 +411,10 @@ class EventEmitter:
 
 
 _OBSERVATION_EVENT_MAP: dict[str, tuple[str, str]] = {
-    "registry.register": ("apcore.module.registered", "info"),
-    "registry.registered": ("apcore.module.registered", "info"),
-    "registry.unregister": ("apcore.module.unregistered", "info"),
-    "registry.unregistered": ("apcore.module.unregistered", "info"),
+    "registry.register": ("apcore.registry.module_registered", "info"),
+    "registry.registered": ("apcore.registry.module_registered", "info"),
+    "registry.unregister": ("apcore.registry.module_unregistered", "info"),
+    "registry.unregistered": ("apcore.registry.module_unregistered", "info"),
     "registry.replaced": ("apcore.module.reloaded", "info"),
     "registry.disabled": ("apcore.module.disabled", "warn"),
     "registry.enabled": ("apcore.module.enabled", "info"),
@@ -442,13 +442,16 @@ def attach_event_emitter(
     def _observer(obs: ObservationEvent) -> None:
         mapped = _OBSERVATION_EVENT_MAP.get(obs.event_type)
         event_type, severity = mapped if mapped is not None else (f"apcore.{obs.event_type}", "info")
+        payload = dict(obs.payload)
+        if obs.module_id is not None:
+            payload.setdefault("module_id", obs.module_id)
         emitter.emit(
             ApCoreEvent(
                 event_type=event_type,
                 module_id=obs.module_id,
                 timestamp=_iso_now(),
                 severity=severity,
-                data=dict(obs.payload),
+                data=payload,
             )
         )
 
