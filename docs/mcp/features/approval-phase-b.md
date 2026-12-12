@@ -87,6 +87,8 @@ Use Phase B for foreground tools over stdio or Streamable HTTP. Keep the caller 
 
 For a governed Rust MCP server, supply a host `GovernedApprovalHandler` in the Core executor's `GovernedConfig`. A registry-backed server can receive the same configuration through `APCoreMCPBuilder::governance`. The host handles review and delivers the opaque resume credential through its authenticated channel. The requester sends it as `params._meta.approvalId` with the original tool arguments. Core checks the caller and final invocation binding before consuming the grant at dispatch.
 
+`GovernedStorageBackedApprovalHandler` implements that contract over a scoped `ApprovalStore`: it persists a verifier-bound pending record, answers the read-only status check, and consumes the approved grant atomically. Its `last_issued_credential()` accessor is the host-side channel for delivering the resume credential. Use `APCoreMCPBuilder::governance(...)` or supply the handler on the executor directly; the builder-side `approval_store(...)` path remains the legacy non-governed path.
+
 ## `__apcore_approval_check` Meta-Tool Spec
 
 Pass the public `approval_id` as a tool argument. The tool uses the trusted identity from the active MCP connection. A successful poll returns a JSON object in its text content.
