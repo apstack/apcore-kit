@@ -88,6 +88,16 @@ fn assert_invalid_via_pure_loader(id: &str) {
     );
 }
 
+fn assert_invalid_via_registration(id: &str) {
+    let registry = Registry::default();
+    let yaml = serde_yaml_ng::to_string(&document(id)).unwrap();
+    let error = BindingLoader::new()
+        .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
+        .expect_err(id);
+    assert_eq!(error.code, ErrorCode::official("BINDING_FILE_INVALID"), "{id}");
+    assert!(registry.module_ids().is_empty(), "{id}");
+}
+
 // ---------------------------------------------------------------------------
 // Structural rejections (BINDING_FILE_INVALID)
 // ---------------------------------------------------------------------------
@@ -95,21 +105,25 @@ fn assert_invalid_via_pure_loader(id: &str) {
 #[test]
 fn case_unknown_top_level_key_is_rejected() {
     assert_invalid_via_pure_loader("unknown_top_level_key_is_rejected");
+    assert_invalid_via_registration("unknown_top_level_key_is_rejected");
 }
 
 #[test]
 fn case_unknown_entry_key_is_rejected() {
     assert_invalid_via_pure_loader("unknown_entry_key_is_rejected");
+    assert_invalid_via_registration("unknown_entry_key_is_rejected");
 }
 
 #[test]
 fn case_misspelled_schema_key_is_rejected() {
     assert_invalid_via_pure_loader("misspelled_schema_key_is_rejected");
+    assert_invalid_via_registration("misspelled_schema_key_is_rejected");
 }
 
 #[test]
 fn case_one_sided_schema_pair_is_rejected() {
     assert_invalid_via_pure_loader("one_sided_schema_pair_is_rejected");
+    assert_invalid_via_registration("one_sided_schema_pair_is_rejected");
 }
 
 #[test]
@@ -117,6 +131,7 @@ fn case_invalid_auto_schema_value_is_rejected() {
     // `auto_schema` is outside the pure-data loader's closed entry surface, so
     // an invalid value is rejected at parse time.
     assert_invalid_via_pure_loader("invalid_auto_schema_value_is_rejected");
+    assert_invalid_via_registration("invalid_auto_schema_value_is_rejected");
 }
 
 // ---------------------------------------------------------------------------
@@ -132,10 +147,9 @@ fn case_explicit_auto_schema_without_an_inferable_schema_fails() {
     let error = BindingLoader::new()
         .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
         .expect_err("an untyped handler under auto_schema must fail inference");
-    assert_eq!(error.code, ErrorCode::BindingSchemaInferenceFailed);
+    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
 }
 
-#[ignore = "Kit's pure-data loader does not infer implicit schemas; register_yaml_into reports BINDING_SCHEMA_MISSING"]
 #[test]
 fn case_implicit_mode_without_an_inferable_schema_fails() {
     let id = "implicit_mode_without_an_inferable_schema_fails";
@@ -145,7 +159,7 @@ fn case_implicit_mode_without_an_inferable_schema_fails() {
     let error = BindingLoader::new()
         .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
         .expect_err("implicit mode with no inferable schema must fail");
-    assert_eq!(error.code, ErrorCode::BindingSchemaInferenceFailed);
+    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
 }
 
 // ---------------------------------------------------------------------------
@@ -177,13 +191,11 @@ fn case_a_complete_explicit_entry_loads() {
 #[test]
 fn case_implicit_mode_with_an_inferable_schema_loads() {
     let id = "implicit_mode_with_an_inferable_schema_loads";
-    let modules = BindingLoader::new()
-        .load_data(&document(id), false)
-        .expect("an implicit entry with a resolvable target loads");
-    let ids: Vec<String> = modules
-        .iter()
-        .map(|module| module.module_id.clone())
-        .collect();
+    let yaml = serde_yaml_ng::to_string(&document(id)).unwrap();
+    let registry = Registry::default();
+    let ids = BindingLoader::new()
+        .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
+        .expect("an implicit entry with an inferable schema registers");
     let expected: Vec<String> = case(&fixture(), id)["expected"]["module_ids"]
         .as_array()
         .unwrap()
@@ -191,6 +203,9 @@ fn case_implicit_mode_with_an_inferable_schema_loads() {
         .map(|value| value.as_str().unwrap().to_string())
         .collect();
     assert_eq!(ids, expected);
+    let definition = registry.get_definition("demo.greet").unwrap().unwrap();
+    assert_eq!(definition.input_schema, json!({"type":"object"}));
+    assert_eq!(definition.output_schema, json!({"type":"object"}));
 }
 
 #[test]

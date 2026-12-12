@@ -18,8 +18,9 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "apcore-kit"
-STABLE_VERSION_PATTERN = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
-VERSION_PATTERN = rf"{STABLE_VERSION_PATTERN}(?:-rc\.[1-9][0-9]*)?"
+VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
+STABLE_VERSION_PATTERN = rf"{VERSION_NUMBER}\.{VERSION_NUMBER}\.{VERSION_NUMBER}"
+VERSION_PATTERN = rf"{STABLE_VERSION_PATTERN}(?:-rc\.{VERSION_NUMBER})?"
 COMMIT_PATTERN = r"[0-9a-f]{40}"
 SDK_REGISTRIES = {"python": "pypi", "rust": "crates.io", "typescript": "npm"}
 SDK_MANIFESTS = {
@@ -28,6 +29,9 @@ SDK_MANIFESTS = {
     "typescript": "typescript/package.json",
 }
 EXPLORER = "assets/a2a/explorer/index.html"
+BRIDGE_KIT_VERSION = "0.3.0-rc.0"
+BRIDGE_CORE_VERSION = "0.35.0-rc.0"
+CARGO_PUBLIC_REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
 
 def artifact_names(version: str) -> dict[str, tuple[str, ...]]:
@@ -70,7 +74,7 @@ def source_version(sdk: str, commit: str | None = None) -> str:
     else:
         package = json.loads(source)
     version = package["version"]
-    if sdk == "python" and re.fullmatch(rf"{STABLE_VERSION_PATTERN}rc[1-9][0-9]*", version):
+    if sdk == "python" and re.fullmatch(rf"{STABLE_VERSION_PATTERN}rc{VERSION_NUMBER}", version):
         version = version.replace("rc", "-rc.")
     if package["name"] != NAME or not re.fullmatch(VERSION_PATTERN, version):
         raise ValueError(f"{path} must identify {NAME} and a supported release version")
@@ -158,6 +162,47 @@ def allow_prerelease(manifest: Path, version: str) -> None:
     manifest.write_text(data)
 
 
+def check_bridge_python_lock(source: str) -> None:
+    version = BRIDGE_CORE_VERSION.replace("-rc.", "rc")
+    packages = tomllib.loads(source).get("package", [])
+    core = [package for package in packages if package["name"] == "apcore"]
+    error = f"uv.lock must lock apcore {version} from PyPI with hashed distributions"
+    if len(core) != 1 or core[0].get("version") != version:
+        raise ValueError(error)
+    package = core[0]
+    if package.get("source") != {"registry": "https://pypi.org/simple"}:
+        raise ValueError(error)
+    wheels = package.get("wheels", [])
+    if not package.get("sdist") or not wheels:
+        raise ValueError(error)
+    for artifact in (package["sdist"], *wheels):
+        url = urlsplit(artifact.get("url", ""))
+        if (
+            url.scheme != "https"
+            or url.netloc != "files.pythonhosted.org"
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("hash", ""))
+        ):
+            raise ValueError(error)
+
+
+def check_bridge_crate_lock(archive: tarfile.TarFile, member: str) -> None:
+    try:
+        lockfile = archive.extractfile(member)
+    except KeyError:
+        lockfile = None
+    if lockfile is None:
+        raise ValueError(f"Missing {member} for the Kit bridge candidate")
+    with lockfile:
+        packages = tomllib.loads(lockfile.read().decode())["package"]
+    core = [package for package in packages if package["name"] == "apcore"]
+    if len(core) != 1 or (
+        core[0]["version"] != BRIDGE_CORE_VERSION
+        or core[0].get("source") != CARGO_PUBLIC_REGISTRY
+        or not re.fullmatch(r"[0-9a-f]{64}", core[0].get("checksum", ""))
+    ):
+        raise ValueError(f"{member} must lock apcore {BRIDGE_CORE_VERSION} from crates.io with a checksum")
+
+
 def check_release_assets(directory: Path, versions: dict[str, str]) -> None:
     artifacts = selected_artifacts(versions)
     explorer = ROOT / EXPLORER
@@ -187,6 +232,8 @@ def check_release_assets(directory: Path, versions: dict[str, str]) -> None:
         members[npm] = {"package/dist/a2a/explorer/index.html": explorer}
     for filename, expected in members.items():
         with tarfile.open(directory / filename) as archive:
+            if filename == f"{NAME}-{BRIDGE_KIT_VERSION}.crate":
+                check_bridge_crate_lock(archive, f"{filename.removesuffix('.crate')}/Cargo.lock")
             for member, source in expected.items():
                 try:
                     entry = archive.extractfile(member)
@@ -315,6 +362,8 @@ def main() -> int:
     candidate = commands.add_parser("allow-prerelease")
     candidate.add_argument("manifest", type=Path)
     candidate.add_argument("version")
+    python_lock = commands.add_parser("check-bridge-python-lock")
+    python_lock.add_argument("lockfile", type=Path)
     verify = commands.add_parser("verify")
     verify.add_argument("manifest", type=Path)
     verify.add_argument("receipt", type=Path)
@@ -328,6 +377,10 @@ def main() -> int:
 
     if args.command == "allow-prerelease":
         allow_prerelease(args.manifest, args.version)
+        return 0
+
+    if args.command == "check-bridge-python-lock":
+        check_bridge_python_lock(args.lockfile.read_text())
         return 0
 
     if args.command == "version":

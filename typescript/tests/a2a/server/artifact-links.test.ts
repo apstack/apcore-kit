@@ -1,4 +1,5 @@
-import { ACL, Executor, Identity, Middleware, Registry, STREAMING_MARKER } from "apcore-js";
+import { Executor, Identity, Middleware, Registry, STREAMING_MARKER } from "apcore-js";
+import { ACL } from "apcore-kit/config";
 import { Type } from "@sinclair/typebox";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";

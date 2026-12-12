@@ -5,6 +5,8 @@
  * The protocol spec uses snake_case as canonical; this file maps to TypeScript idioms.
  */
 
+import type { Executor as CoreExecutor } from "apcore-js";
+
 // ─── Type Aliases ────────────────────────────────────────────────────────────
 
 export type JsonSchema = Record<string, unknown>;
@@ -128,6 +130,10 @@ export interface Registry {
   exportSchema?(moduleId: string, strict?: boolean): Record<string, unknown> | null;
 }
 
+export type AdapterTraceCall = (
+  moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string,
+) => Promise<[Record<string, unknown>, unknown]>;
+
 export interface Executor {
   registry: Registry;
   /** Resolve a live descriptor through Core discovery for an authenticated request. */
@@ -137,7 +143,7 @@ export interface Executor {
   stream?(moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string): AsyncIterable<Record<string, unknown>>;
   streamWithCompletion?(moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string): StreamExecution;
   validate?(toolName: string, args: Record<string, unknown>): unknown | Promise<unknown>;
-  callWithTrace?(moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string): Promise<[Record<string, unknown>, unknown]>;
+  callWithTrace?: AdapterTraceCall | CoreExecutor["callWithTrace"];
 }
 
 /** Structural subset of Core's optional completion API. */

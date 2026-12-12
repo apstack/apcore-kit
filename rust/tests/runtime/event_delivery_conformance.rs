@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::Value;
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::prelude::*;
 
 use apcore_kit::runtime::{ApCoreEvent, EventEmitter, EventRetryConfig, EventSubscriber};
 
@@ -315,7 +317,26 @@ async fn case_dlq_event_subscriber_failure_is_not_retried() {
         id: dlq_setup["id"].as_str().unwrap().to_string(),
     }));
 
-    emitter.emit_async(trigger_event(case)).await;
+    struct ErrorCounter(Arc<AtomicUsize>);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ErrorCounter {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if *event.metadata().level() == tracing::Level::ERROR
+                && event.metadata().target() == "apcore_kit::runtime::events"
+            {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+    let error_logs = Arc::new(AtomicUsize::new(0));
+    let subscriber = tracing_subscriber::registry().with(ErrorCounter(Arc::clone(&error_logs)));
+    emitter
+        .emit_async(trigger_event(case))
+        .with_subscriber(subscriber)
+        .await;
 
     let expected = &case["expected"];
     assert_eq!(
@@ -334,18 +355,190 @@ async fn case_dlq_event_subscriber_failure_is_not_retried() {
         0,
         "a second-order DLQ event must not be emitted"
     );
-    // `error_log_count` is not observable: the Rust emitter discards the DLQ
-    // subscriber error without a structured log.
+    assert_eq!(
+        error_logs.load(Ordering::SeqCst) as u64,
+        expected["error_log_count"].as_u64().unwrap(),
+    );
 }
 
 // ---------------------------------------------------------------------------
-// SDK-generated subscriber ids (not implemented)
+// SDK-generated subscriber ids
 // ---------------------------------------------------------------------------
 
-#[ignore = "EventSubscriber has no SDK-generated default id; the default is the literal \"subscriber\", so ids are not distinct"]
 #[tokio::test]
 async fn case_subscriber_id_sdk_generated_when_omitted() {
     let fixture = load_fixture("event_delivery_semantics.json");
-    let _ = case(&fixture, "subscriber_id_sdk_generated_when_omitted");
-    panic!("EventSubscriber::subscriber_id() defaults to a shared literal");
+    let case = case(&fixture, "subscriber_id_sdk_generated_when_omitted");
+    let expected = &case["expected"];
+    let emitter = EventEmitter::new();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    emitter.subscribe(Arc::new(RecordingSubscriber {
+        attempts: Arc::new(AtomicUsize::new(0)),
+        received: Arc::clone(&events),
+        pattern: DLQ_EVENT_TYPE.to_owned(),
+        id: "dlq-recorder".to_owned(),
+    }));
+
+    #[derive(Debug)]
+    struct AnonymousSubscriber {
+        subscriber_type: String,
+        retry: EventRetryConfig,
+    }
+
+    #[async_trait]
+    impl EventSubscriber for AnonymousSubscriber {
+        fn subscriber_type(&self) -> &str {
+            &self.subscriber_type
+        }
+
+        fn retry_config(&self) -> EventRetryConfig {
+            self.retry
+        }
+
+        async fn on_event(&self, _: &ApCoreEvent) -> Result<(), String> {
+            Err("anonymous subscriber failed".into())
+        }
+    }
+
+    for setup in case["setup"]["subscribers"].as_array().unwrap() {
+        emitter.subscribe(Arc::new(AnonymousSubscriber {
+            subscriber_type: setup["type"].as_str().unwrap().to_owned(),
+            retry: retry_from(&setup["retry"]),
+        }));
+    }
+    emitter.emit_async(trigger_event(case)).await;
+
+    let ids = || {
+        events
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|event| {
+                event.data["subscriber_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = ids();
+    assert_eq!(
+        first.len() as u64,
+        expected["dlq_events_emitted"].as_u64().unwrap()
+    );
+    let distinct = first.iter().collect::<std::collections::HashSet<_>>().len() == first.len();
+    assert_eq!(
+        distinct,
+        expected["subscriber_ids_distinct"].as_bool().unwrap()
+    );
+
+    emitter.emit_async(trigger_event(case)).await;
+    assert_eq!(
+        ids(),
+        first,
+        "generated subscriber IDs stay stable across deliveries"
+    );
+}
+
+#[tokio::test]
+async fn registry_event_from_sync_thread_retries_and_drains_to_dlq() {
+    use apcore::{Context, Module, ModuleError, Registry};
+    use apcore_kit::runtime::attach_registry_observer;
+    use serde_json::json;
+
+    struct Probe;
+
+    #[async_trait]
+    impl Module for Probe {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        fn description(&self) -> &str {
+            "Registry observation probe"
+        }
+
+        async fn execute(
+            &self,
+            inputs: Value,
+            _context: &Context<Value>,
+        ) -> Result<Value, ModuleError> {
+            Ok(inputs)
+        }
+    }
+
+    let emitter = EventEmitter::new();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    emitter.subscribe(Arc::new(TransientSubscriber {
+        retry: EventRetryConfig {
+            max_attempts: 2,
+            initial_backoff_ms: 1,
+            max_backoff_ms: 1,
+            backoff_multiplier: 1.0,
+        },
+        fail_through: usize::MAX,
+        attempts: Arc::clone(&attempts),
+        received: Arc::new(Mutex::new(Vec::new())),
+        id: "failing-host".into(),
+        subscriber_type: "callback".into(),
+        pattern: "apcore.registry.module_registered".into(),
+    }));
+    emitter.subscribe(Arc::new(RecordingSubscriber {
+        attempts: Arc::new(AtomicUsize::new(0)),
+        received: Arc::clone(&errors),
+        pattern: DLQ_EVENT_TYPE.into(),
+        id: "dlq".into(),
+    }));
+    let registry = Registry::new();
+    let observer = attach_registry_observer(&registry, emitter.clone());
+    std::thread::spawn(move || {
+        registry
+            .register_module("demo.probe", Box::new(Probe))
+            .unwrap();
+        assert!(registry.remove_observer(observer));
+    })
+    .join()
+    .unwrap();
+
+    emitter.shutdown();
+    assert!(emitter.flush(1000).await);
+    let events = errors.lock().unwrap();
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data["subscriber_id"], "failing-host");
+    assert_eq!(
+        events[0].data["original_event"]["payload"]["module_id"],
+        "demo.probe"
+    );
+}
+
+#[tokio::test]
+async fn subscription_handle_removes_one_registration_and_shutdown_stops_admission() {
+    let emitter = EventEmitter::new();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let subscriber = Arc::new(RecordingSubscriber {
+        attempts: Arc::clone(&attempts),
+        received: Arc::new(Mutex::new(Vec::new())),
+        pattern: "*".into(),
+        id: "shared".into(),
+    });
+    let first = emitter.subscribe(subscriber.clone());
+    emitter.subscribe(subscriber);
+    assert!(emitter.unsubscribe_handle(first));
+    assert!(!emitter.unsubscribe_handle(first));
+
+    let fixture = load_fixture("event_delivery_semantics.json");
+    let event = trigger_event(case(&fixture, "retry_succeeds_before_exhaustion"));
+    emitter.emit(event.clone());
+    emitter.shutdown();
+    emitter.emit(event.clone());
+    emitter.emit_async(event).await;
+    assert!(emitter.flush(1000).await);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }

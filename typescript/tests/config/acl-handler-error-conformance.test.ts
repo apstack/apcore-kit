@@ -15,8 +15,9 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import * as fs from "node:fs";
-import { ACL } from "apcore-js/full";
-import { Context, Identity, type ACLRule, type AuditEntry } from "apcore-js";
+import { ACL } from "apcore-kit/config";
+import { Context, Identity } from "apcore-js";
+import type { ACLRule, AuditEntry } from "apcore-kit/config";
 import { fixturePath } from "./fixtures.js";
 
 function loadHandlerErrorFixture(): any {

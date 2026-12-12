@@ -3,12 +3,7 @@
  * (PROTOCOL_SPEC §5.12.2/§5.12.5, decision D-139).
  *
  * Fixture cases are written as real YAML binding files and loaded through the
- * public target-loading `BindingLoader`, exactly as an application would. The
- * loader used here is the Core re-export `apcore-js/full`: Kit's
- * `apcore-kit/toolkit` `BindingLoader` is metadata-only and has no schema
- * inference or registry-registration path, so it cannot drive the two
- * inference cases at all. That limitation is stated here rather than worked
- * around with a permissive stub.
+ * Kit's target-loading `BindingLoader`, exactly as an application would.
  */
 
 import {
@@ -22,8 +17,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as yaml from 'js-yaml';
-import { ModuleError } from 'apcore-js';
-import { BindingLoader, Registry } from 'apcore-js/full';
+import { ModuleError, Registry } from 'apcore-js';
+import { BindingLoader } from 'apcore-kit/toolkit';
+import { Config } from 'apcore-kit/config';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -123,5 +119,26 @@ describe('Conformance: binding_file_validation.json', () => {
       'unknown_entry_key_is_rejected',
       'unknown_top_level_key_is_rejected',
     ]);
+  });
+
+  it('applies the configured declaration limits before publishing or importing a target', async () => {
+    const filePath = join(root, 'limits.binding.yaml');
+    writeFileSync(filePath, yaml.dump({
+      spec_version: '1.0',
+      bindings: [{
+        module_id: 'fixture.limit',
+        description: '🚀x',
+        target: `${root}/absent.mjs:greet`,
+        input_schema: { type: 'object' },
+        output_schema: { type: 'object' },
+      }],
+    }));
+    const config = new Config({ validation: { binding: { description_max_length: 1 } } });
+    const registry = new Registry();
+    await expect(new BindingLoader().loadBindings(filePath, registry, config)).rejects.toMatchObject({
+      code: 'BINDING_FILE_INVALID',
+      message: expect.stringContaining('2 characters'),
+    });
+    expect(registry.list()).toEqual([]);
   });
 });

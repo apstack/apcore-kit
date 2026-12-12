@@ -78,7 +78,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use apcore::acl::{ACLRule, ApprovalRequirement, AuditEntry, ACL};
+use apcore_kit::config::{ACLRule, ApprovalRequirement, AuditEntry, ACL};
 use serde_json::Value;
 
 use crate::config_fixture_common::fixtures_root;

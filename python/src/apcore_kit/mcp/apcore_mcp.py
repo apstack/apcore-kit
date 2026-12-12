@@ -29,7 +29,13 @@ from starlette.routing import Mount, Route
 
 from apcore_kit import __version__
 from apcore_kit.mcp._stdio import configured_output
-from apcore_kit.mcp._utils import resolve_executor, resolve_registry
+from apcore_kit.mcp._utils import (
+    RegistryGovernance,
+    governance_from_acl,
+    has_governed_executor,
+    resolve_executor,
+    resolve_registry,
+)
 from apcore_kit.mcp.adapters.approval import (
     _CORE_SCOPED_APPROVAL,
     StorageBackedApprovalHandler,
@@ -53,6 +59,8 @@ def _load_config_bus_overrides(
     registry: object,
     strategy: str | None,
     load_pipeline: bool,
+    load_acl: bool = True,
+    fixed_governed_pipeline: bool = False,
 ) -> dict[str, object]:
     """Load Config Bus overrides for strategy / middleware / ACL / scalar keys.
 
@@ -85,14 +93,24 @@ def _load_config_bus_overrides(
 
     if load_pipeline:
         pipeline_config = config.get("mcp.pipeline")
-        if pipeline_config and isinstance(pipeline_config, dict) and build_strategy_from_config is not None:
+        if pipeline_config is not None:
             # Governed Assembly Mode is mandatory for MCP: invalid YAML, unknown
             # strategies, and PEP-weakening step edits always fail fast here.
-            pipeline_strategy = build_strategy_from_config(
+            compiled = build_strategy_from_config(
                 pipeline_config,
                 registry=registry,
                 governed=True,
+                config=config,
             )
+            if fixed_governed_pipeline:
+                if pipeline_config.get("strategy", "standard") != "standard" or any(
+                    value for key, value in pipeline_config.items() if key != "strategy"
+                ):
+                    from apcore_kit.config import PipelineConfigurationError
+
+                    raise PipelineConfigurationError("Registry governance uses the fixed governed pipeline")
+            else:
+                pipeline_strategy = compiled
             if strategy:
                 logger.warning(
                     "Both an explicit strategy and a YAML mcp.pipeline section were supplied; "
@@ -105,7 +123,7 @@ def _load_config_bus_overrides(
 
         config_middleware = build_middleware_from_config(mw_config)
 
-    acl_config = config.get("mcp.acl")
+    acl_config = config.get("mcp.acl") if load_acl else None
     if acl_config:
         from apcore_kit.mcp.acl_builder import build_acl_from_config
 
@@ -173,7 +191,7 @@ def _compute_management_surfaces(registry: Any) -> dict[str, bool]:
     }
 
 
-def _warn_acl_rules_that_protect_nothing(executor: Any) -> None:
+def _warn_acl_rules_that_protect_nothing(executor: Any, acl: Any = None) -> None:
     """Report ACL rules that load cleanly and can protect nothing (§6.2.1 tier 2).
 
     apcore 0.29.0 closed the *shape* of a pattern array at every door, but that
@@ -201,7 +219,7 @@ def _warn_acl_rules_that_protect_nothing(executor: Any) -> None:
     on the real object, so every finding rendered as ``'?': `` with no
     ``getattr`` default masking the empty result.
     """
-    acl = getattr(executor, "acl", None) or getattr(executor, "_acl", None)
+    acl = acl or getattr(executor, "acl", None) or getattr(executor, "_acl", None)
     if acl is None:
         return
     validate = getattr(acl, "validate_rules", None)
@@ -429,6 +447,7 @@ class APCoreMCP:
         dynamic: bool = False,
         middleware: list[object] | None = None,
         acl: object | None = None,
+        governance: RegistryGovernance | None = None,
         observability: bool = False,
         async_tasks: bool = True,
         async_max_concurrent: int = 10,
@@ -480,8 +499,10 @@ class APCoreMCP:
             dynamic: Enable dynamic tool registration via RegistryListener.
             middleware: Optional list of apcore ``Middleware`` instances appended
                 to any middleware declared under Config Bus ``mcp.middleware``.
-            acl: Optional apcore ``ACL`` instance. Caller-supplied ACL takes
-                precedence over Config Bus ``mcp.acl``.
+            acl: Optional Kit ACL for a compatibility executor. It overrides
+                Config Bus ``mcp.acl``. Configure the authorizer on a governed
+                executor before supplying it.
+            governance: Authorizer and fail-closed audit sink for a registry backend.
             observability: When True, auto-install ``MetricsMiddleware`` +
                 ``UsageMiddleware`` using freshly provisioned collectors.
             async_tasks: Enable the AsyncTaskBridge meta tools.
@@ -557,6 +578,8 @@ class APCoreMCP:
             registry=self._registry,
             strategy=strategy,
             load_pipeline=_load_pipeline_from_config,
+            load_acl=governance is None and not has_governed_executor(backend),
+            fixed_governed_pipeline=governance is not None,
         )
         pipeline_strategy: object | None = _cfg["pipeline_strategy"]
         config_middleware: list[object] = list(_cfg["config_middleware"])  # type: ignore[arg-type]
@@ -571,7 +594,7 @@ class APCoreMCP:
             log_level = scalars["log_level"]  # type: ignore[assignment]
         if "validate_inputs" in scalars:
             validate_inputs = scalars["validate_inputs"]  # type: ignore[assignment]
-        if "require_auth" in scalars:
+        if "require_auth" in scalars and governance is None:
             require_auth = scalars["require_auth"]  # type: ignore[assignment]
 
         combined_middleware: list[object] = list(config_middleware)
@@ -581,6 +604,11 @@ class APCoreMCP:
         effective_acl = acl if acl is not None else config_acl
         if acl is not None and config_acl is not None:
             logger.info("Caller-supplied acl argument overrides Config Bus `mcp.acl`")
+        if effective_acl is not None and governance is None:
+            if has_governed_executor(backend):
+                raise ValueError("Configure the authorizer on the prebuilt governed executor")
+            governance = governance_from_acl(effective_acl)
+        self._acl = effective_acl
 
         if strategy is not None and hasattr(backend, "call_async"):
             logger.warning("strategy parameter ignored when Executor is provided")
@@ -599,7 +627,7 @@ class APCoreMCP:
             approval_handler=gate_handler,
             strategy=pipeline_strategy or strategy,
             middleware=combined_middleware,
-            acl=effective_acl,
+            governance=governance,
         )
         if storage_backed:
             executor = self._executor.executor if isinstance(self._executor, APCore) else self._executor
@@ -607,7 +635,10 @@ class APCoreMCP:
                 raise ValueError("Storage-backed approval requires a Core executor with a wired approval gate")
             # resolve_executor preserves an executor supplied by the host. Bind
             # the same handler to that executor and the MCP polling bridge.
-            executor.set_approval_handler(gate_handler)
+            if executor.is_governed:
+                executor.bind_governed_approval_handler(gate_handler)
+            else:
+                executor.set_approval_handler(gate_handler)
 
         # Observability auto-wiring. ``metrics_collector=True`` or
         # ``observability=True`` provisions apcore's default MetricsCollector +
@@ -655,6 +686,7 @@ class APCoreMCP:
         self._authenticator = authenticator
         self._require_auth = require_auth
         self._exempt_paths = exempt_paths
+        self._registry_governance = governance is not None
         self._redact_output = redact_output
         self._trace = trace
         self._dynamic = dynamic
@@ -794,7 +826,7 @@ class APCoreMCP:
         _warn_if_unprotected_control_surface(self._executor)
         # §6.2.1 tier 2: rules that loaded and can protect nothing. Same
         # placement and the same advisory contract as the check above.
-        _warn_acl_rules_that_protect_nothing(self._executor)
+        _warn_acl_rules_that_protect_nothing(self._executor, getattr(self, "_acl", None))
 
         return server, router, tools, init_options, version
 
@@ -1003,6 +1035,7 @@ class APCoreMCP:
         explorer_project_name: str | None = "apcore-mcp",
         explorer_project_url: str | None = "https://github.com/apstack/apcore-kit/tree/main/python/src/apcore_kit/mcp",
         output_format: str | None = None,
+        _use_config_transport: bool = True,
     ) -> None:
         """Launch the MCP server (blocking).
 
@@ -1036,9 +1069,10 @@ class APCoreMCP:
                 registry=self._registry,
                 strategy=None,
                 load_pipeline=False,
+                load_acl=False,
             )
             scalars: dict[str, object] = _cfg["scalars"]  # type: ignore[assignment]
-            if "transport" in scalars:
+            if _use_config_transport and "transport" in scalars:
                 transport = scalars["transport"]  # type: ignore[assignment]
             if "host" in scalars:
                 host = scalars["host"]  # type: ignore[assignment]
@@ -1048,6 +1082,12 @@ class APCoreMCP:
                 explorer = scalars["explorer"]  # type: ignore[assignment]
             if "explorer_prefix" in scalars:
                 explorer_prefix = scalars["explorer_prefix"]  # type: ignore[assignment]
+
+            if self._registry_governance and transport != "stdio":
+                if self._authenticator is None or not self._require_auth:
+                    raise ValueError("Governed network serving requires an authenticator and mandatory authentication")
+                if self._exempt_paths and self._exempt_paths - {"/health", "/metrics"}:
+                    raise ValueError("Governed network exemptions are limited to /health and /metrics")
 
             _run = self._build_serve_coro(
                 transport=transport,

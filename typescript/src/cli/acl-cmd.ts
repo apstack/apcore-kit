@@ -17,11 +17,11 @@ import {
   Context,
   createIdentity,
   type Identity,
-  type RuleValidationFinding,
 } from "apcore-js";
+import type { ACLRuleFinding } from "../config/acl.js";
 import type { ACL, ACLRule } from "../config/index.js";
-import yaml from "js-yaml";
-import { formatCsv, formatJsonl } from "../toolkit/index.js";
+import { loadYamlParser } from "../internal/optional-yaml.js";
+import { formatCsv, formatJsonl } from "../internal/surface-format/tabular.js";
 import type { Executor, GovernanceState } from "./cli.js";
 import { EXIT_CODES } from "./errors.js";
 import { formatBoxTable, resolveFormat } from "./output.js";
@@ -33,7 +33,7 @@ import {
   governanceProjection,
   IDENTITY_FLAGS,
   type CliIdentitySpec,
-} from "./acl-loader.js";
+} from "./access.js";
 
 /** The caller a real `apcli exec` presents. Never forged (FE-14 §7.2). */
 const DEFAULT_CALLER = "@external";
@@ -215,7 +215,7 @@ function registerListSubcommand(
         return;
       }
       if (fmt === "yaml") {
-        process.stdout.write(yaml.dump(payload, { lineWidth: -1 }));
+        process.stdout.write(loadYamlParser("apcore-kit/cli").dump(payload, { lineWidth: -1 }));
         return;
       }
       if (fmt === "csv" || fmt === "jsonl") {
@@ -395,7 +395,7 @@ function registerCheckSubcommand(aclGroup: Command, acl: ACL | null): void {
 // acl validate (FE-14 §4.6)
 // ---------------------------------------------------------------------------
 
-function findingToWire(f: RuleValidationFinding): Record<string, unknown> {
+function findingToWire(f: ACLRuleFinding): Record<string, unknown> {
   return {
     rule_index: f.ruleIndex,
     condition_path: f.conditionPath,

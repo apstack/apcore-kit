@@ -29,7 +29,7 @@ from typing import Any
 import anyio
 import pytest
 from apcore import Executor, Registry
-from apcore import ACL, ACLRule
+from apcore_kit.config import ACL, ACLRule
 from apcore.approval import ApprovalRequest, ApprovalResult
 from mcp import ClientSession
 from mcp import types as mcp_types

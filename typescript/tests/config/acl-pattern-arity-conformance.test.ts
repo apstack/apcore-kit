@@ -37,9 +37,8 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ACL } from "apcore-js/full";
-import type { ACLRule, AuditEntry } from "apcore-js";
-import { ACLRuleError } from "apcore-js";
+import { ACLRuleError, ACL } from "apcore-kit/config";
+import type { ACLRule, AuditEntry } from "apcore-kit/config";
 import { fixturePath } from "./fixtures.js";
 
 const FIXTURE = "acl_pattern_arity.json";

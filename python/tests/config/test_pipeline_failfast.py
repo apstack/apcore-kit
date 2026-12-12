@@ -40,6 +40,7 @@ import pytest
 
 from apcore.pipeline import BaseStep, ExecutionStrategy, PipelineContext, PipelineDependencyError, StepResult
 from apcore_kit.config import (
+    Config,
     PipelineConfigurationError,
     build_strategy_from_config,
     register_step_type,
@@ -265,7 +266,7 @@ class TestConfigurableFieldSetIsFour:
         and stay green on both. This reads the declared set off the
         implementation and compares it to the fixture's accept case.
         """
-        from apcore.pipeline_config import _CONFIGURABLE_STEP_FIELDS
+        from apcore_kit.config.pipeline import _CONFIGURABLE_STEP_FIELDS
 
         case = CASES["all_four_configurable_fields_are_accepted"]
         declared = set(_CONFIGURABLE_STEP_FIELDS)
@@ -379,3 +380,20 @@ def test_every_fixture_case_has_a_driver() -> None:
         f"pipeline_failfast_config.json cases without a driver: {sorted(set(CASES) - driven)}; "
         f"drivers with no matching case: {sorted(driven - set(CASES))}"
     )
+
+
+@pytest.mark.parametrize("bound", [False, True, 0, -1, "20"])
+def test_pipeline_preflight_rejects_invalid_typed_project_limits(bound: object) -> None:
+    config = Config({"validation": {"pipeline": {"timeout_ms_max": bound}}})
+    with pytest.raises(PipelineConfigurationError, match=r"validation\.pipeline\.timeout_ms_max.*positive integer"):
+        build_strategy_from_config({}, config=config)
+
+
+@pytest.mark.parametrize("timeout", [0, 20])
+def test_pipeline_preflight_accepts_inclusive_timeout_bound_and_zero_sentinel(timeout: int) -> None:
+    config = Config({"validation": {"pipeline": {"timeout_ms_max": 20}}})
+    strategy = build_strategy_from_config(
+        {"configure": {"output_validation": {"timeout_ms": timeout}}}, config=config,
+    )
+    step = next(step for step in strategy.steps if step.name == "output_validation")
+    assert step.timeout_ms == timeout

@@ -4,6 +4,7 @@
 
 import { Middleware } from 'apcore-js';
 import type { Context } from 'apcore-js';
+import { escapeLabel } from './metrics.js';
 
 export interface UsageRecord {
   readonly timestamp: string;
@@ -158,6 +159,48 @@ export class UsageCollector {
     const cutoff = new Date(now.getTime() - deltaMs);
     const records = this._collectRecords(moduleId, cutoff, now);
     return records.map((r) => r.latencyMs);
+  }
+
+  exportPrometheus(): string {
+    const end = new Date();
+    const start = new Date(end.getTime() - parsePeriod('24h'));
+    const samples = [...this._data.keys()].sort().flatMap((moduleId) => {
+      const records = this._collectRecords(moduleId, start, end);
+      if (records.length === 0) return [];
+      const errors = records.filter((record) => !record.success).length;
+      return [{
+        label: escapeLabel(moduleId),
+        total: records.length,
+        errors,
+        latencies: records.map((record) => record.latencyMs).sort((a, b) => a - b),
+      }];
+    });
+    if (samples.length === 0) return '';
+
+    const lines: string[] = [];
+    for (const [metric, help] of [
+      ['apcore_usage_calls_24h', 'Module calls in the last 24 hours by status'],
+      ['apcore_usage_calls_total', 'Deprecated alias of apcore_usage_calls_24h'],
+    ]) {
+      lines.push(`# HELP ${metric} ${help}`, `# TYPE ${metric} gauge`);
+      for (const { label, total, errors } of samples) {
+        lines.push(`${metric}{module_id="${label}",status="success"} ${total - errors}`);
+        lines.push(`${metric}{module_id="${label}",status="error"} ${errors}`);
+      }
+    }
+    lines.push('# HELP apcore_usage_error_rate Module error rate (0.0-1.0)', '# TYPE apcore_usage_error_rate gauge');
+    for (const { label, total, errors } of samples) {
+      lines.push(`apcore_usage_error_rate{module_id="${label}"} ${errors / total}`);
+    }
+    for (const percentile of [50, 95, 99]) {
+      const metric = `apcore_usage_p${percentile}_latency_ms`;
+      lines.push(`# HELP ${metric} Module p${percentile} latency in milliseconds`, `# TYPE ${metric} gauge`);
+      for (const { label, latencies } of samples) {
+        const rank = Math.ceil((percentile / 100) * latencies.length) - 1;
+        lines.push(`${metric}{module_id="${label}"} ${latencies[rank]}`);
+      }
+    }
+    return `${lines.join('\n')}\n`;
   }
 
   private _collectRecords(moduleId: string, start: Date, end: Date): UsageRecord[] {
@@ -315,6 +358,7 @@ export class UsageMiddleware extends Middleware {
   }
 
   private _popElapsedMs(context: Context): number {
+    if (context.executionDurationMs !== undefined) return context.executionDurationMs;
     const data = context.data as Record<string, unknown>;
     const startTime = data['_apcore.mw.usage.start'];
     delete data['_apcore.mw.usage.start'];

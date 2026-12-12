@@ -83,6 +83,10 @@ Pass a registry to have the adapter set up the approval gate. The effective exec
 
 Use Phase B for foreground tools over stdio or Streamable HTTP. Keep the caller authenticated when serving multiple principals. A background invocation that requires this approval returns a refusal and can be retried as a foreground invocation where the tool supports foreground execution.
 
+### Rust host-managed approvals
+
+For a governed Rust MCP server, supply a host `GovernedApprovalHandler` in the Core executor's `GovernedConfig`. A registry-backed server can receive the same configuration through `APCoreMCPBuilder::governance`. The host handles review and delivers the opaque resume credential through its authenticated channel. The requester sends it as `params._meta.approvalId` with the original tool arguments. Core checks the caller and final invocation binding before consuming the grant at dispatch.
+
 ## `__apcore_approval_check` Meta-Tool Spec
 
 Pass the public `approval_id` as a tool argument. The tool uses the trusted identity from the active MCP connection. A successful poll returns a JSON object in its text content.

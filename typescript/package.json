@@ -19,6 +19,10 @@
       "types": "./dist/core/context-keys/index.d.ts",
       "import": "./dist/core/context-keys/index.js"
     },
+    "./core/perception": {
+      "types": "./dist/core/perception/index.d.ts",
+      "import": "./dist/core/perception/index.js"
+    },
     "./config": {
       "types": "./dist/config/index.d.ts",
       "import": "./dist/config/index.js"
@@ -39,6 +43,12 @@
       "types": "./dist/toolkit/browser/index.d.ts",
       "import": "./dist/toolkit/browser/index.js"
     },
+    "./packs": {
+      "node": {
+        "types": "./dist/packs/index.d.ts",
+        "import": "./dist/packs/index.js"
+      }
+    },
     "./app": {
       "types": "./dist/app/index.d.ts",
       "import": "./dist/app/index.js"
@@ -58,6 +68,10 @@
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "import": "./dist/cli/index.js"
+    },
+    "./cli/embedded": {
+      "types": "./dist/cli/embedded.d.ts",
+      "import": "./dist/cli/embedded.js"
     }
   },
   "bin": {
@@ -98,6 +112,7 @@
     "apcore-js": ">=0.35.0-rc.0 <0.36.0",
     "js-yaml": "^4.3.2",
     "ajv": "^8.17.1",
+    "typescript": "^5.5.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
@@ -109,8 +124,7 @@
     "string-width": "^7.2.0",
     "wrap-ansi": "^9.0.2",
     "keytar": "^7.9.0",
-    "@sinclair/typebox": "^0.34.48",
-    "uuid": "^13.0.2"
+    "@sinclair/typebox": "^0.34.48"
   },
   "peerDependenciesMeta": {
     "apcore-js": {
@@ -120,6 +134,9 @@
       "optional": true
     },
     "ajv": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     },
     "@modelcontextprotocol/sdk": {
@@ -157,9 +174,6 @@
     },
     "@sinclair/typebox": {
       "optional": true
-    },
-    "uuid": {
-      "optional": true
     }
   },
   "devDependencies": {
@@ -173,6 +187,7 @@
     "@vitest/coverage-v8": "^5.1.0",
     "apdev-js": "^0.2.7",
     "eslint": "^9.0.0",
+    "js-yaml": "^4.3.2",
     "keytar": "^7.9.0",
     "supertest": "^7.2.2",
     "tsx": "^4.23.12",

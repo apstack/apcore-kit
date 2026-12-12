@@ -41,10 +41,11 @@ def _make_token(payload: dict, key: str = SECRET) -> str:
 
 @pytest.fixture
 def registry() -> Registry:
-    reg = Registry(extensions_dir=EXTENSIONS_DIR)
-    count = reg.discover()
-    assert count >= 1, f"Expected at least 1 module, discovered {count}"
-    return reg
+    from apcore_kit.toolkit import create_discovery_registry
+
+    registry = create_discovery_registry([EXTENSIONS_DIR])
+    assert registry.module_ids
+    return registry
 
 
 @pytest.fixture

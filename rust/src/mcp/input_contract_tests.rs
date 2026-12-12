@@ -2,7 +2,7 @@
 use super::*;
 use crate::mcp::conformance_fixtures;
 use apcore::registry::ModuleDescriptor;
-use apcore::{Config, Module, ModuleAnnotations};
+use apcore::{Module, ModuleAnnotations};
 use serde_json::json;
 
 #[derive(Debug)]
@@ -56,10 +56,7 @@ async fn mcp_input_contract() {
             expected["type"] = json!("object");
             assert_eq!(tool.input_schema, expected, "{}", case["id"]);
             let validator = jsonschema::validator_for(&tool.input_schema).unwrap();
-            let executor = Arc::new(Executor::new(
-                Arc::clone(&registry),
-                Arc::new(Config::default()),
-            ));
+            let executor = Arc::new(Executor::new_default(Arc::clone(&registry)));
             let router = ExecutionRouter::new(
                 Box::new(ApcoreExecutorAdapter {
                     inner: Arc::clone(&executor),
@@ -178,7 +175,7 @@ async fn mcp_root_schema_contract() {
             assert!(jsonschema::validator_for(&tool.input_schema)
                 .unwrap()
                 .is_valid(&json!({})));
-            let executor = Executor::new(Arc::clone(&registry), Arc::new(Config::default()));
+            let executor = Executor::new_default(Arc::clone(&registry));
             assert!(
                 executor
                     .validate("demo.echo", &json!({}), None)

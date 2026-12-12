@@ -33,7 +33,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 === "Python"
 
     ```bash
-    pip install 'apcore-kit[cli]'
+    pip install 'apcore-kit[cli,config,toolkit]'
     ```
 
     Requires Python 3.11+ and Core 0.34.1. The `apcore-cli` command is installed with the
@@ -51,7 +51,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 === "Rust"
 
     ```bash
-    cargo install apcore-kit --locked --features cli --bin apcore-cli
+    cargo install apcore-kit --locked --features cli-host --bin apcore-cli
     ```
 
     Requires Rust 1.88+. For library embedding, add the crate with
@@ -99,12 +99,8 @@ commands of your own, or reuse a registry you already built.
     cli = create_cli(extensions_dir="./extensions", prog_name="myapp")
     cli(standalone_mode=True)
 
-    # Embedded mode: a pre-populated registry and executor
-    from apcore import Registry, Executor
-    registry = Registry("./extensions")
-    registry.discover()
-    executor = Executor(registry)
-    cli = create_cli(registry=registry, executor=executor, prog_name="myapp")
+    # Embedded mode uses the registry and executor supplied by the host.
+    cli = create_cli(registry=registry, executor=executor, host_config=False, prog_name="myapp")
 
     # Add your own commands next to the generated ones
     import click
@@ -122,14 +118,20 @@ commands of your own, or reuse a registry you already built.
     )
     ```
 
+    Embedded callers only need `apcore-kit[cli]`. With `host_config=False`,
+    configure authorization and audit on your executor and pass CLI settings
+    explicitly. File discovery, standalone YAML defaults, OpenAPI import, and
+    device login belong to host assembly.
+
 === "TypeScript"
 
     ```typescript
     import { createCli } from "apcore-kit/cli";
+    import { createCli as createEmbeddedCli } from "apcore-kit/cli/embedded";
 
     const cli = createCli({ extensionsDir: "./extensions", progName: "myapp" });
 
-    const embedded = createCli({
+    const embedded = createEmbeddedCli({
       registry: myRegistry,
       executor: myExecutor,
       progName: "myapp",
@@ -147,6 +149,11 @@ commands of your own, or reuse a registry you already built.
       extraCommands: [deployCmd],
     });
     ```
+
+    The embedded subpath projects commands from the supplied registry and
+    invokes the supplied executor directly. Configure authorization and audit
+    on that executor. The host CLI subpath supplies standalone configuration,
+    OpenAPI import, and device login.
 
 === "Rust"
 

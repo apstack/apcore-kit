@@ -18,6 +18,25 @@ fn main() {
         fixture_root.display()
     );
 
+    if env::var_os("CARGO_FEATURE_CONFIG").is_some() {
+        let schema_dir = if crate_root.join("schemas").is_dir() {
+            crate_root.join("schemas")
+        } else {
+            checkout_root.join("schemas")
+        };
+        for file in [
+            "apcore-config.schema.json",
+            "sys-modules.schema.json",
+            "defaults.schema.json",
+        ] {
+            println!("cargo:rerun-if-changed={}", schema_dir.join(file).display());
+        }
+        println!(
+            "cargo:rustc-env=APCORE_KIT_CONFIG_SCHEMAS={}",
+            schema_dir.display()
+        );
+    }
+
     // A default-feature `cargo package` must also reject an archive that
     // downstream consumers could not build with the `a2a` feature enabled.
     let explorer_path = Path::new("assets/a2a/explorer/index.html");

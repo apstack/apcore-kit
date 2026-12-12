@@ -4,6 +4,12 @@ description: "Pure-data BindingLoader parses .binding.yaml back into ScannedModu
 
 # Binding Loader
 
+!!! note "Normative binding specification"
+    File format, target resolution, schema sources, `auto_schema`, discovery, and the
+    `BINDING_*` error table are specified in the
+    [Toolkit Binding Loader Specification](../../spec/toolkit-bindings.md). This page
+    concentrates on the pure-data loader's field mapping and round-trip behavior.
+
 The `BindingLoader` parses `.binding.yaml` files back into `ScannedModule` objects — the inverse of [`YAMLWriter`](output-writers.md#yamlwriter). Available in **Python**, **TypeScript**, and **Rust**.
 
 ## Overview
@@ -54,10 +60,9 @@ Likewise, `input_schema` and `output_schema` are an atomic inline-schema pair:
 supplying exactly one is an error in either mode. Omitting both remains valid in
 loose mode for inspection and merge workflows.
 
-`auto_schema` and `schema_ref` are runtime schema sources, so this pure-data
-loader rejects them rather than accepting a value it cannot resolve. Use
-`apcore.BindingLoader` when target import, schema-file loading, or inference is
-required.
+`auto_schema` and `schema_ref` are runtime schema sources. Metadata scans
+reject them. In Rust, use `BindingLoader::register_into` with a trusted
+`TypedBindingHandler` map to resolve them and register callable modules.
 
 The accepted entry keys are `module_id`, `target`, `description`,
 `documentation`, `input_schema`, `output_schema`, `annotations`, `tags`,
@@ -68,6 +73,20 @@ schemas, `metadata`, or annotation `extra` remain valid.
 The shared `conformance/toolkit/fixtures/binding_structure.json` corpus exercises these
 rules, defaults, and wrong-type handling through in-memory and file-loading
 entry points in every SDK, in both modes.
+
+### Trusted Rust registration
+
+`register_into(path, registry, handlers, recursive, pattern)` takes a file or
+directory and returns the registered module IDs. Handler-map keys match the
+`target` values. Schemas come from an inline pair, an external `schema_ref`,
+or the handler's inferred pair.
+
+`schema_ref` is relative to the declaring binding file. Its canonical target
+must stay within the binding directory or the authorized schema root.
+`BindingLoader::with_config(&config)` reads `schema.root` and the operator's
+`validation.binding.*` limits. Use `with_schema_root(path)` to set the
+authorized root directly. Without an explicit root, the conventional sibling
+`schemas` directory is allowed.
 
 #### Loose-mode wrong-type policy
 
@@ -95,14 +114,11 @@ silently ignored the key.
 
 `load` now takes the resolved pattern as an argument.
 
-### The loader takes a value; it does not read `Config`
+### Passing the resolved pattern
 
-This is deliberate and is the whole reason a parameter was chosen over
-config-awareness. `BindingLoader` is the *pure-data* half of the ecosystem's
-binding story: it does not import `target`, does not touch a `Registry`, and
-does not depend on `apcore.Config`. Resolution — the environment > file >
-default precedence chain of PROTOCOL_SPEC §9.2 — belongs to the caller, which
-is the layer that actually holds a `Config`.
+The caller resolves `bindings.pattern` using the environment, file, and
+default precedence in PROTOCOL_SPEC §9.2. Both metadata scans and Rust
+registration accept that resolved pattern.
 
 ```python
 # The caller resolves; the loader matches.

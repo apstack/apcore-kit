@@ -14,6 +14,7 @@
 
 import { InvalidInputError, redactSensitive } from "apcore-js";
 import { AsyncTaskManager } from "../../runtime/index.js";
+import type { InvocationAuditMetadata } from "../../internal/audit-metadata.js";
 import { markBackgroundApprovalContext } from "../approval-reply.js";
 import { MCP_ELICIT_KEY, MCP_PROGRESS_KEY, withCoreInteractions } from "../helpers.js";
 import type { ModuleDescriptor } from "../types.js";
@@ -90,16 +91,26 @@ export interface TaskInfoProjection {
   completed_at: number | null;
   result?: Record<string, unknown> | null;
   error?: string | null;
+  metadata?: { apcore: InvocationAuditMetadata };
+}
+
+interface ManagerTaskInfo {
+  taskId: string;
+  moduleId: string;
+  status: string;
+  submittedAt?: number;
+  createdAt?: string;
+  startedAt: string | number | null;
+  completedAt: string | number | null;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  audit?: InvocationAuditMetadata;
 }
 
 /**
  * Minimal duck-typed `AsyncTaskManager` contract the bridge depends on.
  *
- * This mirrors apcore-js, whose `submit` takes an options object and
- * whose `getStatus` / `listTasks` are async. It is intentionally TS-local:
- * apcore-python and apcore-rust still expose positional `context` and sync
- * reads, so their bridges keep their own manager shape. The cross-language
- * contract is the MCP `__apcore_task_*` envelope, not this interface.
+ * Host managers may return synchronous snapshots or promises, with ISO or epoch timestamps.
  */
 export interface AsyncTaskManagerLike {
   readonly supportsTaskAllocationCallback?: boolean;
@@ -110,28 +121,10 @@ export interface AsyncTaskManagerLike {
     inputs: Record<string, unknown>,
     opts?: { context?: unknown | null; onTaskAllocated?: (taskId: string) => void },
   ): Promise<string>;
-  getStatus(taskId: string): Promise<{
-    taskId: string;
-    moduleId: string;
-    status: string;
-    submittedAt: number;
-    startedAt: number | null;
-    completedAt: number | null;
-    result: Record<string, unknown> | null;
-    error: string | null;
-  } | null>;
-  getResult(taskId: string): Promise<Record<string, unknown>>;
-  cancel(taskId: string): Promise<boolean>;
-  listTasks(status?: string): Promise<Array<{
-    taskId: string;
-    moduleId: string;
-    status: string;
-    submittedAt: number;
-    startedAt: number | null;
-    completedAt: number | null;
-    result: Record<string, unknown> | null;
-    error: string | null;
-  }>>;
+  getStatus(taskId: string): ManagerTaskInfo | null | undefined | Promise<ManagerTaskInfo | null | undefined>;
+  getResult?(taskId: string): Promise<Record<string, unknown>>;
+  cancel(taskId: string): boolean | Promise<boolean>;
+  listTasks(status?: string): ManagerTaskInfo[] | Promise<ManagerTaskInfo[]>;
   shutdown?(): Promise<void>;
 }
 
@@ -589,6 +582,7 @@ export class AsyncTaskBridge {
     args: Record<string, unknown>,
     context?: unknown | null,
     callbackSessionKey?: string,
+    onAudit?: (metadata: InvocationAuditMetadata) => void,
   ): Promise<Record<string, unknown>> {
     switch (toolName) {
       case META_TOOL_NAMES.SUBMIT: {
@@ -676,7 +670,8 @@ export class AsyncTaskBridge {
             isError: true,
           };
         }
-        const projection = this._projectTaskInfo(info);
+        const projection = this._projectTaskInfo(info, onAudit === undefined);
+        if (info.audit) onAudit?.(info.audit);
         // [A-D-025] Inline result on terminal completed status — even
         // when info.result is null/undefined (Python always inlines;
         // pre-fix TS only inlined when truthy, silently dropping `null`).
@@ -862,30 +857,23 @@ export class AsyncTaskBridge {
     return binding.state === "published" && binding.owner === owner && this._canDisclose(info.moduleId, context);
   }
 
-  private _projectTaskInfo(info: {
-    taskId: string;
-    moduleId: string;
-    status: string;
-    submittedAt: number;
-    startedAt: number | null;
-    completedAt: number | null;
-    result: Record<string, unknown> | null;
-    error: string | null;
-  }): TaskInfoProjection {
+  private _projectTaskInfo(info: ManagerTaskInfo, includeAudit = true): TaskInfoProjection {
+    const timestamp = (value: string | number | null): number | null =>
+      typeof value === "string" ? Date.parse(value) / 1000 : value;
     return {
       task_id: info.taskId,
       module_id: info.moduleId,
       status: info.status,
-      submitted_at: info.submittedAt,
-      started_at: info.startedAt,
-      completed_at: info.completedAt,
+      submitted_at: info.submittedAt ?? Date.parse(info.createdAt ?? "") / 1000,
+      started_at: timestamp(info.startedAt),
+      completed_at: timestamp(info.completedAt),
+      ...(includeAudit && info.audit ? { metadata: { apcore: info.audit } } : {}),
     };
   }
 }
 
 /**
- * Factory that dynamically imports apcore-js's `AsyncTaskManager` and wraps
- * it in an `AsyncTaskBridge`. Returns null when apcore-js is unavailable.
+ * Create a bridge with an owned Kit Runtime task manager.
  */
 export async function createAsyncTaskBridge(
   executor: unknown,
@@ -906,6 +894,7 @@ export async function createAsyncTaskBridge(
   try {
     const manager = new AsyncTaskManager(executor as never, {
       maxConcurrent: options?.maxConcurrent ?? 10,
+      maxTasks: options?.maxTasks,
     }) as unknown as AsyncTaskManagerLike;
     // Pass the executor through so `__apcore_module_preview` can drive
     // `executor.validate()` (apcore PROTOCOL_SPEC §5.6).

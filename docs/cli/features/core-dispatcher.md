@@ -319,7 +319,11 @@ Logic steps:
    h. Call `format_output(result, ctx)` to write to stdout.
    i. Exit with code 0.
 6. On `Executor` error: catch, write error to stderr, audit log with `"error"`, exit with mapped error code.
-7. On `KeyboardInterrupt`: write "Execution cancelled." to stderr, exit 130.
+7. On `KeyboardInterrupt`: settle Core's invocation audit and exit 130. When Core provides recovery data, include it in the error output.
+
+Governed executions include Core's structured recovery data under `recovery` in the JSON error envelope. When a `fail_open` invocation succeeds after an audit write fails, stdout keeps the normal result and stderr receives a separate JSON line under `audit_diagnostic`.
+
+The Rust standalone CLI runs discovered filesystem executables inside the governed invocation. Core validates the arguments and settles approval and audit reservation before the process starts. Filesystem scripts use the normal execution path. The explicit sandbox option requires a governed subprocess host.
 8. Append all generated Click options to `command.params`.
 9. Return the command.
 

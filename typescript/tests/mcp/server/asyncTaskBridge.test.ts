@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { elicit, MCP_ELICIT_KEY, MCP_PROGRESS_KEY, reportProgress } from "../../../src/mcp/helpers.js";
 import {
   AsyncTaskBridge,
+  createAsyncTaskBridge,
   META_TOOL_NAMES,
   APCORE_META_TOOL_PREFIX,
   type AsyncTaskManagerLike,
@@ -44,6 +45,21 @@ describe("AsyncTaskBridge hint parity", () => {
 });
 
 describe("AsyncTaskBridge", () => {
+  it("enforces the configured admission cap independently of the running limit", async () => {
+    let finish!: () => void;
+    const work = new Promise<void>((resolve) => { finish = resolve; });
+    const bridge = await createAsyncTaskBridge(
+      { async callAsync() { await work; return {}; } },
+      { maxConcurrent: 2, maxTasks: 1 },
+    );
+    expect(bridge).not.toBeNull();
+    try {
+      await expect(bridge!.submit("demo.long_task", {})).resolves.toMatchObject({ status: "pending" });
+      await expect(bridge!.submit("demo.long_task", {})).rejects.toMatchObject({ code: "TASK_LIMIT_EXCEEDED" });
+    } finally {
+      finish();
+    }
+  });
   it("isAsyncModule detects metadata.async=true", () => {
     const bridge = new AsyncTaskBridge(buildManager());
     const descriptor = makeDescriptor({ metadata: { async: true } });

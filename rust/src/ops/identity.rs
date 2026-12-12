@@ -48,6 +48,14 @@ pub fn extract_caller_id(context: Option<&Context<Value>>) -> String {
     "@external".to_string()
 }
 
+pub(crate) fn extract_actor_id(context: Option<&Context<Value>>) -> String {
+    context
+        .and_then(|context| context.identity.as_ref())
+        .map(Identity::id)
+        .filter(|id| !id.is_empty())
+        .map_or_else(|| extract_caller_id(context), str::to_string)
+}
+
 fn is_sensitive_attr(name: &str) -> bool {
     let lower = name.to_lowercase();
     IDENTITY_SENSITIVE_SUBSTRINGS

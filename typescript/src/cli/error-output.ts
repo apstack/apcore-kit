@@ -8,7 +8,8 @@
  */
 
 import { inspect } from "node:util";
-import { exitCodeForError } from "./errors.js";
+import { auditRecoveryToDetails, type AuditRecoveryPayload } from "apcore-js";
+import { EXIT_CODES, exitCodeForError } from "./errors.js";
 import { exitWith } from "./exit.js";
 import type { ModuleErrorContext, ModuleResultOptions } from "./main.js";
 
@@ -34,6 +35,7 @@ export function resolveModuleError(
   moduleId: string,
   exitCodes: ModuleResultOptions["exitCodes"],
   requireNonZero = false,
+  audit?: AuditRecoveryPayload | null,
 ): ModuleErrorContext {
   const value = error as { code?: unknown } | null;
   const code = typeof value?.code === "string" ? value.code : null;
@@ -42,22 +44,51 @@ export function resolveModuleError(
     : undefined;
   const usableOverride = mapped !== undefined &&
     (!requireNonZero || (Number.isInteger(mapped) && mapped > 0 && mapped <= 255));
-  return { error, code, moduleId, exitCode: usableOverride ? mapped : exitCodeForError(error) };
+  const defaultCode = audit?.moduleOutcome === "cancelled" ? EXIT_CODES.KEYBOARD_INTERRUPT : exitCodeForError(error);
+  return { error, code, moduleId, exitCode: usableOverride ? mapped : defaultCode };
 }
 
 export async function reportModuleError(
   failure: ModuleErrorContext,
   options: ModuleResultOptions,
   format?: string,
+  audit?: AuditRecoveryPayload | null,
 ): Promise<void> {
   await options.onError?.(failure);
   const output = resolveErrorStream(options.errorStream);
+  if (audit) {
+    const code = failure.code ?? "MODULE_EXECUTE_ERROR";
+    const message = auditMessage(audit);
+    if (format === "json" || !process.stderr.isTTY) {
+      output.write(JSON.stringify({
+        error: true, code, message, exit_code: failure.exitCode, retryable: audit.retryable,
+        recovery: { ...auditRecoveryToDetails(audit), error_code: code },
+      }) + "\n");
+    } else {
+      output.write(`Error [${code}]: ${message}\n  Audit ID: ${audit.auditId}\n  Attempt ID: ${audit.attemptId}\n  Exit code: ${failure.exitCode}\n`);
+    }
+    if (output !== process.stderr) process.stderr.write(`${message} Audit ID: ${audit.auditId}\n`);
+    (options.exit ?? exitWith)(failure.exitCode);
+    return;
+  }
   if (format === "json" || !process.stderr.isTTY) {
     emitErrorJson(failure.error, failure.exitCode, output);
   } else {
     emitErrorTty(failure.error, failure.exitCode, output);
   }
   (options.exit ?? exitWith)(failure.exitCode);
+}
+
+function auditMessage(audit: AuditRecoveryPayload): string {
+  if (audit.auditStatus === "reservation_failed") return "Audit reservation failed before execution.";
+  if (audit.auditStatus === "recorded") return "Execution cancelled.";
+  return "Invocation audit failed. Reconcile the execution outcome without retrying this attempt.";
+}
+
+export function emitAuditDiagnostic(audit: AuditRecoveryPayload | null): void {
+  if (audit?.auditStatus === "dropped_fail_open") {
+    process.stderr.write(JSON.stringify({ audit_diagnostic: auditRecoveryToDetails(audit) }) + "\n");
+  }
 }
 
 export function policyErrorDiagnostic(error: unknown): { message: string; retryable: boolean } | undefined {

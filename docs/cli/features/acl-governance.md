@@ -33,7 +33,7 @@ The `apcli` built-in group registers `system.control.*` modules (`enable`, `disa
 
 | Req ID | SRS Ref | Description |
 |--------|---------|-------------|
-| FR-14-01 | FR-ACL-001 | The CLI resolves an ACL root through the FE-07 4-tier precedence chain and attaches the loaded ACL via `Executor.set_acl()`. |
+| FR-14-01 | FR-ACL-001 | The CLI resolves an ACL root through the FE-07 4-tier precedence chain. A CLI-owned executor runs Governed Assembly Mode with the loaded ACL wrapped in `ACLAuthorizer`; a host-supplied executor must already carry its authorizer. |
 | FR-14-02 | FR-ACL-001 | A missing or empty ACL root attaches nothing; enforcement stays off and no default-deny ACL is synthesized. |
 | FR-14-03 | FR-ACL-002 | `apcli acl list` renders the attached rule set and its `default_effect`. |
 | FR-14-04 | FR-ACL-003 | `apcli acl check <TARGET>` evaluates a simulated call through `ACL.check_access()` and reports both axes (access, approval). |
@@ -123,7 +123,7 @@ Algorithm:
 1. If the resolved path does not exist → attach nothing. Return `None`. **This is a hard invariant** (PROTOCOL_SPEC §6.1 missing-path rule): the CLI MUST NOT synthesize an empty ACL, because an empty ACL with `default_effect: deny` denies every call in every project that lacks an `acl/` directory.
 2. If the path is a directory → load `<root>/global_acl.yaml`. If that file is absent → attach nothing, return `None`.
 3. If the path is a file → load it directly.
-4. On success, call `executor.set_acl(acl)`.
+4. On success, wrap the ACL in `ACLAuthorizer` and install it on the CLI-owned governed executor. A host-supplied executor is never mutated.
 
 Attachment is skipped when the caller supplied its own executor **and** did not pass an explicit `acl=`. An embedded host that constructed its own `Executor` owns its own governance; silently attaching a CLI-discovered ACL over the host's configuration would change enforcement behind the host's back. An explicit `acl=` is an instruction and is always honoured.
 
@@ -393,7 +393,7 @@ Attaching an ACL makes three previously-inert code paths live. None of them requ
 
 - **`apcli validate` / `--dry-run`.** The `acl` preflight row (`docs/features/usability-enhancements.md` §3.1) begins reporting real verdicts, and a denial exits `77` via the existing cascade. An ACL denial also suppresses module-level `preflight()`/`preview()` introspection, so `predicted_changes` is empty for a denied caller — correct, and already handled since the CLI reads only `valid`/`checks`/`requires_approval`.
 - **Approval gate union.** Since apcore 0.28.0 the gate fires on the union of the module annotation, an ACL rule carrying `approval: required`, and `gate_destructive`. With an ACL attached, a module annotated `requires_approval: false` can now legitimately route to `CliApprovalHandler`. This path is already covered by each SDK's `acl-argument-scoped-approval` regression test.
-- **Strategy skipping.** `--strategy internal|testing|minimal` removes the `acl_check` step. The existing `testing` banner already warns that ACL and approval checks are skipped; §6 extends that warning to `internal` and `minimal` when an ACL is attached, because silently bypassing a *configured* ACL is a materially different event from bypassing an absent one.
+- **Strategy skipping in compatibility mode.** `--strategy internal|testing|minimal` can omit the `acl_check` step. When a compatibility executor uses one of those strategies with an ACL attached, the CLI warns as described in §6.2. Governed execution applies its fixed authorization pipeline.
 
 ### 4.10 Every execution path MUST be gated
 
@@ -473,13 +473,13 @@ This is a cross-SDK map change of the kind the v0.11.0 audit caught for `DEPENDE
 
 ### 6.2 Strategy bypass warning
 
-When an ACL is attached and the selected strategy omits `acl_check`, the CLI emits to stderr:
+When a host-supplied compatibility executor has an ACL attached and the selected strategy omits `acl_check`, the CLI emits to stderr:
 
 ```
 ⚠ Using '{strategy}' strategy — the configured ACL is not enforced.
 ```
 
-The existing `testing` banner is extended to `internal` and `minimal` and reworded to say *configured*, because bypassing a real rule set is not the same event as running with no rules at all.
+This warning applies to `internal`, `testing`, and `minimal` in compatibility mode. The standalone Rust CLI uses the configured Kit ACL through the governed authorizer even when the caller requests one of these strategies. Its `apcli acl` commands inspect the same rule set.
 
 ---
 
@@ -521,12 +521,12 @@ The existing `testing` banner is extended to `internal` and `minimal` and reword
 | T-ACL-22 | `apcli exec` a module denied by ACL | Exit 77, error names the module. |
 | T-ACL-23 | `apcli validate` (dry-run) a module denied by ACL | `acl` check row `passed: false`; exit 77. |
 | T-ACL-24 | ACL rule `approval: required` on a module annotated `requires_approval: false` | Routed to `CliApprovalHandler`; discriminating case: handler refuses, non-TTY, call denied. |
-| T-ACL-25 | `--strategy testing` with an ACL attached | Stderr warns the *configured* ACL is not enforced. |
+| T-ACL-25 | `--strategy testing` with an ACL attached | A compatibility executor warns if its strategy omits the ACL gate. The standalone Rust CLI still enforces the ACL. |
 | T-ACL-26 | `acl.audit.enabled: true`, run a denied call | One `AuditEntry` in the audit log with `decision: deny`, all 13 fields. |
 | T-ACL-27 | `acl.audit.include_denied: false`, run a denied call and an allowed call | The **deny** entry is absent; the allow entry is written. |
 | T-ACL-27a | `acl.audit.enabled: false` | No audit callback installed and **no rebuild** — the ACL from `ACL.load` is attached directly; no ACL entries written for either outcome. |
 | T-ACL-27b | **`default_effect: allow` in the ACL file, with `acl.audit.enabled: true`** | The attached ACL's `default_effect` is still `allow`, and a call matching no rule is **permitted**. **Discriminating for §4.8 requirement 1** — a rebuild passing a literal `"deny"` inverts this silently, and every test using a `deny`-defaulted file passes against that defect. |
-| T-ACL-27c | Embedder supplies its own ACL via `create_cli(acl=…)` with auditing enabled | The supplied ACL is attached **unchanged** — not rebuilt, retains `reload()`, and carries no CLI audit callback. Assert reference identity where the language permits it (Python `is`, TypeScript `toBe`); in Rust `Executor::set_acl` takes ownership and re-wraps in a fresh `Arc`, so the pointer changes in *every* implementation and identity is not expressible — assert the three named observables on the instance recovered from the executor instead, paired with a discriminating case showing the CLI's own load path *does* install a callback. |
+| T-ACL-27c | Embedder supplies its own ACL via `create_cli(acl=…)` with a legacy executor | The CLI rejects the ACL with `ACL_RULE_ERROR` (exit 47) instead of mutating the host executor. Governance must be configured on the supplied executor before `create_cli()`. |
 | T-ACL-28 | Embedded host supplies its own `executor` and no `acl=` | CLI does not attach an ACL over the host's configuration. |
 | T-ACL-29 | Embedded host supplies its own `executor` **and** `acl=` | CLI attaches the explicitly-passed ACL. |
 | T-ACL-30 | Exit-code maps extracted programmatically from all three SDKs | `ACL_RULE_ERROR -> 47` present in all three; 0 divergent keys. |

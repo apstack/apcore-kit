@@ -27,7 +27,7 @@ To preserve the old Rust Toolkit defaults, enable `http-proxy` and `device-auth`
 The command names `apcore-mcp`, `apcore-a2a`, and `apcore-cli` carry over. Install each replacement in a fresh virtual environment or command prefix to prevent the old and new packages from competing for the same executable. For example:
 
 ```sh
-cargo install apcore-kit --locked --features mcp --bin apcore-mcp
+cargo install apcore-kit --locked --features mcp-host --bin apcore-mcp
 npm exec --package apcore-kit -- apcore-mcp --help
 ```
 

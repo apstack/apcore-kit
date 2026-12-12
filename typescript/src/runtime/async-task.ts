@@ -1,51 +1,138 @@
-/**
- * AsyncTaskManager for background module execution in `apcore-kit/runtime`.
- */
+/** Background module execution and asynchronous task persistence. */
 
-import crypto from "node:crypto";
-import { ACLDeniedError, CancelToken, Context, TaskLimitExceededError } from "apcore-js";
+import { randomUUID } from 'node:crypto';
+import {
+  ACLDeniedError,
+  Context,
+  ErrorCodes,
+  Executor,
+  InvalidInputError,
+  ModuleError,
+  type CancelToken,
+} from 'apcore-js';
+import { TaskLimitExceededError } from './errors.js';
+import { invocationAuditMetadata, type InvocationAuditMetadata } from '../internal/audit-metadata.js';
+import { waitForBackoff } from './backoff.js';
 
 export enum TaskStatus {
-  PENDING = "pending",
-  RUNNING = "running",
-  COMPLETED = "completed",
-  FAILED = "failed",
-  CANCELLED = "cancelled",
+  PENDING = 'pending',
+  RUNNING = 'running',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
+  CANCELLED = 'cancelled',
 }
+
+const TERMINAL_STATUSES = new Set([TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]);
 
 export interface TaskInfo {
   readonly taskId: string;
   readonly moduleId: string;
-  readonly ownerCallerId: string | null;
-  status: TaskStatus;
-  readonly createdAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
-  result: Record<string, unknown> | null;
-  error: string | null;
+  readonly status: TaskStatus;
+  readonly ownerCallerId?: string | null;
+  readonly audit?: InvocationAuditMetadata;
+  readonly submittedAt: number;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly result: Record<string, unknown> | null;
+  readonly error: string | null;
+  readonly retryCount: number;
+  readonly maxRetries: number;
 }
 
+/**
+ * Pluggable task storage backend.
+ *
+ * Spec D-17 (apcore v0.22.0): every method MUST be asynchronous so that
+ * Redis-, SQL-, and other I/O-backed stores can be plugged in without
+ * blocking the event loop. `InMemoryTaskStore` exposes async signatures
+ * even though its operations are CPU-only — uniform shape lets stores
+ * compose generically. Supersedes the partially-sync contract that
+ * existed in apcore-typescript through v0.21.x.
+ */
 export interface TaskStore {
-  set(task: TaskInfo): void;
-  get(taskId: string): TaskInfo | undefined;
-  delete(taskId: string): boolean;
-  values(): IterableIterator<TaskInfo>;
+  save(task: TaskInfo): Promise<void>;
+  get(taskId: string): Promise<TaskInfo | null>;
+  list(status?: TaskStatus): Promise<TaskInfo[]>;
+  delete(taskId: string): Promise<void>;
+  listExpired(beforeTimestamp: number): Promise<TaskInfo[]>;
 }
 
 export class InMemoryTaskStore implements TaskStore {
-  private readonly _tasks = new Map<string, TaskInfo>();
-  set(task: TaskInfo): void {
-    this._tasks.set(task.taskId, task);
+  private readonly _data: Map<string, TaskInfo> = new Map();
+
+  async save(task: TaskInfo): Promise<void> {
+    this._data.set(task.taskId, task);
   }
-  get(taskId: string): TaskInfo | undefined {
-    return this._tasks.get(taskId);
+
+  async get(taskId: string): Promise<TaskInfo | null> {
+    return this._data.get(taskId) ?? null;
   }
-  delete(taskId: string): boolean {
-    return this._tasks.delete(taskId);
+
+  async list(status?: TaskStatus): Promise<TaskInfo[]> {
+    const all = [...this._data.values()];
+    return status ? all.filter(t => t.status === status) : all;
   }
-  values(): IterableIterator<TaskInfo> {
-    return this._tasks.values();
+
+  async delete(taskId: string): Promise<void> {
+    this._data.delete(taskId);
   }
+
+  async listExpired(beforeTimestamp: number): Promise<TaskInfo[]> {
+    return [...this._data.values()].filter(
+      t => TERMINAL_STATUSES.has(t.status) && t.completedAt !== null && t.completedAt < beforeTimestamp,
+    );
+  }
+}
+
+export class TaskRetryConfig {
+  readonly maxRetries: number;
+  readonly retryDelayMs: number;
+  readonly backoffMultiplier: number;
+  readonly maxRetryDelayMs: number;
+
+  constructor(options: {
+    maxRetries?: number;
+    retryDelayMs?: number;
+    backoffMultiplier?: number;
+    maxRetryDelayMs?: number;
+  } = {}) {
+    this.maxRetries = options.maxRetries ?? 0;
+    this.retryDelayMs = options.retryDelayMs ?? 1000;
+    this.backoffMultiplier = options.backoffMultiplier ?? 2;
+    this.maxRetryDelayMs = options.maxRetryDelayMs ?? 60_000;
+    if (!Number.isSafeInteger(this.maxRetries) || this.maxRetries < 0) {
+      throw new InvalidInputError("maxRetries must be a non-negative integer");
+    }
+    if (![this.retryDelayMs, this.backoffMultiplier, this.maxRetryDelayMs].every(
+      (value) => Number.isFinite(value) && value >= 0,
+    ) || this.maxRetryDelayMs > 2_147_483_647) {
+      throw new InvalidInputError("Invalid task retry backoff");
+    }
+  }
+
+  computeDelayMs(attempt: number): number {
+    if (this.retryDelayMs === 0) return 0;
+    return Math.min(this.retryDelayMs * this.backoffMultiplier ** attempt, this.maxRetryDelayMs);
+  }
+}
+
+export interface TaskSubmitOptions {
+  context?: Context | null;
+  onTaskAllocated?: (taskId: string) => void;
+  retry?: TaskRetryConfig;
+}
+
+export interface ReaperHandle {
+  stop(): Promise<void>;
+}
+
+interface InternalTask {
+  cancelled: boolean;
+  // D-18 (apcore v0.22.0): the same CancelToken is wired into the per-attempt
+  // child Context so `cancel()` produces a real AbortSignal abort at the next
+  // Web-API await point inside the executing module — not merely a cooperative
+  // flag.
+  cancelToken: CancelToken;
 }
 
 export interface ExecutorProtocol {
@@ -57,163 +144,633 @@ export interface ExecutorProtocol {
 }
 
 export interface AsyncTaskManagerOptions {
-  maxConcurrent?: number;
   store?: TaskStore;
+  maxConcurrent?: number;
+  maxTasks?: number;
 }
 
-function bindCancelToken(base: Context | undefined, token: CancelToken): Context {
-  if (!base) {
-    return new Context(
-      crypto.randomUUID().replace(/-/g, ""),
-      null,
-      [],
-      null,
-      null,
-      null,
-      {},
-      token,
-    );
-  }
-  return new Context(
-    base.traceId,
-    base.callerId,
-    [...(base.callChain ?? [])],
-    base.executor,
-    base.identity,
-    base.redactedInputs,
-    base.data,
-    token,
-    base.services,
-    base.globalDeadline,
-    base.redactedOutput,
-    base.idempotencyKey,
-    base.clock,
-  );
-}
-
+/**
+ * Manages background execution of modules via Promises.
+ *
+ * Uses a simple counter-based concurrency limiter instead of a semaphore.
+ */
 export class AsyncTaskManager {
-  private readonly _executor: ExecutorProtocol;
-  private readonly _maxConcurrent: number;
-  private readonly _store: TaskStore;
-  private readonly _tokens = new Map<string, CancelToken>();
-  private _activeCount = 0;
-
-  /** Core contract flag: scoped task ownership can be tracked per caller. */
   readonly supportsTaskAllocationCallback = true;
+  /** Whether the task store was created exclusively for this manager. */
+  readonly ownsPrivateTaskStore: boolean;
+  private readonly _executor: ExecutorProtocol;
+  private readonly _store: TaskStore;
+  private readonly _maxConcurrent: number;
+  private readonly _maxTasks: number;
+  private readonly _internal: Map<string, InternalTask> = new Map();
+  private readonly _workers: Set<Promise<void>> = new Set();
+  private readonly _taskTransitions = new Map<string, Promise<void>>();
+  private readonly _pendingTerminals = new Map<string, TaskInfo>();
+  private _runningCount: number = 0;
+  private readonly _waitQueue: Array<() => void> = [];
+  private _reaper: ReaperHandle | null = null;
+  private _closed = false;
+  /**
+   * Admission serializer for {@link submit} (mirrors apcore-python's
+   * `_admission_lock` and apcore-rust's `admission_lock`). A single-threaded
+   * event loop needs no mutex primitive — chaining the critical section onto
+   * one promise is enough to make "count the active tasks, then persist the
+   * PENDING record" atomic with respect to other submits.
+   */
+  private _admitChain: Promise<unknown> = Promise.resolve();
 
-  constructor(executor: ExecutorProtocol, options: AsyncTaskManagerOptions = {}) {
-    this._executor = executor;
-    this._maxConcurrent = options.maxConcurrent ?? 100;
-    this._store = options.store ?? new InMemoryTaskStore();
+  constructor(executor: ExecutorProtocol, options?: AsyncTaskManagerOptions);
+  constructor(options: AsyncTaskManagerOptions & { executor: ExecutorProtocol });
+  constructor(
+    executorOrOptions: ExecutorProtocol | (AsyncTaskManagerOptions & { executor: ExecutorProtocol }),
+    options: AsyncTaskManagerOptions = {},
+  ) {
+    const opts = 'executor' in executorOrOptions ? executorOrOptions : options;
+    this._executor = 'executor' in executorOrOptions ? executorOrOptions.executor : executorOrOptions;
+    this.ownsPrivateTaskStore = opts.store == null;
+    this._store = opts.store ?? new InMemoryTaskStore();
+    this._maxConcurrent = opts.maxConcurrent ?? 100;
+    this._maxTasks = opts.maxTasks ?? 1000;
+    if (![this._maxConcurrent, this._maxTasks].every(value => Number.isSafeInteger(value) && value > 0)) {
+      throw new InvalidInputError('maxConcurrent and maxTasks must be positive integers');
+    }
   }
 
-  /** Task store shared with aliases; private only when this manager created it. */
   get store(): TaskStore {
     return this._store;
   }
 
-  get ownsPrivateTaskStore(): boolean {
-    return this._store instanceof InMemoryTaskStore;
-  }
-
-  /** Snapshot of every task currently retained by the store. */
-  listTasks(): TaskInfo[] {
-    return [...this._store.values()];
-  }
-
+  /**
+   * Submit a module for background execution.
+   *
+   * Returns the generated task_id. Async to satisfy the cross-SDK protocol contract.
+   */
   async submit(
     moduleId: string,
-    inputs?: Record<string, unknown>,
-    contextOrOptions?: Context | { context?: Context; onTaskAllocated?: (taskId: string) => void },
+    inputs: Record<string, unknown> = {},
+    contextOrOptions?: Context | TaskSubmitOptions,
   ): Promise<string> {
-    const options =
-      contextOrOptions && typeof contextOrOptions === "object" && !("traceId" in contextOrOptions)
-        ? (contextOrOptions as { context?: Context; onTaskAllocated?: (taskId: string) => void })
-        : undefined;
-    const context = options ? options.context : (contextOrOptions as Context | undefined);
-    if (this._activeCount >= this._maxConcurrent) {
-      throw new TaskLimitExceededError(this._maxConcurrent, {
-        details: { active_count: this._activeCount },
-      });
-    }
-    const taskId = `task-${crypto.randomUUID()}`;
-    const ownerCallerId = context?.callerId ?? context?.identity?.id ?? null;
+    const opts = contextOrOptions && !('traceId' in contextOrOptions) ? contextOrOptions : undefined;
+    const context = contextOrOptions && 'traceId' in contextOrOptions ? contextOrOptions : opts?.context;
+    const taskId = `task-${randomUUID()}`;
+    const retry = opts?.retry ?? null;
     const info: TaskInfo = {
       taskId,
       moduleId,
-      ownerCallerId,
+      ownerCallerId: context?.callerId ?? context?.identity?.id ?? null,
       status: TaskStatus.PENDING,
-      createdAt: new Date().toISOString(),
+      submittedAt: Date.now() / 1000,
       startedAt: null,
       completedAt: null,
       result: null,
       error: null,
+      retryCount: 0,
+      maxRetries: retry?.maxRetries ?? 0,
     };
-    const token = context?.cancelToken ? context.cancelToken.derive() : new CancelToken();
-    this._tokens.set(taskId, token);
-    this._store.set(info);
-    options?.onTaskAllocated?.(taskId);
-    this._activeCount++;
 
-    const runCtx = bindCancelToken(context, token);
-    void (async () => {
-      try {
-        if (token.isCancelled) {
-          info.status = TaskStatus.CANCELLED;
-          info.completedAt = new Date().toISOString();
-          return;
-        }
-        info.status = TaskStatus.RUNNING;
-        info.startedAt = new Date().toISOString();
-        const res = await this._executor.callAsync(moduleId, inputs ?? {}, runCtx);
-        if (token.isCancelled) {
-          info.status = TaskStatus.CANCELLED;
-        } else {
-          info.status = TaskStatus.COMPLETED;
-          info.result = res;
-        }
-      } catch (err) {
-        if (token.isCancelled) {
-          info.status = TaskStatus.CANCELLED;
-        } else {
-          info.status = TaskStatus.FAILED;
-          info.error = err instanceof Error ? err.message : String(err);
-        }
-      } finally {
-        info.completedAt = new Date().toISOString();
-        this._tokens.delete(taskId);
-        this._activeCount = Math.max(0, this._activeCount - 1);
+    // Check capacity and persist the PENDING record atomically. Both steps
+    // await, and without the admission serializer a second submit interleaves
+    // between them: at `maxTasks: 1` with an empty store, two concurrent
+    // submits both observed active=0 and both persisted, leaving two PENDING
+    // tasks under a cap of one and never raising TaskLimitExceededError.
+    // apcore-python holds `_admission_lock` across the same pair and
+    // apcore-rust holds `admission_lock`.
+    //
+    // A-D-AT-01 (apcore v0.22.0): max_tasks counts active (PENDING|RUNNING)
+    // tasks only — completed/failed/cancelled tasks remain in `_internal` for
+    // bookkeeping but must not count toward the live concurrency cap. Mirrors
+    // Python `_ACTIVE_STATUSES` filter.
+    await this._admit(async () => {
+      if (this._closed) throw new InvalidInputError("Task manager is shut down");
+      const active = await this._countActiveTasks();
+      if (active >= this._maxTasks) {
+        throw new TaskLimitExceededError(this._maxTasks);
       }
-    })();
+      opts?.onTaskAllocated?.(taskId);
+      try {
+        await this._store.save(info);
+      } catch (error) {
+        try { await this._store.delete(taskId); } catch { /* preserve the admission failure */ }
+        throw error;
+      }
 
+      const scope = (context ?? Context.create()).deriveCancellationScope();
+      const internal: InternalTask = { cancelled: false, cancelToken: scope.cancelToken };
+      this._internal.set(taskId, internal);
+      this._enqueue(taskId, moduleId, inputs, scope.context, retry, internal, scope.dispose);
+    });
     return taskId;
   }
 
-  getStatus(taskId: string, callerId?: string | null): TaskInfo | undefined {
-    const info = this._store.get(taskId);
-    if (!info) return undefined;
-    if (callerId !== undefined && callerId !== null && info.ownerCallerId !== null && info.ownerCallerId !== callerId) {
-      throw new ACLDeniedError(callerId, info.moduleId, {
-        details: { task_id: taskId, reason: `Caller '${callerId}' does not own task '${taskId}'` },
-      });
+  /**
+   * Return the TaskInfo for a task, or null if not found.
+   */
+  async getStatus(taskId: string, callerId?: string | null): Promise<TaskInfo | null> {
+    if (this._pendingTerminals.has(taskId)) {
+      await this._transition(taskId, () => this._flushTerminal(taskId));
     }
-    return Object.freeze({ ...info });
+    const info = await this._store.get(taskId);
+    if (!info) return null;
+    this._assertOwner(info, callerId);
+    return { ...info };
   }
 
-  cancel(taskId: string, callerId?: string | null): boolean {
-    const info = this._store.get(taskId);
-    if (info && callerId !== undefined && callerId !== null && info.ownerCallerId !== null && info.ownerCallerId !== callerId) {
+  /**
+   * Return the result of a completed task.
+   *
+   * Throws if the task is not found or not in COMPLETED status.
+   */
+  async getResult(taskId: string, callerId?: string | null): Promise<Record<string, unknown>> {
+    const info = await this.getStatus(taskId, callerId);
+    if (!info) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    if (info.status !== TaskStatus.COMPLETED) {
+      throw new Error(`Task ${taskId} is not completed (status=${info.status})`);
+    }
+    return info.result!;
+  }
+
+  /**
+   * Cancel a running or pending task.
+   *
+   * Returns true if the task was successfully marked as cancelled.
+   *
+   * D-18 (v0.22.0): calling `cancel()` aborts the running executor invocation
+   * via the CancelToken's underlying AbortSignal — modules performing standard
+   * Web-API I/O (`fetch`, `setTimeout`, Web Streams) participate in real abort.
+   */
+  async cancel(taskId: string, callerId?: string | null): Promise<boolean> {
+    return this._transition(taskId, async () => {
+      let info = await this._store.get(taskId);
+      if (info) this._assertOwner(info, callerId);
+      if (this._pendingTerminals.has(taskId)) {
+        try {
+          await this._flushTerminal(taskId);
+        } catch {
+          // Cancellation can proceed if the store can commit it.
+        }
+        info = await this._store.get(taskId);
+        if (info) this._assertOwner(info, callerId);
+      }
+      if (!info || (info.status !== TaskStatus.PENDING && info.status !== TaskStatus.RUNNING)) {
+        this._pendingTerminals.delete(taskId);
+        return false;
+      }
+
+      // Commit the cancellation before stopping the worker. If the store
+      // rejects the write, the worker can still publish its terminal result.
+      await this._store.save({ ...info, status: TaskStatus.CANCELLED, completedAt: Date.now() / 1000 });
+      this._pendingTerminals.delete(taskId);
+
+      // Shared stores can hold active tasks with no local worker to signal.
+      const internal = this._internal.get(taskId);
+      if (internal) {
+        internal.cancelled = true;
+        internal.cancelToken.cancel();
+      }
+
+      return true;
+    });
+  }
+
+  private _assertOwner(info: TaskInfo, callerId?: string | null): void {
+    if (callerId != null && info.ownerCallerId != null && info.ownerCallerId !== callerId) {
       throw new ACLDeniedError(callerId, info.moduleId, {
-        details: { task_id: taskId, reason: `Caller '${callerId}' does not own task '${taskId}'` },
+        details: { task_id: info.taskId, reason: `Caller '${callerId}' does not own task '${info.taskId}'` },
       });
     }
-    const token = this._tokens.get(taskId);
-    if (!token) return false;
-    token.cancel("caller_cancelled");
-    if (info && info.status === TaskStatus.PENDING) {
-      info.status = TaskStatus.CANCELLED;
-      info.completedAt = new Date().toISOString();
-    }
-    return true;
   }
+
+  /**
+   * Return all tasks, optionally filtered by status.
+   */
+  async listTasks(status?: string): Promise<TaskInfo[]> {
+    const items = await this._store.list(status as TaskStatus | undefined);
+    this._retryPendingTerminals();
+    return items.map(t => ({ ...t }));
+  }
+
+  /**
+   * Remove terminal-state tasks older than maxAgeSeconds seconds.
+   *
+   * Returns the number of tasks removed.
+   */
+  async cleanup(maxAgeSeconds: number = 3600): Promise<number> {
+    if (!Number.isFinite(maxAgeSeconds) || maxAgeSeconds < 0) {
+      throw new InvalidInputError("maxAgeSeconds must be finite and non-negative");
+    }
+    const threshold = Date.now() / 1000 - maxAgeSeconds;
+    let removed = 0;
+
+    for (const task of await this.listTasks()) {
+      if (!TERMINAL_STATUSES.has(task.status)) continue;
+      const refTime = task.completedAt ?? task.submittedAt;
+      if (refTime <= threshold) {
+        await this._store.delete(task.taskId);
+        this._internal.delete(task.taskId);
+        removed++;
+      }
+    }
+
+    return removed;
+  }
+
+  /**
+   * Cancel all pending and running tasks and wait for them to settle.
+   */
+  async shutdown(): Promise<void> {
+    this._closed = true;
+    // Stop the reaper BEFORE anything else, matching apcore-python
+    // (`await self.stop_reaper()`) and apcore-rust (`self.stop_reaper()`), both
+    // of which do it as their first statement. This used to run after the
+    // cancellations had settled, which leaks no timer — the throw comes later —
+    // but does leave a sweep able to fire *during* the cancel loop and delete
+    // records the loop is walking. The window is real whenever shutdown is slow:
+    // a remote store, a large task set, or D-122's best-effort loop grinding
+    // through a backend that is failing every write.
+    if (this._reaper) {
+      await this._reaper.stop();
+    }
+    await this._admitChain;
+
+    // Physical workers remain owned even after terminal records are reclaimed.
+    const workers = [...this._workers];
+    for (const internal of this._internal.values()) {
+      internal.cancelled = true;
+      internal.cancelToken.cancel();
+    }
+    const cancels: Promise<boolean>[] = [];
+    let listFailure: { error: unknown } | undefined;
+    try {
+      for (const task of await this._store.list()) {
+        if (task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING) {
+          cancels.push(this.cancel(task.taskId));
+        }
+      }
+    } catch (error) {
+      listFailure = { error };
+    }
+    const outcomes = await Promise.allSettled(cancels);
+    await Promise.allSettled(workers);
+    const failedCancel = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (listFailure !== undefined) throw listFailure.error;
+    if (failedCancel?.status === 'rejected') throw failedCancel.reason;
+  }
+
+  /**
+   * Run `critical` with exclusive access to the submit admission section.
+   *
+   * Each call chains onto the previous one, so the check-then-save pair runs
+   * to completion before the next submit starts its own check. A rejected
+   * critical section (typically {@link TaskLimitExceededError}) must not
+   * poison the chain for later submits, so the chain itself continues from a
+   * settled promise whose outcome is discarded — the rejection is still
+   * delivered to this caller through the returned promise.
+   */
+  private _admit<T>(critical: () => Promise<T>): Promise<T> {
+    const run = this._admitChain.then(critical, critical);
+    this._admitChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Serialize read/check/write transitions for one task in this manager. */
+  private _transition<T>(taskId: string, transition: () => Promise<T>): Promise<T> {
+    const run = (this._taskTransitions.get(taskId) ?? Promise.resolve()).then(transition);
+    const release = (): void => {
+      if (this._taskTransitions.get(taskId) === tail) this._taskTransitions.delete(taskId);
+    };
+    const tail = run.then(release, release);
+    this._taskTransitions.set(taskId, tail);
+    return run;
+  }
+
+  /** Retry a transient write without replaying the module invocation. */
+  private _saveRunnerState(
+    taskId: string,
+    internal: InternalTask,
+    update: (current: TaskInfo) => TaskInfo,
+  ): Promise<TaskInfo | null> {
+    return this._transition(taskId, async () => {
+      if (internal.cancelled) return null;
+      // Re-read for changes submitted by other managers. A shared backend
+      // would need conditional writes to serialize across manager instances.
+      const current = await this._store.get(taskId);
+      if (internal.cancelled || current === null || TERMINAL_STATUSES.has(current.status)) return null;
+      const info = update(current);
+      try {
+        await this._store.save(info);
+      } catch {
+        const latest = await this._store.get(taskId);
+        if (internal.cancelled || latest === null || TERMINAL_STATUSES.has(latest.status)) return null;
+        await this._store.save(info);
+      }
+      return internal.cancelled ? null : info;
+    });
+  }
+
+  private async _recordRunnerFailure(taskId: string, internal: InternalTask, error: unknown): Promise<void> {
+    try {
+      await this._saveRunnerState(taskId, internal, (current) => ({
+        ...current,
+        status: TaskStatus.FAILED,
+        completedAt: Date.now() / 1000,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    } catch (storeError) {
+      console.warn(`[apcore:async-task] Could not persist failure for '${taskId}':`, storeError);
+    }
+  }
+
+  /** Retain a completed attempt's result across store errors. */
+  private async _publishTerminal(info: TaskInfo, internal: InternalTask): Promise<void> {
+    await this._transition(info.taskId, async () => {
+      if (internal.cancelled && !(info.status === TaskStatus.CANCELLED && info.audit)) return;
+      this._pendingTerminals.set(info.taskId, info);
+      try {
+        try {
+          await this._flushTerminal(info.taskId);
+        } catch {
+          // The write may have committed despite the error. Re-read first.
+          await this._flushTerminal(info.taskId);
+        }
+      } catch {
+        // Keep the terminal snapshot for the next status or admission check.
+        console.warn(`[apcore:async-task] Terminal state for '${info.taskId}' is awaiting persistence`);
+      }
+    });
+  }
+
+  private async _flushTerminal(taskId: string): Promise<void> {
+    const pending = this._pendingTerminals.get(taskId);
+    if (pending === undefined) return;
+    const current = await this._store.get(taskId);
+    if (current !== null && !TERMINAL_STATUSES.has(current.status)) {
+      try {
+        await this._store.save(pending);
+      } catch (error) {
+        if (pending.status === TaskStatus.COMPLETED && error instanceof ModuleError &&
+            error.code === ErrorCodes.TASK_STORE_UNAVAILABLE && error.retryable === false) {
+          // Recheck the stored record on the next flush before publishing the
+          // fallback. A store may have committed despite reporting an error.
+          this._pendingTerminals.set(taskId, {
+            ...pending,
+            status: TaskStatus.FAILED,
+            result: null,
+            error: 'Task result could not be persisted',
+          });
+        }
+        throw error;
+      }
+    } else if (current?.status === TaskStatus.CANCELLED && pending.status === TaskStatus.CANCELLED && pending.audit) {
+      await this._store.save({ ...current, audit: pending.audit });
+    }
+    this._pendingTerminals.delete(taskId);
+  }
+
+  private _retryPendingTerminals(): void {
+    for (const taskId of this._pendingTerminals.keys()) {
+      if (!this._taskTransitions.has(taskId)) {
+        // A task's own status request can still observe its persistence
+        // error. Enumeration and admission only depend on their store reads.
+        void this._transition(taskId, () => this._flushTerminal(taskId)).catch(() => undefined);
+      }
+    }
+  }
+
+  /** Count tasks in PENDING or RUNNING state across the store. */
+  private async _countActiveTasks(): Promise<number> {
+    let count = 0;
+    for (const t of await this.listTasks()) {
+      if (t.status === TaskStatus.PENDING || t.status === TaskStatus.RUNNING) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Start a background reaper that periodically deletes expired terminal tasks.
+   *
+   * Returns a handle to stop the reaper. Throws `ModuleError` with code
+   * `REAPER_ALREADY_RUNNING` if a reaper is already running.
+   *
+   * Spec `docs/features/async-tasks.md` "Contract: AsyncTaskManager.start_reaper"
+   * (decision D-11) names `await manager.startReaper(...) -> Promise<ReaperHandle>`
+   * as the canonical TypeScript signature, uniform with Python's `await
+   * manager.start_reaper(...)` and Rust's `.start_reaper(...).await`. There is
+   * no async setup this manager needs to perform before the reaper is ready
+   * today — the sweep loop's own `await`s (`this._store.listExpired(...)`,
+   * `this._store.delete(...)`) already happen inside the scheduled `sweep()`
+   * closure, never before the handle is returned — so this method is
+   * deliberately NOT declared `async`; it stays synchronous end to end and
+   * wraps only the returned handle in `Promise.resolve(...)`. That preserves
+   * the existing idempotency guard below as a genuine SYNCHRONOUS throw
+   * (a caller doing `manager.startReaper()` a second time while one is
+   * running still throws immediately, rather than the throw being swallowed
+   * into a rejected Promise the caller may never await) while still handing
+   * back a real `Promise<ReaperHandle>` for a future implementation that
+   * *does* need to await something first.
+   */
+  startReaper(opts: { ttlSeconds?: number; sweepIntervalMs?: number } = {}): Promise<ReaperHandle> {
+    if (this._closed) throw new InvalidInputError("Task manager is shut down");
+    if (this._reaper !== null) {
+      throw new ModuleError(
+        ErrorCodes.REAPER_ALREADY_RUNNING,
+        '[apcore:async-task] Reaper already running; call stop() before starting again',
+      );
+    }
+
+    const ttlSeconds = opts.ttlSeconds ?? 3600;
+    const sweepIntervalMs = opts.sweepIntervalMs ?? 300000;
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds < 0) {
+      throw new InvalidInputError("ttlSeconds must be finite and non-negative");
+    }
+    if (!Number.isSafeInteger(sweepIntervalMs) || sweepIntervalMs < 1 || sweepIntervalMs > 2_147_483_647) {
+      throw new InvalidInputError("sweepIntervalMs must be a valid timer interval");
+    }
+
+    let stopped = false;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    let activeSweep: Promise<void> | null = null;
+    let stopping: Promise<void> | null = null;
+
+    const sweep = async (): Promise<void> => {
+      if (stopped) return;
+      const threshold = Date.now() / 1000 - ttlSeconds;
+      try {
+        const expired = await this._store.listExpired(threshold);
+        for (const task of expired) {
+          await this._store.delete(task.taskId);
+          this._internal.delete(task.taskId);
+        }
+      } catch (err) {
+        console.warn('[apcore:async-task] Reaper sweep failed:', err);
+      }
+      if (!stopped) {
+        timeoutHandle = setTimeout(() => { activeSweep = sweep(); }, sweepIntervalMs);
+      }
+    };
+
+    timeoutHandle = setTimeout(() => { activeSweep = sweep(); }, sweepIntervalMs);
+
+    const handle: ReaperHandle = {
+      stop: (): Promise<void> => {
+        if (stopping) return stopping;
+        stopped = true;
+        if (timeoutHandle !== null) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
+        stopping = Promise.resolve(activeSweep).then(() => {
+          if (this._reaper === handle) this._reaper = null;
+        });
+        return stopping;
+      },
+    };
+
+    this._reaper = handle;
+    return Promise.resolve(handle);
+  }
+
+  private _acquireSlot(): Promise<void> {
+    if (this._runningCount < this._maxConcurrent) {
+      this._runningCount++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this._waitQueue.push(() => {
+        this._runningCount++;
+        resolve();
+      });
+    });
+  }
+
+  private _releaseSlot(): void {
+    this._runningCount--;
+    if (this._waitQueue.length > 0) {
+      const next = this._waitQueue.shift()!;
+      next();
+    }
+  }
+
+  private _enqueue(
+    taskId: string,
+    moduleId: string,
+    inputs: Record<string, unknown>,
+    taskContext: Context,
+    retry: TaskRetryConfig | null,
+    internal: InternalTask,
+    disposeScope: () => void,
+  ): void {
+    const cancelToken = internal.cancelToken;
+    const run = async (): Promise<void> => {
+      // slotHeld tracks whether we currently hold a concurrency slot.
+      // We release it during backoff waits so other tasks can run.
+      let slotHeld = false;
+
+      try {
+        // eslint-disable-next-line no-constant-condition
+        while (true) {
+          await this._acquireSlot();
+          slotHeld = true;
+
+          if (cancelToken.isCancelled) {
+            const info = await this._store.get(taskId);
+            if (info !== null && !TERMINAL_STATUSES.has(info.status)) {
+              await this._publishTerminal({ ...info, status: TaskStatus.CANCELLED, completedAt: Date.now() / 1000 }, internal);
+            }
+            return;
+          }
+          const info = await this._saveRunnerState(taskId, internal, (current) => ({
+            ...current,
+            status: TaskStatus.RUNNING,
+            startedAt: current.startedAt ?? Date.now() / 1000,
+          }));
+          if (info === null || internal.cancelled) return;
+
+          const capture = taskContext.withAuditDiagnosticCapture();
+          let attempt: { result: Record<string, unknown> } | { error: unknown };
+          try {
+            attempt = { result: await this._executor.callAsync(moduleId, inputs, capture.context) };
+          } catch (error) {
+            attempt = { error };
+          }
+
+          const diagnostic = capture.diagnostic();
+          const failure = 'error' in attempt && attempt.error instanceof ModuleError ? attempt.error : null;
+          const audit = invocationAuditMetadata(diagnostic, 'error' in attempt ? failure?.code ?? 'GENERAL_INTERNAL_ERROR' : undefined);
+          const state = capture.settledExecutionState() ?? diagnostic?.executionState ??
+            (this._executor instanceof Executor ? undefined : failure?.details.execution_state);
+          if (cancelToken.isCancelled || diagnostic?.moduleOutcome === 'cancelled') {
+            await this._publishTerminal({ ...info, audit, status: TaskStatus.CANCELLED, completedAt: Date.now() / 1000 }, internal);
+            return;
+          }
+          if ('result' in attempt) {
+            const { result } = attempt;
+            await this._publishTerminal({
+              ...info, audit, status: TaskStatus.COMPLETED, completedAt: Date.now() / 1000, result,
+            }, internal);
+            return;
+          }
+
+          if (retry && info.retryCount < retry.maxRetries && failure?.retryable === true &&
+              failure.code !== ErrorCodes.CALL_BUDGET_EXCEEDED && diagnostic?.retryable !== false && state === 'not_executed') {
+            const delay = retry.computeDelayMs(info.retryCount);
+            const pending = await this._saveRunnerState(taskId, internal, (current) => ({
+              ...current, status: TaskStatus.PENDING, retryCount: current.retryCount + 1,
+            }));
+            if (pending === null) return;
+
+            // Publish the logical retry outcome promptly, but do not let a
+            // retry or another task overlap this attempt's deferred finalizers.
+            await cancelToken.drain();
+            this._releaseSlot();
+            slotHeld = false;
+
+            if (!cancelToken.isCancelled) {
+              try { await waitForBackoff(delay, cancelToken.signal); } catch (error) {
+                if (!cancelToken.isCancelled) throw error;
+              }
+            }
+            if (cancelToken.isCancelled) {
+              await this._publishTerminal({ ...pending, audit, status: TaskStatus.CANCELLED, completedAt: Date.now() / 1000 }, internal);
+              return;
+            }
+            // Loop continues: re-acquire slot and retry
+          } else {
+            const error = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
+            await this._publishTerminal({
+              ...info, audit, status: TaskStatus.FAILED, completedAt: Date.now() / 1000, error: audit ? "Invocation audit failed" : error,
+            }, internal);
+            return;
+          }
+        }
+      } catch (error) {
+        console.warn('[apcore:async-task] Unexpected error in task runner:', error);
+        await this._recordRunnerFailure(taskId, internal, error);
+      } finally {
+        await cancelToken.drain();
+        if (slotHeld) this._releaseSlot();
+        disposeScope();
+        // The handle holds a Promise, a resolve closure and a live
+        // AbortController; keeping one per completed task for the lifetime of
+        // a long-lived manager is a leak, because the only other removals —
+        // `cleanup()` and the reaper sweep — are opt-in (async-tasks.md
+        // section 1.3: "The Reaper MUST be opt-in"). apcore-python pops its
+        // handle in a done-callback and apcore-rust removes it at the end of
+        // the spawned task. Those other removals stay as belt and braces for
+        // tasks whose runner never started.
+        this._internal.delete(taskId);
+      }
+    };
+
+    const worker = run();
+    this._workers.add(worker);
+    void worker.then(() => { this._workers.delete(worker); });
+  }
+
 }

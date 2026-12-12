@@ -17,6 +17,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from apcore.approval import ApprovalBinding
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,6 +63,7 @@ class ApprovalScope:
     caller_id: str | None
     module_id: str
     arguments_digest: str
+    binding: ApprovalBinding | None = None
 
 
 @runtime_checkable
@@ -79,6 +82,19 @@ class ScopedApprovalStore(ApprovalStore, Protocol):
 
     async def consume_scoped(self, approval_id: str, scope: ApprovalScope, verifier: str) -> dict[str, Any] | None:
         """Match scope and credential before returning status. Atomically consume approved grants."""
+        ...
+
+
+@runtime_checkable
+class GovernedApprovalStore(ScopedApprovalStore, Protocol):
+    """Scoped persistence with a distinct read-only verify and atomic consume."""
+
+    async def verify_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        """Read whether a live approved grant matches the complete binding and verifier."""
+        ...
+
+    async def consume_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        """Atomically compare and consume a live approved grant."""
         ...
 
 
@@ -185,7 +201,7 @@ class InMemoryApprovalStore:
     async def consume_scoped(self, approval_id: str, scope: ApprovalScope, verifier: str) -> dict[str, Any] | None:
         with self._lock:
             record = self._live_scoped_record(approval_id)
-            if record is None or record["scope"] != scope:
+            if scope.binding is not None or record is None or record["scope"] != scope:
                 return None
             expected = record["verifier"]
             if expected is None or not hmac.compare_digest(expected, verifier):
@@ -193,6 +209,33 @@ class InMemoryApprovalStore:
             if record["status"] == "approved":
                 record["verifier"] = None
             return self._project(record)
+
+    async def verify_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        with self._lock:
+            return self._matching_governed_grant(approval_id, binding, verifier) is not None
+
+    async def consume_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        with self._lock:
+            record = self._matching_governed_grant(approval_id, binding, verifier)
+            if record is None:
+                return False
+            record["verifier"] = None
+            return True
+
+    def _matching_governed_grant(
+        self, approval_id: str, binding: ApprovalBinding, verifier: str,
+    ) -> dict[str, Any] | None:
+        record = self._live_scoped_record(approval_id)
+        if (
+            binding is None
+            or record is None
+            or record["status"] != "approved"
+            or record["scope"].binding != binding
+            or record["verifier"] is None
+            or not hmac.compare_digest(record["verifier"], verifier)
+        ):
+            return None
+        return record
 
     def _live_scoped_record(self, approval_id: str) -> dict[str, Any] | None:
         record = self._records.get(approval_id)

@@ -7,6 +7,20 @@ use serde_json::json;
 
 pub const OPS_ERROR_CODES: &[&str] = &["SYS_MODULE_REGISTRATION_FAILED", "SYS_MODULES_DISABLED"];
 
+pub(super) fn system_module_registration_error(
+    module_id: &str,
+    cause: &ModuleError,
+) -> Result<ModuleError, ModuleError> {
+    let (_, authority) = ErrorCodeRegistry::with_authority();
+    let token = authority.issue("ops")?;
+    ModuleError::new_official(
+        &token,
+        "SYS_MODULE_REGISTRATION_FAILED",
+        format!("System module '{module_id}' failed to register: {cause}"),
+    )
+    .map(|error| error.with_retryable(false).with_user_fixable(false))
+}
+
 /// Register all `ops` official-layer error codes with Core's trusted `ErrorCodeRegistry`.
 pub fn register_ops_error_codes(
     registry: &mut ErrorCodeRegistry,

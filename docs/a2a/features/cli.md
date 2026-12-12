@@ -549,13 +549,13 @@ Each SDK registers the `apcore-a2a` binary through its own packaging manifest.
     [[bin]]
     name = "apcore-a2a"
     path = "rust/src/bin/apcore-a2a.rs"
-    required-features = ["a2a"]
+    required-features = ["a2a-host"]
     ```
 
     Build/run the binary with Cargo:
 
     ```bash
-    cargo run --features a2a --bin apcore-a2a -- serve --extensions-dir ./ext
+    cargo run --features a2a-host,openapi --bin apcore-a2a -- --from-openapi ./openapi.json
     ```
 
 ---

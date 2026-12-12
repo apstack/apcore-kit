@@ -1,5 +1,5 @@
 import type { AgentCard, AgentSkill } from "@a2a-js/sdk";
-import { Context, type Identity } from "apcore-js";
+import { Context, type Executor, type Identity } from "apcore-js";
 import type { ModuleDescriptor } from "./skill-mapper.js";
 import { requiresApproval } from "./skill-mapper.js";
 
@@ -73,65 +73,10 @@ export function isSystemSkill(skillId: string): boolean {
   return skillId.startsWith(SYSTEM_NAMESPACE);
 }
 
-/** The two axes of one ACL decision (apcore PROTOCOL_SPEC §6.8.1). */
-export interface AccessDecisionLike {
-  readonly access: "allow" | "deny";
-  readonly approvalRequired: boolean;
-}
-
-/** The minimum surface this module reads off an apcore ACL. */
-export interface AclLike {
-  check(callerId: string | null, targetId: string, context?: unknown): boolean;
-  checkAccess?(
-    callerId: string | null,
-    targetId: string,
-    context?: unknown,
-  ): AccessDecisionLike;
-}
-
 /** The minimum surface this module reads off an apcore Registry. */
 export interface RegistryLike {
   list(): string[];
   getDefinition(moduleId: string): ModuleDescriptor | null | undefined;
-}
-
-/**
- * The apcore ACL backing `executor`, if one is configured.
- *
- * apcore-js exposes `setAcl` but no getter, so this reads the public property
- * when one appears upstream and falls back to the private field. `null` means
- * "no ACL configured", which is the common case and leaves every card
- * unfiltered.
- */
-export function executorAcl(executor: unknown): AclLike | null {
-  for (const key of ["acl", "_acl"] as const) {
-    const acl = (executor as Record<string, unknown> | null)?.[key];
-    if (acl && typeof (acl as AclLike).check === "function") {
-      return acl as AclLike;
-    }
-  }
-  return null;
-}
-
-/**
- * An apcore `Context` carrying `identity`, for conditional ACL rules.
- *
- * An ACL rule's `conditions` block (`identityTypes`, `roles`) is evaluated
- * against the context, and the check returns false without one — so a card
- * filtered with no context would hide every skill a conditional rule allows.
- * Building the context the same way the executor does is what keeps the card and
- * the call path agreeing about the same principal.
- */
-function aclContext(identity: Identity | null): unknown {
-  try {
-    // apcore-js `Context.create` takes positional arguments (identity first),
-    // unlike the Python binding's keyword form. Passing an options object here
-    // would silently produce a context with no identity, and every conditional
-    // rule would then evaluate false — hiding exactly the skills it allows.
-    return Context.create(identity);
-  } catch {
-    return undefined;
-  }
 }
 
 /** Check the active Core invocation gate before a scoped skill is disclosed. */
@@ -142,28 +87,6 @@ export function scopedSkillCallable(executor: unknown, skillId: string, identity
   } catch {
     return false;
   }
-}
-
-/**
- * `[authorized, approvalRequired]` for one skill, from apcore's ACL.
- *
- * Reads `checkAccess` (apcore-js >= 0.28.0, PROTOCOL_SPEC §6.8.1), which reports
- * the two axes separately. The `check` fallback exists for an ACL that predates
- * the accessor: there `approval` did not exist as a rule field, so `false` is
- * not a guess but the only value such an ACL can mean — and a boolean that
- * already fails closed degrades this surface toward showing less, never more.
- */
-function decide(
-  acl: AclLike,
-  callerId: string | null,
-  skillId: string,
-  ctx: unknown,
-): [boolean, boolean] {
-  if (typeof acl.checkAccess !== "function") {
-    return [acl.check(callerId, skillId, ctx), false];
-  }
-  const decision = acl.checkAccess(callerId, skillId, ctx);
-  return [decision.access === "allow", decision.approvalRequired === true];
 }
 
 /**
@@ -194,34 +117,41 @@ export function skillAccess(
   executor: unknown,
   skillIds: readonly string[],
   identity: Identity | null,
+  publicCard = false,
 ): Map<string, boolean> {
   const access = new Map<string, boolean>();
-  if (identity?.scopes !== undefined) {
+  const backend = executor as Pick<Executor, "isGoverned" | "listCallable"> | null;
+  if (identity?.scopes !== undefined && backend?.isGoverned !== true) {
+    // Legacy scoped identities deliberately cannot reach listCallable; the
+    // descriptor probe still follows the running executor's visibility gate.
     for (const skillId of skillIds) {
       if (scopedSkillCallable(executor, skillId, identity)) access.set(skillId, false);
     }
     return access;
   }
-  const acl = executorAcl(executor);
-  if (acl === null) {
+  if (!backend || typeof backend.listCallable !== "function") {
     for (const skillId of skillIds) access.set(skillId, false);
     return access;
   }
-  const base = aclContext(identity);
-  for (const skillId of skillIds) {
-    const ctx =
-      base && typeof (base as { child?: unknown }).child === "function"
-        ? (base as { child(id: string): unknown }).child(skillId)
-        : undefined;
-    const callerId = (ctx as { callerId?: string | null } | undefined)?.callerId ?? null;
-    try {
-      const [authorized, approvalRequired] = decide(acl, callerId, skillId, ctx);
-      if (authorized) access.set(skillId, approvalRequired);
-    } catch {
-      // A broken ACL must fail closed: serving MORE than the policy allows is
-      // the one outcome that cannot be walked back.
-      console.warn(`ACL check raised for skill ${skillId}; withholding it`);
+  try {
+    const context = Context.create(identity);
+    const remaining = new Set(skillIds);
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    while (remaining.size > 0) {
+      const page = backend.listCallable(context, { limit: 100, cursor });
+      for (const skill of page.items) {
+        if (remaining.delete(skill.moduleId) && (!publicCard || skill.accessHint === "allowed")) {
+          access.set(skill.moduleId, skill.accessHint === "requires_approval");
+        }
+      }
+      if (page.items.length === 0) break;
+      cursor = page.nextCursor;
+      if (cursor === null || seen.has(cursor)) break;
+      seen.add(cursor);
     }
+  } catch {
+    access.clear();
   }
   return access;
 }
@@ -265,7 +195,7 @@ export function buildPublicCard(
   const ids = (card.skills ?? [])
     .map((skill: AgentSkill) => skill.id)
     .filter((id: string) => !isSystemSkill(id));
-  const access = skillAccess(executor, ids, null);
+  const access = skillAccess(executor, ids, null, true);
   // Both sources of an approval gate, unioned as PROTOCOL_SPEC §6.9 composes
   // them: the module's own annotation, and an ACL rule carrying
   // `approval: required` for this principal. Since apcore 0.28.0 the annotation

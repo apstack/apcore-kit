@@ -1,18 +1,4 @@
-/**
- * Drive `multi_root_discovery.json` — §9.1.1 `extensions.roots` (#118 D-70).
- *
- * Every case discovers from a real tree with a real `apcore.yaml`. Calling
- * `scanMultiRoot` directly would prove the scanner works, which was never the
- * question in any SDK: this one never read the key, and apcore-rust read the
- * paths and dropped the namespaces.
- *
- * The two roots derive the SAME unprefixed ID on purpose. Without the prefix
- * they collide, so the namespace is observable rather than cosmetic.
- *
- * As with `id_map_from_config.json`, discovery runs through the
- * `apcore-js/full` re-export because Kit's `apcore-kit/config`
- * `resolvePath` is key-shaped while Core discovery calls it with a value.
- */
+/** Run multi-root configuration through Kit discovery using actual module files. */
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,7 +8,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import yaml from 'js-yaml';
 
 import { fileURLToPath } from 'node:url';
-import { Config, Registry } from 'apcore-js/full';
+import { Config } from 'apcore-kit/config';
+import { createDiscoveryRegistry } from 'apcore-kit/toolkit';
 
 interface MultiRootCase {
   readonly id: string;
@@ -51,7 +38,7 @@ const fixture: { test_cases: readonly MultiRootCase[] } = JSON.parse(
 );
 
 const MODULE = [
-  'export const Mod = {',
+  'export default {',
   "  inputSchema: { type: 'object' },",
   "  outputSchema: { type: 'object' },",
   "  description: 'Discoverable probe module.',",
@@ -91,16 +78,45 @@ describe('multi_root_discovery.json', () => {
       const config = Config.load(path.join(root, 'apcore.yaml'));
       const elsewhere = fs.mkdtempSync(path.join(root, 'other-'));
       process.chdir(elsewhere);
-      const registry = new Registry({ config });
 
       if (testCase.expected.raises === true) {
-        await expect(registry.discover()).rejects.toThrow(
+        await expect(createDiscoveryRegistry(undefined, { config })).rejects.toThrow(
           new RegExp(testCase.expected.error_message_contains as string),
         );
         return;
       }
-      await registry.discover();
+      const registry = await createDiscoveryRegistry(undefined, { config });
       expect([...registry.moduleIds].sort()).toEqual([...testCase.expected.module_ids!]);
     });
   }
+});
+
+describe('configured discovery roots', () => {
+  it('follows the filesystem through a symlink and parent segment in a root list', async () => {
+    const root = tree({ roots: [{ root: 'link/../alpha', namespace: 'resolved' }] });
+    try {
+      const physical = path.join(root, 'outside', 'alpha');
+      const target = path.join(root, 'outside', 'target');
+      fs.mkdirSync(physical, { recursive: true });
+      fs.mkdirSync(target);
+      fs.symlinkSync(target, path.join(root, 'link'), 'dir');
+      fs.writeFileSync(path.join(physical, 'physical.mjs'), MODULE, 'utf-8');
+      const config = Config.load(path.join(root, 'apcore.yaml'));
+      const registry = await createDiscoveryRegistry(undefined, { config });
+      expect([...registry.moduleIds]).toEqual(['resolved.physical']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the single configured root when an optional root list is empty', async () => {
+    const root = tree({ root: 'alpha', roots: [] });
+    try {
+      const config = Config.load(path.join(root, 'apcore.yaml'));
+      const registry = await createDiscoveryRegistry(undefined, { config });
+      expect([...registry.moduleIds]).toEqual(['executor.svc.mod']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

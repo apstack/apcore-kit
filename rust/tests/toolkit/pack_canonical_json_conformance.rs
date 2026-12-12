@@ -5,9 +5,7 @@ use serde_json::Value;
 
 #[test]
 fn canonical_json_fixture() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
+    let path = std::path::PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
         .join("conformance/packs/fixtures/canonical_json.json");
     let fx: Value =
         serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("parse");

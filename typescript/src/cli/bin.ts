@@ -1,27 +1,18 @@
 #!/usr/bin/env node
-/**
- * apcore-cli — Shebang entry point.
- *
- * Intercepts --internal-sandbox-runner before the normal CLI bootstrap so
- * that the sandbox child process can execute a module without initializing
- * the full CLI surface (extensions dir scanning, registry, etc.).
- */
 
-const sandboxIdx = process.argv.indexOf("--internal-sandbox-runner");
-if (sandboxIdx !== -1) {
-  const moduleId = process.argv[sandboxIdx + 1];
-  if (!moduleId) {
-    process.stderr.write("--internal-sandbox-runner requires a module_id argument.\n");
-    process.exit(1);
+export {};
+
+const cliPeers = new Set(["ajv", "commander", "js-yaml", "string-width", "wrap-ansi"]);
+
+try {
+  const { main } = await import("./main.js");
+  await main("apcore-cli");
+} catch (error) {
+  if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") {
+    throw error;
   }
-  import("./security/sandbox.js").then(({ runSandboxRunner }) => {
-    runSandboxRunner(moduleId).catch((err: unknown) => {
-      process.stderr.write(`sandbox runner fatal: ${err}\n`);
-      process.exit(1);
-    });
-  });
-} else {
-  import("./main.js").then(({ main }) => {
-    main("apcore-cli");
-  });
+  const peer = /^Cannot find package '([^']+)'/.exec(error.message)?.[1];
+  if (!peer || !cliPeers.has(peer)) throw error;
+  process.stderr.write(`apcore-cli requires '${peer}'. Install this peer dependency to use the CLI.\n`);
+  process.exitCode = 2;
 }

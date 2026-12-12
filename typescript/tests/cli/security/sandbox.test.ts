@@ -22,6 +22,12 @@ describe("Sandbox", () => {
   });
 
   describe("execute() — enabled (subprocess isolation)", () => {
+    it("requires a governed subprocess host for a governed executor", async () => {
+      const sandbox = new Sandbox(true);
+      await expect(sandbox.execute("test.mod", {}, { ...mockExecutor, isGoverned: true }))
+        .rejects.toMatchObject({ code: "GENERAL_INVALID_INPUT" });
+    });
+
     it("attempts subprocess spawn (not a stub anymore) when enabled=true", async () => {
       // The sandbox now attempts a real subprocess re-exec. In the test
       // environment, the spawn will fail (no real apcore-cli binary at argv[1])

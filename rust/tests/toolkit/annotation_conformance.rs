@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use apcore::module::ModuleAnnotations;
-use apcore::{AlwaysDenyHandler, AutoApproveHandler, Config, ErrorCode, Executor, Registry};
+use apcore::{AlwaysDenyHandler, AutoApproveHandler, ErrorCode, Executor, Registry};
 use apcore_kit::toolkit::assert_annotations_preserved;
 use apcore_kit::toolkit::types::ScannedModule;
 use apcore_kit::toolkit::{HandlerFn, RegistryWriter};
@@ -51,7 +51,7 @@ async fn toolkit_registered_annotation_controls_real_execution() {
         RegistryWriter::with_handler_factory(Arc::new(move |_| Some(Arc::clone(&handler))));
     assert_annotations_preserved(&writer, &module, &registry);
 
-    let mut executor = Executor::new(registry, Config::default());
+    let mut executor = Executor::new_default(registry);
     executor.set_approval_handler(Box::new(AlwaysDenyHandler));
     let denied = executor
         .call(&module.module_id, json!({}), None, None)

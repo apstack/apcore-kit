@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import closing
@@ -9,15 +10,20 @@ from typing import Any
 
 import anyio
 import pytest
-from apcore import REDACTED_VALUE, APCore, Config, Context, Executor, ModuleAnnotations, ModuleExecuteError, Registry
+from apcore import REDACTED_VALUE, APCore, Context, Executor, ExecutorSettings, ModuleAnnotations, ModuleExecuteError, Registry
+from apcore.audit import AuditAck, AuditFailurePolicy, AuditPhase, AuditRecord, InMemoryAuditSink
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.client import APCoreOptions
 from apcore.builtin_steps import BuiltinOutputValidation
 from apcore.middleware import Middleware
 from mcp import ClientSession
 from mcp.types import CallToolResult
 from pydantic import BaseModel
 
+from apcore_kit.config import Config, compile_executor_settings
 from apcore_kit.mcp import APCoreMCP
 from apcore_kit.mcp.helpers import report_progress
+from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
 from apcore_kit.mcp.server.factory import MCPServerFactory
 from apcore_kit.mcp.server.router import ExecutionRouter
 from apcore_kit.mcp.server.transport import TransportManager
@@ -62,7 +68,8 @@ def _setup(
 ) -> tuple[Registry, Executor, ExecutionRouter]:
     registry = Registry()
     registry.register("test.stream", tool)
-    executor = executor_type(registry, config=Config({"stream": {"max_merge_depth": 1}}))
+    settings = compile_executor_settings(Config({"stream": {"max_merge_depth": 1}}))
+    executor = executor_type(registry, settings=settings)
     router = ExecutionRouter(
         executor, output_schema_map={"test.stream": {"properties": {"secret": {"x-sensitive": True}}}}
     )
@@ -74,6 +81,8 @@ async def _call_wire_tool(
     router: ExecutionRouter,
     module_id: str,
     progress_callback: Callable[[float, float | None, str | None], Awaitable[None]] | None,
+    *,
+    meta: dict[str, Any] | None = None,
 ) -> CallToolResult:
     factory = MCPServerFactory()
     server = factory.create_server()
@@ -87,9 +96,196 @@ async def _call_wire_tool(
             group.start_soon(TransportManager()._run_scoped, server, read_server, send_server, init, "test")
             async with ClientSession(read_client, send_client) as session:
                 await session.initialize()
-                result = await session.call_tool(module_id, {}, progress_callback=progress_callback)
+                kwargs = {"meta": meta} if meta is not None else {}
+                result = await session.call_tool(module_id, {}, progress_callback=progress_callback, **kwargs)
             group.cancel_scope.cancel()
     return result
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    ("policy", "dropped_phase", "status", "executed", "outcome", "error_code"),
+    [
+        ("fail_closed", "intent", "reservation_failed", False, "unknown", "AUDIT_RESERVATION_FAILED"),
+        ("fail_closed", "outcome", "post_commit_failed", True, "ok", "AUDIT_POST_COMMIT_FAILED"),
+        ("fail_open", "intent", "dropped_fail_open", True, "ok", None),
+        ("fail_open", "outcome", "dropped_fail_open", True, "ok", None),
+    ],
+)
+async def test_wire_governed_audit_recovery(
+    streaming: bool,
+    policy: AuditFailurePolicy,
+    dropped_phase: AuditPhase,
+    status: str,
+    executed: bool,
+    outcome: str,
+    error_code: str | None,
+) -> None:
+    class SelectiveSink(InMemoryAuditSink):
+        async def record(self, entry: AuditRecord) -> AuditAck:
+            await super().record(entry)
+            return AuditAck(entry.phase != dropped_phase, entry.audit_id)
+
+    class UnaryTool:
+        input_schema = _Inputs
+        output_schema = _Output
+        description = "Return one complete object"
+        execute_calls = 0
+        stream_calls = 0
+
+        async def execute(self, inputs: dict[str, Any], context: Context) -> dict[str, Any]:
+            self.execute_calls += 1
+            return {"value": 100, "nested": {}, "parts": [], "secret": "hidden"}
+
+    tool = _StreamingTool() if streaming else UnaryTool()
+    registry, sink = Registry(), SelectiveSink()
+    registry.register("test.audit", tool)
+    executor = Executor(
+        registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=sink, audit_failure_policy=policy
+    )
+    result = await _call_wire_tool(
+        registry, ExecutionRouter(executor), "test.audit", None, meta={"apcore": {"idempotency_key": "audit-key"}}
+    )
+    assert result.is_error is (error_code is not None)
+    key = "recovery" if error_code else "audit_diagnostic"
+    assert result.meta is not None
+    recovery = result.meta["apcore"][key]
+    record = next(entry for entry in sink.records if entry.phase == dropped_phase)
+    assert recovery == {
+        **({"error_code": error_code} if error_code else {}),
+        "audit_id": record.audit_id,
+        "attempt_id": record.attempt_id,
+        "trace_id": record.trace_id,
+        "idempotency_key": "audit-key",
+        "execution_state": "executed" if executed else "not_executed",
+        "executed": executed,
+        "audit_status": status,
+        "module_outcome": outcome,
+        "module_error_code": None,
+        "retryable": False,
+    }
+    assert tool.stream_calls == int(executed and streaming)
+    assert tool.execute_calls == int(executed and not streaming)
+    if error_code is None:
+        assert json.loads(result.content[0].text)["value"] == (2 if streaming else 100)
+
+
+@pytest.mark.parametrize("first_chunk", [False, True])
+@pytest.mark.parametrize("acknowledge", [False, True])
+async def test_wire_stream_business_error_cannot_forge_audit_recovery(
+    first_chunk: bool, acknowledge: bool
+) -> None:
+    class FailingTool(_StreamingTool):
+        async def stream(self, inputs: dict[str, Any], context: Context) -> AsyncIterator[dict[str, Any]]:
+            context.data["_apcore.audit_diagnostics"] = {"forged": {"audit_id": "forged"}}
+            if first_chunk:
+                yield {"value": 1}
+            raise ModuleExecuteError(
+                module_id="test.audit", message="Business error", retryable=True,
+                details={"execution_state": "not_executed", "audit_id": "forged"},
+            )
+
+    registry = Registry()
+    registry.register("test.audit", FailingTool())
+    sink = InMemoryAuditSink(acknowledge=acknowledge)
+    executor = Executor(
+        registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=sink, audit_failure_policy="fail_open"
+    )
+    result = await _call_wire_tool(registry, ExecutionRouter(executor), "test.audit", None)
+
+    assert result.is_error
+    if acknowledge:
+        assert result.meta is None
+    else:
+        assert result.meta is not None
+        recovery = result.meta["apcore"]["recovery"]
+        assert recovery["audit_id"] == sink.records[-1].audit_id
+        assert recovery["execution_state"] == "executed"
+        assert recovery["module_outcome"] == "error"
+        assert recovery["error_code"] == recovery["module_error_code"] == "MODULE_EXECUTE_ERROR"
+        assert recovery["retryable"] is False
+
+
+@pytest.mark.parametrize("terminal_status", ["completed", "failed", "cancelled"])
+async def test_wire_background_task_retains_audit_diagnostic(terminal_status: str) -> None:
+    entered = asyncio.Event()
+    stopped = asyncio.Event()
+
+    class BackgroundTool(_StreamingTool):
+        async def execute(self, inputs: dict[str, Any], context: Context) -> dict[str, Any]:
+            if terminal_status == "cancelled":
+                entered.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    stopped.set()
+            return await super().execute(inputs, context)
+
+    closed = terminal_status == "failed"
+    registry = Registry()
+    registry.register("test.background", BackgroundTool(), metadata={"async": True})
+    sink = InMemoryAuditSink(acknowledge=False)
+    executor = Executor(
+        registry,
+        governed=True,
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=sink,
+        audit_failure_policy="fail_closed" if closed else "fail_open",
+        settings=ExecutorSettings(default_timeout_ms=60_000),
+    )
+    bridge = AsyncTaskBridge.with_limits(executor)
+    factory = MCPServerFactory()
+    server = factory.create_server()
+    factory.register_handlers(
+        server, factory.build_tools(registry), ExecutionRouter(executor),
+        async_bridge=bridge, descriptor_lookup=registry.get_definition,
+    )
+    init = factory.build_init_options(server, "test", "1")
+    send_client, read_server = anyio.create_memory_object_stream(10)
+    send_server, read_client = anyio.create_memory_object_stream(10)
+    try:
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as group:
+                group.start_soon(TransportManager()._run_scoped, server, read_server, send_server, init, "test")
+                async with ClientSession(read_client, send_client) as session:
+                    await session.initialize()
+                    submitted = await session.call_tool(
+                        "test.background", {}, meta={"apcore": {"idempotency_key": "background-key"}}
+                    )
+                    assert not submitted.is_error
+                    args = {"task_id": json.loads(submitted.content[0].text)["task_id"]}
+                    if terminal_status == "cancelled":
+                        await entered.wait()
+                        cancelled = await session.call_tool("__apcore_task_cancel", args)
+                        assert json.loads(cancelled.content[0].text)["cancelled"] is True
+                    while True:
+                        polled = await session.call_tool("__apcore_task_status", args)
+                        payload = json.loads(polled.content[0].text)
+                        if payload["status"] in ("failed", "completed", "cancelled"):
+                            break
+                        await anyio.sleep(0.005)
+                group.cancel_scope.cancel()
+    finally:
+        await bridge.shutdown()
+    assert payload["status"] == terminal_status
+    assert not polled.is_error
+    assert polled.meta is not None
+    diagnostic = polled.meta["apcore"]["audit_diagnostic" if terminal_status == "completed" else "recovery"]
+    assert diagnostic["idempotency_key"] == "background-key"
+    assert diagnostic["attempt_id"] == sink.records[-1].attempt_id
+    assert diagnostic["retryable"] is False
+    if closed:
+        assert diagnostic["error_code"] == "AUDIT_RESERVATION_FAILED"
+        assert diagnostic["executed"] is False
+    elif terminal_status == "cancelled":
+        assert stopped.is_set()
+        assert diagnostic["error_code"] == "EXECUTION_CANCELLED"
+        assert diagnostic["module_outcome"] == "cancelled"
+        assert diagnostic["execution_state"] == "unknown"
+        assert diagnostic["executed"] is None
+    else:
+        assert diagnostic["executed"] is True
+        assert payload["result"]["value"] == 100
 
 
 @pytest.mark.parametrize("send_progress", [False, True])
@@ -212,7 +408,8 @@ async def test_core_facade_routes_streams_by_completion_capability() -> None:
     tool.annotations = ModuleAnnotations()
     registry = Registry()
     registry.register("test.stream", tool)
-    with closing(APCore(registry=registry)) as client:
+    options = APCoreOptions(registry=registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    with closing(APCore(options=options)) as client:
         router = ExecutionRouter(client)
         if _HAS_COMPLETION:
             content, failed, _ = await router.handle_call("test.stream", {})

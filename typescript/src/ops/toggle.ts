@@ -12,7 +12,7 @@ import {
   type Registry,
 } from "apcore-js";
 import type { AuditStore } from "./audit.js";
-import { auditPayloadExtras, extractCallerId } from "./identity.js";
+import { auditPayloadExtras, extractActorId } from "./identity.js";
 
 export interface OpsEventEmitterLike {
   emit(event: {
@@ -129,11 +129,14 @@ export class ToggleFeatureModule {
     if (typeof reason !== "string" || !reason) {
       throw new InvalidInputError("reason must be a non-empty string");
     }
-    if (targetId.startsWith("system.")) {
-      throw new InvalidInputError(`System module '${targetId}' cannot be toggled`);
-    }
     if (!this._registry.get(targetId)) {
       throw new ModuleNotFoundError(targetId);
+    }
+    if (targetId === this.moduleId) {
+      if (!enabled) {
+        throw new InvalidInputError("The toggle control module cannot disable itself");
+      }
+      return { success: true, module_id: targetId, enabled: true };
     }
 
     let prevEnabled: boolean;
@@ -150,7 +153,7 @@ export class ToggleFeatureModule {
         timestamp: new Date().toISOString(),
         action: "toggle_feature",
         targetModuleId: targetId,
-        actorId: extractCallerId(context),
+        actorId: extractActorId(context),
         actorType: context?.identity?.type ?? "unknown",
         traceId: context?.traceId ?? "",
         change: { before: prevEnabled, after: enabled, previous_state: prevEnabled, new_state: enabled, reason },

@@ -13,8 +13,11 @@
 //!
 //!     cargo run --example binding_demo
 //!
-//! Then open http://127.0.0.1:8000/explorer in your browser.
+//! Set `APCORE_JWT_SECRET`, `APCORE_MCP_ACL_FILE`, and `APCORE_MCP_AUDIT_FILE`
+//! before running the example. Send a signed JWT to access `/mcp` or `/explorer`.
 
+#[path = "../governance.rs"]
+mod governance;
 mod myapp;
 
 use std::collections::HashMap;
@@ -24,10 +27,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use apcore::config::Config;
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::executor::Executor;
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::{ModuleDescriptor, Registry};
 use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
@@ -190,13 +191,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         registry.list(None, None, None).len()
     );
 
-    // 3. Build executor + launch server with Explorer.
-    let executor = Arc::new(Executor::new(
-        Arc::new(registry),
-        Arc::new(Config::default()),
-    ));
-    let mcp = APCoreMCP::builder()
-        .backend(executor)
+    let mcp = governance::configure(APCoreMCP::builder())?
+        .backend(Arc::new(registry))
         .name("apcore-mcp-binding-demo")
         .transport("streamable-http")
         .host("127.0.0.1")

@@ -6,8 +6,6 @@ import logging
 import os
 from typing import Any
 
-from apcore_kit.config import Config
-
 logger = logging.getLogger(__name__)
 
 A2A_NAMESPACE = "apcore-a2a"
@@ -34,6 +32,8 @@ A2A_DEFAULTS: dict[str, Any] = {
 
 def register_a2a_namespace() -> None:
     """Register the 'apcore-a2a' config namespace. Safe to call multiple times."""
+    from apcore_kit.config import Config
+
     try:
         Config.register_namespace(
             A2A_NAMESPACE,
@@ -53,22 +53,25 @@ def get_a2a_setting(key: str, fallback: Any = None) -> Any:
     (e.g. apcore-mcp). Falls back to the registered namespace default when the
     key is unset.
     """
+    from apcore_kit.config import Config
+
     register_a2a_namespace()
     value = Config.load(validate=False).get(f"{A2A_NAMESPACE}.{key}")
     return fallback if value is None else value
 
 
-def resolve_execution_timeout(explicit: int | None) -> int:
+def resolve_execution_timeout(explicit: int | None, *, config_backed: bool = False) -> int:
     """Resolve the task execution timeout (seconds).
 
-    Precedence: explicit argument > apcore Config (``apcore-a2a.execution_timeout``,
+    For file-backed hosts, precedence: explicit argument > apcore Config (``apcore-a2a.execution_timeout``,
     incl. ``APCORE_A2A_EXECUTION_TIMEOUT`` env override in namespace mode) >
     bare ``APCORE_A2A_EXECUTION_TIMEOUT`` env var (honored even without a config
-    file) > the registered namespace default.
+    file) > the registered namespace default. In-memory hosts read only the explicit
+    argument, environment override, and default.
     """
     if explicit is not None:
         return int(explicit)
-    value = get_a2a_setting("execution_timeout")
+    value = get_a2a_setting("execution_timeout") if config_backed else None
     if value is None:
         env_val = os.environ.get(f"{A2A_ENV_PREFIX}_EXECUTION_TIMEOUT")
         value = env_val if env_val is not None else A2A_DEFAULTS["execution_timeout"]

@@ -22,6 +22,7 @@ use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
+use apcore::{AllowAllAuthorizer, Executor, GovernedConfig, NoopAuditSink};
 use apcore_kit::a2a::{
     CallContext, InMemoryPushConfigStore, InMemoryTaskStore, ListParams, PushConfigStore,
     StoreError, TaskStore,
@@ -164,6 +165,13 @@ struct Harness {
     push_down: Arc<AtomicBool>,
 }
 
+fn governed_executor(registry: Arc<Registry>) -> Arc<Executor> {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(NoopAuditSink));
+    Arc::new(Executor::in_memory_governed(registry, governance))
+}
+
 fn harness() -> Harness {
     let registry = Arc::new(Registry::new());
     registry
@@ -177,12 +185,8 @@ fn harness() -> Harness {
     let task_writes_down = Arc::new(AtomicBool::new(false));
     let push_down = Arc::new(AtomicBool::new(false));
 
-    let executor = Arc::new(apcore::executor::Executor::new(
-        registry.clone(),
-        apcore::config::Config::default(),
-    ));
     let agent_executor = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
-        executor,
+        governed_executor(registry.clone()),
         apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
         300,
     ));
@@ -274,12 +278,8 @@ async fn stream_does_not_publish_unconfirmed_terminal_state_or_wait_forever_on_s
         registry
             .register_module("test.echo", Box::new(EchoModule))
             .unwrap();
-        let executor = Arc::new(apcore::Executor::new(
-            registry.clone(),
-            apcore::Config::default(),
-        ));
         let agent = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
-            executor,
+            governed_executor(registry.clone()),
             apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
             1,
         ));

@@ -123,105 +123,26 @@ pub async fn explorer_card(
     )
 }
 
-/// Remove from a card the skills `identity` is not allowed to invoke.
+/// Project each card through the active executor's discovery policy.
 ///
-/// The ACL gated the call but not the advertisement, so a deny-all-but-one ACL
-/// still listed every module — telling a caller about capabilities it will
-/// always be refused, and disclosing the module inventory of a locked-down
-/// deployment. apcore's ACL is the authority on who may invoke what, and the
-/// discovery surface reflects that authority rather than ignoring it.
-///
-/// Called with `identity = None` once at build time to produce the **public**
-/// card (srs FR-AGC-003), and per authenticated identity to produce the
-/// **extended** card (srs FR-AGC-004).
-///
-/// No ACL configured is the common case and costs nothing: the card is
-/// returned as-is.
-///
-/// The filter and the enforcement path must reach the *same* verdict, or the
-/// card advertises skills every call will refuse, or hides skills the caller can
-/// invoke. Both failures existed: the filter evaluated the authenticated
-/// principal, while an inbound A2A request reaches apcore's `BuiltinACLCheck` as
-/// `@external` no matter who sent it, and the filter passed `ctx: None`, which
-/// makes apcore's `check_conditions` return `false` — so a rule with a
-/// `conditions:` block was inert here and live there. A `deny @external` rule
-/// therefore advertised the whole inventory to an authenticated caller and then
-/// refused every call.
-///
-/// The two surfaces now agree by construction: each skill is checked exactly as
-/// the pipeline checks it — against
-/// `ApCoreAgentExecutor::acl_context(identity).child(skill_id)`, which is what
-/// `BuiltinContextCreation` hands to `BuiltinACLCheck` — using that context's
-/// own `caller_id`. Deriving the caller from `child()` rather than hardcoding
-/// `@external` is what makes the agreement structural: it is the same one line
-/// of apcore, so the two cannot drift apart under a pipeline change.
-///
-/// `caller_id` is `None` here for every inbound request, authenticated or not,
-/// and `ACL::check` maps that to `@external`. That is apcore's contract, not a
-/// gap: `caller_id` names the *calling module* in a nested call chain and is
-/// managed exclusively by `Context::child`. The authenticated principal is
-/// carried in `identity` and reaches the ACL through the context passed here,
-/// so `@system` and the `identity_types` / `roles` conditions discriminate
-/// callers on both surfaces.
-///
-/// Authorization and approval are two independent results, not one (apcore
-/// PROTOCOL_SPEC §6.1.6), and this reads them apart. `ACL::check` folds them
-/// into a boolean that **fails closed** on an approval requirement — correct for
-/// a caller about to execute, wrong for a discovery surface, where it would
-/// delete a skill from the extended card for the one reason FR-AGC-004 says to
-/// keep it. `ACL::check_access` carries both axes: `is_allowed()` decides
-/// visibility, and `approval_required` decides only whether the public card is
-/// the right surface, which is what `hide_approval_gated` selects.
-///
-/// The projection argument is `None`, because a card is discovery and there is
-/// no call site yet. An `arguments` condition (§6.1.7) is therefore unevaluable,
-/// so a rule carrying one neither denies nor grants — but an `allow` rule's
-/// `approval: required` stays *pending* and composes with whatever grants
-/// (§6.1.1 rule 5). A skill gated only for some argument shapes thus reports
-/// `approval_required` here: at discovery time "this may need approval" is the
-/// honest answer, and it is the one that keeps such a skill off the public card.
+/// Governed Assembly reads Core capability summaries. The public card includes
+/// unconditionally allowed skills. The extended card also includes visible
+/// skills whose invocation depends on arguments or approval. Legacy Assembly
+/// evaluates its structured ACL decision using the prospective call context.
 fn acl_filtered_card(
     card: &Value,
     executor: &ApCoreAgentExecutor,
     identity: Option<&Identity>,
     hide_approval_gated: bool,
 ) -> Value {
-    if let Some(identity) = identity.filter(|identity| identity.scopes().is_some()) {
-        let mut filtered = card.clone();
-        if let Some(skills) = filtered.get_mut("skills").and_then(Value::as_array_mut) {
-            skills.retain(|skill| {
-                skill
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| executor.scoped_skill_visible(id, identity))
-            });
-        }
-        return filtered;
-    }
-    let Some(acl) = executor.acl() else {
-        if executor.is_governed() {
-            let mut filtered = card.clone();
-            if let Some(skills) = filtered.get_mut("skills").and_then(Value::as_array_mut) {
-                skills.retain(|skill| {
-                    skill.get("id").and_then(Value::as_str).is_some_and(|id| {
-                        executor.authorizer_skill_visible(id, identity, hide_approval_gated)
-                    })
-                });
-            }
-            return filtered;
-        }
-        return card.clone();
-    };
-    let base = executor.acl_context(identity.cloned());
-
+    let visible = executor.card_skills(identity, hide_approval_gated);
     let mut filtered = card.clone();
     if let Some(skills) = filtered.get_mut("skills").and_then(Value::as_array_mut) {
         skills.retain(|skill| {
-            skill.get("id").and_then(Value::as_str).is_some_and(|id| {
-                let ctx = base.child(id);
-                let decision = acl.check_access(ctx.caller_id.as_deref(), id, Some(&ctx), None);
-                decision.is_allowed() && !(hide_approval_gated && decision.approval_required)
-            })
+            skill
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| visible.contains(id))
         });
     }
     filtered

@@ -36,6 +36,7 @@ from apcore_kit.runtime.events import (
 )
 from apcore_kit.runtime.middleware import (
     CTX_CIRCUIT_STATE,
+    RETRY_COUNT_BASE,
     CircuitBreakerMiddleware,
     CircuitBreakerState,
     LoggingMiddleware,
@@ -71,6 +72,7 @@ __all__ = [
     "LoggingMiddleware",
     "ManagedReloader",
     "ModuleReloader",
+    "RETRY_COUNT_BASE",
     "RUNTIME_ERROR_CODES",
     "RUNTIME_ERROR_RECOVERY_METADATA",
     "ReaperHandle",

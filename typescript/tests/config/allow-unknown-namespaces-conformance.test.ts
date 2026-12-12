@@ -17,7 +17,8 @@ import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import yaml from 'js-yaml';
 
-import { Config, ConfigError } from "apcore-js/full";
+import { ConfigError } from '../../src/config/errors.js';
+import { Config } from "apcore-kit/config";
 import { fixturePath } from "./fixtures.js";
 
 interface AllowUnknownCase {

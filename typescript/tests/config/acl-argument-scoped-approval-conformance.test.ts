@@ -40,15 +40,8 @@
 
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
-import {
-  ACL,
-  ACLRuleError,
-  Context,
-  Identity,
-  type ACLRule,
-  type AuditEntry,
-  type GovernanceProjection,
-} from "apcore-js";
+import { Context, Identity } from "apcore-js";
+import { ACLRuleError, ACL, type ACLRule, type AuditEntry, type GovernanceProjection } from "apcore-kit/config";
 import { fixturePath } from "./fixtures.js";
 
 /**

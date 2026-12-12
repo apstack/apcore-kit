@@ -5,7 +5,10 @@
  * and the factory registry interface; `runtime` exports dependency-free callbacks.
  */
 
-import { ConfigError, type Middleware } from "apcore-js";
+import {
+  type Middleware,
+} from 'apcore-js';
+import { ConfigError } from './errors.js';
 
 export type MiddlewareFactory = (params: Record<string, unknown>) => Middleware;
 

@@ -1994,12 +1994,12 @@ The system shall provide `build_program_man_page()` and `configure_man_help()` a
 | **Priority Rationale** | Foundation of the feature. The CLI already surfaces ACL denials (exit 77) and an `acl` preflight row, but has never attached an ACL, so both paths are unreachable and `governance_state()` reports an unprotected control surface for every project. |
 | **Source** | Feature Spec FE-14 FR-14-01, FR-14-02, FR-14-08, FR-14-09; Tech Design v2.0 §8.15 |
 
-**Description:** The system shall resolve an ACL root through the 4-tier precedence chain (`create_cli(acl=)` / `--acl` > `APCORE_ACL_ROOT` > `apcore.yaml` `acl.root` > `./acl`), load it via apcore's `ACL.load`, and attach it with `Executor.set_acl()`. When the resolved path does not exist, or is a directory containing no `global_acl.yaml`, the system shall attach nothing and shall NOT synthesize an empty ACL. The system shall not parse ACL rule YAML itself. Attachment shall be skipped when the caller supplied its own executor and did not pass an explicit `acl=`. The system shall provide `--identity-id`, `--identity-type`, and `--role` flags that construct a `Context` identity, and shall NOT provide any flag that sets `Context.caller_id`.
+**Description:** The system shall resolve an ACL root through the 4-tier precedence chain (`create_cli(acl=)` / `--acl` > `APCORE_ACL_ROOT` > `apcore.yaml` `acl.root` > `./acl`), load it via Kit's `ACL.load`, and install it on the CLI-owned governed executor as an `ACLAuthorizer`. A host-supplied executor must already carry its authorizer. When the resolved path does not exist, or is a directory containing no `global_acl.yaml`, the system shall attach nothing and shall NOT synthesize an empty ACL. The system shall not parse ACL rule YAML itself. Attachment shall be skipped when the caller supplied its own executor and did not pass an explicit `acl=`. The system shall provide `--identity-id`, `--identity-type`, and `--role` flags that construct a `Context` identity, and shall NOT provide any flag that sets `Context.caller_id`.
 
 **Acceptance Criteria:**
 
 - **AC-1:** Given no `acl/` directory, then no ACL shall be attached and CLI behaviour shall be identical to the pre-FE-14 baseline, exit 0.
-- **AC-2:** Given `./acl/global_acl.yaml` exists, then `Executor.set_acl()` shall be called and `apcli acl status` shall report `acl_configured: true`.
+- **AC-2:** Given `./acl/global_acl.yaml` exists, then the CLI-owned executor shall run Governed Assembly with an `ACLAuthorizer`, and `apcli acl status` shall report `acl_configured: true`.
 - **AC-3:** Given `--acl ./custom.yaml` and an `acl.root` in `apcore.yaml`, then the flag value shall win.
 - **AC-4:** Given a structurally invalid ACL file, then the CLI shall exit `47` with a message naming the file and the fault, and shall not exit `1` or `77`.
 - **AC-5:** Given an embedded caller supplying its own `executor` and no `acl=`, then no ACL shall be attached over the host's configuration.

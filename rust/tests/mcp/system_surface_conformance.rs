@@ -2,7 +2,7 @@
 //!
 //! Drives `MCPServerFactory::build_tools` / `register_resource_handlers` from
 //! the shared fixture at `apcore-mcp/conformance/fixtures/system_surface.json`,
-//! against a registry built by a REAL `apcore::sys_modules::register_sys_modules`
+//! against a registry built by `apcore_kit::ops::register_sys_modules`
 //! call (the same pattern `src/acl_builder.rs`'s
 //! `acl_template_targets_match_real_sys_module_ids` test uses for
 //! apstack/apcore-mcp#14). The Python and TypeScript bridges run the
@@ -18,12 +18,10 @@ use crate::mcp_common as common;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use apcore::config::Config;
-use apcore::executor::Executor;
 use apcore::registry::Registry;
-use apcore::sys_modules::register_sys_modules;
 use apcore_kit::mcp::server::factory::MCPServerFactory;
 use apcore_kit::mcp::ExecutionRouter;
+use apcore_kit::ops::{register_sys_modules, RegisterSysModulesOptions};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -55,17 +53,14 @@ struct TemplateEntry {
 /// Build a registry with all nine canonical `system.*` modules registered,
 /// via the same real `register_sys_modules` call
 /// `acl_template_targets_match_real_sys_module_ids` uses.
-fn real_registry_and_executor() -> (Arc<Registry>, Executor) {
+fn real_registry() -> Arc<Registry> {
     let registry = Arc::new(Registry::new());
-    let mut config = Config::default();
-    config.set("sys_modules.enabled", serde_json::json!(true));
-    config.set("sys_modules.events.enabled", serde_json::json!(true));
-    let executor = Executor::new(Arc::clone(&registry), Config::default());
-
-    register_sys_modules(Arc::clone(&registry), &executor, &config, None)
-        .expect("register_sys_modules should succeed with sys_modules.enabled=true");
-
-    (registry, executor)
+    register_sys_modules(
+        &registry,
+        RegisterSysModulesOptions { include_control: Some(true), ..Default::default() },
+    )
+    .expect("Kit ops should register its catalog");
+    registry
 }
 
 /// The `system.*` tool set must equal the fixture's exactly — not merely
@@ -78,7 +73,7 @@ fn system_control_modules_are_tools_and_nothing_else_is() {
     let Some(fixture) = common::load_fixture::<Fixture>("system_surface.json") else {
         return;
     };
-    let (registry, _executor) = real_registry_and_executor();
+    let registry = real_registry();
 
     let factory = MCPServerFactory::new();
     let tools = factory
@@ -102,7 +97,7 @@ fn readonly_system_modules_are_not_tools() {
     let Some(fixture) = common::load_fixture::<Fixture>("system_surface.json") else {
         return;
     };
-    let (registry, _executor) = real_registry_and_executor();
+    let registry = real_registry();
 
     let factory = MCPServerFactory::new();
     let tools = factory
@@ -127,7 +122,7 @@ fn readonly_system_modules_are_resources_and_templates() {
     // calls (it lists resources/templates only) — `ExecutionRouter::stub()`
     // is the same substitute `test_end_to_end_resource_read` in
     // `src/server/factory.rs` uses for exactly that reason.
-    let (registry, _executor) = real_registry_and_executor();
+    let registry = real_registry();
 
     let factory = MCPServerFactory::new();
     let mut server = factory

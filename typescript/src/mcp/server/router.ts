@@ -11,14 +11,15 @@
 import * as crypto from "node:crypto";
 import { ElicitResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { registerStdioExecution } from "./stdio-output.js";
-import { CancelToken, InvalidInputError, isStreamingModule } from "apcore-js";
+import { ApprovalPendingError, CancelToken, InvalidInputError, isStreamingModule } from "apcore-js";
 import { isApprovalResumeToken, supportsScopedCore } from "../adapters/approval.js";
 import { confirmPendingApproval, runApprovalInvocation, type ApprovalReplyCapture } from "../approval-reply.js";
-import type { Module } from "apcore-js";
+import type { AuditRecoveryPayload, Executor as CoreExecutor, Module } from "apcore-js";
+import { invocationAuditMetadata, type InvocationAuditMetadata } from "../../internal/audit-metadata.js";
 import type { ArtifactOutputDeclaration } from "../artifacts.js";
 import { ErrorMapper } from "../adapters/errors.js";
 import { ErrorCodes } from "../types.js";
-import type { Executor, ModuleDescriptor, TextContentDict, McpErrorResponse, StreamCompletion, StreamExecution, StreamStepOutcome } from "../types.js";
+import type { AdapterTraceCall, Executor, ModuleDescriptor, TextContentDict, McpErrorResponse, StreamCompletion, StreamExecution, StreamStepOutcome } from "../types.js";
 import { createBridgeContext } from "./context.js";
 import { MCP_PROGRESS_KEY, MCP_ELICIT_KEY, withCoreInteractions } from "../helpers.js";
 import type { ElicitResult } from "../helpers.js";
@@ -92,6 +93,9 @@ function isCoreExecutor(executor: Executor): boolean {
 const streamErrorCodes: ReadonlySet<string> = new Set(Object.values(ErrorCodes));
 
 function authoritativeOutput(receipt: StreamCompletion): Record<string, unknown> {
+  if (receipt.errorCode === "AUDIT_RESERVATION_FAILED" || receipt.errorCode === "AUDIT_POST_COMMIT_FAILED") {
+    throw Object.assign(new Error("Invocation audit failed"), { code: receipt.errorCode, details: null });
+  }
   if (receipt.reason === "completed" && receipt.output !== null &&
       stepSucceeded(receipt.outputValidation) && stepSucceeded(receipt.middlewareAfter)) {
     return receipt.output;
@@ -130,6 +134,8 @@ export interface HandleCallExtra {
   approvalResumeToken?: string;
   /** Per-request response handoff, created by the server factory. */
   approvalReply?: ApprovalReplyCapture;
+  /** @internal Receive trusted invocation audit metadata separately from tool content. */
+  onAudit?: (metadata: InvocationAuditMetadata) => void;
   /** @internal Hand off the live Core schema only after a successful invocation. */
   onOutputDescriptor?: (descriptor: ModuleDescriptor) => void;
   /** @internal Opt in to the registration-bound artifact declaration. */
@@ -140,7 +146,7 @@ export interface HandleCallExtra {
   sendRequest?: (request: Record<string, unknown>, resultSchema: unknown) => Promise<unknown>;
   _meta?: {
     progressToken?: string | number;
-    apcore?: { version?: string };
+    apcore?: { version?: string; idempotency_key?: string };
     traceparent?: string;
   };
   versionHint?: string;
@@ -509,6 +515,11 @@ export class ExecutionRouter {
     extra: HandleCallExtra | undefined,
     cancelToken: CancelToken,
   ): Promise<CallResult> {
+    let diagnostic: (() => AuditRecoveryPayload | null) | undefined;
+    const publishAudit = (errorCode?: string): void => {
+      const metadata = invocationAuditMetadata(diagnostic?.(), errorCode);
+      if (metadata) extra?.onAudit?.(metadata);
+    };
     try {
       // ── Build context with MCP callbacks ──────────────────────────────
       const resumeToken = extra?.approvalResumeToken;
@@ -591,12 +602,14 @@ export class ExecutionRouter {
       // is silently broken — the router-level cancel API works but the cancel
       // signal never reaches the running module. Mirrors Python's first-class
       // `Context.create(..., cancel_token=...)` (apcore 0.22.0 D-24).
-      const context = withCoreInteractions(createBridgeContext(
+      let context = withCoreInteractions(createBridgeContext(
         contextData,
         identity,
         inboundTraceId,
         cancelToken,
       ));
+      const idempotencyKey = extra?._meta?.apcore?.idempotency_key;
+      if (typeof idempotencyKey === "string") context = context.withIdempotencyKey(idempotencyKey);
 
       // Preserve the pre-fix traceId return contract: return the context's
       // trace_id only when the call carried "meaningful" trace context
@@ -615,6 +628,7 @@ export class ExecutionRouter {
             args,
             context,
             extra?.sessionId,
+            extra?.onAudit,
           );
           const content: TextContentDict[] = [
             {
@@ -724,6 +738,11 @@ export class ExecutionRouter {
       let versionHint: string | undefined = extra?.versionHint
         ?? extra?._meta?.apcore?.version;
       const coreExecutor = isCoreExecutor(this._executor);
+      if (coreExecutor && extra?.onAudit && typeof context.withAuditDiagnosticCapture === "function") {
+        const capture = context.withAuditDiagnosticCapture();
+        context = capture.context;
+        diagnostic = capture.diagnostic;
+      }
       const registry = this._executor.registry;
       let descriptor: ModuleDescriptor | null = null;
       let selectedModule: unknown;
@@ -781,12 +800,13 @@ export class ExecutionRouter {
         ? this._executor.stream?.(toolName, executionArgs, context, versionHint)
         : undefined);
       if (chunks) {
-        const progress = wantsProgress ? { token: progressToken, send: sendNotification } : undefined;
+        const progress = wantsProgress ? context.reportProgress.bind(context) : undefined;
         const output = await runApprovalInvocation(extra?.approvalReply, context.data, () =>
           this._collectStream(chunks, execution, protectOutput, progress));
         const redacted = await protectOutput(output);
         const text = await this._formatResult(redacted);
         if (coreExecutor && descriptor !== null) extra?.onOutputDescriptor?.(descriptor);
+        publishAudit();
         return [[{ type: "text", text }], false, effectiveTraceId];
       }
 
@@ -794,10 +814,18 @@ export class ExecutionRouter {
       let result: Record<string, unknown>;
       let traceMeta: Record<string, unknown> | undefined;
 
-      if (this._trace && typeof this._executor.callWithTrace === 'function') {
-        const callWithTrace = this._executor.callWithTrace.bind(this._executor);
-        const [traceResult, pipelineTrace] = await runApprovalInvocation(extra?.approvalReply, context.data, () =>
-          callWithTrace(toolName, executionArgs, context, versionHint));
+      const executor = this._executor;
+      const callWithTrace = this._trace ? executor.callWithTrace : undefined;
+      if (typeof callWithTrace === "function") {
+        const [traceResult, pipelineTrace] = await runApprovalInvocation(extra?.approvalReply, context.data, () => {
+          // The native method accepts strategy options before the version hint.
+          if (hasCorePipeline(executor)) {
+            const invoke = callWithTrace as CoreExecutor["callWithTrace"];
+            return invoke.call(executor, toolName, executionArgs, context, undefined, versionHint);
+          }
+          const invoke = callWithTrace as AdapterTraceCall;
+          return invoke.call(executor, toolName, executionArgs, context, versionHint);
+        });
         result = traceResult;
         // Convert pipeline trace to a serialisable dict
         if (pipelineTrace && typeof pipelineTrace === 'object') {
@@ -840,12 +868,15 @@ export class ExecutionRouter {
       ];
 
       if (coreExecutor && descriptor !== null) extra?.onOutputDescriptor?.(descriptor);
+      publishAudit();
       return [content, false, effectiveTraceId];
     } catch (error: unknown) {
       // Error messages, stacks, codes and attached fields may contain secrets.
       console.error("Tool execution failed");
       const errorInfo = this._errorMapper.toMcpError(error);
-      if (errorInfo.errorType === ErrorCodes.APPROVAL_PENDING) confirmPendingApproval(extra?.approvalReply);
+      const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined;
+      publishAudit(typeof code === "string" ? code : errorInfo.errorType);
+      if (errorInfo.errorType === ErrorCodes.APPROVAL_PENDING) confirmPendingApproval(extra?.approvalReply, error);
 
       const content: TextContentDict[] = [
         {
@@ -862,7 +893,7 @@ export class ExecutionRouter {
     chunks: AsyncIterable<Record<string, unknown>>,
     execution: StreamExecution | null,
     protectOutput: (output: unknown) => Promise<unknown>,
-    progress?: { token: string | number; send: NonNullable<HandleCallExtra["sendNotification"]> },
+    progress?: (progress: number, total?: number, message?: string) => Promise<void>,
   ): Promise<Record<string, unknown>> {
     let accumulated: Record<string, unknown> = {};
     let count = 0;
@@ -871,10 +902,7 @@ export class ExecutionRouter {
         if (!execution) accumulated = deepMerge(accumulated, chunk);
         if (progress) {
           const safeChunk = await protectOutput(chunk);
-          await progress.send({
-            method: "notifications/progress",
-            params: { progressToken: progress.token, progress: ++count, message: JSON.stringify(safeChunk) },
-          });
+          await progress(++count, undefined, JSON.stringify(safeChunk));
         }
       }
     } catch (error) {
@@ -882,7 +910,11 @@ export class ExecutionRouter {
       // Core settles failures independently of iterator errors. This also
       // closes promptly if sending a progress notification failed.
       await execution.close();
-      authoritativeOutput(await execution.completion);
+      const completion = await execution.completion;
+      if (completion.errorCode === ErrorCodes.APPROVAL_PENDING && error instanceof ApprovalPendingError) {
+        throw error;
+      }
+      authoritativeOutput(completion);
       throw new Error("Streaming progress failed");
     }
     return execution ? authoritativeOutput(await execution.completion) : accumulated;

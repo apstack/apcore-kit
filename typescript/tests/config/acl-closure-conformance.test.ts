@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ACL, ACLRuleError, type ACLRule } from "apcore-js/full";
+import { ACLRuleError, ACL, type ACLRule } from "apcore-kit/config";
 import { fixturePath } from "./fixtures.js";
 
 // ---------------------------------------------------------------------------

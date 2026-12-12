@@ -185,7 +185,7 @@ async fn case_circuit_breaker_short_circuits_open() {
         module_reached = true;
     }
     let error = result.expect_err("an OPEN circuit must short-circuit the call");
-    assert_eq!(error.code, ErrorCode::CircuitBreakerOpen);
+    assert_eq!(error.code, ErrorCode::official("CIRCUIT_BREAKER_OPEN"));
     assert_eq!(
         serde_json::to_value(error.code).unwrap(),
         json!(case["expected"]["error_code"].as_str().unwrap())
@@ -228,7 +228,7 @@ async fn case_circuit_breaker_half_open_probe() {
         .before(module_id, json!({}), &second)
         .await
         .expect_err("a second concurrent probe must be rejected");
-    assert_eq!(error.code, ErrorCode::CircuitBreakerOpen);
+    assert_eq!(error.code, ErrorCode::official("CIRCUIT_BREAKER_OPEN"));
     assert_eq!(case["expected"]["max_concurrent_probes"].as_u64(), Some(1));
 }
 

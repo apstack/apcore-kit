@@ -17,14 +17,15 @@ Then test with curl:
 import os
 from pathlib import Path
 
-from apcore import BindingLoader, Registry
+
 
 from apcore_kit.mcp import JWTAuthenticator, serve
+from apcore_kit.toolkit import BindingLoader, create_discovery_registry
 
 # 1. Discover class-based modules from extensions/
 examples = Path(__file__).resolve().parent
-registry = Registry(extensions_dir=str(examples / "extensions"))
-n_class = registry.discover()
+registry = create_discovery_registry([examples / "extensions"])
+n_class = len(registry.list())
 
 # 2. Load binding.yaml modules into the same registry
 loader = BindingLoader()

@@ -256,10 +256,35 @@ def test_spec_location(
 
 
 class _AclOnlyExecutor:
-    """The minimum surface `card_visibility` reads off an apcore Executor."""
+    """Test executor exposing only Core's discovery visibility surface."""
 
-    def __init__(self, acl: Any = None) -> None:
-        self._acl_provider = acl
+    def __init__(self, acl: Any = None, registry: Any = None) -> None:
+        self._acl = acl
+        self._registry = registry
+
+    def list_callable(self, context, limit: int = 100, cursor: str | None = None):
+        from types import SimpleNamespace
+
+        items = []
+        for module_id in (self._registry.list() if self._registry is not None else []):
+            if self._acl is None:
+                hint = "allowed"
+            else:
+                try:
+                    vis = self._acl.evaluate_visibility(context.caller_id, module_id, context=context)
+                except Exception:
+                    continue
+                if not vis.visible:
+                    continue
+                hint = (
+                    "requires_approval"
+                    if vis.approval_required
+                    else "conditional"
+                    if vis.approval_conditional
+                    else "allowed"
+                )
+            items.append(SimpleNamespace(module_id=module_id, access_hint=hint))
+        return SimpleNamespace(items=items, next_cursor=None)
 
 
 def _acl_from(spec: dict[str, Any] | None) -> Any:
@@ -298,7 +323,7 @@ def test_agent_card_visibility(case: dict[str, Any]) -> None:
     from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
     registry = _build(case)
-    executor = _AclOnlyExecutor(_acl_from(case.get("acl")))
+    executor = _AclOnlyExecutor(_acl_from(case.get("acl")), registry)
 
     card = AgentCardBuilder(SkillMapper()).build(
         registry,

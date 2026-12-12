@@ -5,14 +5,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use async_trait::async_trait;
 use serde_json::Value;
 
 use apcore::context::Context;
 use apcore::errors::ModuleError;
-use apcore::middleware::Middleware;
+use apcore::middleware::{CallTimer, Middleware};
 
 const DEFAULT_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
@@ -159,6 +158,23 @@ impl MetricsCollector {
         }
     }
 
+    /// Estimate p99 as an upper bound from the cumulative duration buckets.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn estimate_p99_latency_ms(&self, module_id: &str) -> Option<f64> {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = *state.dur_count.get(module_id)?;
+        let counts = state.dur_buckets.get(module_id)?;
+        let target = count as f64 * 0.99;
+        self.buckets
+            .iter()
+            .copied()
+            .zip(counts)
+            .find_map(|(bound, count)| (*count as f64 >= target).then_some(bound))
+            .or_else(|| self.buckets.last().copied())
+            .map(|bound| bound * 1000.0)
+    }
+
     #[must_use]
     pub fn export_prometheus(&self) -> String {
         let st = self
@@ -225,7 +241,7 @@ impl MetricsCollector {
 pub struct MetricsMiddleware {
     collector: Arc<MetricsCollector>,
     priority: u16,
-    starts: Mutex<BTreeMap<String, Vec<Instant>>>,
+    timer: CallTimer,
 }
 
 impl MetricsMiddleware {
@@ -234,23 +250,16 @@ impl MetricsMiddleware {
         Self {
             collector,
             priority,
-            starts: Mutex::new(BTreeMap::new()),
+            timer: CallTimer::default(),
         }
     }
 
-    fn pop_duration(&self, trace_id: &str) -> f64 {
-        let mut map = self
-            .starts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let dur = map
-            .get_mut(trace_id)
-            .and_then(Vec::pop)
-            .map_or(0.0, |t| t.elapsed().as_secs_f64());
-        if map.get(trace_id).is_some_and(Vec::is_empty) {
-            map.remove(trace_id);
-        }
-        dur
+    fn duration_seconds(&self, module_id: &str, context: &Context<Value>) -> f64 {
+        let elapsed = self.timer.finish(module_id, context);
+        context.execution_duration_ms().map_or_else(
+            || elapsed.map_or(0.0, |duration| duration.as_secs_f64()),
+            |ms| ms / 1000.0,
+        )
     }
 }
 
@@ -266,16 +275,11 @@ impl Middleware for MetricsMiddleware {
 
     async fn before(
         &self,
-        _module_id: &str,
+        module_id: &str,
         _inputs: Value,
         ctx: &Context<Value>,
     ) -> Result<Option<Value>, ModuleError> {
-        self.starts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(ctx.trace_id.clone())
-            .or_default()
-            .push(Instant::now());
+        self.timer.start(module_id, ctx);
         Ok(None)
     }
 
@@ -286,7 +290,7 @@ impl Middleware for MetricsMiddleware {
         _output: Value,
         ctx: &Context<Value>,
     ) -> Result<Option<Value>, ModuleError> {
-        let dur = self.pop_duration(&ctx.trace_id);
+        let dur = self.duration_seconds(module_id, ctx);
         self.collector
             .record_call(module_id, "success", Some(dur), None);
         Ok(None)
@@ -299,11 +303,8 @@ impl Middleware for MetricsMiddleware {
         error: &ModuleError,
         ctx: &Context<Value>,
     ) -> Result<Option<Value>, ModuleError> {
-        let dur = self.pop_duration(&ctx.trace_id);
-        let code_str = serde_json::to_value(error.code)
-            .ok()
-            .and_then(|v| v.as_str().map(ToString::to_string))
-            .unwrap_or_else(|| format!("{:?}", error.code));
+        let dur = self.duration_seconds(module_id, ctx);
+        let code_str = error.wire_code();
         self.collector
             .record_call(module_id, "error", Some(dur), Some(&code_str));
         Ok(None)

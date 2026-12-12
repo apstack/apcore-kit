@@ -56,10 +56,35 @@ class _Registry:
 
 
 class _Executor:
-    """The minimum surface :mod:`card_visibility` reads off an apcore Executor."""
+    """Test executor exposing only Core's discovery visibility surface."""
 
-    def __init__(self, acl: ACL | None = None) -> None:
-        self._acl_provider = acl
+    def __init__(self, acl: ACL | None = None, registry: _Registry | None = None) -> None:
+        self._acl = acl
+        self._ids = registry.list() if registry is not None else []
+
+    def list_callable(self, context, limit: int = 100, cursor: str | None = None):
+        from types import SimpleNamespace
+
+        items = []
+        for module_id in self._ids:
+            if self._acl is None:
+                hint = "allowed"
+            else:
+                try:
+                    vis = self._acl.evaluate_visibility(context.caller_id, module_id, context=context)
+                except Exception:
+                    continue
+                if not vis.visible:
+                    continue
+                hint = (
+                    "requires_approval"
+                    if vis.approval_required
+                    else "conditional"
+                    if vis.approval_conditional
+                    else "allowed"
+                )
+            items.append(SimpleNamespace(module_id=module_id, access_hint=hint))
+        return SimpleNamespace(items=items, next_cursor=None)
 
 
 def _card(registry: _Registry):
@@ -98,15 +123,15 @@ def test_public_card_hides_requires_approval_even_without_an_acl(gated_registry)
     human decides each of these" — not something to advertise anonymously, and
     withholding it is what leaves the extended card something to carry."""
     card = _card(gated_registry)
-    public = build_public_card(card, _Executor(), gated_registry)
+    public = build_public_card(card, _Executor(registry=gated_registry), gated_registry)
     assert _ids(public) == ["math.add"]
 
 
 def test_extended_card_restores_requires_approval(gated_registry):
     """srs FR-AGC-004 criterion 2 and 9: not a copy of the public card."""
     card = _card(gated_registry)
-    public = build_public_card(card, _Executor(), gated_registry)
-    extended = build_extended_card(card, _Executor(), Identity(id="u1", type="service"))
+    public = build_public_card(card, _Executor(registry=gated_registry), gated_registry)
+    extended = build_extended_card(card, _Executor(registry=gated_registry), Identity(id="u1", type="service"))
     assert _ids(extended) == ["admin.users.delete", "math.add"]
     assert _ids(public) != _ids(extended)
 
@@ -123,7 +148,7 @@ def test_public_card_hides_skills_the_acl_denies_to_anonymous():
         rules=[ACLRule(callers=["@external"], targets=["admin.*"], effect="deny")],
         default_effect="allow",
     )
-    public = build_public_card(_card(registry), _Executor(acl), registry)
+    public = build_public_card(_card(registry), _Executor(acl, registry), registry)
     assert _ids(public) == ["math.add"]
 
 
@@ -145,9 +170,9 @@ def test_a_conditional_rule_is_evaluated_against_the_callers_identity():
         default_effect="deny",
     )
     card = _card(registry)
-    trusted = build_extended_card(card, _Executor(acl), Identity(id="u1", type="service"))
-    untrusted = build_extended_card(card, _Executor(acl), Identity(id="u2", type="untrusted"))
-    anonymous = build_public_card(card, _Executor(acl), registry)
+    trusted = build_extended_card(card, _Executor(acl, registry), Identity(id="u1", type="service"))
+    untrusted = build_extended_card(card, _Executor(acl, registry), Identity(id="u2", type="untrusted"))
+    anonymous = build_public_card(card, _Executor(acl, registry), registry)
     assert _ids(trusted) == ["math.add"]
     assert _ids(untrusted) == []
     assert _ids(anonymous) == []
@@ -161,7 +186,7 @@ def test_no_acl_configured_leaves_the_card_unfiltered():
             "admin.reindex": _Descriptor("admin.reindex", "Reindexes"),
         }
     )
-    public = build_public_card(_card(registry), _Executor(), registry)
+    public = build_public_card(_card(registry), _Executor(registry=registry), registry)
     assert _ids(public) == ["admin.reindex", "math.add"]
 
 
@@ -174,7 +199,7 @@ def test_a_raising_acl_withholds_the_skill_rather_than_serving_it():
             raise RuntimeError("audit sink is down")
 
     registry = _Registry({"math.add": _Descriptor("math.add", "Adds")})
-    public = build_public_card(_card(registry), _Executor(_BrokenACL()), registry)
+    public = build_public_card(_card(registry), _Executor(_BrokenACL(), registry), registry)
     assert _ids(public) == []
 
 
@@ -205,8 +230,8 @@ def test_an_acl_approval_gate_hides_the_skill_from_the_public_card_only():
         default_effect="deny",
     )
     card = _card(registry)
-    public = build_public_card(card, _Executor(acl), registry)
-    extended = build_extended_card(card, _Executor(acl), Identity(id="u1", type="service"))
+    public = build_public_card(card, _Executor(acl, registry), registry)
+    extended = build_extended_card(card, _Executor(acl, registry), Identity(id="u1", type="service"))
     assert _ids(public) == ["math.add"]
     assert _ids(extended) == ["math.add", "vcs.push"]
 
@@ -221,8 +246,8 @@ def test_an_acl_denial_still_hides_the_skill_from_both_cards():
         default_effect="allow",
     )
     card = _card(registry)
-    assert _ids(build_public_card(card, _Executor(acl), registry)) == []
-    assert _ids(build_extended_card(card, _Executor(acl), Identity(id="u1", type="service"))) == []
+    assert _ids(build_public_card(card, _Executor(acl, registry), registry)) == []
+    assert _ids(build_extended_card(card, _Executor(acl, registry), Identity(id="u1", type="service"))) == []
 
 
 def _system_registry() -> _Registry:
@@ -250,7 +275,7 @@ def test_public_card_excludes_the_system_namespace_with_no_acl():
     publish the deployment's module inventory and health to any anonymous caller
     on the auth-exempt ``/.well-known/`` route."""
     registry = _system_registry()
-    public = build_public_card(_card(registry), _Executor(), registry)
+    public = build_public_card(_card(registry), _Executor(registry=registry), registry)
     assert _ids(public) == ["math.add"]
 
 
@@ -262,7 +287,7 @@ def test_public_card_excludes_the_system_namespace_even_when_the_acl_allows_it()
         rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")],
         default_effect="allow",
     )
-    public = build_public_card(_card(registry), _Executor(acl), registry)
+    public = build_public_card(_card(registry), _Executor(acl, registry), registry)
     assert _ids(public) == ["math.add"]
 
 
@@ -273,7 +298,7 @@ def test_extended_card_keeps_the_system_namespace():
     keeps the control module here too (criterion 2), so this also shows the two
     rules composing rather than one masking the other."""
     registry = _system_registry()
-    extended = build_extended_card(_card(registry), _Executor(), Identity(id="u1", type="service"))
+    extended = build_extended_card(_card(registry), _Executor(registry=registry), Identity(id="u1", type="service"))
     assert _ids(extended) == [
         "math.add",
         "system.control.update_config",
@@ -290,5 +315,5 @@ def test_the_system_namespace_is_still_subject_to_the_acl_on_the_extended_card()
         rules=[ACLRule(callers=["*"], targets=["system.*"], effect="deny")],
         default_effect="allow",
     )
-    extended = build_extended_card(_card(registry), _Executor(acl), Identity(id="u1", type="service"))
+    extended = build_extended_card(_card(registry), _Executor(acl, registry), Identity(id="u1", type="service"))
     assert _ids(extended) == ["math.add"]

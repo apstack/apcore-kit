@@ -13,6 +13,90 @@ fn run_apcore(args: &[&str]) -> std::process::Output {
         .expect("failed to spawn apcore-cli")
 }
 
+#[cfg(all(unix, feature = "test-support"))]
+#[test]
+fn standalone_script_runs_inside_governed_execution() {
+    use serde_json::{json, Value};
+    let temp = tempfile::tempdir().unwrap();
+    let unique: String = temp
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let module_id = format!("test.governed_{unique}");
+    write_script_module(
+        &temp.path().join("script"),
+        json!({
+            "name": module_id,
+            "description": "Return the Core-validated input",
+            "input_schema": {
+                "type": "object",
+                "properties": {"value": {"type": "integer"}},
+                "required": ["value"],
+            },
+            "output_schema": {"type": "object"},
+            "annotations": {"requires_approval": true},
+        }),
+        "#!/bin/sh\ncat\n",
+    );
+    let invoke = |approval: Option<&str>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_apcore-cli"));
+        command
+            .current_dir(temp.path())
+            .env_remove("APCORE_CLI_AUDIT_DISABLE")
+            .env_remove("APCORE_CLI_AUTO_APPROVE")
+            .args([
+                "--extensions-dir",
+                temp.path().to_str().unwrap(),
+                &module_id,
+                "--format",
+                "json",
+                "--value",
+                "7",
+            ]);
+        if let Some(approval) = approval {
+            command.arg(approval);
+        }
+        command.output().unwrap()
+    };
+    let denied = invoke(None);
+    assert_eq!(
+        denied.status.code(),
+        Some(46),
+        "{}",
+        String::from_utf8_lossy(&denied.stderr)
+    );
+    assert!(denied.stdout.is_empty());
+    let approved = invoke(Some("--yes"));
+    assert!(
+        approved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approved.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&approved.stdout).unwrap(),
+        json!({"value": 7})
+    );
+    let audit_path = apcore_kit::cli::AuditLogger::test_redirect_path().unwrap();
+    let events: Vec<Value> = std::fs::read_to_string(audit_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["module_id"] == module_id && entry["phase"].is_string())
+        .collect();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0]["phase"], "outcome");
+    assert_eq!(events[0]["execution_state"], "not_executed");
+    assert_eq!(events[1]["phase"], "intent");
+    assert_eq!(events[2]["phase"], "outcome");
+    assert_eq!(events[2]["execution_state"], "executed");
+    assert_eq!(events[1]["attempt_id"], events[2]["attempt_id"]);
+}
+
 // ---------------------------------------------------------------------------
 // Original placeholder tests (converted to real tests)
 // ---------------------------------------------------------------------------

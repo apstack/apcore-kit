@@ -15,7 +15,7 @@ use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::Registry;
 
 use crate::ops::audit::{AuditEntry, AuditStore};
-use crate::ops::identity::{audit_payload_extras, extract_caller_id};
+use crate::ops::identity::{audit_payload_extras, extract_actor_id};
 
 /// Lightweight event callback accepted by ops control modules without coupling `ops` to `runtime`.
 pub type OpsEventCallback = Arc<dyn Fn(&str, Option<&str>, Value) + Send + Sync>;
@@ -197,10 +197,15 @@ impl Module for ToggleFeatureModule {
                 "reason must be a non-empty string",
             ));
         }
-        if target_id.starts_with("system.") {
-            return Err(ModuleError::invalid_input(format!(
-                "System module '{target_id}' cannot be toggled"
-            )));
+        if target_id == "system.control.toggle_feature" {
+            if !enabled {
+                return Err(ModuleError::invalid_input(
+                    "The toggle control module cannot disable itself",
+                ));
+            }
+            if self.registry.get(target_id)?.is_some() {
+                return Ok(json!({ "success": true, "module_id": target_id, "enabled": true }));
+            }
         }
         if self.registry.get(target_id)?.is_none() {
             return Err(ModuleError::new(
@@ -222,7 +227,7 @@ impl Module for ToggleFeatureModule {
                 timestamp: Utc::now().to_rfc3339(),
                 action: "toggle_feature".to_string(),
                 target_module_id: target_id.to_string(),
-                actor_id: extract_caller_id(Some(ctx)),
+                actor_id: extract_actor_id(Some(ctx)),
                 actor_type: ctx
                     .identity
                     .as_ref()

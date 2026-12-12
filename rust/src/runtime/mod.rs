@@ -6,26 +6,30 @@
 
 #![allow(clippy::result_large_err)]
 
-pub mod async_task;
+pub mod async_task {
+    pub use crate::task_management::*;
+}
+mod circuit_breaker;
 pub mod errors;
 pub mod events;
 pub mod middleware;
 pub mod reloader;
+mod retry;
 
 pub use async_task::{
-    AsyncTaskManager, InMemoryTaskStore, TaskExecutor, TaskInfo, TaskStatus, TaskStore,
+    task_store_unavailable, AsyncTaskManager, InMemoryTaskStore, ReaperConfig, ReaperHandle, RetryConfig as AsyncRetryConfig, TaskExecutor, TaskInfo, TaskStatus, TaskStore,
 };
 pub use errors::{register_runtime_error_codes, RUNTIME_ERROR_CODES};
 pub use events::{
     attach_executor_observer, attach_registry_observer, match_glob_a25, ApCoreEvent, EventEmitter,
-    EventRetryConfig, EventSubscriber,
+    EventRetryConfig, EventSubscriber, SubscriberHandle,
 };
 pub use middleware::{
-    builtin_middleware_factories, CircuitBreakerMiddleware, CircuitBreakerOptions,
+    builtin_middleware_factories, circuit_breaker_open, CircuitBreakerBuilder, CircuitBreakerConfig, CircuitBreakerMiddleware, CircuitBreakerOptions,
     CircuitBreakerState, LoggingMiddleware, RetryConfig, RetryMiddleware, RuntimeMiddlewareFactory,
-    CTX_CIRCUIT_STATE,
+    CTX_CIRCUIT_STATE, RETRY_COUNT_BASE,
 };
 pub use reloader::{
-    CandidateLoader, ManagedReloader, ModuleReloader, OnDrainAborted, ReloadOutcome, ReloadResult,
-    ReloadTimeoutPolicy,
+    CandidateLoader, ManagedReloadOptions, ManagedReloader, ModuleReloader, OnDrainAborted,
+    ReloadFailurePhase, ReloadOutcome, ReloadResult, ReloadTimeoutPolicy,
 };

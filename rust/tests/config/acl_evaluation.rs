@@ -106,7 +106,7 @@ fn conformance_acl_evaluation() {
         let expected = case["expected"].as_bool().expect("expected");
         let default_effect = case["default_effect"].as_str().expect("default_effect");
 
-        let acl = ACL::new(acl_rules_of(case), default_effect).expect("ACL is valid");
+        let acl = ACL::try_new(acl_rules_of(case), default_effect, None).expect("ACL is valid");
         let context = context_of(case);
         let caller = case["caller_id"].as_str();
 
@@ -115,6 +115,26 @@ fn conformance_acl_evaluation() {
             expected,
             "FAIL [{id}]: ACL check(caller={caller:?}, target={target_id:?})"
         );
+    }
+}
+
+#[test]
+fn conformance_identity_delegation_acl() {
+    let fixture = load_fixture("identity_delegation_acl.json");
+    for case in fixture["test_cases"].as_array().expect("test_cases") {
+        let id = case["id"].as_str().expect("case ID");
+        let input = &case["input"];
+        let context = Context::<Value>::deserialize(json!({ "identity": input["identity"] }))
+            .unwrap_or_else(|error| panic!("[{id}] fixture identity failed to restore: {error}"));
+        let default_effect = input["default_effect"].as_str().unwrap_or("deny");
+        let acl = ACL::try_new(acl_rules_of(input), default_effect, None)
+            .unwrap_or_else(|error| panic!("[{id}] fixture ACL failed to build: {error}"));
+        let effect = if acl.check(Some("@external"), "delegation.target", Some(&context)) {
+            "allow"
+        } else {
+            "deny"
+        };
+        assert_eq!(json!(effect), case["expected"]["effect"], "[{id}]");
     }
 }
 
@@ -173,7 +193,7 @@ fn conformance_acl_agent_scoping() {
         })
         .collect();
 
-    let acl = ACL::new(rules, default_effect).expect("ACL is valid");
+    let acl = ACL::try_new(rules, default_effect, None).expect("ACL is valid");
 
     let cases = fixture["test_cases"].as_array().expect("test_cases");
     for case in cases {

@@ -10,23 +10,32 @@
 
 import type { Server } from 'node:http';
 import {
+  ErrorCodes,
   ErrorCodeRegistry,
   Executor,
+  InvalidInputError,
+  ModuleError,
   Registry,
-  type ApprovalHandler,
   type AuditSink,
   type Authorizer,
   type ExecutionStrategy,
+  type GovernedApprovalHandler,
+  type LifecycleOperation,
+  type LifecycleReport,
   type Middleware,
   type RegistryOptions,
+  type ShutdownOptions,
 } from 'apcore-js';
+import { createNodeLifecycleCallbacks } from '../internal/node-lifecycle.js';
 import { UsageCollector, UsageMiddleware } from '../ops/usage.js';
 import {
   ACL,
   ACLAuthorizer,
   Config,
   MiddlewareFactoryRegistry,
+  PipelineConfigurationError,
   compilePipelineConfig,
+  compileExecutorSettings,
   registerConfigErrorCodes,
   type ACLOptions,
   type ConfigLoadOptions,
@@ -52,6 +61,7 @@ import {
   MetricsMiddleware,
   NoopUsageExporter,
   ObsLoggingMiddleware,
+  RedactionConfig,
   ToggleState,
   registerOpsErrorCodes,
   registerSysModules,
@@ -66,10 +76,39 @@ import {
   createPrometheusServer,
   registerToolkitErrorCodes,
   type PrometheusServerOptions,
-  type SchemaConfigLike,
 } from '../toolkit/index.js';
 
 export type OfficialKitLayer = 'config' | 'runtime' | 'ops' | 'toolkit';
+
+function validateWaitTimeout(value: number | undefined): void {
+  if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 2_147_483_647)) {
+    throw new InvalidInputError('Lifecycle wait timeout must be an integer in 0..2147483647');
+  }
+}
+
+async function waitForCompletion(
+  completion: Promise<unknown>, timeoutMs?: number, signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  if (timeoutMs === undefined && signal === undefined) {
+    await completion;
+    return true;
+  }
+  return new Promise<boolean>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    };
+    const abort = (): void => {
+      cleanup();
+      reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (timeoutMs !== undefined) timer = setTimeout(() => { cleanup(); resolve(false); }, timeoutMs);
+    void completion.then(() => { cleanup(); resolve(true); }, (error: unknown) => { cleanup(); reject(error); });
+  });
+}
 
 /**
  * Register all dependency-free runtime middleware factories (`circuit_breaker`,
@@ -111,8 +150,8 @@ export interface CreateAppOptions {
   authorizer?: Authorizer | ACLOptions | null;
   /** Prebuilt `Registry` or `RegistryOptions`. */
   registry?: Registry | RegistryOptions;
-  /** Optional `ApprovalHandler` passed to `Executor`. */
-  approvalHandler?: ApprovalHandler;
+  /** Snapshot-bound approval handler for the governed executor. */
+  approvalHandler?: GovernedApprovalHandler;
   /** Optional `AuditSink` passed to `Executor`. */
   auditSink?: AuditSink;
   /** Optional `MiddlewareFactoryRegistry`; builtin runtime factories are registered automatically. */
@@ -123,8 +162,6 @@ export interface CreateAppOptions {
   middlewares?: readonly Middleware[];
   /** Declarative pipeline config compiled via `compilePipelineConfig`. */
   pipelineConfig?: PipelineConfigInput | null;
-  /** Whether to compile pipeline config in Governed Assembly Mode (default: `true`). */
-  governed?: boolean;
   /** Enable `AsyncTaskManager` (default: `true`). */
   enableAsyncTasks?: boolean;
   /** Options forwarded to `AsyncTaskManager`. */
@@ -215,6 +252,9 @@ export class APCoreApp {
   readonly prometheusServer: Server | null;
 
   private readonly _detachObservers: Array<() => void>;
+  private _shutdownOperation: LifecycleOperation | undefined;
+  private _eventFlushTimeoutMs = 5_000;
+  private _closeOperation: Promise<void> | undefined;
 
   constructor(components: APCoreAppComponents, detachObservers: Array<() => void>) {
     this.errorCodeRegistry = components.errorCodeRegistry;
@@ -247,7 +287,7 @@ export class APCoreApp {
    */
   renderPrometheusMetrics(): string {
     if (!this.metricsCollector) return '';
-    return renderPrometheusMetrics(this.metricsCollector);
+    return renderPrometheusMetrics(this.metricsCollector, this.usageCollector);
   }
 
   /**
@@ -263,20 +303,114 @@ export class APCoreApp {
     });
   }
 
-  /**
-   * Detach observers and close any managed Prometheus HTTP listener.
-   */
+  /** Release host resources. Use shutdown() to drain the registry. */
   async close(): Promise<void> {
+    const callbackError = this.eventEmitter?.waitError();
+    if (callbackError) throw callbackError;
+    if (this._shutdownOperation) {
+      await this._shutdownOperation.wait();
+      return;
+    }
+    this._closeOperation ??= this._closeResources();
+    await this._closeOperation;
+  }
+
+  startShutdown(options: ShutdownOptions = {}): LifecycleOperation {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new InvalidInputError('Shutdown options must be an object');
+    }
+    const { eventFlushTimeoutMs, ...registryOptions } = options;
+    validateWaitTimeout(eventFlushTimeoutMs);
+    if (this._shutdownOperation && eventFlushTimeoutMs !== undefined && eventFlushTimeoutMs !== this._eventFlushTimeoutMs) {
+      throw new InvalidInputError('eventFlushTimeoutMs conflicts with the active app shutdown');
+    }
+    const source = this.registry.startShutdown(registryOptions);
+    if (this._shutdownOperation) return this._shutdownOperation;
+
+    this._eventFlushTimeoutMs = eventFlushTimeoutMs ?? this._eventFlushTimeoutMs;
+    const emitter = this._closeOperation ? null : this.eventEmitter;
+    let terminal: LifecycleReport | undefined;
+    const completion = this._finishShutdown(source, emitter).then((report) => { terminal = report; });
+    const snapshot = (): LifecycleReport => terminal ?? Object.freeze({
+      ...source.snapshot(),
+      status: 'pending',
+      eventFlush: emitter ? 'pending' : 'not_applicable',
+    });
+    this._shutdownOperation = Object.freeze({
+      snapshot,
+      wait: async (timeoutMs?: number, signal?: AbortSignal): Promise<LifecycleReport> => {
+        validateWaitTimeout(timeoutMs);
+        signal?.throwIfAborted();
+        if (timeoutMs === 0 || terminal !== undefined) return snapshot();
+        const callbackError = emitter?.waitError();
+        if (callbackError) throw callbackError;
+        this.registry.assertLifecycleWaitAllowed();
+        await waitForCompletion(completion, timeoutMs, signal);
+        return snapshot();
+      },
+    });
+    return this._shutdownOperation;
+  }
+
+  async shutdown(options?: ShutdownOptions): Promise<LifecycleReport> {
+    return this.startShutdown(options).wait();
+  }
+
+  private async _finishShutdown(source: LifecycleOperation, emitter: EventEmitter | null): Promise<LifecycleReport> {
+    const report = await source.wait();
+    let eventFlush: LifecycleReport['eventFlush'] = 'not_applicable';
+    try {
+      if (emitter) {
+        emitter.emit({
+          eventType: 'apcore.client.shutdown_resources_completed',
+          moduleId: 'system',
+          timestamp: new Date().toISOString(),
+          severity: report.status === 'completed' ? 'info' : 'error',
+          data: {
+            operation_id: report.operationId,
+            registry_outcome: report.status,
+            forced_count: report.modules.filter((row) => row.outcome === 'forced_removed').length,
+            failure_count: report.modules.filter((row) => row.outcome === 'failed').length,
+          },
+        });
+        eventFlush = await waitForCompletion(emitter.shutdown(), this._eventFlushTimeoutMs) ? 'completed' : 'timeout';
+      }
+      await (this._closeOperation ?? this._releaseResources());
+      return Object.freeze({ ...report, eventFlush });
+    } catch (error) {
+      return Object.freeze({
+        ...report,
+        status: 'failed',
+        eventFlush: emitter && eventFlush === 'not_applicable' ? 'timeout' : eventFlush,
+        error: report.error ?? {
+          code: error instanceof ModuleError ? error.code : ErrorCodes.GENERAL_INTERNAL_ERROR,
+          phase: 'event_flush' as const,
+        },
+      });
+    }
+  }
+
+  private async _closeResources(): Promise<void> {
+    try {
+      await this.eventEmitter?.shutdown();
+    } finally {
+      await this._releaseResources();
+    }
+  }
+
+  private async _releaseResources(): Promise<void> {
     for (const detach of this._detachObservers) {
       detach();
     }
     this._detachObservers.length = 0;
 
-    if (this.prometheusServer && this.prometheusServer.listening) {
-      await new Promise<void>((resolveClose, rejectClose) => {
-        this.prometheusServer!.close((err) => (err ? rejectClose(err) : resolveClose()));
-      });
-    }
+    const prometheusServer = this.prometheusServer;
+    await Promise.all([
+      Promise.resolve().then(() => this.usageExporter.shutdown()),
+      prometheusServer?.listening && new Promise<void>((resolveClose, rejectClose) => {
+        prometheusServer.close((err) => (err ? rejectClose(err) : resolveClose()));
+      }),
+    ]);
   }
 }
 
@@ -293,6 +427,15 @@ function isAuthorizer(value: unknown): value is Authorizer {
  * and `toolkit` layers with trusted `ErrorCodeRegistry` authority registration.
  */
 export async function createApp(options: CreateAppOptions = {}): Promise<APCoreApp> {
+  const { approvalHandler } = options;
+  if (approvalHandler !== undefined && (
+    typeof approvalHandler.requestApproval !== 'function' ||
+    typeof approvalHandler.verifyApproval !== 'function' ||
+    typeof approvalHandler.consumeApproval !== 'function'
+  )) {
+    throw new TypeError('App approvalHandler must implement GovernedApprovalHandler');
+  }
+
   // 1. Mint OfficialLayerTokens via Core's trusted authority bootstrap and
   //    register error codes for all enabled Kit layers.
   const { registry: errorCodeRegistry, authority } = ErrorCodeRegistry.withAuthority();
@@ -341,7 +484,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   const registry =
     options.registry instanceof Registry
       ? options.registry
-      : new Registry(options.registry);
+      : new Registry({
+        ...options.registry,
+        lifecycleCallbacks: options.registry?.lifecycleCallbacks ?? createNodeLifecycleCallbacks(),
+      });
 
   // 4. MiddlewareFactoryRegistry (config) <- builtinMiddlewareFactories (runtime)
   const middlewareFactoryRegistry =
@@ -367,7 +513,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   }
 
   const contextLogger = options.enableContextLogging
-    ? new ContextLogger(options.contextLoggerOptions)
+    ? new ContextLogger({
+        ...options.contextLoggerOptions,
+        redaction: options.contextLoggerOptions?.redaction ?? RedactionConfig.fromConfig(config),
+      })
     : null;
   if (contextLogger) {
     middlewares.push(new ObsLoggingMiddleware(contextLogger));
@@ -383,31 +532,41 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   const rawPipeline =
     options.pipelineConfig !== undefined
       ? options.pipelineConfig
-      : (config.get('pipeline', null) as PipelineConfigInput | null);
+      : ((config.get('mcp.pipeline', null) ?? config.get('pipeline', null)) as PipelineConfigInput | null);
 
-  if (rawPipeline && typeof rawPipeline === 'object') {
+  if (rawPipeline !== null) {
     const compiled = compilePipelineConfig(rawPipeline, {
-      governed: options.governed ?? true,
+      governed: true,
     });
+    const hasStepEdits = Object.entries(rawPipeline).some(([key, value]) => {
+      if (key === 'strategy' || value == null) return false;
+      return typeof value === 'object' ? Object.keys(value).length > 0 : Boolean(value);
+    });
+    if ((rawPipeline.strategy ?? 'standard') !== 'standard' || hasStepEdits) {
+      throw new PipelineConfigurationError('App uses the fixed governed pipeline; configure middleware or a Core Authorizer instead');
+    }
     strategy = compiled.strategy;
     pipelineWarnings = compiled.warnings;
   }
 
-  // 7. Executor
+  // Validate settings at startup. Governed calls capture a fresh snapshot.
+  compileExecutorSettings(config);
   const executor = new Executor({
     registry,
-    config,
+    settingsProvider: () => compileExecutorSettings(config),
+    governed: true,
     authorizer: authorizer ?? undefined,
-    approvalHandler: options.approvalHandler,
+    governedApprovalHandler: approvalHandler,
     auditSink: options.auditSink,
     middlewares,
-    strategy: strategy ?? undefined,
   });
 
   // 8. Runtime EventEmitter attached via Core Observer hooks
   const detachObservers: Array<() => void> = [];
   const enableEvents = options.enableEvents ?? true;
-  const eventEmitter = enableEvents ? new EventEmitter() : null;
+  const eventEmitter = enableEvents
+    ? new EventEmitter(createNodeLifecycleCallbacks())
+    : null;
   if (eventEmitter) {
     detachObservers.push(
       attachRegistryObserver(eventEmitter, registry as unknown as ObservableCoreTarget),
@@ -449,7 +608,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
 
   // 11. Toolkit loaders + Prometheus server callback composition
   const bindingLoader = new BindingLoader();
-  const schemaLoader = new SchemaLoader(config as unknown as SchemaConfigLike, options.schemasDir);
+  const schemasDir = options.schemasDir ?? config.resolvePath('schema.root') ?? './schemas';
+  const schemaLoader = new SchemaLoader({ get: (key, fallback) => config.get(key, fallback) }, schemasDir);
 
   let prometheusServer: Server | null = null;
   if (options.prometheusServer) {
@@ -458,7 +618,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     prometheusServer = createPrometheusServer({
       ...serverOpts,
       renderMetrics: () =>
-        metricsCollector ? renderPrometheusMetrics(metricsCollector) : '',
+        metricsCollector ? renderPrometheusMetrics(metricsCollector, usageCollector) : '',
     });
   }
 

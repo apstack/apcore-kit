@@ -5,7 +5,12 @@
  * unconditionally regardless of redaction rules.
  */
 
-import { LOGGING_START, Middleware, REDACTED_VALUE, type Context } from "apcore-js";
+import {
+  createRedactionRules, DEFAULT_REDACTION_FIELD_PATTERNS, Middleware,
+  type Context, type RedactionRuleOptions, type RedactionRules,
+} from "apcore-js";
+
+import { readRedactionOptions } from "../config/executor-settings.js";
 
 export const PROTECTED_LOG_FIELDS: ReadonlySet<string> = new Set([
   "trace_id",
@@ -16,22 +21,12 @@ export const PROTECTED_LOG_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 export const DEFAULT_SENSITIVE_KEYS: readonly string[] = Object.freeze([
-  "password",
-  "passwd",
-  "secret",
-  "token",
-  "api_key",
-  "apikey",
-  "access_key",
-  "private_key",
-  "authorization",
-  "credential",
+  ...DEFAULT_REDACTION_FIELD_PATTERNS,
   "ssn",
   "credit_card",
-  "_secret_*",
 ]);
 
-function globMatch(pattern: string, text: string): boolean {
+export function globMatch(pattern: string, text: string): boolean {
   let pi = 0;
   let ti = 0;
   let star = -1;
@@ -56,25 +51,8 @@ function globMatch(pattern: string, text: string): boolean {
   return pi === pattern.length;
 }
 
-function keyMatches(key: string, patterns: readonly string[]): boolean {
-  const lower = key.toLowerCase();
-  for (const pat of patterns) {
-    const p = pat.toLowerCase();
-    if (p.includes("*") || p.includes("?")) {
-      if (globMatch(p, lower)) return true;
-    } else if (lower.includes(p)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export interface RedactionConfigOptions {
+export interface RedactionConfigOptions extends RedactionRuleOptions {
   enabled?: boolean;
-  sensitiveKeys?: readonly string[];
-  regexPatterns?: readonly (string | RegExp)[];
-  replacement?: string;
-  maxRegexScanLength?: number;
 }
 
 export class RedactionConfig {
@@ -83,119 +61,213 @@ export class RedactionConfig {
   readonly regexPatterns: readonly RegExp[];
   readonly replacement: string;
   readonly maxRegexScanLength: number;
+  private readonly _rules: RedactionRules;
 
   constructor(options: RedactionConfigOptions = {}) {
     this.enabled = options.enabled ?? true;
     this.sensitiveKeys = Object.freeze([...(options.sensitiveKeys ?? DEFAULT_SENSITIVE_KEYS)]);
-    this.regexPatterns = Object.freeze(
-      (options.regexPatterns ?? []).map((p) => (p instanceof RegExp ? p : new RegExp(p, "i"))),
-    );
-    this.replacement = options.replacement ?? REDACTED_VALUE;
-    this.maxRegexScanLength = options.maxRegexScanLength ?? 65_536;
+    this._rules = createRedactionRules({ ...options, sensitiveKeys: this.sensitiveKeys });
+    this.regexPatterns = this._rules.valuePatterns;
+    this.replacement = this._rules.replacement;
+    this.maxRegexScanLength = this._rules.maxRegexScanLength;
+  }
+
+  static default(): RedactionConfig {
+    return new RedactionConfig();
+  }
+
+  static fromConfig(config: { get(key: string): unknown }): RedactionConfig {
+    const options = readRedactionOptions(config);
+    return new RedactionConfig({
+      ...options,
+      sensitiveKeys: options.sensitiveKeys ?? DEFAULT_REDACTION_FIELD_PATTERNS,
+    });
+  }
+
+  apply(data: Record<string, unknown>): Record<string, unknown> {
+    return this.enabled ? this._rules.apply(data) : { ...data };
+  }
+
+  redact(value: unknown): unknown {
+    return this.enabled ? this._rules.redact(value) : value;
   }
 
   redactValue(value: unknown): unknown {
-    if (!this.enabled || this.regexPatterns.length === 0 || typeof value !== "string") {
-      return value;
-    }
-    if (new TextEncoder().encode(value).byteLength > this.maxRegexScanLength) {
-      return this.replacement;
-    }
-    for (const pat of this.regexPatterns) {
-      if (pat.test(value)) return this.replacement;
-    }
-    return value;
+    return typeof value === "string" ? this.redact(value) : value;
   }
 
   redactMapping(data: Record<string, unknown>): Record<string, unknown> {
-    if (!this.enabled) return { ...data };
-    return this._redactObject(data, new Set());
-  }
-
-  private _redactObject(obj: Record<string, unknown>, seen: Set<object>): Record<string, unknown> {
-    if (seen.has(obj)) return {};
-    const nextSeen = new Set(seen);
-    nextSeen.add(obj);
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj)) {
-      if (PROTECTED_LOG_FIELDS.has(k)) {
-        out[k] = v;
-        continue;
-      }
-      if (keyMatches(k, this.sensitiveKeys)) {
-        out[k] = this.replacement;
-      } else if (v !== null && typeof v === "object" && !Array.isArray(v)) {
-        out[k] = this._redactObject(v as Record<string, unknown>, nextSeen);
-      } else if (Array.isArray(v)) {
-        out[k] = v.map((item) =>
-          item !== null && typeof item === "object" && !Array.isArray(item)
-            ? this._redactObject(item as Record<string, unknown>, nextSeen)
-            : this.redactValue(item),
-        );
-      } else {
-        out[k] = this.redactValue(v);
-      }
-    }
-    return out;
+    return this.enabled ? this._rules.redact(data) as Record<string, unknown> : { ...data };
   }
 }
 
+const LEVELS: Record<string, number> = {
+  trace: 0,
+  debug: 10,
+  info: 20,
+  warn: 30,
+  error: 40,
+  fatal: 50,
+};
+
+interface WritableOutput {
+  write(s: string): void;
+}
+
+function stringifyLogEntry(entry: Record<string, unknown>): string {
+  const ancestors: object[] = [];
+  return JSON.stringify(entry, function (_key, value: unknown): unknown {
+    if (typeof value === 'bigint') return value.toString();
+    if (value === null || typeof value !== 'object') return value;
+    while (ancestors.length > 0 && ancestors.at(-1) !== this) ancestors.pop();
+    if (ancestors.includes(value)) return '[Circular]';
+    if (ancestors.length > 33) return '[Truncated]';
+    ancestors.push(value);
+    return value;
+  });
+}
+
+export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
 export type LogSink = (level: "info" | "warn" | "error", message: string, fields: Record<string, unknown>) => void;
 
 export interface ContextLoggerOptions {
   sink?: LogSink;
   redaction?: RedactionConfig;
+  name?: string;
+  level?: LogLevel;
+  format?: "json" | "text";
+  output?: WritableOutput;
+  redactSensitive?: boolean;
 }
 
 export class ContextLogger {
-  private readonly _sink: LogSink;
   private readonly _redaction: RedactionConfig;
+  private readonly _level: number;
+  private readonly _options: Readonly<ContextLoggerOptions>;
+  private _context: Context<unknown> | null = null;
 
   constructor(options: ContextLoggerOptions = {}) {
-    this._sink = options.sink ?? (() => undefined);
-    this._redaction = options.redaction ?? new RedactionConfig();
+    this._options = { ...options };
+    this._redaction = options.redaction ?? RedactionConfig.default();
+    this._level = LEVELS[options.level ?? "info"];
   }
 
-  private _buildFields(context: Context | null | undefined, fields: Record<string, unknown>): Record<string, unknown> {
-    const merged: Record<string, unknown> = { ...fields };
-    if (context) {
-      if (context.traceId && merged.trace_id === undefined) merged.trace_id = context.traceId;
-      if (context.callerId && merged.caller_id === undefined) merged.caller_id = context.callerId;
+  static fromContext(context: Context<unknown>, name: string, options: ContextLoggerOptions = {}): ContextLogger {
+    const logger = new ContextLogger({ ...options, name });
+    logger._context = context;
+    return logger;
+  }
+
+  private _emit(
+    level: LogLevel,
+    message: string,
+    fields: Record<string, unknown> = {},
+    context: Context<unknown> | null = this._context,
+  ): Record<string, unknown> {
+    const merged = { ...fields };
+    for (const [key, value] of Object.entries(fields)) {
+      if (value === fields) merged[key] = merged;
     }
-    return this._redaction.redactMapping(merged);
+    if (context?.traceId && merged.trace_id === undefined) merged.trace_id = context.traceId;
+    if (context?.callerId && merged.caller_id === undefined) merged.caller_id = context.callerId;
+    const moduleId = context?.callChain.at(-1) ?? null;
+    if (moduleId !== null && merged.module_id === undefined) merged.module_id = moduleId;
+
+    const extra = this._options.redactSensitive === false ? merged : this._redaction.redactMapping(merged);
+    if (LEVELS[level] < this._level) return extra;
+
+    if (level === "info" || level === "warn" || level === "error") {
+      this._options.sink?.(level, message, extra);
+    }
+    const output = this._options.output;
+    if (output) {
+      const entry = {
+        timestamp: new Date().toISOString(),
+        level,
+        message,
+        trace_id: extra.trace_id ?? null,
+        module_id: extra.module_id ?? null,
+        caller_id: extra.caller_id ?? null,
+        logger: this._options.name ?? "apcore",
+        extra,
+      };
+      const line = this._options.format === "text"
+        ? `${entry.timestamp} [${level.toUpperCase()}] [trace=${entry.trace_id ?? "none"}] [module=${entry.module_id ?? "none"}] ${message}` +
+          Object.entries(extra).map(([key, value]) => ` ${key}=${value}`).join("")
+        : stringifyLogEntry(entry);
+      output.write(line + "\n");
+    }
+    return extra;
   }
 
-  info(message: string, fields: Record<string, unknown> = {}, context?: Context | null): Record<string, unknown> {
-    const out = this._buildFields(context, fields);
-    this._sink("info", message, out);
-    return out;
+  trace(message: string, fields?: Record<string, unknown>): void {
+    this._emit("trace", message, fields);
   }
 
-  warn(message: string, fields: Record<string, unknown> = {}, context?: Context | null): Record<string, unknown> {
-    const out = this._buildFields(context, fields);
-    this._sink("warn", message, out);
-    return out;
+  debug(message: string, fields?: Record<string, unknown>): void {
+    this._emit("debug", message, fields);
   }
 
-  error(message: string, fields: Record<string, unknown> = {}, context?: Context | null): Record<string, unknown> {
-    const out = this._buildFields(context, fields);
-    this._sink("error", message, out);
-    return out;
+  info(message: string, fields?: Record<string, unknown>, context?: Context<unknown> | null): Record<string, unknown> {
+    return this._emit("info", message, fields, context);
   }
+
+  warn(message: string, fields?: Record<string, unknown>, context?: Context<unknown> | null): Record<string, unknown> {
+    return this._emit("warn", message, fields, context);
+  }
+
+  error(message: string, fields?: Record<string, unknown>, context?: Context<unknown> | null): Record<string, unknown> {
+    return this._emit("error", message, fields, context);
+  }
+
+  fatal(message: string, fields?: Record<string, unknown>): void {
+    this._emit("fatal", message, fields);
+  }
+
+  /** Create a logger using the same sink and formatting with invocation logging rules. */
+  withRedaction(redaction: RedactionConfig): ContextLogger {
+    const logger = new ContextLogger({ ...this._options, redaction });
+    logger._context = this._context;
+    return logger;
+  }
+}
+
+export interface ObsLoggingMiddlewareOptions {
+  logger?: ContextLogger;
+  logInputs?: boolean;
+  logOutputs?: boolean;
+  redactionConfig?: RedactionConfig | null;
+  priority?: number;
 }
 
 export class ObsLoggingMiddleware extends Middleware {
   private readonly _logger: ContextLogger;
+  private readonly _logInputs: boolean;
+  private readonly _logOutputs: boolean;
+  private readonly _startedAt = new WeakMap<object, number>();
 
-  constructor(contextLogger?: ContextLogger, priority = 700) {
-    super(priority);
-    this._logger = contextLogger ?? new ContextLogger();
+  constructor(options?: ContextLogger | ObsLoggingMiddlewareOptions, priority = 700) {
+    const settings = options instanceof ContextLogger ? { logger: options } : options ?? {};
+    super(settings.priority ?? priority);
+    const logger = settings.logger ?? new ContextLogger();
+    this._logger = settings.redactionConfig ? logger.withRedaction(settings.redactionConfig) : logger;
+    this._logInputs = settings.logInputs ?? true;
+    this._logOutputs = settings.logOutputs ?? true;
   }
 
   override before(moduleId: string, _inputs: Record<string, unknown>, context: Context): null {
-    LOGGING_START.set(context, performance.now());
-    this._logger.info(`START ${moduleId}`, { module_id: moduleId, inputs: context.redactedInputs }, context);
+    this._startedAt.set(context.cancelToken ?? context, performance.now());
+    const fields: Record<string, unknown> = { module_id: moduleId };
+    if (this._logInputs && context.redactedInputs != null) fields.inputs = context.redactedInputs;
+    this._logger.info("Module call started", fields, context);
     return null;
+  }
+
+  private _durationMs(context: Context): number {
+    const scope = context.cancelToken ?? context;
+    const start = this._startedAt.get(scope);
+    this._startedAt.delete(scope);
+    return context.executionDurationMs ?? (start === undefined ? 0 : Math.max(0, performance.now() - start));
   }
 
   override after(
@@ -204,9 +276,12 @@ export class ObsLoggingMiddleware extends Middleware {
     _output: Record<string, unknown>,
     context: Context,
   ): null {
-    const start = LOGGING_START.get(context) as number | undefined;
-    const durationMs = start !== undefined ? Math.max(0, performance.now() - start) : 0;
-    this._logger.info(`END ${moduleId}`, { module_id: moduleId, duration_ms: durationMs }, context);
+    const fields: Record<string, unknown> = { module_id: moduleId, duration_ms: this._durationMs(context) };
+    if (this._logInputs && context.executionDurationMs !== undefined && context.redactedInputs != null) {
+      fields.inputs = context.redactedInputs;
+    }
+    if (this._logOutputs && context.redactedOutput != null) fields.output = context.redactedOutput;
+    this._logger.info("Module call completed", fields, context);
     return null;
   }
 
@@ -216,13 +291,13 @@ export class ObsLoggingMiddleware extends Middleware {
     error: Error,
     context: Context,
   ): null {
-    const start = LOGGING_START.get(context) as number | undefined;
-    const durationMs = start !== undefined ? Math.max(0, performance.now() - start) : 0;
-    this._logger.error(
-      `ERROR ${moduleId}: ${error.message}`,
-      { module_id: moduleId, duration_ms: durationMs, error: error.message },
-      context,
-    );
+    this._logger.error("Module call failed", {
+      module_id: moduleId,
+      duration_ms: this._durationMs(context),
+      error_type: error.constructor.name,
+      error_message: String(error),
+      ...(this._logInputs && context.redactedInputs != null ? { inputs: context.redactedInputs } : {}),
+    }, context);
     return null;
   }
 }

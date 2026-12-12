@@ -7,11 +7,11 @@
 //! directly. The two roots derive the SAME unprefixed ID on purpose, so the
 //! namespace prefix is observable rather than cosmetic.
 
+use apcore_kit::toolkit::Discoverer;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use apcore::registry::Discoverer;
 use apcore_kit::config::Config;
 use apcore_kit::toolkit::{DefaultDiscoverer, DiscoveredFile};
 
@@ -38,10 +38,6 @@ fn build_tree(root: &std::path::Path) {
     }
 }
 
-fn resolved(root: &std::path::Path, relative: &str) -> String {
-    root.join(relative).to_string_lossy().into_owned()
-}
-
 async fn discover(id: &str) -> Result<Vec<String>, apcore::errors::ModuleError> {
     let fixture = fixture();
     let case = case(&fixture, id);
@@ -64,23 +60,11 @@ async fn discover(id: &str) -> Result<Vec<String>, apcore::errors::ModuleError> 
     let config = Config::load_from_path(Some(&root.path().join("apcore.yaml")), Some(&empty))
         .expect("config loads");
 
-    let roots: Vec<String> = if let Some(entries) = extensions["roots"].as_array() {
-        entries
-            .iter()
-            .map(|entry| match entry {
-                Value::String(path) => resolved(root.path(), path),
-                Value::Object(object) => {
-                    resolved(root.path(), object["root"].as_str().expect("root path"))
-                }
-                other => panic!("unknown root entry {other}"),
-            })
-            .collect()
-    } else {
-        vec![resolved(
-            root.path(),
-            extensions["root"].as_str().expect("extensions.root"),
-        )]
-    };
+    let roots: Vec<String> = config
+        .extension_roots()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
 
     let discoverer = DefaultDiscoverer::from_config(&config)
         .with_extensions(&[".rs"])

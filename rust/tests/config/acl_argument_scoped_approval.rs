@@ -47,8 +47,8 @@
 //! `has_key` unsatisfied, so a `deny` rule fails to take effect. Only the
 //! UNEVALUABLE reading of §6.1.8 rule 1 refuses in both directions.
 
-use apcore::acl::{
-    ACLRule, AccessDecision, ApprovalRequirement, AuditEntry, GovernanceProjection, ACL,
+use apcore_kit::config::{
+    ACLRule, ACLDecision as AccessDecision, ApprovalRequirement, AuditEntry, GovernanceProjection, ACL,
 };
 use apcore::context::{Context, Identity};
 use serde_json::Value;

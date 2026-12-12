@@ -7,7 +7,6 @@
  */
 
 import { Command } from "commander";
-import { Config } from "../config/index.js";
 import { checkApproval } from "./approval.js";
 import type { Executor, ModuleDescriptor } from "./cli.js";
 import { policyErrorDiagnostic } from "./error-output.js";
@@ -376,6 +375,7 @@ export function registerConfigCommand(apcliGroup: Command, executor: Executor): 
         // directly (read-only, no approval, no executor round-trip). Matches
         // apcore-cli-python `Config().get(key)`. Does NOT route through
         // executor.call("system.config.get").
+        const { Config } = await import("../config/index.js");
         const value = new Config().get(key);
         emitResult({ key, value }, fmt, () => {
           process.stdout.write(`${key} = ${JSON.stringify(value)}\n`);

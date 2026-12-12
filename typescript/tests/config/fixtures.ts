@@ -22,3 +22,12 @@ export function fixturePath(name: string): string {
 export function loadFixture<T>(name: string): T {
   return JSON.parse(fs.readFileSync(fixturePath(name), "utf8")) as T;
 }
+
+/** Canonical archive and schemas used to verify the migrated legacy reader. */
+export function findFixturesRoot(): string {
+  return CONFORMANCE_CONFIG;
+}
+
+export function findSchemasRoot(): string {
+  return path.resolve(CONFORMANCE_CONFIG, "../../schemas");
+}

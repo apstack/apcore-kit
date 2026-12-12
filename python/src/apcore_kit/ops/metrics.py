@@ -6,14 +6,18 @@ Zero `toolkit` imports (hosts or `app` wire `render_prometheus_metrics` into
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from typing import Any
 
 from apcore.context_keys import METRICS_STARTS
 from apcore.errors import ModuleError
 from apcore.middleware.base import Middleware
+from apcore.observer import ObservationEvent
+from apcore.registry import Registry
 
 __all__ = [
     "MetricsCollector",
@@ -36,6 +40,7 @@ class MetricsCollector:
         self._lock = threading.Lock()
         self._calls: dict[tuple[str, str], int] = defaultdict(int)
         self._errors: dict[tuple[str, str], int] = defaultdict(int)
+        self._registry_callback_errors: dict[tuple[str, str, str], int] = defaultdict(int)
         self._duration_count: dict[str, int] = defaultdict(int)
         self._duration_sum: dict[str, float] = defaultdict(float)
         self._duration_buckets: dict[str, list[int]] = {}
@@ -72,6 +77,22 @@ class MetricsCollector:
         with self._lock:
             self._errors[(module_id, error_code)] += 1
 
+    def attach_registry(self, registry: Registry) -> Callable[[], None]:
+        """Collect registry callback failures until the returned detach function is called."""
+
+        def observe(event: ObservationEvent) -> None:
+            if event.event_type == "registry.callback_failed" and event.module_id is not None:
+                key = (event.payload["event"], event.module_id, event.payload["error_type"])
+                with self._lock:
+                    self._registry_callback_errors[key] += 1
+
+        registry.add_observer(observe)
+
+        def detach() -> None:
+            registry.remove_observer(observe)
+
+        return detach
+
     def observe_duration(self, module_id: str, duration_seconds: float) -> None:
         if duration_seconds < 0:
             return
@@ -104,12 +125,29 @@ class MetricsCollector:
                 return 0.0
             return (self._duration_sum[module_id] / count) * 1000.0
 
+    def estimate_p99_latency_ms(self, module_id: str) -> float:
+        """Estimate p99 from the cumulative duration buckets."""
+        with self._lock:
+            count = self._duration_count.get(module_id, 0)
+            if not count:
+                return 0.0
+            target = count * 0.99
+            last_bound = 0.0
+            for bound, cumulative_count in zip(self._buckets, self._duration_buckets[module_id]):
+                if not math.isfinite(bound):
+                    continue
+                last_bound = bound
+                if cumulative_count >= target:
+                    break
+            return last_bound * 1000.0
+
     def export_prometheus(self) -> str:
         """Render collected metrics in Prometheus text exposition format."""
         lines: list[str] = []
         with self._lock:
             calls_snapshot = sorted(self._calls.items())
             errors_snapshot = sorted(self._errors.items())
+            callback_errors = sorted(self._registry_callback_errors.items())
             dur_modules = sorted(self._duration_count.keys())
             dur_counts = dict(self._duration_count)
             dur_sums = dict(self._duration_sum)
@@ -128,6 +166,16 @@ class MetricsCollector:
             lines.append(
                 f'apcore_module_errors_total{{module_id="{_escape_label(module_id)}",error_code="{_escape_label(error_code)}"}} {count}'
             )
+
+        if callback_errors:
+            lines.append("# HELP apcore_registry_callback_errors_total Total registry callback failures.")
+            lines.append("# TYPE apcore_registry_callback_errors_total counter")
+            for (event, module_id, error_type), count in callback_errors:
+                labels = (
+                    f'event="{_escape_label(event)}",module_id="{_escape_label(module_id)}",'
+                    f'error_type="{_escape_label(error_type)}"'
+                )
+                lines.append(f"apcore_registry_callback_errors_total{{{labels}}} {count}")
 
         lines.append("# HELP apcore_module_duration_seconds Module execution duration in seconds.")
         lines.append("# TYPE apcore_module_duration_seconds histogram")
@@ -158,6 +206,14 @@ class MetricsMiddleware(Middleware):
         starts.append(time.monotonic())
         return None
 
+    @staticmethod
+    def _pop_duration_seconds(context: Any) -> float:
+        duration_ms = getattr(context, "execution_duration_ms", None)
+        if duration_ms is not None:
+            return duration_ms / 1000
+        starts = METRICS_STARTS.get(context, default=None)
+        return time.monotonic() - starts.pop() if isinstance(starts, list) and starts else 0.0
+
     def after(
         self,
         module_id: str,
@@ -165,8 +221,7 @@ class MetricsMiddleware(Middleware):
         output: dict[str, Any],
         context: Any,
     ) -> None:
-        starts = METRICS_STARTS.get(context, default=None)
-        duration = time.monotonic() - starts.pop() if isinstance(starts, list) and starts else 0.0
+        duration = self._pop_duration_seconds(context)
         self._collector.record_call(module_id, status="success", duration_seconds=duration)
         return None
 
@@ -177,8 +232,7 @@ class MetricsMiddleware(Middleware):
         error: Exception,
         context: Any,
     ) -> None:
-        starts = METRICS_STARTS.get(context, default=None)
-        duration = time.monotonic() - starts.pop() if isinstance(starts, list) and starts else 0.0
+        duration = self._pop_duration_seconds(context)
         code = error.code if isinstance(error, ModuleError) else type(error).__name__
         self._collector.record_call(module_id, status="error", duration_seconds=duration, error_code=code)
         return None

@@ -200,7 +200,15 @@ def mock_executor():
     # answers `check`/`check_access`, so `card_visibility.executor_acl` would
     # take it for a real ACL and (correctly) fail closed on its unreadable
     # verdict, emptying every card in this file.
-    executor._acl_provider = None
+    from types import SimpleNamespace
+
+    executor.list_callable.side_effect = lambda context, limit=100, cursor=None: SimpleNamespace(
+        items=[
+            SimpleNamespace(module_id=module_id, access_hint="allowed")
+            for module_id in executor.registry.list()
+        ],
+        next_cursor=None,
+    )
     return executor
 
 

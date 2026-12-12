@@ -19,6 +19,7 @@ from apcore_kit.ops.errors import (
 from apcore_kit.ops.identity import audit_payload_extras, extract_caller_id, extract_identity_dict
 from apcore_kit.ops.logging import (
     DEFAULT_SENSITIVE_KEYS,
+    compile_context_log_redaction,
     ContextLogger,
     ObsLoggingMiddleware,
     RedactionConfig,
@@ -63,6 +64,7 @@ __all__ = [
     "AuditEntry",
     "AuditStore",
     "ConfigKeyRestrictedError",
+    "compile_context_log_redaction",
     "ContextLogger",
     "DEFAULT_SENSITIVE_KEYS",
     "HealthModule",

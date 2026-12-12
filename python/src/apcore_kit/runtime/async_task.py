@@ -15,8 +15,13 @@ from enum import Enum
 from functools import partial
 from typing import Any, Protocol, TypeVar, cast, runtime_checkable
 
+from apcore.audit import AuditRecoveryPayload
+from apcore.cancel import ExecutionCancelledError
 from apcore.context import Context
-from apcore.errors import ErrorCodes, InvalidInputError, ModuleError, TaskLimitExceededError, TaskStoreError
+from apcore.errors import ErrorCodes, InvalidInputError, ModuleError
+from apcore_kit.runtime.errors import TaskLimitExceededError
+from apcore.executor import Executor
+from apcore_kit.runtime.errors import TaskStoreError
 from apcore_kit.runtime.middleware import _extract_execution_state
 
 __all__ = [
@@ -147,6 +152,8 @@ class TaskInfo:
     error: str | None = None
     retry_count: int = 0
     max_retries: int = 0
+    audit_diagnostic: AuditRecoveryPayload | None = None
+    audit_error_code: str | None = None
 
     # ----- Deprecated aliases (D-13) -----
 
@@ -789,7 +796,7 @@ class AsyncTaskManager:
 
         if self._reaper_task is not None and not self._reaper_task.done():
             raise ModuleError(
-                ErrorCodes.REAPER_ALREADY_RUNNING,
+                "REAPER_ALREADY_RUNNING",
                 "Reaper is already running; call stop_reaper() first",
             )
 
@@ -933,6 +940,9 @@ class AsyncTaskManager:
     ) -> None:
         """Internal coroutine: execute a module with optional retry/backoff."""
         max_retries = retry_policy.max_retries if retry_policy is not None else 0
+        requires_audit_state = isinstance(self._executor, Executor)
+        if context is None and requires_audit_state:
+            context = Context.create()
 
         while True:
             # Re-fetch at the top of every attempt rather than reusing the
@@ -945,6 +955,8 @@ class AsyncTaskManager:
             if info.status in _TERMINAL_STATUSES:
                 return
 
+            captured_context = context.with_audit_diagnostic_capture() if isinstance(context, Context) else None
+            call_context = captured_context if captured_context is not None else context
             try:
                 try:
                     async with self._semaphore:
@@ -954,24 +966,37 @@ class AsyncTaskManager:
                         if info.started_at is None:
                             info.started_at = time.time()
                         await self._save(info)
-                        result = await self._executor.call_async(module_id, inputs, context)
+                        result = await self._executor.call_async(module_id, inputs, call_context)
                 except Exception as error:
                     attempt_error = error
                 else:
                     await self._persist_terminal(
-                        dataclasses.replace(info, status=TaskStatus.COMPLETED, completed_at=time.time(), result=result)
+                        dataclasses.replace(
+                            info, status=TaskStatus.COMPLETED, completed_at=time.time(), result=result,
+                            audit_diagnostic=captured_context.audit_diagnostic if captured_context is not None else None,
+                        )
                     )
                     return
 
                 if await self._store_reached_terminal(task_id):
                     return
-                exec_state = _extract_execution_state(attempt_error)
+                diagnostic = captured_context.audit_diagnostic if captured_context is not None else None
+                exec_state = captured_context.settled_execution_state if captured_context is not None else None
+                if exec_state is None and diagnostic is not None:
+                    exec_state = diagnostic.execution_state
+                if exec_state is None and not requires_audit_state:
+                    exec_state = _extract_execution_state(attempt_error)
+                cancelled = isinstance(attempt_error, ExecutionCancelledError) or (
+                    diagnostic is not None and diagnostic.module_outcome == "cancelled"
+                )
                 # Core Contracts §3.3: retry ONLY on positive settled `not_executed` AND retryable=True.
                 can_retry = (
-                    retry_policy is not None
+                    not cancelled
+                    and retry_policy is not None
                     and info.retry_count < max_retries
                     and getattr(attempt_error, "retryable", None) is True
                     and exec_state == "not_executed"
+                    and (diagnostic is None or diagnostic.retryable is not False)
                     and not (
                         isinstance(attempt_error, ModuleError) and attempt_error.code == ErrorCodes.CALL_BUDGET_EXCEEDED
                     )
@@ -979,10 +1004,17 @@ class AsyncTaskManager:
                 if not can_retry:
                     await self._persist_terminal(
                         dataclasses.replace(
-                            info, status=TaskStatus.FAILED, completed_at=time.time(), error=str(attempt_error)
+                            info, status=TaskStatus.CANCELLED if cancelled else TaskStatus.FAILED,
+                            completed_at=time.time(), error=str(attempt_error), audit_diagnostic=diagnostic,
+                            audit_error_code=(
+                                attempt_error.code if isinstance(attempt_error, ModuleError) else "MODULE_EXECUTE_ERROR"
+                            ) if diagnostic is not None else None,
                         )
                     )
-                    _logger.error("Task %s failed: %s", task_id, attempt_error, exc_info=attempt_error)
+                    if cancelled:
+                        _logger.info("Task %s cancelled", task_id)
+                    else:
+                        _logger.error("Task %s failed: %s", task_id, attempt_error, exc_info=attempt_error)
                     return
 
                 info.retry_count += 1
@@ -998,6 +1030,9 @@ class AsyncTaskManager:
                 if not await self._store_reached_terminal(task_id):
                     info.status = TaskStatus.CANCELLED
                     info.completed_at = time.time()
+                    info.audit_diagnostic = captured_context.audit_diagnostic if captured_context is not None else None
+                    if info.audit_diagnostic is not None:
+                        info.audit_error_code = ErrorCodes.EXECUTION_CANCELLED
                     await self._save(info)
                 _logger.info("Task %s cancelled", task_id)
                 return

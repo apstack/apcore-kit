@@ -16,6 +16,7 @@ use std::sync::{OnceLock, RwLock};
 use regex::Regex;
 use thiserror::Error;
 
+#[cfg(feature = "cli-host")]
 use crate::cli::EXIT_INVALID_INPUT;
 
 // ---------------------------------------------------------------------------
@@ -134,6 +135,7 @@ pub fn validate_builtin_group_name(name: &str) -> Result<(), ApcliGroupError> {
 
 // Valid user-supplied mode strings. Note: `"auto"` is an internal sentinel
 // and is rejected from user-supplied config.
+#[cfg(feature = "cli-host")]
 const VALID_USER_MODES: &[&str] = &["all", "none", "include", "exclude"];
 
 // ---------------------------------------------------------------------------
@@ -176,7 +178,7 @@ pub struct ApcliConfig {
 // Errors
 // ---------------------------------------------------------------------------
 
-/// Errors surfaced by the fallible `from_yaml` builder.
+/// Errors constructing the built-in command group.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ApcliGroupError {
     /// apcli config was neither a boolean nor a mapping.
@@ -212,7 +214,7 @@ pub enum ApcliGroupError {
 /// Visibility configuration for the built-in `apcli` command group.
 ///
 /// Instantiated via [`ApcliGroup::from_cli_config`] (Tier 1) or
-/// [`ApcliGroup::from_yaml`] (Tier 3). The constructor is private to
+/// `ApcliGroup::from_yaml` (Tier 3, under `cli-host`). The constructor is private to
 /// preserve the Tier-1-vs-Tier-3 flag distinction.
 #[derive(Debug)]
 pub struct ApcliGroup {
@@ -316,6 +318,7 @@ impl ApcliGroup {
     /// `disable_env` is true. On validation error, prints a message to stderr
     /// and calls [`std::process::exit`] with [`EXIT_INVALID_INPUT`]; the
     /// fallible variant [`ApcliGroup::try_from_yaml`] is available for tests.
+    #[cfg(feature = "cli-host")]
     pub fn from_yaml(yaml_value: Option<serde_yaml_ng::Value>, registry_injected: bool) -> Self {
         Self::from_yaml_with_name(yaml_value, registry_injected, None)
     }
@@ -323,6 +326,7 @@ impl ApcliGroup {
     /// Tier 3 constructor with an explicit built-in-group name. On
     /// validation failure (mode shape or invalid name) prints the error
     /// and calls [`std::process::exit`] with [`EXIT_INVALID_INPUT`].
+    #[cfg(feature = "cli-host")]
     pub fn from_yaml_with_name(
         yaml_value: Option<serde_yaml_ng::Value>,
         registry_injected: bool,
@@ -339,6 +343,7 @@ impl ApcliGroup {
 
     /// Fallible sibling of [`ApcliGroup::from_yaml`]. Used by tests; the
     /// production wrapper prints the error and exits.
+    #[cfg(feature = "cli-host")]
     pub fn try_from_yaml(
         yaml_value: Option<serde_yaml_ng::Value>,
         registry_injected: bool,
@@ -347,6 +352,7 @@ impl ApcliGroup {
     }
 
     /// Fallible Tier 3 constructor with explicit name.
+    #[cfg(feature = "cli-host")]
     pub fn try_from_yaml_with_name(
         yaml_value: Option<serde_yaml_ng::Value>,
         registry_injected: bool,
@@ -391,6 +397,7 @@ impl ApcliGroup {
         }
     }
 
+    #[cfg(feature = "cli-host")]
     fn auto(registry_injected: bool, from_cli_config: bool, name: String) -> Self {
         Self {
             mode: InternalMode::Auto,
@@ -403,6 +410,7 @@ impl ApcliGroup {
         }
     }
 
+    #[cfg(feature = "cli-host")]
     fn build_from_mapping(
         map: serde_yaml_ng::Mapping,
         registry_injected: bool,
@@ -483,6 +491,7 @@ impl ApcliGroup {
     /// Normalize a yaml include/exclude list. Non-array → warn + empty.
     /// Unknown-but-well-formed entries emit a warning but are retained for
     /// forward compatibility (spec §7 / T-APCLI-25).
+    #[cfg(feature = "cli-host")]
     fn normalize_list(raw: Option<serde_yaml_ng::Value>, label: &str) -> Vec<String> {
         use serde_yaml_ng::Value;
         let raw = match raw {
@@ -659,6 +668,7 @@ impl ApcliGroup {
 // Helpers
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "cli-host")]
 fn yaml_type_name(v: &serde_yaml_ng::Value) -> &'static str {
     use serde_yaml_ng::Value;
     match v {
@@ -676,7 +686,7 @@ fn yaml_type_name(v: &serde_yaml_ng::Value) -> &'static str {
 // Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cli-host"))]
 mod tests {
     use super::*;
     use serde_yaml_ng::Value;

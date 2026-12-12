@@ -1194,6 +1194,7 @@ fn is_reserved_id_detection_matches_async_bridge() {
 // -- apcore-toolkit 0.6+: rich Markdown tool descriptions ----------------
 
 #[test]
+#[cfg(feature = "toolkit")]
 fn build_tools_rich_description_renders_markdown() {
     // When rich_description=true, factory replaces the plain
     // `registry.describe()` text with apcore-toolkit

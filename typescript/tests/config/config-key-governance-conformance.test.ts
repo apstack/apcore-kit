@@ -6,17 +6,16 @@
  * schemas declare, and whether a framework key outside that surface is retained
  * by default and rejected under `_config.strict`.
  *
- * Driven through Core's `Config` (`apcore-js`), which is the configuration
- * implementation Kit loads. The constraint table has no public accessor in
- * this SDK, so that one case is skipped with its reason rather than faked.
+ * This driver exercises Kit's own loader and validates its closed key surface.
  */
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import yaml from "js-yaml";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Config as KitConfig } from "apcore-kit/config";
+import { FRAMEWORK_CONFIG_KEYS } from "../../src/config/config-key-surface.js";
 import { loadFixture } from "./fixtures.js";
 
 interface GovernanceCase {
@@ -69,10 +68,16 @@ function nestDotPaths(flat: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 const REQUIRED = { version: "1.0.0", project: { name: "fixture" } };
 
 function writeDocument(document: Record<string, unknown>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apcore-key-governance-"));
+  tempDirs.push(dir);
   const file = path.join(dir, "apcore.yaml");
   fs.writeFileSync(file, yaml.dump(document, { sortKeys: false }), "utf8");
   return file;
@@ -91,10 +96,9 @@ function assertSame(actual: unknown, expected: unknown, label: string): void {
 }
 
 describe("conformance: config_key_governance.json", () => {
-  // The constraint table is not exposed. §9.14's public surface has no
-  // enumeration point for it in this SDK, so the case would assert a private
-  // table; skip it and say so.
-  it.skip("sdk_constraint_table_declares_no_undeclared_key (no public constraint accessor)", () => {});
+  it("sdk_constraint_table_declares_no_undeclared_key", () => {
+    expect([...FRAMEWORK_CONFIG_KEYS].sort()).toEqual([...allowed].sort());
+  });
 
   it("sdk_default_table_declares_no_undeclared_key", () => {
     const keys = Object.keys(flatten(new KitConfig({}).toJSON()));
@@ -129,23 +133,24 @@ describe("conformance: config_key_governance.json", () => {
 
   it("unknown_framework_key_is_retained_by_default", async () => {
     vi.resetModules();
-    const { Config } = await import("apcore-js/full");
+    const { Config } = await import("apcore-kit/config");
     const tc = fixture.test_cases.find((c) => c.id === "unknown_framework_key_is_retained_by_default")!;
     const file = writeDocument({ ...REQUIRED, ...nestDotPaths(tc.config ?? {}) });
-    const config = Config.load(file);
+    const config = Config.load({ filePath: file, env: {} });
     expect(config.get("executor.max_call_depth")).toBe(7);
     expect(config.get("executor.zz_undeclared")).toBe("kept");
   });
 
   it("unknown_framework_key_is_rejected_under_strict and names every key", async () => {
     vi.resetModules();
-    const { Config, ConfigError } = await import("apcore-js/full");
+    const { Config } = await import("apcore-kit/config");
+    const { ConfigError } = await import("../../src/config/errors.js");
     const tc = fixture.test_cases.find((c) => c.id === "unknown_framework_key_is_rejected_under_strict")!;
     const file = writeDocument({ ...REQUIRED, ...nestDotPaths(tc.config ?? {}) });
 
     let thrown: { code?: string; message?: string } | undefined;
     try {
-      Config.load(file);
+      Config.load({ filePath: file, env: {} });
     } catch (error) {
       thrown = error as { code?: string; message?: string };
     }
@@ -158,13 +163,13 @@ describe("conformance: config_key_governance.json", () => {
 
   it("observability_namespace_declares_what_the_schema_declares", async () => {
     vi.resetModules();
-    const { Config } = await import("apcore-js/full");
+    const { Config } = await import("apcore-kit/config");
     const tc = fixture.test_cases.find(
       (c) => c.id === "observability_namespace_declares_what_the_schema_declares",
     )!;
     const namespace = tc.builtin_namespace!;
     const file = writeDocument({ apcore: { ...REQUIRED } });
-    const config = Config.load(file);
+    const config = Config.load({ filePath: file, env: {} });
     const keys = Object.keys(flatten(config.namespace(namespace))).map(
       (key) => `${namespace}.${key}`,
     );
@@ -175,9 +180,17 @@ describe("conformance: config_key_governance.json", () => {
     expect(keys).toEqual(expect.arrayContaining(requiredKeys));
   });
 
+  it("reports unknown framework environment keys and undeclared namespaces together", () => {
+    const file = writeDocument({ apcore: REQUIRED, _config: { strict: true }, unregistered: {} });
+    expect(() => KitConfig.load({
+      filePath: file,
+      env: { APCORE_EXECUTOR_UNKNOWN__SETTING: "1" },
+    })).toThrow(/Unknown namespace 'unregistered'.*Unknown key 'executor\.unknown_setting'/);
+  });
+
   it("the_three_builtin_namespaces_are_registered", async () => {
     vi.resetModules();
-    const { Config } = await import("apcore-js/full");
+    const { Config } = await import("apcore-kit/config");
     const tc = fixture.test_cases.find(
       (c) => c.id === "the_three_builtin_namespaces_are_registered",
     )!;

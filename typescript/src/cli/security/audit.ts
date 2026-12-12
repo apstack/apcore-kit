@@ -8,6 +8,8 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AuditSink } from "apcore-js";
+import { governedAuditLog } from "../../internal/governed-audit.js";
 import { warn as logWarn } from "../logger.js";
 
 // ---------------------------------------------------------------------------
@@ -111,6 +113,11 @@ export class AuditLogger {
   constructor(path?: string) {
     this.logPath = path ?? AuditLogger.DEFAULT_PATH;
     this.ensureDirectory();
+  }
+
+  governedSink(): AuditSink {
+    const { dir, name } = path.parse(this.logPath);
+    return governedAuditLog(path.join(dir, `${name}.governed.jsonl`));
   }
 
   private ensureDirectory(): void {

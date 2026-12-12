@@ -11,6 +11,7 @@ import type {
   RequestContext, ServerCallContext, TaskStore,
 } from "@a2a-js/sdk/server";
 import type { Identity } from "apcore-js";
+import { noteRpcAuditError } from "./audit-rpc.js";
 import { identityOf, scopedOwner, TASK_OWNER_KEY, TASK_SKILL_KEY } from "./context.js";
 
 const TERMINAL_STATES = new Set<TaskState>([
@@ -40,6 +41,7 @@ interface TerminalClaim {
   readonly context: ServerCallContext;
   readonly contextId: string;
   readonly status: TaskStatus;
+  readonly metadata?: Task["metadata"];
   writes: number;
 }
 
@@ -90,7 +92,7 @@ class TaskPersistence implements TaskStore {
       if (this.abandoned.has(context)) return;
       const key = taskKey(taskId, context);
       if (this.terminalClaims.has(key)) return;
-      this.terminalClaims.set(key, { context, contextId: update.contextId, status, writes: 0 });
+      this.terminalClaims.set(key, { context, contextId: update.contextId, status, metadata: update.metadata, writes: 0 });
       const keys = this.claimKeys.get(context) ?? new Set<string>();
       keys.add(key);
       this.claimKeys.set(context, keys);
@@ -106,6 +108,7 @@ class TaskPersistence implements TaskStore {
       task = await this.store.load(taskId, context);
     } catch (error) {
       this.abandon(context);
+      noteRpcAuditError(error);
       throw error;
     }
     if (task && !this.canRead(task, context)) return undefined;
@@ -119,7 +122,8 @@ class TaskPersistence implements TaskStore {
     const history = status.message && !task.history?.some(message => message.messageId === status.message?.messageId)
       ? [...(task.history ?? []), status.message]
       : task.history;
-    return { ...task, status, history };
+    const metadata = claim.metadata ? { ...task.metadata, ...structuredClone(claim.metadata) } : task.metadata;
+    return { ...task, status, history, metadata };
   }
 
   async save(task: Task, context: ServerCallContext): Promise<void> {
@@ -143,6 +147,7 @@ class TaskPersistence implements TaskStore {
       await this.store.save(task, context);
     } catch (error) {
       this.abandon(context);
+      noteRpcAuditError(error);
       throw error;
     } finally {
       if (persisting) {
@@ -286,8 +291,13 @@ export class A2ATaskRequestHandler extends DefaultRequestHandler {
   }
 
   override async sendMessage(params: SendMessageRequest, context: ServerCallContext): Promise<Message | Task> {
-    await this.checkScopedContinuation(params, context);
-    return super.sendMessage(params, context);
+    try {
+      await this.checkScopedContinuation(params, context);
+      return await super.sendMessage(params, context);
+    } catch (error) {
+      noteRpcAuditError(error);
+      throw error;
+    }
   }
 
   override cancelTask(params: CancelTaskRequest, context: ServerCallContext): Promise<Task> {
@@ -300,6 +310,9 @@ export class A2ATaskRequestHandler extends DefaultRequestHandler {
     try {
       await this.checkScopedContinuation(params, context);
       yield* super.sendMessageStream(params, context);
+    } catch (error) {
+      noteRpcAuditError(error);
+      throw error;
     } finally {
       this.persistence.abandon(context);
     }

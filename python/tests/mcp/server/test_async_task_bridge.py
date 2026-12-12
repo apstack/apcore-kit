@@ -15,7 +15,8 @@ from typing import Any
 import pytest
 from apcore import Context, Identity
 from apcore_kit.runtime import AsyncTaskManager, TaskInfo, TaskStatus
-from apcore.errors import ACLDeniedError, TaskLimitExceededError
+from apcore.errors import ACLDeniedError
+from apcore_kit.runtime.errors import TaskLimitExceededError
 
 from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
 from apcore_kit.mcp.server.factory import MCPServerFactory
@@ -397,7 +398,7 @@ async def test_preview_meta_tool_rejects_non_object_arguments() -> None:
 
 
 def test_error_mapper_handles_circuit_breaker_open() -> None:
-    from apcore.errors import CircuitBreakerOpenError
+    from apcore_kit.runtime import CircuitBreakerOpenError
 
     from apcore_kit.mcp.adapters.errors import ErrorMapper
 
@@ -464,8 +465,8 @@ async def test_submit_tool_accepts_null_and_empty_arguments(value: object) -> No
 
 @pytest.mark.asyncio
 async def test_scoped_background_task_rechecks_owner_and_current_access() -> None:
-    from apcore import Context, Executor, Identity, Registry
-    from apcore import ACL, ACLRule
+    from apcore import Executor, NoopAuditSink, Registry
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
     class Module:
         description = "Return the operation result"
@@ -483,10 +484,24 @@ async def test_scoped_background_task_rechecks_owner_and_current_access() -> Non
     original = subject.delegate(actor, ["run"])
     narrowed = subject.delegate(actor, ["read"])
     different = Identity("other", scopes=["run"], issuer="issuer").delegate(actor, ["run"])
-    with Executor(registry, acl=acl) as executor:
+    with Executor(
+        registry,
+        governed=True,
+        authorizer=ACLAuthorizer(acl),
+        audit_sink=NoopAuditSink(),
+    ) as executor:
         bridge = AsyncTaskBridge.with_limits(executor)
-        task_id = (await bridge.submit("task.run", {}, Context.create(original)))["task_id"]
         try:
+            task_id = (await bridge.submit("task.run", {}, Context.create(original)))["task_id"]
+            async with asyncio.timeout(2):
+                while True:
+                    task = await bridge.manager.get_status_async(task_id)
+                    assert task is not None
+                    if task.status not in (TaskStatus.PENDING, TaskStatus.RUNNING):
+                        break
+                    await asyncio.sleep(0.005)
+            assert task.status == TaskStatus.COMPLETED
+
             for identity in (None, narrowed, different):
                 _, denied, _ = await bridge.handle_meta_tool(
                     "__apcore_task_status", {"task_id": task_id}, router_extra={"identity": identity}
@@ -495,7 +510,17 @@ async def test_scoped_background_task_rechecks_owner_and_current_access() -> Non
             content, denied, _ = await bridge.handle_meta_tool(
                 "__apcore_task_status", {"task_id": task_id}, router_extra={"identity": original}
             )
-            assert not denied and json.loads(content[0]["text"])["task_id"] == task_id
+            assert not denied
+            payload = json.loads(content[0]["text"])
+            assert payload["task_id"] == task_id
+            assert payload["result"] == {"result": "ok"}
+
+            assert acl.remove_rule(["@external"], ["task.run"])
+            content, denied, _ = await bridge.handle_meta_tool(
+                "__apcore_task_status", {"task_id": task_id}, router_extra={"identity": original}
+            )
+            assert denied
+            assert json.loads(content[0]["text"])["error"] == "ASYNC_TASK_NOT_FOUND"
         finally:
             await bridge.shutdown()
 

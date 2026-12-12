@@ -7,7 +7,7 @@
 #   bash examples/cli/run_examples.sh
 #
 # Prerequisites:
-#   cargo build --release --features cli --bin apcore-cli
+#   cargo build --release --features cli-host --bin apcore-cli
 # ============================================================================
 
 set -eo pipefail

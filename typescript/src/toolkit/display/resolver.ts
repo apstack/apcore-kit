@@ -12,7 +12,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as yaml from 'js-yaml';
+import { loadYamlParser } from "../../internal/optional-yaml.js";
 import type { ScannedModule } from '../types.js';
 import { cloneModule } from '../types.js';
 import { PROTO_DENY } from '../safe-keys.js';
@@ -176,7 +176,7 @@ export class DisplayResolver {
         continue;
       }
       try {
-        const data = (yaml.load(content) as Record<string, unknown>) ?? {};
+        const data = (loadYamlParser("apcore-kit/toolkit").load(content) as Record<string, unknown>) ?? {};
         Object.assign(result, this._parseBindingData(data));
       } catch (exc) {
         console.warn(`DisplayResolver: failed to parse ${f}: ${exc}`);

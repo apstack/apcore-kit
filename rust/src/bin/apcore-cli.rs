@@ -561,12 +561,15 @@ async fn handle_exec(
     sub_m: &clap::ArgMatches,
     registry_provider: &std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider>,
     apcore_executor: &apcore::Executor,
+    acl: Option<&apcore_kit::config::ACL>,
 ) {
     let module_id = sub_m
         .get_one::<String>("module_id")
         .expect("module_id is required");
-    apcore_kit::cli::cli::dispatch_module(module_id, sub_m, registry_provider, apcore_executor)
-        .await;
+    apcore_kit::cli::cli::dispatch_module_with_policy(
+        module_id, sub_m, registry_provider, apcore_executor, acl,
+    )
+    .await;
 }
 
 /// Resolve, load and attach the ACL (FE-14 §4.1-§4.2), wiring the §4.8 audit
@@ -583,11 +586,10 @@ async fn handle_exec(
 /// either — there would be nothing to write to.
 ///
 /// Exits 47 when a resolved ACL file exists but cannot be read or parsed.
-fn attach_acl(
-    executor: &mut apcore::Executor,
+fn load_dispatch_acl(
     raw_args: &[String],
     audit_logger: Option<apcore_kit::cli::AuditLogger>,
-) -> Option<String> {
+) -> Option<(apcore_kit::config::ACL, Option<String>)> {
     let acl_flag = extract_acl_path(&raw_args[1..]);
     let resolver = if Path::new("apcore.yaml").exists() {
         apcore_kit::cli::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")))
@@ -605,8 +607,7 @@ fn attach_acl(
                 "ACL attached from {}",
                 source.as_deref().unwrap_or(root.as_str())
             ));
-            executor.set_acl(acl);
-            source
+            Some((acl, source))
         }
         // Missing root or absent conventional file: silent, no enforcement.
         Ok(None) => {
@@ -715,15 +716,19 @@ async fn main() {
     }
 
     // Discover modules once — share the single registry for both provider and executor.
-    let registry = apcore::Registry::new();
-    let discoverer = apcore_kit::cli::FsDiscoverer::new(&extensions_dir_for_discovery);
-    if let Err(e) = registry.discover(&discoverer).await {
+    let registry = std::sync::Arc::new(apcore::Registry::new());
+    let discoverer = apcore_kit::cli::FsDiscoverer::new(&extensions_dir_for_discovery)
+        .with_subprocess_execution();
+    if let Err(e) = discoverer
+        .register_into(&registry, &[extensions_dir_for_discovery.clone()])
+        .await
+    {
         log_warn(format_args!("Module discovery failed: {e}"));
     }
     // Collect discovered names from the registry after discovery.
     let discovered_names: Vec<String> = registry.list(None, None, None);
 
-    // Store discovered executables in the global map for dispatch_module.
+    // Retain filesystem-script classification for CLI flag validation.
     apcore_kit::cli::set_executables(discoverer.executables_snapshot());
 
     let descriptions = discoverer.load_descriptions();
@@ -811,60 +816,31 @@ async fn main() {
         }
     }
 
-    // Build the apcore executor from the discovered registry.
-    let mut apcore_executor = apcore::Executor::new_default(std::sync::Arc::new(registry));
-
-    // A-D-002 fix: wire the CLI approval handler into the apcore executor so
-    // any approval gate raised inside the pipeline (e.g. via `approval_gate`
-    // middleware on a `requires_approval: true` module) consults the same
-    // TTY-aware prompt that `dispatch_module` uses on the direct path.
-    // Mirrors Python `factory.py:322 → executor.set_approval_handler(...)`
-    // and TypeScript `main.ts:357 → executor.setApprovalHandler(...)`.
-    //
-    // Timeout defaults to `DEFAULT_APPROVAL_TIMEOUT_SECS` (60s); per-call
-    // overrides via `--approval-timeout` continue to flow through the
-    // direct-path `check_approval_with_timeout` call in dispatch_module.
-    // `auto_approve` is `false` here because the apcore-side handler runs
-    // under module dispatch, where the `--yes` bypass has already been
-    // honoured by the direct path before the executor is invoked.
-    apcore_executor.set_approval_handler(Box::new(apcore_kit::cli::CliApprovalHandler::new(
-        false,
-        apcore_kit::cli::approval::DEFAULT_APPROVAL_TIMEOUT_SECS,
-    )));
-
-    // Build the audit logger for the production dispatch path. dispatch_module
-    // emits one JSONL entry per invocation via AUDIT_LOGGER; without this
-    // every execution would be audit-silent (regression-prevented by
-    // planning/security/plan.md §Data Flow). The default path
-    // (~/.apcore-cli/audit.jsonl) is used; users can opt out by setting
-    // APCORE_CLI_AUDIT_DISABLE=1.
-    //
-    // Constructed here rather than after dispatch wiring because FE-14 §4.8
-    // hands the same logger to the ACL as its audit callback, and the ACL is
-    // attached below.
     let audit_disabled = std::env::var("APCORE_CLI_AUDIT_DISABLE")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let audit_logger = (!audit_disabled).then(|| apcore_kit::cli::AuditLogger::new(None));
+    let acl = load_dispatch_acl(&raw_args, audit_logger.clone()).map(|(rules, source)| {
+        (std::sync::Arc::new(apcore_kit::config::ACLAuthorizer::new(rules)), source)
+    });
+    let acl_source = acl.as_ref().and_then(|(_, source)| source.as_deref());
+    let acl_policy = acl.as_ref().map(|(authorizer, _)| authorizer.acl());
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(match acl.as_ref() {
+        Some((authorizer, _)) => authorizer.clone(),
+        None => std::sync::Arc::new(apcore::AllowAllAuthorizer),
+    });
+    governance.approval_handler = Some(std::sync::Arc::new(
+        apcore_kit::cli::approval::GovernedCliApprovalHandler,
+    ));
+    governance.audit_sink = Some(match &audit_logger {
+        Some(logger) => std::sync::Arc::new(logger.clone()),
+        None => std::sync::Arc::new(apcore::NoopAuditSink),
+    });
+    let apcore_executor =
+        apcore::Executor::in_memory_governed(std::sync::Arc::clone(&registry), governance);
 
-    // ----- FE-14: attach the ACL, when one is configured -----
-    //
-    // Enforcement-only-when-configured. A missing `acl.root` attaches nothing
-    // and changes no behaviour, preserving apcore's `ACL::discover` invariant
-    // that a missing path MUST NOT synthesize an empty default-deny ACL —
-    // which would otherwise deny every call in every project that lacks an
-    // `acl/` directory.
-    let acl_source: Option<String> =
-        attach_acl(&mut apcore_executor, &raw_args, audit_logger.clone());
-
-    // Build the provider from a second registry for list/describe.
-    // The filesystem scan is fast (local directory) and the discoverer
-    // caches executable paths from the first scan.
-    let provider_registry = apcore::Registry::new();
-    if let Err(e) = provider_registry.discover(&discoverer).await {
-        log_warn(format_args!("Provider registry discovery failed: {e}"));
-    }
-    let mut provider = apcore_kit::cli::discovery::ApCoreRegistryProvider::new(provider_registry);
+    let mut provider = apcore_kit::cli::discovery::ApCoreRegistryProvider::from_shared(registry);
     provider.set_discovered_names(discovered_names);
     provider.set_descriptions(descriptions);
     let registry_provider: std::sync::Arc<dyn apcore_kit::cli::discovery::RegistryProvider> =
@@ -893,7 +869,7 @@ async fn main() {
                 handle_describe(sub_m, &registry_provider);
             }
             Some(("exec", sub_m)) => {
-                handle_exec(sub_m, &registry_provider, &apcore_executor).await;
+                handle_exec(sub_m, &registry_provider, &apcore_executor, acl_policy).await;
             }
             Some(("validate", sub_m)) => {
                 apcore_kit::cli::validate::dispatch_validate(
@@ -931,13 +907,13 @@ async fn main() {
             Some(("describe-pipeline", sub_m)) => {
                 apcore_kit::cli::strategy::dispatch_describe_pipeline(sub_m);
             }
-            // FE-14: the ACL itself is read back off the executor, so `list`
-            // and `status` cannot disagree about what is attached.
+            // Inspect the same rule engine that the governed authorizer uses.
             Some(("acl", sub_m)) => {
-                apcore_kit::cli::acl_cmd::dispatch_acl(
+                apcore_kit::cli::acl_cmd::dispatch_acl_with_policy(
                     sub_m,
                     &apcore_executor,
-                    acl_source.as_deref(),
+                    acl_policy,
+                    acl_source,
                 );
             }
             // FE-15a: neither `scan` nor `generate` touches the registry or
@@ -1020,11 +996,12 @@ async fn main() {
                     apcore_kit::cli::exit::exit_with(2);
                 });
 
-            apcore_kit::cli::cli::dispatch_module(
+            apcore_kit::cli::cli::dispatch_module_with_policy(
                 &external,
                 &ext_matches,
                 &registry_provider,
                 &apcore_executor,
+                acl_policy,
             )
             .await;
         }

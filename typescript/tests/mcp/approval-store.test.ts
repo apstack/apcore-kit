@@ -197,4 +197,44 @@ describe("scoped approval storage", () => {
       vi.useRealTimers();
     }
   });
+
+  it("verifies the full governed binding without consuming it", async () => {
+    const store = new InMemoryApprovalStore();
+    const binding = {
+      registryNamespace: "test-registry",
+      resolvedModuleId: scope.moduleId,
+      moduleVersion: "1.0.0",
+      versionSlot: "1.0.0",
+      registrationGeneration: 3,
+      callerId: scope.callerId,
+      identityProjection: "identity-projection",
+      canonicalArgsDigest: scope.argumentsDigest,
+    };
+    await store.saveScopedPending(id, verifier, { ...scope, binding });
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
+    await store.resolve(id, { approved: true });
+    expect(await store.consumeScoped(id, verifier, scope)).toBeNull();
+    for (const altered of [
+      { ...binding, registryNamespace: "other-registry" },
+      { ...binding, resolvedModuleId: "test.other" },
+      { ...binding, moduleVersion: "2.0.0" },
+      { ...binding, versionSlot: "other" },
+      { ...binding, registrationGeneration: 4 },
+      { ...binding, callerId: "nested" },
+      { ...binding, identityProjection: "different-authority" },
+      { ...binding, canonicalArgsDigest: "c".repeat(64) },
+      { ...binding, digestEncodingVersion: "future" },
+    ]) {
+      expect(await store.verifyGoverned(id, verifier, altered)).toBe(false);
+      expect(await store.consumeGoverned(id, verifier, altered)).toBe(false);
+    }
+    expect(await store.verifyGoverned(id, "c".repeat(64), binding)).toBe(false);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(true);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(true);
+    expect(await Promise.all([
+      store.consumeGoverned(id, verifier, binding),
+      store.consumeGoverned(id, verifier, binding),
+    ])).toEqual([true, false]);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
+  });
 });

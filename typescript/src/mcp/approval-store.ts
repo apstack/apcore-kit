@@ -7,6 +7,7 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
+import { approvalBindingsEqual, type ApprovalBinding } from "apcore-js";
 
 export interface ApprovalRecord {
   status: "pending" | "approved" | "rejected";
@@ -27,6 +28,7 @@ export interface ApprovalScope {
   readonly callerId: string | null;
   readonly moduleId: string;
   readonly argumentsDigest: string;
+  readonly binding?: ApprovalBinding;
 }
 
 /** Pluggable storage for Phase B approval state. */
@@ -42,6 +44,10 @@ export interface ApprovalStore {
   getScopedResult?(approvalId: string, principal: ApprovalPrincipal | null): Promise<ApprovalRecord | null>;
   /** Verify an unexpired record and consume an approved verifier atomically before returning it. */
   consumeScoped?(approvalId: string, verifier: string, scope: ApprovalScope): Promise<ApprovalRecord | null>;
+  /** Check the complete binding and verifier without consuming the credential. */
+  verifyGoverned?(approvalId: string, verifier: string, binding: ApprovalBinding): Promise<boolean>;
+  /** Check the complete binding and atomically consume a single-use credential. */
+  consumeGoverned?(approvalId: string, verifier: string, binding: ApprovalBinding): Promise<boolean>;
   /**
    * Optional lifecycle hook. When present, serve()/asyncServe()/APCoreMCP call
    * it before the transport binds so the store can spin up background work
@@ -62,6 +68,14 @@ export type ScopedApprovalStore = ApprovalStore & Required<Pick<ApprovalStore, S
 export function supportsScopedApprovalStore(store: ApprovalStore): store is ScopedApprovalStore {
   return typeof store.saveScopedPending === "function" &&
     typeof store.getScopedResult === "function" && typeof store.consumeScoped === "function";
+}
+
+type GovernedMethods = "verifyGoverned" | "consumeGoverned";
+export type GovernedApprovalStore = ScopedApprovalStore & Required<Pick<ApprovalStore, GovernedMethods>>;
+
+export function supportsGovernedApprovalStore(store: ApprovalStore): store is GovernedApprovalStore {
+  return supportsScopedApprovalStore(store) &&
+    typeof store.verifyGoverned === "function" && typeof store.consumeGoverned === "function";
 }
 
 interface InternalRecord extends ApprovalRecord {
@@ -89,7 +103,7 @@ function publicRecord({ status, moduleId, reason, createdAt, resolvedAt }: Inter
  * In-process store for testing and local development. State is not shared
  * between processes and lasts only until restart.
  */
-export class InMemoryApprovalStore implements ScopedApprovalStore {
+export class InMemoryApprovalStore implements GovernedApprovalStore {
   readonly supportsAuthorityScope = true;
 
   private readonly resolvedTtlMs: number;
@@ -134,7 +148,11 @@ export class InMemoryApprovalStore implements ScopedApprovalStore {
 
   async saveScopedPending(approvalId: string, verifier: string, scope: ApprovalScope): Promise<void> {
     if (!/^[0-9a-f]{64}$/.test(verifier)) throw new Error("Invalid approval verifier");
-    const storedScope = { ...scope, principal: scope.principal === null ? null : { ...scope.principal } };
+    const storedScope = {
+      ...scope,
+      principal: scope.principal === null ? null : { ...scope.principal },
+      ...(scope.binding ? { binding: { ...scope.binding } } : {}),
+    };
     this.insertPending(approvalId, scope.moduleId, storedScope, Buffer.from(verifier, "hex"));
   }
 
@@ -174,11 +192,31 @@ export class InMemoryApprovalStore implements ScopedApprovalStore {
 
   async consumeScoped(approvalId: string, verifier: string, scope: ApprovalScope): Promise<ApprovalRecord | null> {
     const record = this.liveRecord(approvalId);
-    if (!record?.scope || !record.verifier || !/^[0-9a-f]{64}$/.test(verifier) ||
+    if (!record?.scope || record.scope.binding || scope.binding || !record.verifier || !/^[0-9a-f]{64}$/.test(verifier) ||
         !timingSafeEqual(record.verifier, Buffer.from(verifier, "hex")) || !sameScope(record.scope, scope)) return null;
     // No await between checking the scope and removing the verifier.
     if (record.status === "approved") delete record.verifier;
     return publicRecord(record);
+  }
+
+  async verifyGoverned(approvalId: string, verifier: string, binding: ApprovalBinding): Promise<boolean> {
+    return this.matchGoverned(approvalId, verifier, binding) !== undefined;
+  }
+
+  async consumeGoverned(approvalId: string, verifier: string, binding: ApprovalBinding): Promise<boolean> {
+    const record = this.matchGoverned(approvalId, verifier, binding);
+    if (!record) return false;
+    delete record.verifier;
+    return true;
+  }
+
+  private matchGoverned(approvalId: string, verifier: string, binding: ApprovalBinding): InternalRecord | undefined {
+    const record = this.records.get(approvalId);
+    if (!record || record.status !== "approved" || record.expiresAt <= Date.now() ||
+        !record.scope?.binding || !record.verifier || !/^[0-9a-f]{64}$/.test(verifier) ||
+        !timingSafeEqual(record.verifier, Buffer.from(verifier, "hex")) ||
+        !approvalBindingsEqual(record.scope.binding, binding)) return undefined;
+    return record;
   }
 
   async resolve(approvalId: string, options: { approved: boolean; reason?: string }): Promise<boolean> {

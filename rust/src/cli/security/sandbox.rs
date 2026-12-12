@@ -31,6 +31,9 @@ const SANDBOX_DENIED_ENV_KEYS: &[&str] = &["APCORE_AUTH_API_KEY"];
 /// Sandbox via `Sandbox::with_max_output_bytes` (parity with Python).
 const SANDBOX_OUTPUT_SIZE_LIMIT_BYTES: usize = 64 * 1024 * 1024; // 64 MiB (aligned with Python/TS)
 
+pub(crate) const GOVERNED_SUBPROCESS_REQUIRED: &str =
+    "This command requires a governed subprocess host.";
+
 // ---------------------------------------------------------------------------
 // ModuleExecutionError
 // ---------------------------------------------------------------------------
@@ -167,7 +170,23 @@ async fn read_one_chunk<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-/// Collect stdout/stderr from an already-spawned, already-written-to child up
+/// Write input and close stdin so the child can observe EOF.
+pub(crate) async fn write_subprocess_input(
+    stdin: Option<tokio::process::ChildStdin>,
+    input: &[u8],
+) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    if let Some(mut stdin) = stdin {
+        match stdin.write_all(input).await {
+            Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Collect stdout/stderr from an already-spawned child up
 /// to `cap` bytes per stream, actively killing the child the instant EITHER
 /// stream's bound is hit rather than letting it run to completion.
 ///
@@ -285,6 +304,8 @@ pub struct Sandbox {
     timeout_secs: u64,
     extensions_root: Option<PathBuf>,
     max_output_bytes: usize,
+    #[cfg(feature = "cli-host")]
+    acl: Option<std::sync::Arc<crate::config::ACL>>,
 }
 
 impl Sandbox {
@@ -299,6 +320,8 @@ impl Sandbox {
             timeout_secs,
             extensions_root: None,
             max_output_bytes: SANDBOX_OUTPUT_SIZE_LIMIT_BYTES,
+            #[cfg(feature = "cli-host")]
+            acl: None,
         }
     }
 
@@ -319,6 +342,13 @@ impl Sandbox {
     /// Builder-style — consumes `self` and returns it for chaining.
     pub fn with_extensions_root(mut self, extensions_root: Option<PathBuf>) -> Self {
         self.extensions_root = extensions_root;
+        self
+    }
+
+    /// Install the CLI-owned ACL for the defense-in-depth pre-spawn check.
+    #[cfg(feature = "cli-host")]
+    pub fn with_acl(mut self, acl: Option<std::sync::Arc<crate::config::ACL>>) -> Self {
+        self.acl = acl;
         self
     }
 
@@ -359,14 +389,13 @@ impl Sandbox {
     ///
     /// When `enabled` is `false`, delegates directly to `executor.call()` and
     /// returns the result (or maps the apcore module error into a
-    /// `ModuleExecutionError::SpawnFailed`). This passthrough makes Sandbox
+    /// `ModuleExecutionError::ModuleError`). This passthrough makes Sandbox
     /// safe to call unconditionally from the dispatcher: callers no longer
     /// need to branch on the `--sandbox` flag at every call site.
     ///
-    /// When `enabled` is `true`, runs `module_id` in an isolated subprocess
-    /// via `sandbox_runner` and returns the parsed JSON output. The executor
-    /// argument is intentionally unused in this branch — the subprocess loads
-    /// its own apcore environment from the inherited `APCORE_*` env vars.
+    /// When `enabled` is `true`, the legacy runner loads its own executor from
+    /// inherited `APCORE_*` environment variables. Governed executors require a
+    /// subprocess host that can carry their authorization and audit pipeline.
     pub async fn execute(
         &self,
         module_id: &str,
@@ -383,6 +412,14 @@ impl Sandbox {
                 .call(module_id, input_data, None, None)
                 .await
                 .map_err(ModuleExecutionError::ModuleError);
+        }
+
+        if executor.governed_config().is_some() {
+            return Err(apcore::ModuleError::new(
+                apcore::ErrorCode::GeneralInvalidInput,
+                GOVERNED_SUBPROCESS_REQUIRED,
+            )
+            .into());
         }
 
         // Defense-in-depth ACL gate (FE-14 section 4.10). `_sandboxed_execute`
@@ -404,9 +441,12 @@ impl Sandbox {
         // without the projection, so passing either as `None` would leave
         // those rule classes silently inert on this path while they fire
         // in-process.
-        if let Some(acl) = executor.acl_provider.as_deref() {
-            let gate_ctx = crate::cli::acl_cmd::delegated_gate_context();
-            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&input_data));
+        #[cfg(feature = "cli-host")]
+        if let Some(acl) = self.acl.as_deref() {
+            let gate_ctx = crate::cli::identity::delegated_gate_context();
+            let projection = crate::config::GovernanceProjection::from_arguments(&input_data);
+            let decision =
+                acl.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
             if decision.access == "deny" {
                 return Err(ModuleExecutionError::AclDenied {
                     module_id: module_id.to_string(),
@@ -486,7 +526,6 @@ impl Sandbox {
         input_data: Value,
     ) -> Result<Value, ModuleExecutionError> {
         use std::process::Stdio;
-        use tokio::io::AsyncWriteExt;
         use tokio::process::Command;
         use tokio::time::{timeout, Duration};
 
@@ -525,19 +564,11 @@ impl Sandbox {
             .spawn()
             .map_err(|e| ModuleExecutionError::SpawnFailed(e.to_string()))?;
 
-        // Write input to stdin.
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(input_json.as_bytes())
-                .await
-                .map_err(|e| ModuleExecutionError::SpawnFailed(e.to_string()))?;
-        }
-
-        // Await with timeout, collecting stdout/stderr up to the cap.
-        let timeout_dur = if self.timeout_secs > 0 {
-            Duration::from_secs(self.timeout_secs)
+        let stdin = child.stdin.take();
+        let timeout_secs = if self.timeout_secs > 0 {
+            self.timeout_secs
         } else {
-            Duration::from_secs(300)
+            300
         };
 
         // Per-instance cap; defaults to SANDBOX_OUTPUT_SIZE_LIMIT_BYTES (64 MiB)
@@ -547,13 +578,20 @@ impl Sandbox {
         // stream's cap is breached (D11-007 follow-up), so a runaway module
         // is terminated promptly instead of surviving until this OUTER
         // timeout fires and misreporting the overflow as `Timeout`.
-        let (stdout_bytes, stderr_bytes, status) =
-            timeout(timeout_dur, collect_capped_output(child, cap, module_id))
+        let input = async {
+            write_subprocess_input(stdin, input_json.as_bytes())
                 .await
-                .map_err(|_| ModuleExecutionError::Timeout {
-                    module_id: module_id.to_string(),
-                    timeout_secs: self.timeout_secs,
-                })??;
+                .map_err(|error| ModuleExecutionError::SpawnFailed(error.to_string()))
+        };
+        let ((), (stdout_bytes, stderr_bytes, status)) =
+            timeout(Duration::from_secs(timeout_secs), async {
+                tokio::try_join!(input, collect_capped_output(child, cap, module_id))
+            })
+            .await
+            .map_err(|_| ModuleExecutionError::Timeout {
+                module_id: module_id.to_string(),
+                timeout_secs,
+            })??;
 
         if !status.success() {
             let exit_code = status.code().unwrap_or(-1);
@@ -805,6 +843,25 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[tokio::test]
+    async fn enabled_sandbox_requires_a_governed_subprocess_host() {
+        let mut config = apcore::GovernedConfig::default();
+        config.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
+        let executor = apcore::Executor::in_memory_governed(apcore::Registry::new(), config);
+
+        let error = Sandbox::new(true, 1)
+            .execute("test.module", json!({}), &executor)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            ModuleExecutionError::ModuleError(error)
+                if error.code == apcore::ErrorCode::GeneralInvalidInput
+        ));
+    }
+
+    #[cfg(feature = "cli-host")]
+    #[tokio::test]
     async fn test_sandbox_execute_denies_when_acl_denies_module_without_spawning() {
         // BLOCKER: `_sandboxed_execute` builds its own bare Registry +
         // Executor in the child and never sees the ACL attached to the
@@ -814,7 +871,7 @@ mod tests {
         // spawning the subprocess. If this regresses to "spawn anyway", this
         // test would hang or error out on subprocess machinery instead of
         // returning promptly with `AclDenied`.
-        use apcore::{ACLRule, ACL};
+        use crate::config::{ACLRule, ACL};
 
         let rule = ACLRule::new(
             vec!["@external".to_string()],
@@ -823,10 +880,8 @@ mod tests {
         );
         let acl = ACL::try_new(vec![rule], "allow", None).expect("well-formed ACL");
 
-        let mut executor = apcore::Executor::new_default(apcore::Registry::new());
-        executor.set_acl(acl);
-
-        let sandbox = Sandbox::new(true, 5);
+        let executor = apcore::Executor::new_default(apcore::Registry::new());
+        let sandbox = Sandbox::new(true, 5).with_acl(Some(std::sync::Arc::new(acl)));
         let result = sandbox.execute("denied.module", json!({}), &executor).await;
 
         match result {
@@ -837,6 +892,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "cli-host")]
     #[tokio::test]
     async fn test_sandbox_execute_allows_when_acl_allows_module() {
         // Discriminating case for the fix above: a hardcoded deny would pass
@@ -844,7 +900,7 @@ mod tests {
         // `_sandboxed_execute` (and fail there for an unrelated, sandbox-
         // machinery reason — there is no real `denied.module` binary to run —
         // rather than being rejected by the ACL gate).
-        use apcore::{ACLRule, ACL};
+        use crate::config::{ACLRule, ACL};
 
         let rule = ACLRule::new(
             vec!["@external".to_string()],
@@ -853,13 +909,12 @@ mod tests {
         );
         let acl = ACL::try_new(vec![rule], "allow", None).expect("well-formed ACL");
 
-        let mut executor = apcore::Executor::new_default(apcore::Registry::new());
-        executor.set_acl(acl);
+        let executor = apcore::Executor::new_default(apcore::Registry::new());
+        let sandbox = Sandbox::new(true, 1).with_acl(Some(std::sync::Arc::new(acl)));
 
         // Very short timeout: we only care that the ACL gate did not reject
         // it outright; the subprocess itself is expected to fail fast since
         // `allowed.module` is not a real registered module.
-        let sandbox = Sandbox::new(true, 1);
         let result = sandbox
             .execute("allowed.module", json!({}), &executor)
             .await;

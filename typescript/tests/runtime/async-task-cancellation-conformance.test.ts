@@ -1,23 +1,17 @@
-/**
- * Cross-language conformance driver for `async_task_cancellation.json`
- * (A-D-003 typed TASK_LIMIT_EXCEEDED / A-D-004 cancel-during-backoff).
- *
- * Kit's TypeScript `AsyncTaskManager` exposes `maxConcurrent` capacity
- * accounting, so the capacity case is driven directly against the fixture's
- * `max_concurrent` value. It has no async retry/backoff policy at all, so the
- * second fixture case cannot be driven by Kit semantics; that gap is recorded
- * as a skipped case with its exact missing feature rather than replaced by an
- * assertion over a test-local retry loop.
- */
+/** Cross-language conformance driver for `async_task_cancellation.json`. */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { TaskLimitExceededError } from 'apcore-js';
+import {
+  ModuleError,
+} from 'apcore-js';
+import { TaskLimitExceededError } from '../../src/runtime/errors.js';
 import {
   AsyncTaskManager,
+  TaskRetryConfig,
   type ExecutorProtocol,
 } from 'apcore-kit/runtime';
 
@@ -38,6 +32,10 @@ interface CancellationCase {
   readonly max_concurrent?: number;
   readonly expected_error?: string;
   readonly expected_final_status?: string;
+  readonly max_retries?: number;
+  readonly retry_delay_ms?: number;
+  readonly backoff_multiplier?: number;
+  readonly expected_no_attempt_after_cancel?: boolean;
 }
 
 const fixture = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as {
@@ -60,11 +58,9 @@ const blockingExecutor: ExecutorProtocol = {
 describe('Conformance: async_task_cancellation.json', () => {
   it('submit_over_capacity_raises_task_limit_exceeded', async () => {
     const testCase = caseFor('submit_over_capacity_raises_task_limit_exceeded');
-    // Kit's AsyncTaskManager has no separate `maxTasks` option; its capacity
-    // gate is `maxConcurrent`. The fixture sets both to 1, so this drives the
-    // same boundary and the same typed error.
     const manager = new AsyncTaskManager(blockingExecutor, {
       maxConcurrent: testCase.max_concurrent,
+      maxTasks: testCase.max_tasks,
     });
 
     const first = await manager.submit('demo.blocking', {});
@@ -79,22 +75,42 @@ describe('Conformance: async_task_cancellation.json', () => {
     expect(thrown).toBeInstanceOf(TaskLimitExceededError);
     expect((thrown as TaskLimitExceededError).code).toBe(testCase.expected_error);
     // The first task still owns the only slot.
-    expect(manager.getStatus(first)?.status).toBe('running');
+    expect((await manager.getStatus(first))?.status).toBe('running');
 
     // Stop the transient task so its token does not leak into the next test.
-    manager.cancel(first);
+    await manager.cancel(first);
   });
 
-  it.skip(
-    'cancel_during_backoff_stops_further_retries :: requires AsyncTaskManager retry/backoff ' +
-      '(retry_policy / AsyncRetryConfig), which apcore-kit/runtime TypeScript does not implement',
-    () => undefined,
-  );
+  it('cancel_during_backoff_stops_further_retries', async () => {
+    const testCase = caseFor('cancel_during_backoff_stops_further_retries');
+    const execute = vi.fn().mockRejectedValue(new ModuleError('MODULE_UNAVAILABLE', 'Unavailable', {
+      execution_state: 'not_executed',
+    }, undefined, undefined, true));
+    const manager = new AsyncTaskManager({ callAsync: execute });
+    vi.useFakeTimers();
+    try {
+      const task = await manager.submit('demo.flaky', {}, { retry: new TaskRetryConfig({
+        maxRetries: testCase.max_retries,
+        retryDelayMs: testCase.retry_delay_ms,
+        backoffMultiplier: testCase.backoff_multiplier,
+      }) });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await manager.getStatus(task)).toMatchObject({ status: 'pending', retryCount: 1 });
+      const before = execute.mock.calls.length;
+      expect(await manager.cancel(task)).toBe(true);
+      await vi.runAllTimersAsync();
+      expect((await manager.getStatus(task))?.status).toBe(testCase.expected_final_status);
+      expect(execute.mock.calls.length === before).toBe(testCase.expected_no_attempt_after_cancel);
+    } finally {
+      await manager.shutdown();
+      vi.useRealTimers();
+    }
+  });
 
-  it('drives every case or records why it cannot', () => {
-    const driven = new Set(['submit_over_capacity_raises_task_limit_exceeded']);
-    const unsupported = new Set(['cancel_during_backoff_stops_further_retries']);
-    const fixtureIds = fixture.test_cases.map((testCase) => testCase.id).sort();
-    expect([...driven, ...unsupported].sort()).toEqual(fixtureIds);
+  it('drives every fixture case', () => {
+    expect(fixture.test_cases.map((testCase) => testCase.id).sort()).toEqual([
+      'cancel_during_backoff_stops_further_retries',
+      'submit_over_capacity_raises_task_limit_exceeded',
+    ]);
   });
 });

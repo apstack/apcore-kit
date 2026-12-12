@@ -4,9 +4,7 @@ use apcore::executor::validate_against_schema;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
+    let path = std::path::PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
         .join("conformance/mcp/fixtures/mcp_input_contract.json");
     serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("parse")
 }

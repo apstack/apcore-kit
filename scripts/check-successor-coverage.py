@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -38,6 +39,29 @@ def fixture_files() -> list[pathlib.Path]:
         if not any(part == "apcli-visibility" for part in p.parts)
         and not any(part == "snake-case-kwargs" for part in p.parts)
     )
+
+
+def migrated_fixtures(ledger: pathlib.Path) -> list[pathlib.Path]:
+    text = ledger.read_text(encoding="utf-8")
+    section = text.split("\n### 7.2 ", 1)[1].split("\n### 7.3 ", 1)[0]
+    all_fixtures = fixture_files()
+    selected = []
+    for line in section.splitlines():
+        row = re.match(r"^\| \*\*`apcore-kit/([\w-]+)`\*\* \|([^|]+)\|", line)
+        if row is None:
+            continue
+        layer, inventory = row.groups()
+        for name in re.findall(r"`([\w-]+\.(?:json|yaml))`", inventory):
+            candidates = [path for path in all_fixtures if path.name == name
+                          and path.is_relative_to(CONFORMANCE / layer)]
+            if len(candidates) != 1:
+                raise ValueError(f"{layer}/{name}: expected one Kit fixture, found {len(candidates)}")
+            selected.append(candidates[0])
+    if sum(path.suffix == ".json" for path in selected) != 39 or sum(
+        path.suffix == ".yaml" for path in selected
+    ) != 1:
+        raise ValueError("migration inventory must list 39 JSON fixtures and one YAML binding")
+    return sorted(selected)
 
 
 def read_suite(path: pathlib.Path, suffixes: tuple[str, ...]) -> dict[str, str]:
@@ -78,15 +102,23 @@ def main() -> int:
         choices=sorted(SUITES),
         help="restrict the check to one language (repeatable)",
     )
+    parser.add_argument("--ledger", type=pathlib.Path, help="check the migrated corpus in the Core migration ledger")
     args = parser.parse_args()
+    try:
+        fixtures = migrated_fixtures(args.ledger) if args.ledger else fixture_files()
+    except (IndexError, OSError, ValueError) as exc:
+        parser.error(str(exc))
     languages = args.language or sorted(SUITES)
     suite_texts = {name: read_suite(*SUITES[name]) for name in languages}
 
     missing: list[str] = []
     print("| Fixture | Cases | " + " | ".join(languages) + " |")
     print("|---|---:|" + "|".join("---" for _ in languages) + "|")
-    for fixture in fixture_files():
+    for fixture in fixtures:
         name = fixture.name
+        count = case_count(fixture)
+        if count == "?":
+            missing.append(f"invalid fixture: {fixture.relative_to(ROOT)}")
         cells = []
         for language in languages:
             hits = [path for path, text in suite_texts[language].items() if name in text]
@@ -95,7 +127,7 @@ def main() -> int:
             else:
                 cells.append("**missing**")
                 missing.append(f"{language}: {fixture.relative_to(ROOT)}")
-        print(f"| `{fixture.relative_to(ROOT)}` | {case_count(fixture)} | " + " | ".join(cells) + " |")
+        print(f"| `{fixture.relative_to(ROOT)}` | {count} | " + " | ".join(cells) + " |")
 
     if missing:
         print(f"\n{len(missing)} fixture/language pair(s) without a driver:", file=sys.stderr)

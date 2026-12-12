@@ -16,7 +16,7 @@ use apcore::executor::REDACTED_VALUE;
 use apcore::module::{Module, ModuleAnnotations};
 
 use crate::ops::audit::{AuditEntry, AuditStore};
-use crate::ops::identity::{audit_payload_extras, extract_caller_id};
+use crate::ops::identity::{audit_payload_extras, extract_actor_id};
 use crate::ops::toggle::OpsEventCallback;
 
 pub const RESTRICTED_CONFIG_PREFIXES: &[&str] = &[
@@ -177,7 +177,7 @@ impl Module for UpdateConfigModule {
             "additionalProperties": false,
             "properties": {
                 "key": { "type": "string", "minLength": 1 },
-                "value": { "type": ["string", "number", "boolean", "object", "array", "null"] },
+                "value": { "type": ["string", "number", "boolean", "object", "array", "null"], "x-sensitive": true },
                 "reason": { "type": "string" }
             }
         })
@@ -222,11 +222,18 @@ impl Module for UpdateConfigModule {
         let Some(new_val) = inputs.get("value").cloned() else {
             return Err(ModuleError::invalid_input("value is required"));
         };
+        if key == "extensions.root" && new_val.as_str().is_none_or(|path| path.trim().is_empty()) {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                "extensions.root must be a non-empty path",
+            )
+            .with_details(HashMap::from([("key".into(), json!(key))])));
+        }
         if is_restricted_config_key(key) {
             let mut details = HashMap::new();
             details.insert("key".to_string(), json!(key));
             return Err(ModuleError::new(
-                ErrorCode::ConfigKeyRestricted,
+                ErrorCode::official("CONFIG_KEY_RESTRICTED"),
                 format!("Configuration key '{key}' is restricted from runtime mutation"),
             )
             .with_details(details));
@@ -262,7 +269,7 @@ impl Module for UpdateConfigModule {
                 timestamp: Utc::now().to_rfc3339(),
                 action: "update_config".to_string(),
                 target_module_id: "system.control.update_config".to_string(),
-                actor_id: extract_caller_id(Some(ctx)),
+                actor_id: extract_actor_id(Some(ctx)),
                 actor_type: ctx
                     .identity
                     .as_ref()
@@ -343,7 +350,7 @@ mod settings_callback_failure_tests {
         let module = UpdateConfigModule::new(HashMap::new(), None, None).with_settings_callback(
             Arc::new(|key, _value| {
                 Err(ModuleError::new(
-                    ErrorCode::ConfigInvalid,
+                    ErrorCode::official("CONFIG_INVALID"),
                     format!("rejected {key}"),
                 ))
             }),
@@ -355,7 +362,7 @@ mod settings_callback_failure_tests {
             )
             .await
             .expect_err("invalid update must fail");
-        assert_eq!(error.code, ErrorCode::ConfigInvalid);
+        assert_eq!(error.code, ErrorCode::official("CONFIG_INVALID"));
         assert_eq!(module.get_value("executor.default_timeout"), None);
     }
 }

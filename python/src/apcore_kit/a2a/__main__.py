@@ -57,6 +57,11 @@ def main() -> None:
     serve_parser.add_argument("--auth-key", default=None)
     serve_parser.add_argument("--auth-issuer", default=None)
     serve_parser.add_argument("--auth-audience", default=None)
+    serve_parser.add_argument(
+        "--audit-fail-open",
+        action="store_true",
+        help="Treat audit delivery as optional after authorizing a call with the configured ACL.",
+    )
     serve_parser.add_argument("--push-notifications", action="store_true")
     serve_parser.add_argument("--explorer", action="store_true")
     serve_parser.add_argument("--cors-origins", nargs="*", default=None)
@@ -256,8 +261,10 @@ def _run_serve(args: argparse.Namespace, openapi: object | None = None) -> None:
 
     # Step 5: Call serve()
     from apcore_kit.a2a import serve
+    from apcore_kit.config import ACL, ACLAuthorizer, Config
 
     try:
+        acl = ACL.discover(Config.load(validate=False))
         serve(
             registry,
             host=args.host,
@@ -267,6 +274,8 @@ def _run_serve(args: argparse.Namespace, openapi: object | None = None) -> None:
             version=args.agent_version,
             url=url,
             auth=auth,
+            authorizer=ACLAuthorizer(acl) if acl is not None else None,
+            audit_failure_policy="fail_open" if args.audit_fail_open else "fail_closed",
             push_notifications=args.push_notifications,
             explorer=args.explorer,
             cors_origins=args.cors_origins,

@@ -168,6 +168,131 @@ async fn prompt_with_timeout(
 /// Default approval prompt timeout in seconds.
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 60;
 
+struct InvocationApproval {
+    module_id: String,
+    auto_approve: bool,
+    timeout_secs: u64,
+}
+
+tokio::task_local! {
+    static INVOCATION_APPROVAL: InvocationApproval;
+}
+
+pub(crate) fn resolve_approval_timeout(
+    flag: Option<&str>,
+    #[cfg_attr(not(feature = "cli-host"), allow(unused_variables))] standalone: bool,
+) -> u64 {
+    if let Some(timeout) = flag.and_then(|value| value.parse().ok()) {
+        return timeout;
+    }
+    #[cfg(feature = "cli-host")]
+    if standalone {
+        let resolver = crate::cli::config::ConfigResolver::new(None, Some("apcore.yaml".into()));
+        if let Some(timeout) = resolver
+            .resolve("cli.approval_timeout", None, None)
+            .and_then(|value| value.parse().ok())
+        {
+            return timeout;
+        }
+    }
+    DEFAULT_APPROVAL_TIMEOUT_SECS
+}
+
+#[cfg(feature = "cli-host")]
+pub(crate) async fn with_invocation_approval<F: std::future::Future>(
+    module_id: &str,
+    auto_approve: bool,
+    timeout_secs: u64,
+    future: F,
+) -> F::Output {
+    INVOCATION_APPROVAL
+        .scope(
+            InvocationApproval {
+                module_id: module_id.to_string(),
+                auto_approve,
+                timeout_secs,
+            },
+            future,
+        )
+        .await
+}
+
+/// The standalone CLI makes fresh approval decisions for Core's validated invocation.
+#[derive(Debug)]
+pub struct GovernedCliApprovalHandler;
+
+#[async_trait::async_trait]
+impl apcore::GovernedApprovalHandler for GovernedCliApprovalHandler {
+    async fn request_approval(
+        &self,
+        request: &apcore::ApprovalRequest,
+    ) -> Result<apcore::ApprovalResult, apcore::ModuleError> {
+        use std::io::IsTerminal;
+        let (auto_approve, timeout_secs) = INVOCATION_APPROVAL
+            .try_with(|options| {
+                (
+                    request.caller_id.is_none()
+                        && options.module_id == request.module_id
+                        && options.auto_approve,
+                    options.timeout_secs,
+                )
+            })
+            .unwrap_or((false, DEFAULT_APPROVAL_TIMEOUT_SECS));
+        let mut annotations = serde_json::to_value(&request.annotations).unwrap_or_default();
+        annotations["requires_approval"] = serde_json::Value::Bool(true);
+        let module_def =
+            serde_json::json!({"module_id": request.module_id, "annotations": annotations});
+        let is_tty = std::io::stdin().is_terminal();
+        let result = if request.caller_id.is_none() {
+            check_approval_with_tty_timeout(&module_def, auto_approve, is_tty, timeout_secs).await
+        } else if is_tty {
+            let message = get_approval_message(&module_def, &request.module_id);
+            prompt_with_timeout(&request.module_id, &message, timeout_secs).await
+        } else {
+            Err(ApprovalError::NonInteractive {
+                module_id: request.module_id.clone(),
+            })
+        };
+        Ok(match result {
+            Ok(()) => apcore::ApprovalResult::approved("cli"),
+            Err(error @ ApprovalError::Timeout { .. }) => {
+                let mut result = apcore::ApprovalResult::rejected(error.to_string());
+                result.status = "timeout".into();
+                result
+            }
+            Err(error) => apcore::ApprovalResult::rejected(error.to_string()),
+        })
+    }
+
+    async fn verify_approval(
+        &self,
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalVerification, apcore::ModuleError> {
+        Ok(apcore::ApprovalVerification {
+            valid: false,
+            status: "rejected".into(),
+            reason: None,
+            approval_correlation_id: None,
+        })
+    }
+
+    async fn consume_approval(
+        &self,
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalConsumeResult, apcore::ModuleError> {
+        Ok(apcore::ApprovalConsumeResult {
+            consumed: false,
+            status: "rejected".into(),
+            reason: None,
+            approval_correlation_id: None,
+        })
+    }
+}
+
 /// Internal implementation accepting `is_tty` for testability.
 ///
 /// Delegates to [`check_approval_with_tty_timeout`] with

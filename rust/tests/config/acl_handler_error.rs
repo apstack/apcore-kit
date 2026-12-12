@@ -56,8 +56,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use apcore::acl::{ACLRule, AuditEntry, ACL};
-use apcore::acl_handlers::ACLConditionHandler;
+use apcore_kit::config::{ACLRule, AuditEntry, ACL};
+use apcore_kit::config::acl_handlers::ACLConditionHandler;
 use apcore::context::{Context, Identity};
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};

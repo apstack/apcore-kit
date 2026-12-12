@@ -56,14 +56,18 @@ def test_root_reraises_core_version() -> None:
     assert core.__version__ == apcore.__version__
 
 
-def test_root_exports_every_core_all_entry() -> None:
-    assert set(apcore.__all__) <= set(core.__all__)
+@pytest.mark.parametrize("name", ["ACL", "ACLRule", "Config", "discover", "enable", "register_sys_modules"])
+def test_root_does_not_expose_outgoing_core_apis(name: str) -> None:
+    assert name not in core.__all__
+    assert name not in dir(core)
+    assert not hasattr(core, name)
 
 
 def test_root_shares_class_and_function_identity() -> None:
     assert core.APCore is apcore.APCore
     assert core.Executor is apcore.Executor
-    assert core.discover is apcore.discover
+    assert core.ExecutorSettings is apcore.ExecutorSettings
+    assert core.Authorizer is apcore.Authorizer
     assert core.register is apcore.register
 
 

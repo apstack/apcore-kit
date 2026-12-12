@@ -9,18 +9,22 @@ import crypto from "node:crypto";
 import {
   Context,
   InvalidInputError,
+  ModuleError,
   ModuleNotFoundError,
   ModuleReloadConflictError,
   ReloadFailedError,
   SchemaValidationError,
-  SysModuleRegistrationError,
+  annotationsToJSON,
   createAnnotations,
+  governanceUnion,
   type Authorizer,
   type ModuleDescriptor,
   type Registry,
 } from "apcore-js";
+import { validateDrainHookPair } from "../internal/drain-hooks.js";
 import type { AuditStore } from "./audit.js";
-import { auditPayloadExtras, extractCallerId } from "./identity.js";
+import { SysModuleRegistrationError } from "./errors.js";
+import { auditPayloadExtras, extractActorId } from "./identity.js";
 import type { MetricsCollector } from "./metrics.js";
 import { ToggleFeatureModule, ToggleState, type OpsEventEmitterLike } from "./toggle.js";
 import { UpdateConfigModule, type ConfigStoreLike } from "./update-config.js";
@@ -56,8 +60,27 @@ function matchGlobA25(pattern: string, target: string): boolean {
 export interface ReloaderLike {
   reload(
     moduleId: string,
-    options?: { versionSlot?: string | null; timeoutMs?: number },
-  ): Promise<{ readonly outcome: string; readonly reason?: string }>;
+    options?: { versionSlot?: string | null; timeoutMs?: number; timeoutPolicy?: "abort" | "continue_waiting"; operationId?: string },
+  ): Promise<{
+    readonly outcome: string;
+    readonly reason?: string;
+    readonly versionSlot?: string;
+    readonly drainTimedOut?: boolean;
+    readonly abortReason?: "drain_timeout" | "drain_error";
+    readonly previousReady?: boolean;
+    readonly errorCode?: string;
+    readonly errorPhase?: string;
+  }>;
+}
+
+const DEFAULT_HEALTHY_THRESHOLD = 0.01;
+const ERROR_THRESHOLD = 0.10;
+
+function classifyHealth(errorRate: number, disabled: boolean, healthyThreshold: number): string {
+  if (disabled) return "disabled";
+  if (errorRate >= ERROR_THRESHOLD) return "error";
+  if (errorRate > 0 && errorRate >= healthyThreshold) return "degraded";
+  return "healthy";
 }
 
 export class HealthModule {
@@ -89,7 +112,10 @@ export class HealthModule {
   }
 
   execute(inputs: Record<string, unknown>): Record<string, unknown> {
-    const moduleId = inputs.module_id;
+    return this.report(inputs.module_id, DEFAULT_HEALTHY_THRESHOLD);
+  }
+
+  report(moduleId: unknown, healthyThreshold: number): Record<string, unknown> {
     if (typeof moduleId !== "string" || !moduleId) {
       throw new InvalidInputError("module_id must be a non-empty string");
     }
@@ -100,7 +126,7 @@ export class HealthModule {
     const { total, errors } = this._metrics?.getCallCounts(moduleId) ?? { total: 0, errors: 0 };
     const avgLatencyMs = this._metrics?.getAvgLatencyMs(moduleId) ?? 0;
     const errorRate = total > 0 ? errors / total : 0;
-    const status = disabled ? "disabled" : errorRate >= 0.5 ? "error" : errorRate > 0 ? "degraded" : "healthy";
+    const status = classifyHealth(errorRate, disabled, healthyThreshold);
     return {
       module_id: moduleId,
       status,
@@ -115,7 +141,13 @@ export class HealthModule {
 export class HealthSummaryModule {
   readonly moduleId = "system.health.summary";
   readonly description = "Return aggregated health status across all registered modules.";
-  readonly inputSchema = { type: "object", additionalProperties: false, properties: {} };
+  readonly inputSchema = {
+    type: "object", additionalProperties: false,
+    properties: {
+      error_rate_threshold: { type: "number", minimum: 0, maximum: 1 },
+      include_healthy: { type: "boolean" },
+    },
+  };
   readonly outputSchema = {
     type: "object",
     required: ["overall_status", "project_name", "total_modules", "healthy", "degraded", "error", "disabled", "modules"],
@@ -132,15 +164,16 @@ export class HealthSummaryModule {
     this._projectName = projectName || "apcore";
   }
 
-  execute(): Record<string, unknown> {
+  execute(inputs: Record<string, unknown> = {}): Record<string, unknown> {
     const ids = [...this._registry.list()].sort();
     const counts = { healthy: 0, degraded: 0, error: 0, disabled: 0 };
+    const threshold = typeof inputs.error_rate_threshold === "number" ? inputs.error_rate_threshold : DEFAULT_HEALTHY_THRESHOLD;
     const modules = ids.map((mid) => {
-      const info = this._health.execute({ module_id: mid });
+      const info = this._health.report(mid, threshold);
       const st = info.status as keyof typeof counts;
       counts[st]++;
       return info;
-    });
+    }).filter((info) => inputs.include_healthy !== false || info.status !== "healthy");
     const overallStatus = counts.error > 0 ? "error" : counts.degraded > 0 ? "degraded" : "healthy";
     return {
       overall_status: overallStatus,
@@ -188,11 +221,37 @@ function descriptorToManifestEntry(def: ModuleDescriptor): Record<string, unknow
     source_path: (raw.sourcePath as string | null | undefined) ?? null,
     input_schema: def.inputSchema ?? null,
     output_schema: def.outputSchema ?? null,
-    annotations: def.annotations ?? null,
+    annotations: def.annotations ? annotationsToJSON(def.annotations) : null,
     tags: [...(def.tags ?? [])],
-    dependencies: Array.isArray(raw.dependencies) ? [...raw.dependencies] : [],
+    dependencies: (def.dependencies ?? []).map(({ moduleId, version, optional }) => ({
+      module_id: moduleId,
+      version,
+      optional,
+    })),
     metadata: (raw.metadata as Record<string, unknown> | null | undefined) ?? null,
   };
+}
+
+function visibleManifestEntry(
+  registry: Registry,
+  authorizer: Authorizer | null,
+  moduleId: string,
+  context?: Context,
+): Record<string, unknown> {
+  const { module, descriptor } = registry.resolveSlotSnapshot(moduleId);
+  if (!descriptor || !checkModuleVisibility(authorizer, moduleId, descriptor, context).visible) {
+    throw new ModuleNotFoundError(moduleId);
+  }
+  const entry = descriptorToManifestEntry(descriptor);
+  const governance = governanceUnion((module as { annotations?: unknown }).annotations, descriptor.annotations);
+  if (governance) {
+    entry.annotations = {
+      ...(entry.annotations as Record<string, unknown> | null),
+      requires_approval: governance.requiresApproval,
+      destructive: governance.destructive,
+    };
+  }
+  return entry;
 }
 
 export class ManifestModule {
@@ -219,18 +278,22 @@ export class ManifestModule {
     if (typeof moduleId !== "string" || !moduleId) {
       throw new InvalidInputError("module_id must be a non-empty string");
     }
-    const def = this._registry.getDefinition(moduleId);
-    if (!def || !checkModuleVisibility(this._authorizer, moduleId, def, context).visible) {
-      throw new ModuleNotFoundError(moduleId);
-    }
-    return descriptorToManifestEntry(def);
+    return visibleManifestEntry(this._registry, this._authorizer, moduleId, context);
   }
 }
 
 export class ManifestFullModule {
   readonly moduleId = "system.manifest.full";
   readonly description = "Return descriptors for all registered modules visible to the caller.";
-  readonly inputSchema = { type: "object", additionalProperties: false, properties: {} };
+  readonly inputSchema = {
+    type: "object", additionalProperties: false,
+    properties: {
+      prefix: { type: ["string", "null"] },
+      tags: { type: ["array", "null"], items: { type: "string" } },
+      include_schemas: { type: "boolean" },
+      include_source_paths: { type: "boolean" },
+    },
+  };
   readonly outputSchema = {
     type: "object",
     required: ["project_name", "module_count", "modules"],
@@ -252,12 +315,21 @@ export class ManifestFullModule {
     this._projectName = projectName || "apcore";
   }
 
-  execute(_inputs?: Record<string, unknown>, context?: Context): Record<string, unknown> {
+  execute(inputs: Record<string, unknown> = {}, context?: Context): Record<string, unknown> {
     const modules: Record<string, unknown>[] = [];
-    for (const mid of [...this._registry.list()].sort()) {
-      const def = this._registry.getDefinition(mid);
-      if (!def || !checkModuleVisibility(this._authorizer, mid, def, context).visible) continue;
-      modules.push(descriptorToManifestEntry(def));
+    const prefix = typeof inputs.prefix === "string" ? inputs.prefix : undefined;
+    const tags = Array.isArray(inputs.tags) ? inputs.tags : undefined;
+    for (const mid of [...this._registry.list({ prefix, tags })].sort()) {
+      let entry: Record<string, unknown>;
+      try {
+        entry = visibleManifestEntry(this._registry, this._authorizer, mid, context);
+      } catch (error) {
+        if (error instanceof ModuleNotFoundError) continue;
+        throw error;
+      }
+      if (inputs.include_schemas === false) entry.input_schema = entry.output_schema = null;
+      if (inputs.include_source_paths === false) entry.source_path = null;
+      modules.push(entry);
     }
     return {
       project_name: this._projectName,
@@ -327,7 +399,7 @@ export class ManifestSearchModule {
   }
 }
 
-const ALLOWED_RELOAD_KEYS = new Set(["module_id", "path_filter", "reason", "timeout_ms"]);
+const ALLOWED_RELOAD_KEYS = new Set(["module_id", "path_filter", "reason", "timeout_ms", "lifecycle"]);
 
 export class ReloadModule {
   readonly moduleId = "system.control.reload_module";
@@ -340,6 +412,13 @@ export class ReloadModule {
       path_filter: { type: "string", minLength: 1 },
       reason: { type: "string" },
       timeout_ms: { type: "integer", minimum: 0 },
+      lifecycle: {
+        type: "object", additionalProperties: false,
+        properties: {
+          drain_timeout_ms: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
+          on_drain_timeout: { enum: ["abort_reload", "continue_waiting"] },
+        },
+      },
     },
   };
   readonly outputSchema = {
@@ -349,8 +428,11 @@ export class ReloadModule {
     properties: {
       success: { type: "boolean" },
       module_id: { type: ["string", "null"] },
+      previous_version: { type: "string" },
+      new_version: { type: "string" },
       reload_duration_ms: { type: "number" },
       reloaded_modules: { type: "array", items: { type: "string" } },
+      lifecycle_report: { type: "object" },
     },
   };
   readonly annotations = createAnnotations({
@@ -392,7 +474,27 @@ export class ReloadModule {
     const moduleId = inputs.module_id;
     const pathFilter = inputs.path_filter;
     const reason = typeof inputs.reason === "string" ? inputs.reason : "";
-    const timeoutMs = typeof inputs.timeout_ms === "number" ? inputs.timeout_ms : undefined;
+    let timeoutMs = typeof inputs.timeout_ms === "number" ? inputs.timeout_ms : undefined;
+    let timeoutPolicy: "abort" | "continue_waiting" | undefined;
+    let operationId: string | undefined;
+    if ("lifecycle" in inputs) {
+      const lifecycle = inputs.lifecycle;
+      if (lifecycle === null || typeof lifecycle !== "object" || Array.isArray(lifecycle) ||
+          Object.keys(lifecycle).some((key) => key !== "drain_timeout_ms" && key !== "on_drain_timeout")) {
+        throw new InvalidInputError("Invalid lifecycle reload options");
+      }
+      const options = lifecycle as Record<string, unknown>;
+      const deadline = "drain_timeout_ms" in options ? options.drain_timeout_ms : 5000;
+      const policy = "on_drain_timeout" in options ? options.on_drain_timeout : "abort_reload";
+      if (typeof deadline !== "number" || !Number.isSafeInteger(deadline) || deadline < 0 || deadline > 2_147_483_647 ||
+          (policy !== "abort_reload" && policy !== "continue_waiting")) {
+        throw new InvalidInputError("Invalid lifecycle reload options");
+      }
+      if (timeoutMs !== undefined) throw new InvalidInputError("timeout_ms and lifecycle are mutually exclusive");
+      timeoutMs = deadline;
+      timeoutPolicy = policy === "abort_reload" ? "abort" : "continue_waiting";
+      operationId = `rld-${crypto.randomUUID().replaceAll("-", "")}`;
+    }
 
     if (moduleId !== undefined && pathFilter !== undefined) {
       throw new ModuleReloadConflictError("module_id and path_filter are mutually exclusive");
@@ -407,6 +509,7 @@ export class ReloadModule {
       if (typeof moduleId !== "string" || !moduleId) {
         throw new InvalidInputError("module_id must be a non-empty string");
       }
+      this._rejectSelfReload(moduleId);
       if (moduleId.startsWith("system.")) {
         throw new InvalidInputError(`System module '${moduleId}' cannot be reloaded via reload_module`);
       }
@@ -418,39 +521,88 @@ export class ReloadModule {
       if (typeof pathFilter !== "string" || !pathFilter) {
         throw new InvalidInputError("path_filter must be a non-empty string");
       }
+      if (matchGlobA25(pathFilter, this.moduleId)) this._rejectSelfReload(this.moduleId);
       targets = [...this._registry.list()]
         .filter((mid) => !mid.startsWith("system.") && matchGlobA25(pathFilter, mid))
         .sort();
       correlationId = targets.length > 0 ? `rld-${crypto.randomUUID().slice(0, 12)}` : "";
     }
 
-    if (!this._reloader) {
+    if (!this._reloader && (!operationId || targets.length > 0)) {
       throw new ReloadFailedError(
         typeof moduleId === "string" ? moduleId : typeof pathFilter === "string" ? pathFilter : this.moduleId,
         "No reloader is configured for system.control.reload_module",
       );
     }
+    if (operationId) {
+      for (const target of targets) validateDrainHookPair(this._registry.get(target));
+    }
 
     const started = performance.now();
     const reloaded: string[] = [];
+    const rows: Record<string, unknown>[] = [];
+    let versionSlot: string | undefined;
+    correlationId = operationId ?? correlationId;
     for (const target of targets) {
-      const res = await this._reloader.reload(target, { timeoutMs });
+      let res: Awaited<ReturnType<ReloaderLike["reload"]>>;
+      try {
+        res = await this._reloader!.reload(target, operationId ? { timeoutMs, timeoutPolicy, operationId } : { timeoutMs });
+      } catch (error) {
+        if (!operationId) throw error;
+        rows.push({ module_id: target, phase: "done", outcome: error instanceof ModuleNotFoundError ? "absent" : "failed",
+          error: { code: error instanceof ModuleError ? error.code : "GENERAL_INTERNAL_ERROR", phase: "pending" } });
+        continue;
+      }
+      if (operationId) {
+        const row: Record<string, unknown> = {
+          module_id: target, phase: "done", outcome: res.outcome === "reloaded" ? "reloaded" : "failed",
+          drain_timed_out: res.drainTimedOut ?? false,
+        };
+        if (res.abortReason) {
+          row.abort_reason = res.abortReason;
+          row.outcome = res.previousReady ? "retained_ready" : "retained_unavailable";
+        } else if (res.outcome !== "reloaded") {
+          row.compensation = res.previousReady ? "restored" : "failed";
+        }
+        if (res.errorCode) row.error = { code: res.errorCode, phase: res.errorPhase ?? "pending" };
+        rows.push(row);
+        if (res.outcome !== "reloaded") {
+          this._emitter?.emit({
+            eventType: "apcore.registry.module_reload_failed",
+            moduleId: target,
+            timestamp: new Date().toISOString(),
+            severity: "error",
+            data: Object.freeze({ ...row, operation_id: operationId }),
+          });
+        }
+      }
       if (res.outcome !== "reloaded") {
+        if (operationId) continue;
         throw new ReloadFailedError(target, res.reason ?? `Reload aborted for module '${target}'`);
       }
       reloaded.push(target);
+      versionSlot = res.versionSlot;
 
       if (this._auditStore) {
-        this._auditStore.append({
-          timestamp: new Date().toISOString(),
-          action: "reload_module",
-          targetModuleId: target,
-          actorId: extractCallerId(context),
-          actorType: context?.identity?.type ?? "unknown",
-          traceId: context?.traceId ?? "",
-          change: { reason, path_filter: pathFilter ?? null },
-          correlationId,
-        });
+        try {
+          this._auditStore.append({
+            timestamp: new Date().toISOString(),
+            action: "reload_module",
+            targetModuleId: target,
+            actorId: extractActorId(context),
+            actorType: context?.identity?.type ?? "unknown",
+            traceId: context?.traceId ?? "",
+            change: {
+              reason,
+              path_filter: pathFilter ?? null,
+              ...(versionSlot === undefined ? {} : { before: versionSlot, after: versionSlot }),
+            },
+            correlationId,
+          });
+        } catch (error) {
+          if (!operationId) throw error;
+          console.warn(`[apcore-kit:ops] Failed to append post-reload audit for '${target}'`);
+        }
       }
 
       if (this._emitter) {
@@ -460,6 +612,11 @@ export class ReloadModule {
           ...auditPayloadExtras(context),
         };
         if (correlationId) data.correlation_id = correlationId;
+        if (operationId) data.operation_id = operationId;
+        if (versionSlot !== undefined) {
+          data.previous_version = versionSlot;
+          data.new_version = versionSlot;
+        }
         this._emitter.emit({
           eventType: "apcore.module.reloaded",
           moduleId: target,
@@ -471,19 +628,34 @@ export class ReloadModule {
     }
 
     const durationMs = Math.round((performance.now() - started) * 1000) / 1000;
-    if (typeof moduleId === "string") {
-      return {
-        success: true,
-        module_id: moduleId,
-        reload_duration_ms: durationMs,
-      };
-    }
-    return {
-      success: true,
-      module_id: null,
-      reloaded_modules: reloaded,
+    const success = reloaded.length === targets.length;
+    const result: Record<string, unknown> = {
+      success,
+      module_id: typeof moduleId === "string" ? moduleId : null,
       reload_duration_ms: durationMs,
     };
+    if (typeof moduleId !== "string") {
+      result.reloaded_modules = reloaded;
+    } else if (versionSlot !== undefined) {
+      result.previous_version = versionSlot;
+      result.new_version = versionSlot;
+    }
+    if (operationId) {
+      result.lifecycle_report = {
+        operation_id: operationId,
+        kind: "reload",
+        status: success ? "completed" : "failed",
+        modules: rows,
+        event_flush: "not_applicable",
+      };
+    }
+    return result;
+  }
+
+  private _rejectSelfReload(target: string): void {
+    if (target === this.moduleId && this._registry.get(target)) {
+      throw new ReloadFailedError(target, "The reload control module cannot reload itself");
+    }
   }
 }
 
@@ -498,6 +670,7 @@ export interface RegisterSysModulesOptions {
   auditStore?: AuditStore | null;
   emitter?: OpsEventEmitterLike | null;
   includeControl?: boolean;
+  failOnError?: boolean;
 }
 
 function extractTsSensitiveKeys(
@@ -611,10 +784,10 @@ export async function registerSysModules(
       await registry.registerInternal(mod.moduleId, mod);
       registered.push(mod.moduleId);
     } catch (err) {
-      throw new SysModuleRegistrationError(
-        mod.moduleId,
-        err instanceof Error ? err : new Error(String(err)),
-      );
+      if (options.failOnError) {
+        throw new SysModuleRegistrationError(mod.moduleId, err instanceof Error ? err : new Error(String(err)));
+      }
+      console.error(`Failed to register system module ${mod.moduleId}: ${String(err)}`);
     }
   }
   return registered;

@@ -16,7 +16,7 @@
 //! * `config` cases hand the driver a map keyed by CONFIG DOT-PATH
 //!   (`obs.redaction.sensitive_keys` /
 //!   `observability.redaction.sensitive_keys`) and go through
-//!   [`RedactionConfig::from_config`]. They pin WHICH key path an
+//!   [`compile_redaction_config`]. They pin WHICH key path an
 //!   implementation reads — the fixture's
 //!   `driver_contract.which_key_is_read_is_part_of_the_contract`. Each
 //!   dot-path is handed to `Config::set` VERBATIM; rewriting it to whatever
@@ -24,15 +24,13 @@
 //!   exists because apcore-rust once read only the legacy path and silently
 //!   discarded a documented redaction policy (apcore-rust#32).
 //!
-//! How this file divides the work with `tests/test_redaction_config_keys.rs`
-//! and the `src/observability/redaction.rs` unit tests. All three are needed;
-//! none is a copy of another:
+//! This driver pins the configured key paths and the resulting redaction.
+//! The `src/config/redaction.rs` unit tests pin the process-wide warning.
 //!
 //! | Question | Owned by |
 //! |---|---|
 //! | Do all SDKs agree on which key path is read? | this file, from the canonical fixture |
-//! | absent vs. `null` vs. explicit `[]`; replace-not-merge (D-54) | `tests/test_redaction_config_keys.rs` |
-//! | Is the legacy-key deprecation warning emitted, and one-shot? | `redaction.rs` unit tests |
+//! | Is the legacy-key deprecation warning emitted, and one-shot? | `config/redaction.rs` unit tests |
 //!
 //! That last row is not a matter of taste. The one-shot bookkeeping is a
 //! process-global `AtomicBool` that only `redaction.rs` can reset, and several
@@ -50,9 +48,9 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use apcore::config::Config;
-use apcore::executor::redact_sensitive;
-use apcore::observability::redaction::RedactionConfig;
+use apcore::redact_sensitive;
+use apcore::RedactionConfig;
+use apcore_kit::config::{compile_redaction_config, Config};
 use serde_json::{json, Value};
 
 use crate::config_fixture_common::fixtures_root;
@@ -370,14 +368,15 @@ fn run_config_key_case(tc: &Value) -> Vec<String> {
         return Vec::new();
     };
 
-    let mut config = Config::from_defaults();
+    let mut config = Config::new();
     for (dot_path, value) in pairs {
         // VERBATIM. The case exists to pin this string.
-        config.set(&dot_path, value);
+        config.set(&dot_path, value).expect("set fixture key");
     }
 
     let mut cfg = None;
-    let logs = capture_logs(|| cfg = Some(RedactionConfig::from_config(&config)));
+    let logs =
+        capture_logs(|| cfg = Some(compile_redaction_config(&config).expect("compile config")));
     let cfg = cfg.expect("from_config always returns a config");
 
     check_expectations(id, tc, &cfg, &logs)
@@ -555,7 +554,7 @@ fn conformance_canonical_config_key_wins_over_legacy() {
 /// Pins WHAT is delegated, so the delegation cannot quietly become a skip.
 ///
 /// `deprecation_warning_emitted: true` and `deprecation_warning_is_one_shot`
-/// are executed by `src/observability/redaction.rs::
+/// are executed by `src/config/redaction.rs::
 /// legacy_redaction_keys_emit_a_one_shot_deprecation_warning`, which is the
 /// only code that can reset the process-global one-shot flag. If the fixture
 /// ever revises those expectations — say by dropping the one-shot requirement,
@@ -588,8 +587,8 @@ fn conformance_deprecation_warning_expectations_are_delegated() {
         canonical["expected"][WARNING_EMITTED],
         json!(false),
         "the documented key path must stay silent — asserted both by \
-         `conformance_canonical_config_key_is_read` above and by redaction.rs, \
-         `canonical_redaction_keys_emit_no_deprecation_warning`"
+         `conformance_canonical_config_key_is_read` above and by config/redaction.rs, \
+         `legacy_redaction_keys_emit_a_one_shot_deprecation_warning`"
     );
 }
 
@@ -679,21 +678,24 @@ fn conformance_canonical_config_key_is_read_from_a_real_apcore_yaml() {
     let path = dir.path().join("apcore.yaml");
     std::fs::write(&path, yaml_for(&pairs)).expect("write apcore.yaml");
 
-    let config = Config::load(&path).expect("a real apcore.yaml must load");
+    let config = Config::load_from_path(Some(&path), None).expect("a real apcore.yaml must load");
     assert_eq!(
-        config.mode,
-        apcore::config::ConfigMode::Namespace,
+        config
+            .get_declared("apcore.version")
+            .and_then(Value::as_str),
+        Some("1.0"),
         "the probe must exercise namespace mode, not the legacy flat shape"
     );
     assert!(
-        config.get(CANONICAL_SENSITIVE_KEYS).is_some(),
+        config.get_declared(CANONICAL_SENSITIVE_KEYS).is_some(),
         "`{CANONICAL_SENSITIVE_KEYS}` written into a real apcore.yaml must be \
          reachable through Config::get, or every config-key case in this file is \
          only testing Config::set"
     );
 
     let mut cfg = None;
-    let logs = capture_logs(|| cfg = Some(RedactionConfig::from_config(&config)));
+    let logs =
+        capture_logs(|| cfg = Some(compile_redaction_config(&config).expect("compile config")));
     let failures = check_expectations(id, &tc, &cfg.expect("from_config"), &logs);
     assert!(
         failures.is_empty(),
@@ -744,9 +746,9 @@ fn legacy_config_key_read_from_a_real_apcore_yaml() {
     let path = dir.path().join("apcore.yaml");
     std::fs::write(&path, yaml).expect("write apcore.yaml");
 
-    let config = Config::load(&path).expect("a real apcore.yaml must load");
+    let config = Config::load_from_path(Some(&path), None).expect("a real apcore.yaml must load");
     assert!(
-        config.get(legacy_key).is_some(),
+        config.get_declared(legacy_key).is_some(),
         "`{legacy_key}` written into a real apcore.yaml must survive \
          deserialization (apcore-rust#33 regression): if it is discarded again, \
          an operator's redaction policy is silently dropped — the exact failure \
@@ -754,7 +756,8 @@ fn legacy_config_key_read_from_a_real_apcore_yaml() {
     );
 
     let mut cfg = None;
-    let logs = capture_logs(|| cfg = Some(RedactionConfig::from_config(&config)));
+    let logs =
+        capture_logs(|| cfg = Some(compile_redaction_config(&config).expect("compile config")));
     let failures = check_expectations(id, &tc, &cfg.expect("from_config"), &logs);
     assert!(
         failures.is_empty(),

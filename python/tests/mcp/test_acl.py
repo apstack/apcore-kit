@@ -116,11 +116,10 @@ def test_rules_non_list_raises():
 
 
 class _Exec:
-    """Executor stub: call_async + use() + set_acl()."""
+    """Executor stub: call_async + use()."""
 
     def __init__(self):
         self.used: list[object] = []
-        self.installed_acl: object | None = None
 
     async def call_async(self, *_args, **_kwargs):
         return {}
@@ -129,37 +128,51 @@ class _Exec:
         self.used.append(mw)
         return self
 
-    def set_acl(self, acl):
-        self.installed_acl = acl
 
-
-def test_resolve_executor_installs_acl_on_existing_executor():
+def test_resolve_executor_rejects_acl_on_existing_executor():
     exc = _Exec()
-    acl = MagicMock()
-    result = resolve_executor(exc, acl=acl)
-    assert result is exc
-    assert exc.installed_acl is acl
+    with pytest.raises(ValueError, match="Configure governance"):
+        resolve_executor(exc, acl=MagicMock())
 
 
 def test_resolve_executor_acl_none_leaves_executor_alone():
     exc = _Exec()
-    resolve_executor(exc)
-    assert exc.installed_acl is None
+    assert resolve_executor(exc) is exc
+    assert exc.used == []
 
 
-def test_resolve_executor_errors_when_executor_has_no_set_acl():
-    class _NoSetAcl:
+def test_resolve_executor_rejects_acl_without_executor_governance():
+    class _NoGovernance:
         async def call_async(self, *_args, **_kwargs):
             return {}
 
-    exc = _NoSetAcl()
-    with pytest.raises(RuntimeError, match="does not support .set_acl"):
-        resolve_executor(exc, acl=MagicMock())
+    with pytest.raises(ValueError, match="Configure governance"):
+        resolve_executor(_NoGovernance(), acl=MagicMock())
 
 
 # ---------------------------------------------------------------------------
 # APCoreMCP — Config Bus integration + precedence
 # ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("use_client", [False, True])
+def test_governed_mcp_preserves_prebuilt_authorizer(use_client):
+    from apcore import APCore, DenyAllAuthorizer, Executor, Registry
+    from apcore_kit.config import ACL
+    from apcore_kit.mcp import APCoreMCP
+
+    executor = Executor(Registry(), governed=True, authorizer=DenyAllAuthorizer())
+    backend = APCore(executor=executor) if use_client else executor
+    config = MagicMock()
+    config.get.side_effect = {"mcp.acl": {"default_effect": "allow"}}.get
+    with (
+        patch("apcore_kit.config.Config.load", return_value=config),
+        patch.object(executor, "set_acl", wraps=executor.set_acl) as set_acl,
+    ):
+        assert APCoreMCP(backend)._executor is backend
+        with pytest.raises(ValueError, match="authorizer"):
+            APCoreMCP(backend, acl=ACL())
+
+    set_acl.assert_not_called()
 
 
 def test_apcore_mcp_reads_acl_from_config_bus():
@@ -183,14 +196,13 @@ def test_apcore_mcp_reads_acl_from_config_bus():
     with patch("apcore_kit.config.Config.load", return_value=fake_config):
         mcp = APCoreMCP(registry)
 
-    # The executor should have an ACL installed (not None) — the apcore 0.18+
-    # Executor exposes it via acl() snapshot or the internal _acl attribute.
-    acl_attr = getattr(mcp._executor, "acl", None)
-    # Python stores it as a private attribute; read via either path.
-    acl_value = acl_attr() if callable(acl_attr) else acl_attr
-    if acl_value is None:
-        acl_value = getattr(mcp._executor, "_acl_provider", None)
-    assert acl_value is not None and isinstance(acl_value, ACL)
+    from apcore_kit.config import ACLAuthorizer
+
+    executor = mcp._executor
+    assert executor.is_governed
+    authorizer = executor._governed_config.authorizer
+    assert isinstance(authorizer, ACLAuthorizer)
+    assert isinstance(authorizer.acl, ACL)
 
 
 def test_apcore_mcp_caller_acl_overrides_config_bus():
@@ -220,12 +232,13 @@ def test_apcore_mcp_caller_acl_overrides_config_bus():
     with patch("apcore_kit.config.Config.load", return_value=fake_config):
         mcp = APCoreMCP(registry, acl=explicit_acl)
 
-    # Verify the executor holds the *explicit* ACL, not the Config Bus one.
-    acl_getter = getattr(mcp._executor, "acl", None)
-    acl_value = acl_getter() if callable(acl_getter) else acl_getter
-    if acl_value is None:
-        acl_value = getattr(mcp._executor, "_acl_provider", None)
-    assert acl_value is explicit_acl
+    from apcore_kit.config import ACLAuthorizer
+
+    executor = mcp._executor
+    assert executor.is_governed
+    authorizer = executor._governed_config.authorizer
+    assert isinstance(authorizer, ACLAuthorizer)
+    assert authorizer.acl is explicit_acl
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +301,7 @@ def test_rule_approval_required_on_deny_is_wrapped_with_the_rule_index():
     every refusal originating in apcore, and apcore's message names the type (``ACLRule``)
     rather than the rule, which is unusable in a multi-rule YAML block.
     """
-    from apcore.errors import ACLRuleError
+    from apcore_kit.config import ACLRuleError
 
     with pytest.raises(ValueError) as exc_info:
         build_acl_from_config(

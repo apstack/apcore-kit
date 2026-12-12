@@ -7,7 +7,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolRequestSchema, type JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
-import { ACL, Executor, Identity, Registry, type Context } from "apcore-js";
+import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, type Context } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { expect, it, vi } from "vitest";
 
 import { MCPServerFactory } from "../../../src/mcp/server/factory.js";
@@ -76,7 +77,12 @@ if (fixture === null) {
     const acl = separateSession
       ? new ACL([{ callers: ["@external"], targets: ["test.gated"], effect: "allow", conditions: { scopes: ["call"] } }])
       : null;
-    const router = new ExecutionRouter(Executor.fromRegistry(registry, null, acl) as never);
+    const router = new ExecutionRouter(new Executor({
+      registry,
+      governed: true,
+      authorizer: acl ? new ACLAuthorizer(acl) : new AllowAllAuthorizer(),
+      auditSink: new InMemoryAuditSink(),
+    }) as never);
     function newServer() {
       const server = factory.createServer();
       factory.registerHandlers(server, tools, router);

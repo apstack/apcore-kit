@@ -8,18 +8,20 @@ file watcher).
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import inspect
 import logging
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from apcore.errors import ErrorCodes, InvalidInputError
-from apcore.registry.types import DiscoveredModule
+from apcore.registry.validation import validate_module_id
 from apcore.utils.pattern import match_glob
 
 from apcore_kit.toolkit.schema_loader import load_metadata_file
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DefaultDiscoverer",
+    "DiscoveredModule",
     "FilesystemDiscoverer",
     "ModuleLoader",
     "create_discovery_registry",
@@ -44,6 +47,16 @@ logger = logging.getLogger(__name__)
 
 _SKIP_DIR_NAMES = frozenset({"__pycache__", "node_modules"})
 _SKIP_FILE_SUFFIXES = frozenset({".pyc"})
+
+
+@dataclass
+class DiscoveredModule:
+    """Intermediate representation of a discovered module file."""
+
+    file_path: Path
+    canonical_id: str
+    meta_path: Path | None = None
+    namespace: str | None = None
 
 
 def _ignored_entry(name: str, patterns: Sequence[str]) -> bool:
@@ -78,6 +91,17 @@ def load_id_map(path: str | Path) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, dict):
         raise ValueError(f"ID map file {p} must be a YAML mapping")
     result: dict[str, dict[str, Any]] = {}
+    if "mappings" in raw:
+        mappings = raw["mappings"]
+        if not isinstance(mappings, list):
+            raise ValueError(f"ID map file {p} must contain a 'mappings' list")
+        for entry in mappings:
+            if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry["file"]:
+                logger.warning("ID map entry missing 'file' field, skipping")
+                continue
+            file = entry["file"]
+            result[file] = {"id": entry.get("id", file)}
+        return result
     for key, val in raw.items():
         if isinstance(val, str):
             result[str(key)] = {"id": val}
@@ -486,14 +510,7 @@ def load_module_from_file(file_path: str | Path, meta: dict[str, Any] | None = N
 
 
 class DefaultDiscoverer(FilesystemDiscoverer):
-    """Minimal bound ``Discoverer`` loading only explicit module entry points.
-
-    Implements Core ``Registry``'s ``Discoverer`` protocol: :meth:`discover`
-    returns ``{"module_id": ..., "module": <instance>}`` entries, so a host can
-    inject it with ``registry.set_discoverer(...)`` and retain zero reflection
-    magic (no ``multi_class``, ``entry_point`` guessing, dependency graph, or
-    OS file watcher).
-    """
+    """Load module entry points from host-owned filesystem roots."""
 
     def __init__(
         self,
@@ -501,9 +518,11 @@ class DefaultDiscoverer(FilesystemDiscoverer):
         *,
         config: Config | None = None,
         module_loader: ModuleLoader | None = None,
+        path_filter: str | Sequence[str] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(roots, config=config, **kwargs)
+        self._path_filter = path_filter
         self._module_loader = module_loader or (
             lambda path, meta: load_module_from_file(path, meta)
         )
@@ -511,7 +530,7 @@ class DefaultDiscoverer(FilesystemDiscoverer):
     def discover(self, roots: list[str] | None = None) -> list[dict[str, Any]]:
         """Load explicit modules from *roots* (or the configured roots)."""
         discoverer = self
-        if roots and not self._explicit_roots:
+        if roots and not self._explicit_roots and self._config is None:
             discoverer = DefaultDiscoverer(
                 list(roots),
                 config=self._config,
@@ -520,20 +539,50 @@ class DefaultDiscoverer(FilesystemDiscoverer):
                 follow_symlinks=self._follow_symlinks,
                 ignore_patterns=list(self._ignore_patterns),
             )
+            discoverer._id_map = self._id_map
 
-        loaded: list[dict[str, Any]] = []
-        for candidate in discoverer.scan():
-            meta = discoverer.load_companion_metadata(candidate) if candidate.meta_path else None
+        return [{"module_id": module_id, "module": module} for module_id, module, _ in discoverer._load_candidates()]
+
+    def register_into(self, registry: Registry) -> int:
+        """Load candidates and register each valid module through Core's public API."""
+        count = 0
+        for module_id, module, metadata in self._load_candidates():
             try:
-                module = discoverer._module_loader(candidate.file_path, meta)
+                version = metadata.get("version") if metadata else None
+                registry.register(module_id, module, version=version, metadata=metadata)
+            except Exception as exc:  # noqa: BLE001 - preserve independent candidate registration
+                logger.warning("Failed to register discovered module '%s': %s", module_id, exc)
+            else:
+                count += 1
+        return count
+
+    async def register_into_async(self, registry: Registry) -> int:
+        """Load files off the event loop and register modules with async lifecycle hooks."""
+        candidates = await asyncio.to_thread(lambda: list(self._load_candidates()))
+        count = 0
+        for module_id, module, metadata in candidates:
+            try:
+                version = metadata.get("version") if metadata else None
+                await registry.register_async(module_id, module, version=version, metadata=metadata)
+            except Exception as exc:  # noqa: BLE001 - preserve independent candidate registration
+                logger.warning("Failed to register discovered module '%s': %s", module_id, exc)
+            else:
+                count += 1
+        return count
+
+    def _load_candidates(self) -> Iterator[tuple[str, Any, dict[str, Any] | None]]:
+        for candidate in self.scan(self._path_filter):
+            try:
+                validate_module_id(candidate.canonical_id)
+                meta = self.load_companion_metadata(candidate) if candidate.meta_path else None
+                module = self._module_loader(candidate.file_path, meta)
             except Exception as exc:  # noqa: BLE001 - one bad file must not abort discovery
                 logger.warning("Failed to load module candidate '%s': %s", candidate.file_path, exc)
                 continue
             if module is None:
                 logger.warning("No explicit module entry point found in '%s'", candidate.file_path)
                 continue
-            loaded.append({"module_id": candidate.canonical_id, "module": module})
-        return loaded
+            yield candidate.canonical_id, module, meta
 
 
 def create_discovery_registry(
@@ -547,8 +596,9 @@ def create_discovery_registry(
     """Build a Core ``Registry`` populated through :class:`DefaultDiscoverer`."""
     from apcore.registry import Registry
 
-    discoverer = DefaultDiscoverer(roots, config=config, module_loader=module_loader, **kwargs)
+    discoverer = DefaultDiscoverer(
+        roots, config=config, module_loader=module_loader, path_filter=path_filter, **kwargs
+    )
     registry = Registry()
-    registry.set_discoverer(discoverer)
-    registry.discover(path_filter=path_filter)
+    discoverer.register_into(registry)
     return registry

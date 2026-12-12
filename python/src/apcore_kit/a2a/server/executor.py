@@ -6,10 +6,10 @@ import asyncio
 import inspect
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -26,14 +26,20 @@ from a2a.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
 )
-from apcore import Identity
+from apcore import Executor, Identity
+from google.protobuf.json_format import MessageToDict
 from google.protobuf.timestamp_pb2 import Timestamp
 
 # Imported at module level — no circular dependency (middleware.py does not import executor.py)
 from apcore_kit.a2a.adapters.errors import GOVERNANCE_REFUSAL_CODES, carries_caller_detail, sanitize_message
 from apcore_kit.a2a.artifacts import ArtifactLinkPolicy, _artifact_declaration, _ArtifactDeclaration, _validated_output
 from apcore_kit.a2a.auth.middleware import auth_identity_var
-from apcore_kit.a2a.server.context import TASK_OWNER_KEY, TASK_SKILL_KEY, identity_of, scoped_owner
+from apcore_kit.a2a.server.context import (
+    TASK_OWNER_KEY, TASK_SKILL_KEY, _RPC_AUDIT_KEY, _RpcAudit, identity_of, scoped_owner,
+)
+
+if TYPE_CHECKING:
+    from apcore.context import Context
 
 logger = logging.getLogger(__name__)
 _Result = TypeVar("_Result")
@@ -53,6 +59,7 @@ class _TaskExecution:
     work: asyncio.Future[Any] | None = None
     terminal: TaskStatus | None = None
     terminal_offer_finished: asyncio.Event = field(default_factory=asyncio.Event)
+    audit_context: Context | None = None
 
 
 def _make_timestamp() -> Timestamp:
@@ -110,7 +117,7 @@ class ApCoreAgentExecutor(AgentExecutor):
         self._running: dict[_TaskKey, _TaskExecution] = {}
         self._track_terminal_status = track_terminal_status
         self._load_task = load_task
-        self._pending_terminal: dict[_TaskKey, TaskStatus] = {}
+        self._pending_terminal: dict[_TaskKey, TaskStatusUpdateEvent] = {}
         self._cleaning_up: set[asyncio.Future[Any]] = set()
 
     def _notify(self, old_state: str, new_state: str) -> None:
@@ -141,38 +148,43 @@ class ApCoreAgentExecutor(AgentExecutor):
 
     def project_terminal_status(self, task: Task, context: ServerCallContext | None = None) -> Task:
         """Report a claimed terminal while the transport drains its event queue."""
-        status = self._pending_terminal.get((task.id, task.context_id, _owner(context)))
+        pending = self._pending_terminal.get((task.id, task.context_id, _owner(context)))
         if (
-            status is None
-            or status.state == TaskState.TASK_STATE_COMPLETED
+            pending is None
+            or pending.status.state == TaskState.TASK_STATE_COMPLETED
             or task.status.state in _TERMINAL_STATES
         ):
             return task
         projected = Task()
         projected.CopyFrom(task)
-        projected.status.CopyFrom(status)
+        projected.status.CopyFrom(pending.status)
+        projected.metadata.MergeFrom(pending.metadata)
         return projected
 
     def observe_task_saved(self, task: Task, context: ServerCallContext | None = None) -> None:
         """Retire the projection only when the SDK has persisted that status."""
         key = (task.id, task.context_id, _owner(context))
-        if task.status == self._pending_terminal.get(key):
+        pending = self._pending_terminal.get(key)
+        if pending is not None and task.status == pending.status:
             self._pending_terminal.pop(key)
 
     def observe_task_save_failed(self, task: Task, context: ServerCallContext) -> None:
         """Release this execution's unacknowledged terminal after SDK persistence stops."""
         key = (task.id, task.context_id, _owner(context))
-        status = self._pending_terminal.get(key)
+        pending = self._pending_terminal.get(key)
         run = self._running.get(key)
+        rpc_audit = context.state.get(_RPC_AUDIT_KEY)
+        if isinstance(rpc_audit, _RpcAudit) and pending is not None and task.status == pending.status:
+            recovery = MessageToDict(pending.metadata).get("apcore", {}).get("recovery")
+            if recovery is not None:
+                rpc_audit.recovery = recovery
         writer = asyncio.current_task()
-        if writer is None or (status is None and run is None):
+        if writer is None or (pending is None and run is None):
             return
 
         def retire_unacknowledged_status(_: asyncio.Task[Any]) -> None:
-            abandoned = status
-            if abandoned is None and run is not None:
-                abandoned = run.terminal
-            if abandoned is not None and self._pending_terminal.get(key) is abandoned:
+            current = self._pending_terminal.get(key)
+            if current is not None and (current is pending or (run is not None and current.status == run.terminal)):
                 self._pending_terminal.pop(key)
 
         # The SDK consumes each task's events in a background task. Its
@@ -268,11 +280,17 @@ class ApCoreAgentExecutor(AgentExecutor):
             # already-expired against `time.time()` and fails every call
             # immediately. Must be `time.time()`, not `time.monotonic()`.
             global_deadline = time.time() + self._execution_timeout
+            apcore_metadata = metadata.get("apcore")
+            key = dict(apcore_metadata).get("idempotency_key") if isinstance(apcore_metadata, Mapping) else None
             apcore_ctx = Context.create(
                 identity=identity,
                 cancel_token=token,
                 global_deadline=global_deadline,
+                idempotency_key=key if isinstance(key, str) and key else None,
             )
+            if isinstance(self._executor, Executor) and self._executor.governance_state().governed_assembly:
+                apcore_ctx = apcore_ctx.with_audit_diagnostic_capture()
+                run.audit_context = apcore_ctx
         except Exception:
             pass
 
@@ -336,11 +354,17 @@ class ApCoreAgentExecutor(AgentExecutor):
                 if token is not None:
                     token.cancel()
                 self._notify("working", "failed")
-                await self._fail(context, event_queue, "Execution timed out")
-            elif code == "EXECUTION_CANCELLED":
+                await self._fail(context, event_queue, "Execution timed out", error_code=code)
+            elif code == "EXECUTION_CANCELLED" or (
+                run.audit_context is not None
+                and run.audit_context.audit_diagnostic is not None
+                and run.audit_context.audit_diagnostic.module_outcome == "cancelled"
+            ):
                 # P0-C: cooperative cancellation via CancelToken
                 self._notify("working", "canceled")
-                await self._emit_canceled(context, event_queue, "Execution cancelled")
+                await self._publish_status(
+                    context, event_queue, TaskState.TASK_STATE_CANCELED, "Execution cancelled", error_code=code
+                )
             elif code == "APPROVAL_PENDING":
                 # A resumable pause, not a refusal: the message carries the
                 # approval_id the caller resumes with (srs FR-EXE-002). Must not
@@ -361,7 +385,10 @@ class ApCoreAgentExecutor(AgentExecutor):
                 if code != "POLICY_EVALUATION_ERROR":
                     logger.exception("Execution failed for task %s skill %s", context.task_id, skill_id)
                 self._notify("working", "failed")
-                await self._fail(context, event_queue, self._failure_text(exc))
+                await self._fail(
+                    context, event_queue, self._failure_text(exc),
+                    error_code=code if isinstance(code, str) else "MODULE_EXECUTE_ERROR",
+                )
 
     async def _execute_streaming(
         self,
@@ -439,6 +466,13 @@ class ApCoreAgentExecutor(AgentExecutor):
     ) -> _Result:
         """Bound the whole operation. Its cancellation cleanup runs separately."""
         work = run.work = asyncio.ensure_future(operation)
+        if run.audit_context is not None:
+            try:
+                return await asyncio.shield(work)
+            except asyncio.CancelledError:
+                run.stopped.set()
+                self._stop_work(work, run.token, task_id)
+                raise
         try:
             done, _ = await asyncio.wait({work}, timeout=max(0.0, deadline - time.monotonic()))
         except asyncio.CancelledError:
@@ -509,7 +543,7 @@ class ApCoreAgentExecutor(AgentExecutor):
             declaration is not None
             and self._artifact_links is not None
             and trace is not None
-            and _validated_output(trace)
+            and _validated_output(trace, governed=declaration.generation is not None)
         ):
             artifact.parts.extend(
                 await self._resolve_artifact_links(
@@ -579,10 +613,6 @@ class ApCoreAgentExecutor(AgentExecutor):
             return
         self._notify("working", "canceled")
 
-    async def _emit_canceled(self, context: RequestContext, event_queue: EventQueue, message: str) -> None:
-        """Emit CANCELED status (for cooperative cancellation via CancelToken)."""
-        await self._publish_status(context, event_queue, TaskState.TASK_STATE_CANCELED, message)
-
     async def _publish_status(
         self,
         context: RequestContext,
@@ -591,30 +621,49 @@ class ApCoreAgentExecutor(AgentExecutor):
         message: str | None = None,
         *,
         stop_work: bool = False,
+        error_code: str | None = None,
     ) -> bool:
         key = self._task_key(context)
         run = self._running.get(key)
         if key in self._pending_terminal or (run is not None and run.terminal is not None):
             return False
         status = _make_status(state, _text_message(message) if message is not None else None)
-        if state in _TERMINAL_STATES:
-            if self._track_terminal_status:
-                self._pending_terminal[key] = status
-            if run is not None:
-                run.terminal = status
-        if stop_work and run is not None:
-            run.stopped.set()
-            if run.work is not None and not run.work.done():
-                self._stop_work(run.work, run.token, context.task_id)
-            elif run.token is not None:
-                run.token.cancel()
-        event = TaskStatusUpdateEvent(task_id=key[0], context_id=key[1], status=status)
-        if run is None or run.terminal is not status:
+        terminal = state in _TERMINAL_STATES
+        if terminal and run is not None:
+            run.terminal = status
+
+        async def offer_status() -> None:
+            if stop_work and run is not None:
+                run.stopped.set()
+                if run.work is not None and not run.work.done():
+                    self._stop_work(run.work, run.token, context.task_id)
+                    if run.audit_context is not None:
+                        await asyncio.gather(run.work, return_exceptions=True)
+                elif run.token is not None:
+                    run.token.cancel()
+            event = TaskStatusUpdateEvent(task_id=key[0], context_id=key[1], status=status)
+            if terminal and run is not None and run.audit_context is not None:
+                diagnostic = run.audit_context.audit_diagnostic
+                if diagnostic is not None:
+                    recovery = diagnostic.to_dict()
+                    if state == TaskState.TASK_STATE_COMPLETED and diagnostic.audit_status == "dropped_fail_open":
+                        event.metadata.update({"apcore": {"audit_diagnostic": recovery}})
+                    elif state != TaskState.TASK_STATE_COMPLETED:
+                        code = {
+                            "post_commit_failed": "AUDIT_POST_COMMIT_FAILED",
+                            "reservation_failed": "AUDIT_RESERVATION_FAILED",
+                        }.get(diagnostic.audit_status, error_code or "EXECUTION_CANCELLED")
+                        event.metadata.update({"apcore": {"recovery": {**recovery, "error_code": code}}})
+            if terminal and self._track_terminal_status:
+                self._pending_terminal[key] = event
             await event_queue.enqueue_event(event)
+
+        if run is None or run.terminal is not status:
+            await offer_status()
             return True
         # A transport may cancel the producer first. Once this attempt has
         # claimed the outcome, preserve its terminal event through teardown.
-        offer = asyncio.create_task(event_queue.enqueue_event(event))
+        offer = asyncio.create_task(offer_status())
         try:
             await asyncio.shield(offer)
         except asyncio.CancelledError:
@@ -666,8 +715,10 @@ class ApCoreAgentExecutor(AgentExecutor):
             return f"{message} ({sanitize_message(guidance)})"
         return message
 
-    async def _fail(self, context: RequestContext, event_queue: EventQueue, message: str) -> None:
-        await self._publish_status(context, event_queue, TaskState.TASK_STATE_FAILED, message)
+    async def _fail(
+        self, context: RequestContext, event_queue: EventQueue, message: str, *, error_code: str | None = None
+    ) -> None:
+        await self._publish_status(context, event_queue, TaskState.TASK_STATE_FAILED, message, error_code=error_code)
 
     async def _reject(self, context: RequestContext, event_queue: EventQueue, message: str) -> None:
         """Emit REJECTED status for a governance refusal (srs FR-ERR-012)."""

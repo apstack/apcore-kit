@@ -160,7 +160,7 @@ pub fn detect_openai_strict_incompatibilities(schema: &Value) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// Returns [`ErrorCode::BindingStrictSchemaIncompatible`] listing every
+/// Returns [`ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE")`] listing every
 /// incompatible feature found.
 #[allow(clippy::result_large_err)]
 pub fn assert_openai_strict_compatible(
@@ -194,7 +194,7 @@ pub fn assert_openai_strict_compatible(
     }
 
     Err(ModuleError::new(
-        ErrorCode::BindingStrictSchemaIncompatible,
+        ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE"),
         format!(
             "{loc}binding '{module_id}' uses auto_schema: strict but inferred schema contains incompatible features: {}. See protocol-spec §5.12.5",
             listed.join(", ")

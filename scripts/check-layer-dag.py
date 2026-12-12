@@ -287,11 +287,22 @@ def check_rust_cargo_features(violations: list[str]) -> None:
         return
 
     features = _parse_cargo_features(cargo_path.read_text(encoding="utf-8"))
-    # `toolkit` is unconditional and `packs` is deferred in Rust; the rest of
-    # the host and surface layers expose an explicit Cargo feature.
-    for layer, forbidden in FORBIDDEN_LAYERS.items():
-        if layer in {"toolkit", "packs"}:
-            continue
+    outgoing_core = {
+        "apcore/config", "apcore/discovery", "apcore/events", "apcore/events-file",
+        "apcore/full", "apcore/observability", "apcore/sys-modules",
+    }
+    for feature, dependencies in features.items():
+        for dependency in dependencies:
+            if dependency in outgoing_core:
+                violations.append(f"[rust Cargo.toml] feature '{feature}' enables outgoing Core feature '{dependency}'")
+    cargo_rules = dict(FORBIDDEN_LAYERS)
+    cargo_rules["mcp"] = cargo_rules["mcp"] | {"config", "runtime", "ops", "toolkit", "mcp-host", "mcp-openai"}
+    cargo_rules["a2a"] = cargo_rules["a2a"] | {"config", "runtime", "ops", "toolkit", "a2a-host"}
+    cargo_rules["cli"] = cargo_rules["cli"] | {"config", "runtime", "ops", "toolkit", "cli-host"}
+    cargo_rules["cli-host"] = FORBIDDEN_LAYERS["cli"]
+    cargo_rules["mcp-host"] = FORBIDDEN_LAYERS["mcp"] | {"mcp-openai"}
+    cargo_rules["mcp-openai"] = FORBIDDEN_LAYERS["mcp"] | {"mcp-host", "ops", "runtime"}
+    for layer, forbidden in cargo_rules.items():
         if layer not in features:
             violations.append(f"[rust Cargo.toml] missing feature '{layer}'")
             continue

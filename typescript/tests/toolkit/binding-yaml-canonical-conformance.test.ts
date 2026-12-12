@@ -2,7 +2,7 @@
  * Cross-language conformance driver for `binding_yaml_canonical.yaml`.
  *
  * The canonical document is written to a real binding file and loaded through
- * the target-loading `BindingLoader` (Core re-export), so the assertions cover
+ * Kit's target-loading `BindingLoader`, so the assertions cover
  * parsing, schema-mode selection, annotation/display preservation, and
  * registration — not merely that js-yaml can read the text. `auto_schema` and
  * `schema_ref` are runtime-binding fields, so `apcore-kit/toolkit`'s
@@ -15,7 +15,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as yaml from 'js-yaml';
-import { BindingLoader, Registry } from 'apcore-js/full';
+import { Registry } from 'apcore-js';
+import { BindingLoader } from 'apcore-kit/toolkit';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),

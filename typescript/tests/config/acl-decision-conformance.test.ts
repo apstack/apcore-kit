@@ -3,20 +3,16 @@
  * `specificity.json`.
  *
  * These three fixtures pin the DECISION semantics of the official ACL rule
- * engine. The engine is Core's (`apcore-js`), which `apcore-kit` re-exports and
- * on which `apcore-kit/config`'s authorizer is built; the driver therefore
- * exercises the same runtime object an application reaches through Kit rather
- * than a second implementation.
+ * engine shipped by `apcore-kit/config`.
  */
 
 import { describe, expect, it } from "vitest";
 import {
-  ACL,
   Context,
   calculateSpecificity,
   createIdentity,
-  type ACLRule,
 } from "apcore-js";
+import { ACL, type ACLRule } from "apcore-kit/config";
 import { loadFixture } from "./fixtures.js";
 
 interface EvaluationCase {
@@ -40,7 +36,7 @@ function toRules(raw: Array<Record<string, unknown>>): ACLRule[] {
     targets: rule["targets"] as string[],
     effect: rule["effect"] as "allow" | "deny",
     description: (rule["description"] as string | undefined) ?? "",
-    conditions: (rule["conditions"] as Record<string, unknown> | undefined) ?? null,
+    conditions: rule["conditions"] as Record<string, unknown> | undefined,
   }));
 }
 
@@ -73,7 +69,7 @@ describe("conformance: acl_evaluation.json", () => {
 
   for (const tc of fixture.test_cases) {
     it(tc.id, () => {
-      const acl = new ACL(toRules(tc.rules), tc.default_effect);
+      const acl = new ACL({ rules: toRules(tc.rules), defaultEffect: tc.default_effect });
       const context = contextFor(tc);
       expect(acl.check(tc.caller_id, tc.target_id, context)).toBe(tc.expected);
     });
@@ -95,13 +91,34 @@ describe("conformance: acl_agent_scoping.json", () => {
   }>("acl_agent_scoping.json");
 
   // One canonical ruleset shared by every case, exactly as the fixture states.
-  const acl = new ACL(toRules(fixture.rules), fixture.default_effect);
+  const acl = new ACL({ rules: toRules(fixture.rules), defaultEffect: fixture.default_effect });
 
   for (const tc of fixture.test_cases) {
     it(tc.id, () => {
       expect(acl.check(tc.caller_id, tc.target_id, contextFor(tc))).toBe(tc.expected);
     });
   }
+});
+
+describe("conformance: identity_delegation_acl.json", () => {
+  const fixture = loadFixture<{
+    test_cases: Array<{
+      id: string;
+      input: {
+        identity: Record<string, unknown>;
+        rules: Array<Record<string, unknown>>;
+        default_effect?: "allow" | "deny";
+      };
+      expected: { effect: "allow" | "deny" };
+    }>;
+  }>("identity_delegation_acl.json");
+
+  it.each(fixture.test_cases)("$id", ({ input, expected }) => {
+    const context = Context.fromJSON({ identity: input.identity });
+    const acl = new ACL({ rules: toRules(input.rules), defaultEffect: input.default_effect ?? "deny" });
+    const allowed = acl.check("@external", "delegation.target", context);
+    expect(allowed ? "allow" : "deny").toBe(expected.effect);
+  });
 });
 
 describe("conformance: specificity.json", () => {

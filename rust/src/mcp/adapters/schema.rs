@@ -66,6 +66,7 @@ impl SchemaConverter {
     }
 
     /// Copy an input schema for a provider that supports recursive references.
+    #[cfg(feature = "mcp-openai")]
     pub(crate) fn copy_referenced_input_schema(schema: &Value) -> Value {
         if schema.is_null() || schema.as_object().is_some_and(|map| map.is_empty()) {
             return json!({"type": "object", "properties": {}});

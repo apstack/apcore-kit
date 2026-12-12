@@ -184,7 +184,7 @@ describe("resolveExecutor() acl option", () => {
     };
   }
 
-  it("installs ACL on a pre-existing Executor", async () => {
+  it("rejects ACL on a pre-existing Executor without governance", async () => {
     const registry: Registry = {
       list: () => [],
       getDefinition: () => null,
@@ -193,9 +193,10 @@ describe("resolveExecutor() acl option", () => {
     const executor = makeExecutor(registry);
     const acl = { __marker: "acl" };
 
-    await resolveExecutor(executor, { acl });
-
-    expect(executor.installedAcl).toBe(acl);
+    await expect(resolveExecutor(executor, { acl })).rejects.toThrow(
+      /Configure governance/,
+    );
+    expect(executor.installedAcl).toBeNull();
   });
 
   it("leaves ACL alone when omitted", async () => {
@@ -209,7 +210,7 @@ describe("resolveExecutor() acl option", () => {
     expect(executor.installedAcl).toBeNull();
   });
 
-  it("throws when executor lacks .setAcl()", async () => {
+  it("rejects ACL on an executor that cannot accept governance", async () => {
     const registry: Registry = {
       list: () => [],
       getDefinition: () => null,
@@ -222,6 +223,6 @@ describe("resolveExecutor() acl option", () => {
 
     await expect(
       resolveExecutor(executor, { acl: { __marker: "acl" } }),
-    ).rejects.toThrow(/does not support \.setAcl\(\)/);
+    ).rejects.toThrow(/Configure governance/);
   });
 });

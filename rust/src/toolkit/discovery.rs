@@ -13,11 +13,36 @@ use std::sync::Arc;
 
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{Module, ModuleAnnotations};
-use apcore::registry::{
-    DiscoveredModule, Discoverer, ModuleDescriptor, MAX_MODULE_ID_LENGTH, RESERVED_WORDS,
-};
+use apcore::registry::{ModuleDescriptor, MAX_MODULE_ID_LENGTH, RESERVED_WORDS};
+use apcore::Registry;
 
 const EPHEMERAL_NAMESPACE_PREFIX: &str = "ephemeral.";
+/// A module found by Kit discovery, ready for registration in a Core registry.
+pub struct DiscoveredModule {
+    pub name: String,
+    pub source: String,
+    pub descriptor: ModuleDescriptor,
+    pub module: Box<dyn Module>,
+}
+
+impl std::fmt::Debug for DiscoveredModule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiscoveredModule")
+            .field("name", &self.name)
+            .field("source", &self.source)
+            .field("descriptor", &self.descriptor)
+            .field("module", &"<Module>")
+            .finish()
+    }
+}
+
+/// Kit-owned discovery contract. Hosts implement this to scan their own
+/// source layout and hand modules to [`DefaultDiscoverer::register_into`].
+#[async_trait]
+pub trait Discoverer: Send + Sync {
+    async fn discover(&self, roots: &[String]) -> Result<Vec<DiscoveredModule>, ModuleError>;
+}
+
 
 fn is_ephemeral_module_id(id: &str) -> bool {
     id.starts_with(EPHEMERAL_NAMESPACE_PREFIX)
@@ -38,15 +63,17 @@ const SKIP_FILE_SUFFIXES: &[&str] = &[".pyc", ".pyo", "_meta.yaml", "_meta.yml"]
 const DEFAULT_MODULE_EXTENSIONS: &[&str] = &[".rs"];
 
 /// A module source file discovered under an extension root.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DiscoveredFile {
     /// Dot-separated canonical module ID derived from the file's relative path.
     pub canonical_id: String,
     /// Path to the discovered file on disk.
     pub file_path: PathBuf,
     /// Optional companion `<stem>_meta.yaml` (or `_meta.yml`) path.
+    #[serde(default)]
     pub meta_path: Option<PathBuf>,
     /// Optional namespace prefix applied by `scan_multi_root`.
+    #[serde(default)]
     pub namespace: Option<String>,
 }
 
@@ -54,12 +81,12 @@ pub struct DiscoveredFile {
 ///
 /// Returning `Ok(None)` skips the file; returning `Err(...)` aborts discovery.
 pub type ModuleFactory =
-    Arc<dyn Fn(&DiscoveredFile) -> Result<Option<Arc<dyn Module>>, ModuleError> + Send + Sync>;
+    Arc<dyn Fn(&DiscoveredFile) -> Result<Option<Box<dyn Module>>, ModuleError> + Send + Sync>;
 
 /// Recursively scan a single extensions directory with explicit depth and ignore bounds.
 ///
 /// # Errors
-/// Returns [`ErrorCode::ConfigNotFound`] if `root` does not exist or cannot be canonicalized.
+/// Returns [`ErrorCode::official("CONFIG_NOT_FOUND")`] if `root` does not exist or cannot be canonicalized.
 pub fn scan_extensions(
     root: &Path,
     max_depth: u32,
@@ -69,7 +96,7 @@ pub fn scan_extensions(
 ) -> Result<Vec<DiscoveredFile>, ModuleError> {
     let canonical_root = root.canonicalize().map_err(|e| {
         ModuleError::new(
-            ErrorCode::ConfigNotFound,
+            ErrorCode::official("CONFIG_NOT_FOUND"),
             format!("Extensions root not found: {} ({e})", root.display()),
         )
     })?;
@@ -90,7 +117,12 @@ pub fn scan_extensions(
         &mut visited_dirs,
     );
 
-    results.sort_by(|a, b| a.canonical_id.cmp(&b.canonical_id));
+    results.sort_by(|a, b| {
+        a.canonical_id
+            .cmp(&b.canonical_id)
+            .then_with(|| a.file_path.cmp(&b.file_path))
+    });
+    results.dedup_by(|later, earlier| later.file_path == earlier.file_path);
     Ok(results)
 }
 
@@ -175,10 +207,17 @@ fn scan_dir(
             continue;
         }
 
-        if SKIP_FILE_SUFFIXES.iter().any(|s| name_str.ends_with(s)) {
+        let Some(resolved_name) = resolved_path.file_name() else {
+            continue;
+        };
+        let resolved_name = resolved_name.to_string_lossy();
+        if SKIP_FILE_SUFFIXES
+            .iter()
+            .any(|s| resolved_name.ends_with(s))
+        {
             continue;
         }
-        let matched_ext = extensions.iter().find(|ext| name_str.ends_with(**ext));
+        let matched_ext = extensions.iter().find(|ext| resolved_name.ends_with(**ext));
         let Some(ext) = matched_ext else {
             continue;
         };
@@ -207,13 +246,8 @@ fn scan_dir(
         let parent = resolved_path.parent().unwrap_or(root);
         let meta_yaml = parent.join(format!("{stem}_meta.yaml"));
         let meta_yml = parent.join(format!("{stem}_meta.yml"));
-        let meta_path = if meta_yaml.is_file() {
-            Some(meta_yaml)
-        } else if meta_yml.is_file() {
-            Some(meta_yml)
-        } else {
-            None
-        };
+        let meta_path = confined_metadata(meta_yaml, root, follow_symlinks)
+            .or_else(|| confined_metadata(meta_yml, root, follow_symlinks));
 
         results.push(DiscoveredFile {
             canonical_id,
@@ -222,6 +256,18 @@ fn scan_dir(
             namespace: None,
         });
     }
+}
+
+fn confined_metadata(path: PathBuf, root: &Path, follow_symlinks: bool) -> Option<PathBuf> {
+    let entry = path.symlink_metadata().ok()?;
+    if !entry.is_symlink() {
+        return entry.is_file().then_some(path);
+    }
+    if !follow_symlinks {
+        return None;
+    }
+    let target = path.canonicalize().ok()?;
+    (target.starts_with(root) && target.is_file()).then_some(target)
 }
 
 /// Scan multiple extension roots with per-root namespace isolation.
@@ -242,7 +288,7 @@ pub fn scan_multi_root(
     for entry in roots {
         let Some(root_str) = entry.get("root").filter(|s| !s.is_empty()) else {
             return Err(ModuleError::new(
-                ErrorCode::ConfigInvalid,
+                ErrorCode::official("CONFIG_INVALID"),
                 "Each multi-root discovery entry requires a non-empty 'root'",
             ));
         };
@@ -258,14 +304,14 @@ pub fn scan_multi_root(
             })
             .ok_or_else(|| {
                 ModuleError::new(
-                    ErrorCode::ConfigInvalid,
+                    ErrorCode::official("CONFIG_INVALID"),
                     format!("Cannot derive namespace for root '{root_str}'"),
                 )
             })?;
 
         if !seen_namespaces.insert(ns.clone()) {
             return Err(ModuleError::new(
-                ErrorCode::ConfigInvalid,
+                ErrorCode::official("CONFIG_INVALID"),
                 format!("Duplicate discovery root namespace: '{ns}'"),
             ));
         }
@@ -295,13 +341,13 @@ pub fn scan_multi_root(
 fn load_yaml_map(path: &Path) -> Result<HashMap<String, Value>, ModuleError> {
     let raw = std::fs::read_to_string(path).map_err(|e| {
         ModuleError::new(
-            ErrorCode::ConfigNotFound,
+            ErrorCode::official("CONFIG_NOT_FOUND"),
             format!("Failed to read YAML file '{}': {e}", path.display()),
         )
     })?;
     let parsed: Value = serde_yaml::from_str(&raw).map_err(|e| {
         ModuleError::new(
-            ErrorCode::ConfigInvalid,
+            ErrorCode::official("CONFIG_INVALID"),
             format!("Failed to parse YAML file '{}': {e}", path.display()),
         )
     })?;
@@ -309,7 +355,7 @@ fn load_yaml_map(path: &Path) -> Result<HashMap<String, Value>, ModuleError> {
         Value::Null => Ok(HashMap::new()),
         Value::Object(map) => Ok(map.into_iter().collect()),
         _ => Err(ModuleError::new(
-            ErrorCode::ConfigInvalid,
+            ErrorCode::official("CONFIG_INVALID"),
             format!("Expected YAML mapping in '{}'", path.display()),
         )),
     }
@@ -442,51 +488,22 @@ impl DefaultDiscoverer {
         }
         if let Some(items) = config.get("extensions.roots").and_then(Value::as_array) {
             for item in items {
-                match item {
-                    Value::String(root) if !root.is_empty() => {
-                        let p = Path::new(root);
-                        let resolved = if p.is_absolute() {
-                            p.to_path_buf()
-                        } else {
-                            config.project_root().join(p)
-                        };
-                        if let Some(ns) = resolved
+                let root = item.as_str().or_else(|| item.get("root")?.as_str());
+                let Some(resolved) = root.and_then(|root| config.resolve_path_value(root)) else {
+                    continue;
+                };
+                let namespace = item
+                    .get("namespace")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        resolved
                             .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                        {
-                            me.root_namespaces
-                                .insert(resolved.to_string_lossy().into_owned(), ns);
-                        }
-                    }
-                    Value::Object(obj) => {
-                        let Some(root) = obj
-                            .get("root")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                        else {
-                            continue;
-                        };
-                        let p = Path::new(root);
-                        let resolved = if p.is_absolute() {
-                            p.to_path_buf()
-                        } else {
-                            config.project_root().join(p)
-                        };
-                        let ns = obj
-                            .get("namespace")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                            .or_else(|| {
-                                resolved
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                            });
-                        if let Some(ns) = ns {
-                            me.root_namespaces
-                                .insert(resolved.to_string_lossy().into_owned(), ns);
-                        }
-                    }
-                    _ => {}
+                            .map(|name| name.to_string_lossy().into_owned())
+                    });
+                if let Some(namespace) = namespace {
+                    me.root_namespaces
+                        .insert(resolved.to_string_lossy().into_owned(), namespace);
                 }
             }
         }
@@ -526,6 +543,24 @@ impl DefaultDiscoverer {
     {
         self.ignore_patterns = patterns.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Discover modules and register them into a Core registry.
+    ///
+    /// This is the Kit-owned replacement for the retired Core
+    /// `Registry::discover` convenience API.
+    pub async fn register_into(
+        &self,
+        registry: &Registry,
+        roots: &[String],
+    ) -> Result<usize, ModuleError> {
+        let entries = self.discover(roots).await?;
+        let mut count = 0usize;
+        for entry in entries {
+            registry.register(&entry.name, entry.module, entry.descriptor)?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     #[must_use]
@@ -687,7 +722,7 @@ fn build_descriptor(
     let annotations = if let Some(ann_val) = yaml.get("annotations").filter(|v| !v.is_null()) {
         let mut base = serde_json::to_value(module.annotations()).map_err(|e| {
             ModuleError::new(
-                ErrorCode::ConfigInvalid,
+                ErrorCode::official("CONFIG_INVALID"),
                 format!("Failed to serialize module annotations: {e}"),
             )
         })?;
@@ -698,7 +733,7 @@ fn build_descriptor(
         }
         serde_json::from_value::<ModuleAnnotations>(base).map_err(|e| {
             ModuleError::new(
-                ErrorCode::ConfigInvalid,
+                ErrorCode::official("CONFIG_INVALID"),
                 format!(
                     "Invalid annotations for discovered module '{}': {e}",
                     file.canonical_id
@@ -708,6 +743,17 @@ fn build_descriptor(
     } else {
         module.annotations()
     };
+
+    let dependencies = yaml
+        .get("dependencies")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            apcore::registry::parse_dependencies(entries)
+                .into_iter()
+                .map(apcore::registry::DependencyInfo::from)
+                .collect()
+        })
+        .unwrap_or_default();
 
     Ok(ModuleDescriptor {
         module_id: file.canonical_id.clone(),
@@ -723,7 +769,7 @@ fn build_descriptor(
         metadata: yaml,
         display: None,
         sunset_date: None,
-        dependencies: Vec::new(),
+        dependencies,
         enabled: true,
     })
 }

@@ -133,11 +133,12 @@ fn factory_create_server_accepts_valid_name_at_boundary() {
 
 // ---- H-3: async_serve mounts /mcp ------------------------------------------
 
-use apcore::config::Config;
 use apcore::context::Context;
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
+use apcore::{Authorizer, GovernedConfig, InMemoryAuditSink};
+use apcore_kit::config::{ACLAuthorizer, ACLRule, ACL};
 use apcore_kit::mcp::{async_serve, AsyncServeConfig};
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
@@ -170,7 +171,7 @@ impl Module for AddModule {
     }
 }
 
-fn build_executor_with_add() -> Arc<Executor> {
+fn build_executor_with_add(authorizer: Arc<dyn Authorizer>) -> Arc<Executor> {
     let registry = Registry::new();
     let descriptor = ModuleDescriptor {
         module_id: "math.add".to_string(),
@@ -192,19 +193,39 @@ fn build_executor_with_add() -> Arc<Executor> {
     registry
         .register("math.add", Box::new(AddModule), descriptor)
         .expect("register math.add");
-    Arc::new(Executor::new(registry, Config::default()))
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(authorizer);
+    governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
+    Arc::new(Executor::in_memory_governed(registry, governance))
+}
+
+fn reader_authorizer() -> Arc<dyn Authorizer> {
+    let mut allow = ACLRule::new(vec!["@external".into()], vec!["math.add".into()], "allow");
+    allow.conditions = Some(json!({ "roles": ["reader"] }));
+    Arc::new(ACLAuthorizer::new(ACL::new(vec![allow], "deny", None)))
+}
+
+struct ReaderAuthenticator;
+
+#[async_trait]
+impl apcore_kit::mcp::Authenticator for ReaderAuthenticator {
+    async fn authenticate(&self, headers: &HashMap<String, String>) -> Option<apcore::Identity> {
+        (headers.get("authorization")?.as_str() == "Bearer reader-token").then(|| {
+            apcore::Identity::new("reader".into(), "user".into(), vec!["reader".into()], HashMap::new())
+        })
+    }
 }
 
 #[tokio::test]
 async fn async_serve_router_serves_mcp_tools_list() {
     // [H-3] The Router returned by async_serve must mount `/mcp` and serve
     // real MCP traffic (tools/list), not just /health, /metrics, /usage.
-    let executor = build_executor_with_add();
+    let executor = build_executor_with_add(reader_authorizer());
     let app = async_serve(
         executor,
         AsyncServeConfig {
             name: "h3-test".to_string(),
-            require_auth: Some(false),
+            authenticator: Some(Arc::new(ReaderAuthenticator)),
             ..Default::default()
         },
     )
@@ -221,6 +242,7 @@ async fn async_serve_router_serves_mcp_tools_list() {
         .method("POST")
         .uri("/mcp")
         .header("content-type", "application/json")
+        .header("authorization", "Bearer reader-token")
         .body(Body::from(serde_json::to_vec(&body).unwrap()))
         .unwrap();
 
@@ -245,12 +267,12 @@ async fn async_serve_router_serves_mcp_tools_list() {
 async fn async_serve_router_still_serves_health() {
     // [H-3] Regression: the /health endpoint must remain available after
     // switching from health_metrics_router() to build_streamable_http_app().
-    let executor = build_executor_with_add();
+    let executor = build_executor_with_add(reader_authorizer());
     let app = async_serve(
         executor,
         AsyncServeConfig {
             name: "h3-health".to_string(),
-            require_auth: Some(false),
+            authenticator: Some(Arc::new(ReaderAuthenticator)),
             ..Default::default()
         },
     )
@@ -286,13 +308,7 @@ async fn streamable_http_exposes_the_sdk_stateless_protocol() {
         }
     }
 
-    let mut executor = build_executor_with_add();
-    let mut allow =
-        apcore::ACLRule::new(vec!["@external".into()], vec!["math.add".into()], "allow");
-    allow.conditions = Some(json!({ "roles": ["reader"] }));
-    Arc::get_mut(&mut executor)
-        .unwrap()
-        .set_acl(apcore::ACL::new(vec![allow], "deny", None));
+    let executor = build_executor_with_add(reader_authorizer());
     let app = async_serve(
         executor,
         AsyncServeConfig {
@@ -513,13 +529,7 @@ async fn live_multi_round_tool_and_resource_are_single_use_and_bound_to_the_call
             }
         },
     );
-    let mut executor = build_executor_with_add();
-    let mut allow =
-        apcore::ACLRule::new(vec!["@external".into()], vec!["math.add".into()], "allow");
-    allow.conditions = Some(json!({ "roles": ["reader"] }));
-    Arc::get_mut(&mut executor)
-        .unwrap()
-        .set_acl(apcore::ACL::new(vec![allow], "deny", None));
+    let executor = build_executor_with_add(reader_authorizer());
     let app = APCoreMCP::builder()
         .backend(executor)
         .authenticator(Auth)

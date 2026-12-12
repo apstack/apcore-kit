@@ -13,8 +13,8 @@ use apcore::module::ModuleAnnotations;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::toolkit::serializers::{annotations_to_dict, module_to_dict};
-use crate::toolkit::types::ScannedModule;
+use super::serializers::{annotations_to_dict, module_to_dict};
+use super::types::ScannedModule;
 
 /// Snake-case Map of every default-valued annotation field.
 ///
@@ -992,6 +992,7 @@ mod tests {
 
     // ---------- HEAD/OPTIONS canonical mapping (RFC 9110: readonly without cacheable) ----------
 
+    #[cfg(feature = "toolkit")]
     #[test]
     fn scanner_head_options_canonical_mapping() {
         use crate::toolkit::scanner::infer_annotations_from_method;

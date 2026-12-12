@@ -6,7 +6,8 @@
 //! Search order for `conformance/config/`:
 //!   1. `$CONFORMANCE_SPEC_REPO` — a spec-repo root; `<root>/conformance/config`
 //!      is used when it exists (CI and cross-repo runs).
-//!   2. `../conformance/config` beside the `rust/` crate — the standard
+//!   2. `conformance/config` in the staged or extracted crate.
+//!   3. `../conformance/config` beside the `rust/` crate — the standard
 //!      workspace layout.
 //!
 //! `$CONFORMANCE_FIXTURES` (a fixtures *directory*) is intentionally not
@@ -19,10 +20,15 @@
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rust/ has a parent (the repository root)")
-        .to_path_buf()
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if manifest.join("conformance").is_dir() {
+        manifest
+    } else {
+        manifest
+            .parent()
+            .expect("rust/ has a parent (the repository root)")
+            .to_path_buf()
+    }
 }
 
 /// Locate the canonical `conformance/config/` directory.

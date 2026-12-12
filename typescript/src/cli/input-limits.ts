@@ -1,6 +1,5 @@
 import { createReadStream } from "node:fs";
 import { InvalidArgumentError } from "commander";
-import { ConfigResolver } from "./config.js";
 import { InvalidCliInputError } from "./errors.js";
 
 const DEFAULT_INPUT_LIMIT = 10 * 1024 * 1024;
@@ -16,10 +15,17 @@ export function parseMaxInputBytes(value: string): string {
   return value;
 }
 
-export function resolveInputLimit(largeInput: boolean | undefined, maxInputBytes?: string): number | undefined {
+export async function resolveInputLimit(
+  largeInput: boolean | undefined,
+  maxInputBytes?: string,
+  hostConfig = true,
+): Promise<number | undefined> {
   if (largeInput) return undefined;
-  const config = new ConfigResolver();
-  const raw = maxInputBytes ?? config.resolve("apcore-cli.stdin_buffer_limit", undefined, "APCORE_CLI_STDIN_BUFFER_LIMIT");
+  let raw: unknown = maxInputBytes;
+  if (raw === undefined && hostConfig) {
+    const { ConfigResolver } = await import("./config.js");
+    raw = new ConfigResolver().resolve("apcore-cli.stdin_buffer_limit", undefined, "APCORE_CLI_STDIN_BUFFER_LIMIT");
+  }
   if (raw === undefined || raw === null) return DEFAULT_INPUT_LIMIT;
   const limit = parseLimit(raw);
   if (limit === undefined) throw new InvalidCliInputError(LIMIT_MESSAGE);

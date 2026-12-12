@@ -47,6 +47,7 @@ jobs:
           wheel=$(find dist -name 'apcore_kit-*.whl' -print -quit)
           wheel=$(realpath "$wheel")
           temporary=$(mktemp -d)
+          cli_contract="$GITHUB_WORKSPACE/python/tests/cli/test_public_api.py"
           mkdir "$temporary/extensions"
           cd "$temporary"
           for extra in base mcp a2a cli openapi http-proxy auth json-schema all; do
@@ -84,6 +85,39 @@ jobs:
               elif [[ "$extra" == mcp || "$extra" == a2a || "$extra" == cli ]]; then
                 "$python" -c 'import importlib, sys; importlib.import_module("apcore_kit." + sys.argv[1])' "$extra"
                 "$temporary/$extra/bin/apcore-$extra" --help
+                if [[ "$extra" == a2a ]]; then
+                  "$python" - <<'PY'
+          import asyncio
+          import sys
+          from importlib.util import find_spec
+
+          from apcore import APCore, APCoreOptions, AllowAllAuthorizer, InMemoryAuditSink
+          from apcore_kit.a2a import async_serve
+
+          core = APCore(options=APCoreOptions(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()))
+
+          @core.module("example.echo", tags=["example"])
+          def echo() -> dict:
+              return {"ok": True}
+
+          asyncio.run(async_serve(core.executor))
+          forbidden = ("apcore_kit.config", "apcore_kit.ops", "apcore_kit.toolkit")
+          assert not any(name == prefix or name.startswith(prefix + ".") for name in sys.modules for prefix in forbidden)
+          assert find_spec("yaml") is None
+          PY
+                elif [[ "$extra" == cli ]]; then
+                  mkdir "$temporary/embedded-cli"
+                  "$python" - "$cli_contract" "$temporary/embedded-cli" <<'PY'
+          import runpy
+          import sys
+          from importlib.util import find_spec
+          from pathlib import Path
+
+          assert find_spec("yaml") is None
+          tests = runpy.run_path(sys.argv[1])
+          tests["test_embedded_cli_projects_and_dispatches_without_host_layers"](Path(sys.argv[2]))
+          PY
+                fi
               elif [[ "$extra" == json-schema ]]; then
                 "$python" -c 'import jsonschema'
               else
@@ -129,7 +163,7 @@ jobs:
           legacy="$RUNNER_TEMP/mcp-management-legacy"
           python -m venv "$modern"
           python -m venv "$legacy"
-          "$modern/bin/python" -m pip install -r "$example/requirements-test.txt"
+          "$modern/bin/python" -m pip install -e './python[mcp]' -r "$example/requirements-test.txt"
           "$modern/bin/python" -m pip check
           "$modern/bin/python" -m pytest -q "$example"
           "$legacy/bin/python" -m pip install 'mcp==1.30.0'

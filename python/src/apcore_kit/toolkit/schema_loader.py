@@ -14,17 +14,15 @@ import copy
 import logging
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError as JsonSchemaError
-from pydantic import BaseModel, ConfigDict, create_model, model_validator
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel
 
 from apcore.errors import SchemaNotFoundError, SchemaParseError
 from apcore.schema.hardening import content_hash
+from apcore.schema.model import SchemaModelCompiler
 from apcore.schema.ref_resolver import InMemoryRefResolver
-from apcore.schema.types import ResolvedSchema, SchemaDefinition
+from apcore.schema.types import ResolvedSchema, SchemaDefinition, SchemaStrategy
 
 if TYPE_CHECKING:
     from apcore_kit.config import Config
@@ -38,7 +36,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
-
 
 
 #: Document-version floors pinned by the Core protocol spec. Kept local rather
@@ -62,54 +59,6 @@ def _negotiate_document_version(declared: str) -> None:
         negotiate_version(normalized, supported)
     except ValueError as exc:
         raise VersionIncompatibleError(declared, supported, "Invalid semantic version") from exc
-
-class _SourceSchemaModel(BaseModel):
-    """A Pydantic model that validates against and exposes its exact source JSON Schema."""
-
-    __apcore_source_schema__: ClassVar[dict[str, Any]]
-    model_config = ConfigDict(extra="allow")
-
-    @classmethod
-    def model_json_schema(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return copy.deepcopy(cls.__apcore_source_schema__)
-
-
-def _generate_source_model(schema: dict[str, Any], model_name: str) -> type[BaseModel]:
-    """Build a Pydantic model enforcing *schema* via Draft 2020-12 JSON Schema validation."""
-    try:
-        Draft202012Validator.check_schema(schema)
-    except JsonSchemaError as exc:
-        raise SchemaParseError(message=f"Invalid JSON Schema for '{model_name}': {exc.message}") from exc
-
-    validator = Draft202012Validator(schema)
-
-    def _validate_before(cls: type[Any], data: Any) -> Any:
-        err = next(validator.iter_errors(data), None)
-        if err is not None:
-            keyword = str(err.validator or "value")
-            raise PydanticCustomError(
-                cast(Any, keyword),
-                "{message}",
-                {"expected": err.validator_value, "message": err.message},
-            )
-        return data
-
-    required = set(schema.get("required", ()))
-    fields: dict[str, Any] = {
-        name: (Any, ... if name in required else None)
-        for name in schema.get("properties", {})
-        if isinstance(name, str) and not name.startswith("_") and not hasattr(_SourceSchemaModel, name)
-    }
-    model = create_model(  # type: ignore[call-overload]
-        model_name,
-        __base__=_SourceSchemaModel,
-        __validators__={"_apcore_source_contract": model_validator(mode="before")(_validate_before)},
-        **fields,
-    )
-    model.__apcore_source_schema__ = copy.deepcopy(schema)  # type: ignore[attr-defined]
-    model.__apcore_has_assertions__ = True  # type: ignore[attr-defined]
-    return model
-
 
 def load_metadata_file(path: str | Path) -> dict[str, Any]:
     """Load a companion ``*_meta.yaml`` file and return its mapping."""
@@ -301,9 +250,14 @@ class FileRefResolver:
         documents: dict[str, dict[str, Any]],
         loaded_keys: set[str],
     ) -> dict[str, Any]:
-        cloned = copy.deepcopy(doc)
-        self._rewrite_refs(cloned, current_file=file_path, documents=documents, loaded_keys=loaded_keys)
-        return cloned
+        return self._prepare_root_schema(
+            copy.deepcopy(doc),
+            origin_file=file_path,
+            origin_doc=None,
+            origin_key=None,
+            documents=documents,
+            loaded_keys=loaded_keys,
+        )
 
     def _prepare_root_schema(
         self,
@@ -315,22 +269,23 @@ class FileRefResolver:
         documents: dict[str, dict[str, Any]],
         loaded_keys: set[str],
     ) -> dict[str, Any]:
+        root_id = root.get("$id")
+
         def _walk(node: Any) -> None:
             if isinstance(node, dict):
                 ref = node.get("$ref")
                 if isinstance(ref, str):
-                    if ref.startswith("#"):
-                        pointer = ref[1:]
-                        # Prefer file-root pointer when present and not in root node (D-104)
+                    document_id, _, pointer = ref.partition("#")
+                    if not document_id:
+                        # D-104 gives the containing file priority over the schema node.
                         if (
                             pointer
                             and origin_doc is not None
                             and origin_key is not None
                             and self._pointer_exists(origin_doc, pointer)
-                            and not self._pointer_exists(root, pointer)
                         ):
                             node["$ref"] = f"{origin_key}#{pointer}"
-                    else:
+                    elif document_id != root_id:
                         target_path, pointer = self._parse_external_ref(ref, origin_file)
                         key = self._ensure_loaded(target_path, documents, loaded_keys)
                         node["$ref"] = f"{key}#{pointer}" if pointer else key
@@ -344,26 +299,6 @@ class FileRefResolver:
         _walk(root)
         return root
 
-    def _rewrite_refs(
-        self,
-        node: Any,
-        *,
-        current_file: Path,
-        documents: dict[str, dict[str, Any]],
-        loaded_keys: set[str],
-    ) -> None:
-        if isinstance(node, dict):
-            ref = node.get("$ref")
-            if isinstance(ref, str) and not ref.startswith("#"):
-                target_path, pointer = self._parse_external_ref(ref, current_file)
-                key = self._ensure_loaded(target_path, documents, loaded_keys)
-                node["$ref"] = f"{key}#{pointer}" if pointer else key
-            for key, val in node.items():
-                if key != "$ref":
-                    self._rewrite_refs(val, current_file=current_file, documents=documents, loaded_keys=loaded_keys)
-        elif isinstance(node, list):
-            for item in node:
-                self._rewrite_refs(item, current_file=current_file, documents=documents, loaded_keys=loaded_keys)
 
 
 class SchemaLoader:
@@ -377,6 +312,7 @@ class SchemaLoader:
         max_depth: int | None = None,
     ) -> None:
         self._config = config
+        self._model_compiler = SchemaModelCompiler()
         if schemas_dir is not None:
             self._schemas_dir = Path(schemas_dir).resolve()
         elif config is not None:
@@ -432,9 +368,13 @@ class SchemaLoader:
         definitions = dict(data.get("definitions", {}))
         definitions.update(data.get("$defs", {}))
 
+        description = data["description"]
+        if isinstance(description, str) and len(description) > 200:
+            logger.warning("Schema description for '%s' exceeds 200 characters", module_id)
+
         sd = SchemaDefinition(
             module_id=data.get("module_id", module_id),
-            description=data["description"],
+            description=description,
             input_schema=data["input_schema"],
             output_schema=data["output_schema"],
             error_schema=data.get("error_schema"),
@@ -446,6 +386,28 @@ class SchemaLoader:
         )
         self._schema_cache[module_id] = sd
         return sd
+
+    def get_schema(
+        self,
+        module_id: str,
+        native_input_schema: type[BaseModel] | None = None,
+        native_output_schema: type[BaseModel] | None = None,
+    ) -> tuple[ResolvedSchema, ResolvedSchema]:
+        """Resolve a complete native pair or YAML according to ``schema.strategy``."""
+        strategy = SchemaStrategy(
+            self._config.get("schema.strategy", "yaml_first") if self._config is not None else "yaml_first"
+        )
+        if native_input_schema is None or native_output_schema is None or strategy is SchemaStrategy.YAML_ONLY:
+            return self.resolve(self.load(module_id))
+        if strategy is SchemaStrategy.YAML_FIRST and (
+            module_id in self._schema_cache or self._resolver.module_file(module_id).exists()
+        ):
+            return self.resolve(self.load(module_id))
+
+        return (
+            ResolvedSchema(native_input_schema.model_json_schema(), native_input_schema, module_id, "input"),
+            ResolvedSchema(native_output_schema.model_json_schema(), native_output_schema, module_id, "output"),
+        )
 
     def resolve(self, schema_def: SchemaDefinition) -> tuple[ResolvedSchema, ResolvedSchema]:
         """Resolve all ``$ref`` pointers in *schema_def* and compile input/output models."""
@@ -497,8 +459,7 @@ class SchemaLoader:
         validate_source: bool = True,
     ) -> type[BaseModel]:
         """Generate a Pydantic ``BaseModel`` enforcing *json_schema*."""
-        _ = validate_source
-        return _generate_source_model(json_schema, model_name)
+        return self._model_compiler.generate_model(json_schema, model_name, validate_source=validate_source)
 
     def clear_cache(self) -> None:
         """Clear schema, content, and file caches."""

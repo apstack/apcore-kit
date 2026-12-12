@@ -23,7 +23,8 @@ def stage(destination: Path) -> None:
         shutil.copyfile(RUST / filename, destination / filename)
     for name in ("src", "tests", "examples"):
         shutil.copytree(RUST / name, destination / name, ignore=IGNORED)
-    shutil.copytree(ROOT / "conformance", destination / "conformance", ignore=IGNORED)
+    for name in ("conformance", "schemas"):
+        shutil.copytree(ROOT / name, destination / name, ignore=IGNORED)
 
     explorer = Path("assets/a2a/explorer/index.html")
     (destination / explorer).parent.mkdir(parents=True)

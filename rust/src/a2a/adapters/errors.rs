@@ -132,7 +132,7 @@ impl ErrorMapper {
                 code: CODE_INTERNAL_ERROR,
                 message: "Execution cancelled".to_string(),
             },
-            ApcoreErrorCode::CircuitBreakerOpen | ApcoreErrorCode::TaskLimitExceeded => {
+            ApcoreErrorCode::Official("CIRCUIT_BREAKER_OPEN") | ApcoreErrorCode::Official("TASK_LIMIT_EXCEEDED") => {
                 JsonRpcError {
                     code: CODE_INTERNAL_ERROR,
                     message: "Service temporarily unavailable".to_string(),
@@ -148,9 +148,9 @@ impl ErrorMapper {
                 code: CODE_INTERNAL_ERROR,
                 message: "Module is currently disabled".to_string(),
             },
-            ApcoreErrorCode::ConfigNamespaceDuplicate
-            | ApcoreErrorCode::ConfigMountError
-            | ApcoreErrorCode::ConfigBindError => JsonRpcError {
+            ApcoreErrorCode::Official("CONFIG_NAMESPACE_DUPLICATE")
+            | ApcoreErrorCode::Official("CONFIG_MOUNT_ERROR")
+            | ApcoreErrorCode::Official("CONFIG_BIND_ERROR") => JsonRpcError {
                 code: CODE_INTERNAL_ERROR,
                 message: "Configuration error".to_string(),
             },
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn test_config_error() {
-        let err = make_error(ApcoreErrorCode::ConfigNamespaceDuplicate, "dup");
+        let err = make_error(ApcoreErrorCode::Official("CONFIG_NAMESPACE_DUPLICATE"), "dup");
         let resp = ErrorMapper::to_jsonrpc_error(&err);
         assert_eq!(resp.code, CODE_INTERNAL_ERROR);
         assert_eq!(resp.message, "Configuration error");
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn test_circuit_breaker_open() {
-        let err = make_error(ApcoreErrorCode::CircuitBreakerOpen, "open");
+        let err = make_error(ApcoreErrorCode::Official("CIRCUIT_BREAKER_OPEN"), "open");
         let resp = ErrorMapper::to_jsonrpc_error(&err);
         assert_eq!(resp.code, CODE_INTERNAL_ERROR);
         assert_eq!(resp.message, "Service temporarily unavailable");
@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn test_task_limit_exceeded() {
-        let err = make_error(ApcoreErrorCode::TaskLimitExceeded, "too many");
+        let err = make_error(ApcoreErrorCode::Official("TASK_LIMIT_EXCEEDED"), "too many");
         let resp = ErrorMapper::to_jsonrpc_error(&err);
         assert_eq!(resp.code, CODE_INTERNAL_ERROR);
         assert_eq!(resp.message, "Service temporarily unavailable");

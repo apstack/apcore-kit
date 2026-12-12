@@ -13,8 +13,8 @@ use std::io::IsTerminal;
 /// `metadata`); the toolkit additionally needs `target` (set to ""),
 /// `version` (defaulted), and `display` (sourced from `metadata.display`
 /// when present).
-pub(crate) fn descriptor_to_scanned(m: &Value) -> crate::toolkit::ScannedModule {
-    use crate::toolkit::ScannedModule;
+pub(crate) fn descriptor_to_scanned(m: &Value) -> crate::surface_format::types::ScannedModule {
+    use crate::surface_format::types::ScannedModule;
 
     let module_id = extract_str(m, &["module_id", "id", "canonical_id", "name"]).to_string();
     let description = extract_str(m, &["description"]).to_string();
@@ -315,7 +315,7 @@ pub fn format_module_list_with_options(
             serde_json::to_string_pretty(&result).unwrap_or_else(|_| "[]".to_string())
         }
         "markdown" | "skill" => {
-            use crate::toolkit::{format_modules, FormatOutput, ModuleStyle};
+            use crate::surface_format::surface::{format_modules, FormatOutput, ModuleStyle};
             let style = if format == "skill" {
                 ModuleStyle::Skill
             } else {
@@ -492,7 +492,7 @@ pub fn format_module_detail(module: &Value, format: &str) -> String {
                 .unwrap_or_else(|_| "{}".to_string())
         }
         "markdown" | "skill" => {
-            use crate::toolkit::{
+            use crate::surface_format::surface::{
                 format_module as toolkit_format_module, FormatOutput, ModuleStyle,
             };
             let style = if format == "skill" {
@@ -553,7 +553,8 @@ fn apply_field_selection(result: &Value, fields: &str) -> Value {
 ///
 /// # Arguments
 /// * `result` — `serde_json::Value` (the `output` field from the executor response)
-/// * `format` — `"table"`, `"json"`, `"csv"`, `"yaml"`, or `"jsonl"`
+/// * `format` — `"table"`, `"json"`, `"csv"`, `"yaml"`, or `"jsonl"`.
+///   Without `cli-host`, YAML uses its JSON-compatible flow syntax.
 /// * `fields` — optional comma-separated dot-paths to select from the result
 pub fn format_exec_result(result: &Value, format: &str, fields: Option<&str>) -> String {
     use comfy_table::{ContentArrangement, Table};
@@ -577,7 +578,7 @@ pub fn format_exec_result(result: &Value, format: &str, fields: Option<&str>) ->
                 Some(rows) => {
                     // Trim trailing CRLF for compatibility with the existing
                     // caller convention (which appends its own newline).
-                    crate::toolkit::format_csv(&rows, false)
+                    crate::tabular::format_csv(&rows, false)
                         .trim_end_matches("\r\n")
                         .to_string()
                 }
@@ -585,6 +586,7 @@ pub fn format_exec_result(result: &Value, format: &str, fields: Option<&str>) ->
             }
         }
 
+        #[cfg(feature = "cli-host")]
         _ if format == "yaml" => serde_yaml_ng::to_string(&result)
             .map(|s| s.trim_end().to_string())
             .unwrap_or_else(|_| {
@@ -592,7 +594,7 @@ pub fn format_exec_result(result: &Value, format: &str, fields: Option<&str>) ->
             }),
 
         _ if format == "jsonl" => match rows_for_tabular(&result) {
-            Some(rows) => crate::toolkit::format_jsonl(&rows)
+            Some(rows) => crate::tabular::format_jsonl(&rows)
                 .trim_end_matches('\n')
                 .to_string(),
             None => serde_json::to_string(&result).unwrap_or_default(),
@@ -1174,7 +1176,7 @@ mod tests {
 
     #[test]
     fn test_format_module_list_markdown_matches_toolkit() {
-        use crate::toolkit::{format_modules, FormatOutput, ModuleStyle};
+        use crate::surface_format::surface::{format_modules, FormatOutput, ModuleStyle};
         let modules = vec![fixture_module()];
         let scanned: Vec<_> = modules.iter().map(descriptor_to_scanned).collect();
         let expected = match format_modules(&scanned, ModuleStyle::Markdown, None, true) {
@@ -1187,7 +1189,7 @@ mod tests {
 
     #[test]
     fn test_format_module_list_skill_matches_toolkit() {
-        use crate::toolkit::{format_modules, FormatOutput, ModuleStyle};
+        use crate::surface_format::surface::{format_modules, FormatOutput, ModuleStyle};
         let modules = vec![fixture_module()];
         let scanned: Vec<_> = modules.iter().map(descriptor_to_scanned).collect();
         let expected = match format_modules(&scanned, ModuleStyle::Skill, None, true) {
@@ -1200,7 +1202,9 @@ mod tests {
 
     #[test]
     fn test_format_module_detail_markdown_matches_toolkit() {
-        use crate::toolkit::{format_module as toolkit_fmt, FormatOutput, ModuleStyle};
+        use crate::surface_format::surface::{
+            format_module as toolkit_fmt, FormatOutput, ModuleStyle,
+        };
         let m = fixture_module();
         let scanned = descriptor_to_scanned(&m);
         let expected = match toolkit_fmt(&scanned, ModuleStyle::Markdown, true) {
@@ -1228,7 +1232,9 @@ mod tests {
 
     #[test]
     fn test_format_module_detail_skill_matches_toolkit() {
-        use crate::toolkit::{format_module as toolkit_fmt, FormatOutput, ModuleStyle};
+        use crate::surface_format::surface::{
+            format_module as toolkit_fmt, FormatOutput, ModuleStyle,
+        };
         let m = fixture_module();
         let scanned = descriptor_to_scanned(&m);
         let expected = match toolkit_fmt(&scanned, ModuleStyle::Skill, true) {

@@ -1,5 +1,4 @@
 import { ErrorCodes } from "apcore-js";
-import { buildCliContext } from "./acl-loader.js";
 import type { Executor } from "./cli.js";
 import { InvalidCliInputError, ModuleExecutionError, SchemaValidationError } from "./errors.js";
 import { getAuditLogger } from "./security/audit.js";
@@ -61,8 +60,9 @@ export async function executeStrictStream(
   moduleId: string,
   input: Record<string, unknown>,
   startTime: number,
+  context?: unknown,
 ): Promise<void> {
-  const stream = executor.streamWithCompletion?.(moduleId, input, buildCliContext());
+  const stream = executor.streamWithCompletion?.(moduleId, input, context);
   if (!stream) {
     throw new InvalidCliInputError("Strict streaming requires an Executor with stream completion support.");
   }
@@ -93,4 +93,25 @@ export async function executeStrictStream(
   if (failure) throw failure;
   if (writeOrIterationFailed) throw new ModuleExecutionError("Streaming output failed");
   getAuditLogger()?.logExecution(moduleId, input, "success", 0, Math.round(performance.now() - startTime));
+}
+
+export async function executeStream(
+  executor: Executor,
+  moduleId: string,
+  input: Record<string, unknown>,
+  context: unknown,
+  printResult: boolean,
+): Promise<void> {
+  const stream = executor.stream;
+  if (!stream) return;
+  const iterator = context === undefined
+    ? stream.call(executor, moduleId, input)
+    : stream.call(executor, moduleId, input, context);
+  let chunks = 0;
+  for await (const chunk of iterator) {
+    chunks++;
+    if (printResult) process.stdout.write(JSON.stringify(chunk) + "\n");
+    if (process.stderr.isTTY) process.stderr.write(`\rStreaming ${moduleId}... (${chunks} chunks)`);
+  }
+  if (process.stderr.isTTY) process.stderr.write("\n");
 }

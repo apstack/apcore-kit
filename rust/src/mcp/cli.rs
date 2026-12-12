@@ -153,6 +153,10 @@ pub struct CliArgs {
     #[arg(long, value_enum, default_value_t = Transport::Stdio)]
     pub transport: Transport,
 
+    /// Declare a stdio process exposed through a remote gateway.
+    #[arg(long, env = "APCORE_MCP_REMOTE_GATEWAY")]
+    pub remote_gateway: bool,
+
     /// Host address for HTTP-based transports.
     #[arg(long, default_value = "127.0.0.1")]
     pub host: String,
@@ -220,6 +224,14 @@ pub struct CliArgs {
     /// Require JWT authentication (use --no-jwt-require-auth to disable).
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
     pub jwt_require_auth: bool,
+
+    /// Kit ACL rules for governed HTTP serving.
+    #[arg(long, env = "APCORE_MCP_ACL_FILE")]
+    pub acl_file: Option<PathBuf>,
+
+    /// JSONL audit log for governed HTTP serving.
+    #[arg(long, env = "APCORE_MCP_AUDIT_FILE")]
+    pub audit_file: Option<PathBuf>,
 
     /// Comma-separated paths exempt from auth.
     #[arg(long)]
@@ -370,6 +382,24 @@ fn transport_to_str(t: &Transport) -> &'static str {
     }
 }
 
+fn load_http_governance(args: &CliArgs) -> Result<apcore::GovernedConfig, CliError> {
+    let acl_path = args.acl_file.as_ref().ok_or_else(|| {
+        CliError::StartupFailure("MCP HTTP serving requires --acl-file".into())
+    })?;
+    let audit_path = args.audit_file.as_ref().ok_or_else(|| {
+        CliError::StartupFailure("MCP HTTP serving requires --audit-file".into())
+    })?;
+    let acl = crate::config::ACL::load(acl_path)
+        .map_err(|err| CliError::StartupFailure(format!("could not load MCP ACL: {err}")))?;
+    let audit = crate::ops::JsonlAuditSink::open(audit_path)
+        .map_err(|err| CliError::StartupFailure(format!("could not open MCP audit log: {err}")))?;
+
+    let mut governed = apcore::GovernedConfig::default();
+    governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+    governed.audit_sink = Some(Arc::new(audit));
+    Ok(governed)
+}
+
 // ── run ───────────────────────────────────────────────────────────────
 
 /// Run the CLI application.
@@ -394,6 +424,33 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
 
     // Resolve JWT key (file > arg > env).
     let jwt_key = resolve_jwt_key(&args)?;
+    let algorithm = parse_jwt_algorithm(&args.jwt_algorithm);
+    let network_transport = args.transport != Transport::Stdio;
+    if network_transport {
+        let jwt_key = jwt_key.as_deref().filter(|key| !key.trim().is_empty());
+        if !args.jwt_require_auth || jwt_key.is_none() {
+            return Err(CliError::StartupFailure(
+                "MCP HTTP serving requires JWT verification and mandatory authentication".into(),
+            ));
+        }
+        let minimum = match algorithm {
+            jsonwebtoken::Algorithm::HS256 => 32,
+            jsonwebtoken::Algorithm::HS384 => 48,
+            jsonwebtoken::Algorithm::HS512 => 64,
+            _ => 0,
+        };
+        if jwt_key.is_some_and(|key| key.len() < minimum) {
+            return Err(CliError::StartupFailure(format!(
+                "{} requires a JWT verification key of at least {minimum} bytes",
+                args.jwt_algorithm
+            )));
+        }
+        if args.approval != ApprovalMode::Off || args.strategy.is_some() {
+            return Err(CliError::StartupFailure(
+                "legacy --approval and --strategy are available only for local stdio".into(),
+            ));
+        }
+    }
 
     // Build authenticator if a key was resolved.
     let authenticator = jwt_key.map(|key| {
@@ -401,7 +458,6 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
             "JWT authentication enabled (algorithm={})",
             args.jwt_algorithm
         ));
-        let algorithm = parse_jwt_algorithm(&args.jwt_algorithm);
         crate::mcp::auth::jwt::JWTAuthenticator::new(
             &key,
             Some(vec![algorithm]),
@@ -412,6 +468,16 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
             Some(args.jwt_require_auth),
         )
     });
+    let governed = if network_transport {
+        if !authenticator.as_ref().is_some_and(|auth| auth.has_verification_key()) {
+            return Err(CliError::StartupFailure(
+                "MCP HTTP serving requires a valid JWT verification key".into(),
+            ));
+        }
+        Some(load_http_governance(&args)?)
+    } else {
+        None
+    };
 
     // Parse exempt paths.
     let exempt_paths = args.exempt_paths.as_deref().map(parse_exempt_paths);
@@ -442,6 +508,9 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
 
     // An explicit --from-openapi takes precedence over Config Bus resolution.
     let mut builder = crate::mcp::APCoreMCPBuilder::default();
+    if let Some(governance) = governed {
+        builder = builder.governance(governance);
+    }
     if let Some(ref spec) = args.from_openapi {
         let base_registry = Arc::new(apcore::registry::registry::Registry::new());
         let mut headers = std::collections::HashMap::new();
@@ -483,6 +552,7 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
         .name(&args.name)
         .version(&version)
         .transport(transport_to_str(&args.transport))
+        .remote_gateway(args.remote_gateway)
         .host(&args.host)
         .port(args.port)
         .require_auth(args.jwt_require_auth);

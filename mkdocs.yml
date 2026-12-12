@@ -191,6 +191,14 @@ nav:
 - Reference:
   - Packages & Imports: reference/packages.md
   - Kit 0.3 Architecture Spec: spec/0.3-layer-architecture.md
+  - Configuration & Config Bus Spec: spec/config.md
+  - Event System Spec: spec/events.md
+  - Observability Spec: spec/observability.md
+  - Toolkit Discovery Spec: spec/toolkit-discovery.md
+  - Toolkit Binding Spec: spec/toolkit-bindings.md
+  - Runtime Spec: spec/runtime.md
+  - ACL Rule Engine: spec/acl-rule-engine.md
+  - System Modules: spec/system-modules.md
   - Cross-SDK Conformance: toolkit/reference/conformance.md
   - Troubleshooting & FAQ: troubleshooting.md
 - Migration:

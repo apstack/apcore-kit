@@ -1,12 +1,11 @@
-/** Real dependency fixture; run with node --import tsx tests/mcp/fixtures/stdio-noise.ts. */
-import { Executor, LoggingMiddleware, Registry } from "apcore-js";
-import { StdoutSubscriber } from "apcore-js/events";
-import { StdoutExporter, TracingMiddleware } from "apcore-js/observability";
+import { Registry } from "apcore-js";
+import { EventEmitter, LoggingMiddleware, attachEventEmitter } from "../../../src/runtime/index.js";
 import { DisplayResolver } from "../../../src/toolkit/index.js";
 import { serve } from "../../../src/mcp/index.js";
+import { governedStdioExecutor } from "./stdio-governed-executor.js";
 
 const registry = new Registry();
-registry.register("stdio_noise", {
+await registry.register("stdio_noise", {
   description: "Emit ordinary application and dependency diagnostics",
   inputSchema: { type: "object", properties: { fail: { type: "boolean" }, delay: { type: "boolean" } } },
   outputSchema: { type: "object" },
@@ -18,19 +17,21 @@ registry.register("stdio_noise", {
     console.log("application console.log");
     process.stdout.write("application stdout.write\n");
     new DisplayResolver().resolve([], { bindingData: { stdio_noise: {} } });
-    await new StdoutSubscriber("json").onEvent({
-      eventType: "stdio.event", moduleId: "stdio_noise", severity: "info",
-      timestamp: "2026-10-25T00:00:00Z", data: { marker: "core subscriber" },
-    } as never);
     if (inputs.fail) throw new Error("fixture tool failure");
     return { ok: true };
   },
-} as never);
-const executor = Executor.fromRegistry(registry);
-executor.use(new LoggingMiddleware());
-executor.use(new TracingMiddleware(new StdoutExporter()));
-await serve(executor as never, {
+});
+const executor = governedStdioExecutor(registry, "stdio_noise");
+executor.use(new LoggingMiddleware({ log: (_level, message) => console.log(message) }));
+const events = new EventEmitter();
+events.subscribe({ onEvent: (event) => { console.log("Core observation subscriber", JSON.stringify(event)); } });
+const detach = attachEventEmitter(events, { executor });
+await serve(executor, {
   transport: "stdio", async: false, dynamic: true,
   onStartup: () => { console.log("startup callback"); },
-  onShutdown: () => { console.log("shutdown callback"); },
+  onShutdown: async () => {
+    detach();
+    await events.shutdown();
+    console.log("shutdown callback");
+  },
 });

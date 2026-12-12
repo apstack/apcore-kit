@@ -5,7 +5,7 @@
  * subscriber factories, and duplicate event circuit breakers.
  */
 
-import type { ObservationEvent, Observer } from "apcore-js";
+import type { LifecycleCallbacks, ObservationEvent, Observer } from "apcore-js";
 
 export interface ApCoreEvent {
   readonly eventType: string;
@@ -114,6 +114,16 @@ export class EventEmitter {
   private _pending: Promise<void> = Promise.resolve();
   private _shutdown = false;
 
+  constructor(private readonly callbacks?: LifecycleCallbacks) {}
+
+  waitError(): Error | undefined {
+    return this.callbacks?.waitError([this]);
+  }
+
+  private _deliver<T>(callback: () => T): T {
+    return this.callbacks ? this.callbacks.run([this], callback) : callback();
+  }
+
   subscribe(subscriber: EventSubscriber): void {
     if (!subscriber || typeof subscriber.onEvent !== "function") {
       throw new TypeError("Subscriber must define an onEvent(event) method");
@@ -135,10 +145,14 @@ export class EventEmitter {
   }
 
   async flush(): Promise<void> {
+    const error = this.waitError();
+    if (error) throw error;
     await this._pending;
   }
 
   async shutdown(): Promise<void> {
+    const error = this.waitError();
+    if (error) throw error;
     this._shutdown = true;
     await this._pending;
   }
@@ -160,9 +174,9 @@ export class EventEmitter {
 
   private async _deliverSingleNoRetry(sub: EventSubscriber, event: ApCoreEvent): Promise<void> {
     try {
-      await sub.onEvent(event);
+      await this._deliver(() => sub.onEvent(event));
     } catch {
-      // DLQ delivery errors are discarded.
+      console.error("Subscriber %s failed to handle DLQ event %s; delivery discarded", sub.subscriberId, event.eventType);
     }
   }
 
@@ -173,7 +187,7 @@ export class EventEmitter {
 
     for (let attempt = 0; attempt < retry.maxAttempts; attempt++) {
       try {
-        await sub.onEvent(event);
+        await this._deliver(() => sub.onEvent(event));
         return;
       } catch (err) {
         lastError = err;
@@ -188,7 +202,7 @@ export class EventEmitter {
     await this._emitDlq(sub, event, lastError, attempts);
     if (typeof sub.onFailure === "function") {
       try {
-        await sub.onFailure(event, lastError, attempts);
+        await this._deliver(() => sub.onFailure!(event, lastError, attempts));
       } catch {
         // Isolate subscriber onFailure errors.
       }
@@ -241,7 +255,8 @@ const OBSERVATION_MAP: Readonly<Record<string, readonly [string, string]>> = Obj
   "registry.registered": ["apcore.registry.module_registered", "info"],
   "registry.unregister": ["apcore.registry.module_unregistered", "info"],
   "registry.unregistered": ["apcore.registry.module_unregistered", "info"],
-  "registry.replaced": ["apcore.module.reloaded", "info"],
+  "registry.module_load_failed": ["apcore.registry.module_load_failed", "error"],
+  "registry.module_drain_timed_out": ["apcore.registry.module_drain_timed_out", "warn"],
   "registry.disabled": ["apcore.module.disabled", "warn"],
   "registry.enabled": ["apcore.module.enabled", "info"],
   "executor.call_started": ["apcore.module.call.started", "info"],
@@ -251,6 +266,7 @@ const OBSERVATION_MAP: Readonly<Record<string, readonly [string, string]>> = Obj
   "executor.stream_started": ["apcore.module.stream.started", "info"],
   "executor.stream_completed": ["apcore.module.stream.completed", "info"],
   "executor.stream_failed": ["apcore.module.stream.failed", "error"],
+  "executor.stream_post_validation_failed": ["apcore.stream.post_validation_failed", "error"],
 });
 
 export function attachEventEmitter(
@@ -269,7 +285,7 @@ export function attachEventEmitter(
         eventType,
         moduleId: obs.moduleId,
         timestamp: new Date().toISOString(),
-        severity,
+        severity: obs.severity ?? severity,
         data: Object.freeze(payload),
       }),
     );

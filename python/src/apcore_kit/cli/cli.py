@@ -15,11 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 import click
 import jsonschema
-from apcore import ModuleError
+from apcore import Context, ModuleError
 
 from apcore_kit.cli.acl_loader import cli_context as _cli_acl_context
 from apcore_kit.cli.acl_loader import enforce_acl_for_unguarded_path as _enforce_acl_for_unguarded_path
-from apcore_kit.cli.approval import check_approval
+from apcore_kit.cli.acl_loader import get_cli_acl
+from apcore_kit.cli.approval import check_approval, has_matching_sandbox_acl, invocation_approval
 from apcore_kit.cli.builtin_group import RESERVED_GROUP_NAMES as RESERVED_GROUP_NAMES  # noqa: PLC0414
 from apcore_kit.cli.display_helpers import get_display as _get_display
 from apcore_kit.cli.exit import exit_with
@@ -34,6 +35,7 @@ from apcore_kit.cli.module_errors import (
     ErrorStream,
     InvalidCliInputError,
     ModuleErrorContext,
+    emit_audit_diagnostic,
     handle_module_error,
     resolve_exit_code,
 )
@@ -132,6 +134,7 @@ class _LazyGroup(click.Group):
         help_text_max_length: int = 1000,
         extensions_root: str | None = None,
         *,
+        host_config: bool = True,
         print_result: bool = True,
         on_result: Callable[[Any, str], None] | None = None,
         on_error: Callable[[ModuleErrorContext], None] | None = None,
@@ -146,6 +149,7 @@ class _LazyGroup(click.Group):
         self._executor = executor
         self._help_text_max_length = help_text_max_length
         self._extensions_root = extensions_root
+        self._host_config = host_config
         self._print_result = print_result
         self._on_result = on_result
         self._on_error = on_error
@@ -178,6 +182,7 @@ class _LazyGroup(click.Group):
             exit=self._exit,
             error_stream=self._error_stream,
             extra_input=self._extra_input,
+            host_config=self._host_config,
         )
         self._cmd_cache[cmd_name] = cmd
         return cmd
@@ -193,6 +198,7 @@ class LazyModuleGroup(click.Group):
         help_text_max_length: int = 1000,
         extensions_root: str | None = None,
         *,
+        host_config: bool = True,
         print_result: bool = True,
         on_result: Callable[[Any, str], None] | None = None,
         on_error: Callable[[ModuleErrorContext], None] | None = None,
@@ -207,6 +213,7 @@ class LazyModuleGroup(click.Group):
         self._executor = executor
         self._help_text_max_length = help_text_max_length
         self._extensions_root = extensions_root
+        self._host_config = host_config
         self._print_result = print_result
         self._on_result = on_result
         self._on_error = on_error
@@ -288,6 +295,7 @@ class LazyModuleGroup(click.Group):
             exit=self._exit,
             error_stream=self._error_stream,
             extra_input=self._extra_input,
+            host_config=self._host_config,
         )
         self._module_cache[cmd_name] = cmd
         return cmd
@@ -420,6 +428,7 @@ class GroupedModuleGroup(LazyModuleGroup):
                 extensions_root=self._extensions_root,
                 print_result=self._print_result,
                 on_result=self._on_result,
+                host_config=self._host_config,
                 name=cmd_name,
             )
             self._group_cache[cmd_name] = grp
@@ -443,6 +452,7 @@ class GroupedModuleGroup(LazyModuleGroup):
                 exit=self._exit,
                 error_stream=self._error_stream,
                 extra_input=self._extra_input,
+                host_config=self._host_config,
             )
             self._module_cache[cmd_name] = cmd
             return cmd
@@ -575,13 +585,20 @@ def _strict_stream_opener(
     return opener
 
 
+def _invocation_context(executor: Any, *, sandbox: bool) -> Context | None:
+    context = _cli_acl_context()
+    if not sandbox and getattr(executor, "is_governed", None) is True:
+        context = (context if context is not None else Context.create()).with_audit_diagnostic_capture()
+    return context
+
+
 def _run_strict_stream(
-    opener: Callable[..., Any], module_id: str, inputs: dict[str, Any], *, print_result: bool
+    opener: Callable[..., Any], module_id: str, inputs: dict[str, Any], context: Context | None, *, print_result: bool
 ) -> dict[str, Any]:
     """Emit each JSONL chunk and return only after successful completion."""
 
     async def run() -> dict[str, Any]:
-        async with aclosing(opener(module_id, inputs, _cli_acl_context())) as execution:
+        async with aclosing(opener(module_id, inputs, context)) as execution:
             async for chunk in execution.chunks:
                 if print_result:
                     click.echo(json.dumps(chunk, default=str))
@@ -602,6 +619,25 @@ def _run_strict_stream(
     return asyncio.run(run())
 
 
+def _run_stream(
+    executor: Any, module_id: str, inputs: dict[str, Any], context: Context | None, *, print_result: bool
+) -> None:
+    async def run() -> None:
+        stream = executor.stream(module_id, inputs, context) if context is not None else executor.stream(module_id, inputs)
+        chunks = 0
+        async for chunk in stream:
+            chunks += 1
+            if print_result:
+                click.echo(json.dumps(chunk, default=str))
+                sys.stdout.flush()
+            if sys.stderr.isatty():
+                click.echo(f"\rStreaming {module_id}... ({chunks} chunks)", err=True, nl=False)
+        if sys.stderr.isatty():
+            click.echo("", err=True)
+
+    asyncio.run(run())
+
+
 def build_module_command(
     module_def: ModuleDescriptor,
     executor: Executor,
@@ -609,6 +645,7 @@ def build_module_command(
     cmd_name: str | None = None,
     extensions_root: str | None = None,
     *,
+    host_config: bool = True,
     print_result: bool = True,
     on_result: Callable[[Any, str], None] | None = None,
     on_error: Callable[[ModuleErrorContext], None] | None = None,
@@ -723,10 +760,17 @@ def build_module_command(
         stream_flag = kwargs.pop("stream", False)
         strict_stream = kwargs.pop("strict_stream", False)
         strategy_name = kwargs.pop("strategy", None)
-        approval_timeout = kwargs.pop("approval_timeout", None) or 60
+        approval_timeout = kwargs.pop("approval_timeout", None)
+        governed = getattr(executor, "is_governed", None) is True
+
+        def invoke(call: Callable[..., Any], *args: Any, **options: Any) -> Any:
+            with invocation_approval(module_id, auto_approve=auto_approve, timeout=approval_timeout):
+                return call(*args, **options)
+
         approval_token = kwargs.pop("approval_token", None)
 
         merged: dict[str, Any] = {}
+        context: Context | None = None
         preflight_exit_code = None
         audit_start = time.monotonic()
         try:
@@ -743,7 +787,7 @@ def build_module_command(
             )
             # Decode property and document inputs with the same byte limit.
             merge_positionals(kwargs, positionals)
-            input_limit = resolve_input_limit(large_input, max_input_bytes)
+            input_limit = resolve_input_limit(large_input, max_input_bytes, host_config=host_config)
             structured, structured_defaults = extract_structured_flags(kwargs, schema_options, input_limit)
             merged = {**structured_defaults, **_merge_module_input(stdin_input, kwargs, input_limit), **structured}
 
@@ -797,7 +841,7 @@ def build_module_command(
                 return
 
             # 3. Validate against schema (if schema has properties)
-            if resolved_schema.get("properties"):
+            if (sandbox_flag or not governed) and resolved_schema.get("properties"):
                 try:
                     jsonschema.validate(merged, resolved_schema)
                 except jsonschema.ValidationError as ve:
@@ -820,24 +864,31 @@ def build_module_command(
             # twice costs nothing and executes nothing.
             _acl_approval = False
             if sandbox_flag:
+                if not host_config:
+                    raise InvalidCliInputError("--sandbox requires CLI host assembly")
+                if governed and not has_matching_sandbox_acl(executor, get_cli_acl()):
+                    raise InvalidCliInputError("--sandbox requires a CLI-owned governed Executor")
                 _acl_approval = _enforce_acl_for_unguarded_path(module_id, _cli_acl_context(), arguments=merged)
-            check_approval(
-                module_def,
-                auto_approve,
-                timeout=approval_timeout,
-                acl_requires_approval=_acl_approval,
-            )
+            if sandbox_flag or not governed:
+                check_approval(
+                    module_def,
+                    auto_approve,
+                    timeout=approval_timeout,
+                    acl_requires_approval=_acl_approval,
+                )
 
             # 5. Execute (optionally sandboxed)
+            context = _invocation_context(executor, sandbox=sandbox_flag)
 
             if strict_opener is not None:
-                result = _run_strict_stream(strict_opener, module_id, merged, print_result=print_result)
+                result = invoke(_run_strict_stream, strict_opener, module_id, merged, context, print_result=print_result)
                 if on_result is not None:
                     on_result(result, module_id)
-                audit_logger = get_audit_logger()
+                audit_logger = get_audit_logger() if host_config else None
                 if audit_logger is not None:
                     duration_ms = int((time.monotonic() - audit_start) * 1000)
                     audit_logger.log_execution(module_id, merged, "success", 0, duration_ms)
+                emit_audit_diagnostic(context.audit_diagnostic if context is not None else None)
                 return
 
             # -- Streaming execution --
@@ -856,42 +907,30 @@ def build_module_command(
 
                 if is_streaming and hasattr(executor, "stream"):
 
-                    async def _do_stream() -> None:
-                        chunks = 0
-                        async for chunk in executor.stream(module_id, merged):
-                            chunks += 1
-                            click.echo(json.dumps(chunk, default=str))
-                            sys.stdout.flush()
-                            if sys.stderr.isatty():
-                                click.echo(
-                                    f"\rStreaming {module_id}... ({chunks} chunks)",
-                                    err=True,
-                                    nl=False,
-                                )
-                        if sys.stderr.isatty():
-                            click.echo("", err=True)
-
-                    asyncio.run(_do_stream())
+                    invoke(_run_stream, executor, module_id, merged, context, print_result=print_result)
                     duration_ms = int((time.monotonic() - audit_start) * 1000)
-                    audit_logger = get_audit_logger()
+                    audit_logger = get_audit_logger() if host_config else None
                     if audit_logger is not None:
                         audit_logger.log_execution(module_id, merged, "success", 0, duration_ms)
+                    emit_audit_diagnostic(context.audit_diagnostic if context is not None else None)
                     return
                 # else: fall through to normal execution
 
             # -- Traced execution --
             if trace_flag and hasattr(executor, "call_with_trace"):
                 warn_if_acl_bypassed(strategy_name)
-                _acl_ctx = _cli_acl_context()
+                _acl_ctx = context
                 if _acl_ctx is not None:
-                    result, trace = executor.call_with_trace(
+                    result, trace = invoke(
+                        executor.call_with_trace,
                         module_id,
                         merged,
                         _acl_ctx,
                         strategy=strategy_name,
                     )
                 else:
-                    result, trace = executor.call_with_trace(
+                    result, trace = invoke(
+                        executor.call_with_trace,
                         module_id,
                         merged,
                         strategy=strategy_name,
@@ -947,18 +986,20 @@ def build_module_command(
 
                 # Audit after formatting — formatter raise will not produce a
                 # duplicate success+error pair
-                audit_logger = get_audit_logger()
+                audit_logger = get_audit_logger() if host_config else None
                 if audit_logger is not None:
                     audit_logger.log_execution(module_id, merged, "success", 0, duration_ms)
+                emit_audit_diagnostic(context.audit_diagnostic if context is not None else None)
                 return
 
             # -- Standard execution (with optional strategy) --
             sandbox = Sandbox(enabled=sandbox_flag).with_extensions_root(extensions_root)
-            _acl_ctx = _cli_acl_context()
+            _acl_ctx = context
             if strategy_name and hasattr(executor, "call_with_trace"):
                 warn_if_acl_bypassed(strategy_name)
                 if _acl_ctx is not None:
-                    result, _trace = executor.call_with_trace(
+                    result, _trace = invoke(
+                        executor.call_with_trace,
                         module_id,
                         merged,
                         _acl_ctx,
@@ -966,7 +1007,8 @@ def build_module_command(
                     )
                 else:
                     # Strategy requires call_with_trace to pass strategy param
-                    result, _trace = executor.call_with_trace(
+                    result, _trace = invoke(
+                        executor.call_with_trace,
                         module_id,
                         merged,
                         strategy=strategy_name,
@@ -983,7 +1025,7 @@ def build_module_command(
                         "using default pipeline.",
                         strategy_name,
                     )
-                result = sandbox.execute(module_id, merged, executor, _acl_ctx)
+                result = invoke(sandbox.execute, module_id, merged, executor, _acl_ctx)
             duration_ms = int((time.monotonic() - audit_start) * 1000)
 
             # 6. Format and print result (before audit so a formatter raise doesn't
@@ -994,23 +1036,26 @@ def build_module_command(
                 on_result(result, module_id)
 
             # 7. Audit log (success) — only reached if formatting did not raise
-            audit_logger = get_audit_logger()
+            audit_logger = get_audit_logger() if host_config else None
             if audit_logger is not None:
                 audit_logger.log_execution(module_id, merged, "success", 0, duration_ms)
+            emit_audit_diagnostic(context.audit_diagnostic if context is not None else None)
 
-        except KeyboardInterrupt:
-            click.echo("Execution cancelled.", err=True)
-            exit_with(130)
         except SystemExit:
             raise
-        except Exception as e:
+        except (Exception, KeyboardInterrupt) as e:
+            audit = context.audit_diagnostic if context is not None else None
+            if isinstance(e, KeyboardInterrupt) and audit is None:
+                click.echo("Execution cancelled.", err=True)
+                (exit or exit_with)(130)
+                raise SystemExit(130) from e
             # Audit log (error)
-            audit_logger = get_audit_logger()
+            audit_logger = get_audit_logger() if host_config else None
             if audit_logger is not None:
                 duration_ms = int((time.monotonic() - audit_start) * 1000)
                 try:
                     audit_logger.log_execution(
-                        module_id, merged, "error", resolve_exit_code(e, exit_codes), duration_ms
+                        module_id, merged, "error", resolve_exit_code(e, exit_codes, audit=audit), duration_ms
                     )
                 except Exception:
                     logger.debug("Failed to audit dispatch error for '%s'", module_id, exc_info=True)
@@ -1023,6 +1068,7 @@ def build_module_command(
                 exit_codes=exit_codes,
                 exit=exit,
                 error_stream="stderr" if strict_stream else error_stream,
+                audit=audit,
             )
         finally:
             if preflight_exit_code is not None:
@@ -1251,8 +1297,10 @@ def _read_module_input(
     cli_kwargs: dict[str, Any],
     large_input: bool = False,
     max_input_bytes: int | None = None,
+    *,
+    host_config: bool = True,
 ) -> dict[str, Any]:
-    return _merge_module_input(stdin_flag, cli_kwargs, resolve_input_limit(large_input, max_input_bytes))
+    return _merge_module_input(stdin_flag, cli_kwargs, resolve_input_limit(large_input, max_input_bytes, host_config=host_config))
 
 
 def _merge_module_input(

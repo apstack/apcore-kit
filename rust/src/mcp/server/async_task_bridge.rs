@@ -28,7 +28,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::runtime::{AsyncTaskManager, TaskInfo, TaskStatus};
+pub use crate::task_management::{
+    AsyncTaskManager, InMemoryTaskStore, TaskExecutor, TaskInfo, TaskStatus, TaskStore,
+};
 use apcore::executor::Executor as ApcoreExecutor;
 use apcore::registry::registry::Registry;
 use apcore::registry::ModuleDescriptor;
@@ -120,8 +122,13 @@ impl AsyncTaskBridge {
     ) -> Self {
         Self {
             manager: Arc::new(AsyncTaskManager::new(
-                Arc::clone(&executor) as Arc<dyn crate::runtime::TaskExecutor>,
-                max_concurrent,
+                Arc::clone(&executor) as Arc<dyn TaskExecutor>,
+                if max_concurrent == 0 {
+                    tokio::sync::Semaphore::MAX_PERMITS
+                } else {
+                    max_concurrent
+                },
+                max_tasks,
             )),
             executor,
             output_schemas: HashMap::new(),
@@ -250,7 +257,7 @@ impl AsyncTaskBridge {
             Value::Bool(true),
         );
         let mut owners = self.scoped_task_owners.write().await;
-        let task_id = self.manager.submit(module_id, inputs, Some(context))?;
+        let task_id = self.manager.submit(module_id, inputs, Some(context)).await?;
         if let Some(owner) = owner {
             if owners.len() >= self.task_capacity.saturating_mul(2) {
                 if let Ok(tasks) = self.manager.list_tasks(None) {
@@ -381,7 +388,7 @@ impl AsyncTaskBridge {
         &self,
         task_id: &str,
     ) -> Result<Option<TaskInfo>, apcore::errors::ModuleError> {
-        let Some(mut info) = self.manager.get_status(task_id) else {
+        let Some(mut info) = self.manager.get_status(task_id)? else {
             return Ok(None);
         };
         self.redact_task_result(&mut info);
@@ -432,7 +439,7 @@ impl AsyncTaskBridge {
     /// 0.31.0, D-81) — the cancellation OUTCOME is still the boolean;
     /// `Ok(false)` means an unknown or already-terminal task.
     pub async fn cancel(&self, task_id: &str) -> Result<bool, apcore::errors::ModuleError> {
-        let result = self.manager.cancel(task_id);
+        let result = self.manager.cancel(task_id).await;
         {
             let mut guard = self
                 .progress_tokens
@@ -447,7 +454,7 @@ impl AsyncTaskBridge {
                 .unwrap_or_else(|p| p.into_inner());
             guard.remove(task_id);
         }
-        Ok(result)
+        result
     }
 
     /// Cancel every task recorded under the given session key. Used by the
@@ -534,7 +541,7 @@ impl AsyncTaskBridge {
         let context = identity
             .cloned()
             .map_or_else(Context::anonymous, Context::new);
-        Ok(self.manager.get_status(task_id).filter(|task| {
+        Ok(self.manager.get_status_async(task_id).await?.filter(|task| {
             self.may_access_task(
                 task,
                 &context,

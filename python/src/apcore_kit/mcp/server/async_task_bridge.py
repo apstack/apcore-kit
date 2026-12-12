@@ -1,7 +1,7 @@
 """Async Task Bridge: route async-hinted module calls to apcore's AsyncTaskManager.
 
 Implements F-043 (``docs/features/async-task-bridge.md``): detects async-hinted
-modules at dispatch, routes them through :class:`apcore.async_task.AsyncTaskManager`,
+modules at dispatch, routes them through :class:`apcore_kit.runtime.async_task.AsyncTaskManager`,
 and registers four reserved meta-tools (``__apcore_task_*``) that MCP clients use
 to submit, poll, cancel, and list background tasks.
 
@@ -20,7 +20,8 @@ from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
 from apcore import Context, Identity
-from apcore.errors import ACLDeniedError, TaskLimitExceededError
+from apcore.errors import ACLDeniedError
+from apcore_kit.runtime.errors import TaskLimitExceededError
 from apcore.trace_context import TraceContext, TraceParent
 from mcp import types as mcp_types
 
@@ -28,6 +29,7 @@ from apcore_kit.runtime import AsyncTaskManager, InMemoryTaskStore, TaskInfo, Ta
 
 from apcore_kit.mcp.adapters.errors import ErrorMapper
 from apcore_kit.mcp.helpers import MCP_PROGRESS_KEY, _bind_core_progress
+from apcore_kit.mcp.server._audit import project_audit_metadata, request_idempotency_key
 
 logger = logging.getLogger(__name__)
 
@@ -424,7 +426,7 @@ class AsyncTaskBridge:
             if name == "__apcore_task_submit":
                 return await self._handle_submit_tool(args, resolve_descriptor, router_extra or {})
             if name == "__apcore_task_status":
-                return await self._handle_status_tool(args, identity)
+                return await self._handle_status_tool(args, identity, router_extra)
             if name == "__apcore_task_cancel":
                 return await self._handle_cancel_tool(args, identity)
             if name == "__apcore_task_list":
@@ -490,7 +492,7 @@ class AsyncTaskBridge:
         return self._text_response(envelope)
 
     async def _handle_status_tool(
-        self, args: dict[str, Any], identity: Identity | None
+        self, args: dict[str, Any], identity: Identity | None, response: dict[str, Any] | None = None
     ) -> tuple[list[dict[str, Any]], bool, str | None]:
         task_id = args.get("task_id")
         if not isinstance(task_id, str) or not task_id:
@@ -512,6 +514,7 @@ class AsyncTaskBridge:
             payload["result"] = result
         elif info.status == TaskStatus.FAILED:
             payload["error"] = info.error
+        project_audit_metadata(response, info.audit_diagnostic, info.audit_error_code)
         return self._text_response(payload)
 
     async def _handle_cancel_tool(
@@ -638,7 +641,10 @@ class AsyncTaskBridge:
             raw_tp = meta.get("traceparent")
             if isinstance(raw_tp, str):
                 trace_parent = TraceContext.extract({"traceparent": raw_tp})
-        return Context.create(data={}, identity=identity, trace_parent=trace_parent)
+        return Context.create(
+            data={}, identity=identity, trace_parent=trace_parent,
+            idempotency_key=request_idempotency_key(meta if isinstance(meta, dict) else None),
+        )
 
     def _text_response(
         self,

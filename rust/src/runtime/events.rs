@@ -3,18 +3,43 @@
 //! Retired in 0.3.0 (not included): webhook/file/stdout/filter subscribers,
 //! subscriber factories, and duplicate event circuit breakers.
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::runtime::{Handle, Runtime};
+use tokio::sync::Notify;
 
 use apcore::observer::{ObservationEvent, Observer};
 use apcore::registry::Registry;
 
 const DLQ_EVENT_TYPE: &str = "apcore.event.delivery_failed";
+
+static DELIVERY_RUNTIME: OnceLock<std::io::Result<Runtime>> = OnceLock::new();
+
+tokio::task_local! {
+    static CURRENT_EMITTER: usize;
+}
+
+fn delivery_runtime() -> std::io::Result<Handle> {
+    if let Ok(handle) = Handle::try_current() {
+        return Ok(handle);
+    }
+    match DELIVERY_RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("apcore-kit-events")
+            .enable_time()
+            .build()
+    }) {
+        Ok(runtime) => Ok(runtime.handle().clone()),
+        Err(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
+    }
+}
 
 /// Glob-dialect A25 matcher: `*` and `?` only; every other character is literal.
 #[must_use]
@@ -92,8 +117,9 @@ impl EventRetryConfig {
 
 #[async_trait]
 pub trait EventSubscriber: Send + Sync + std::fmt::Debug {
+    /// An explicit subscription ID. An empty ID requests an emitter-generated ID.
     fn subscriber_id(&self) -> &str {
-        "subscriber"
+        ""
     }
 
     fn subscriber_type(&self) -> &str {
@@ -111,10 +137,77 @@ pub trait EventSubscriber: Send + Sync + std::fmt::Debug {
     async fn on_event(&self, event: &ApCoreEvent) -> Result<(), String>;
 }
 
+#[derive(Debug)]
+struct RegisteredSubscriber {
+    handle: SubscriberHandle,
+    id: String,
+    subscriber: Arc<dyn EventSubscriber>,
+}
+
+impl RegisteredSubscriber {
+    async fn deliver_dlq(&self, event: &ApCoreEvent) {
+        if self.subscriber.on_event(event).await.is_err() {
+            tracing::error!(
+                subscriber_id = %self.id,
+                event_type = %event.event_type,
+                "Subscriber failed to handle DLQ event; delivery discarded",
+            );
+        }
+    }
+}
+
+/// Identifies a single subscription, including when IDs are shared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubscriberHandle(u64);
+
+static NEXT_SUBSCRIPTION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Default)]
+struct DeliveryState {
+    shutdown: bool,
+    active: usize,
+}
+
+#[derive(Debug, Default)]
+struct Deliveries {
+    state: Mutex<DeliveryState>,
+    completed: Notify,
+}
+
+impl Deliveries {
+    fn begin(self: &Arc<Self>) -> Option<DeliveryGuard> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.shutdown {
+            return None;
+        }
+        state.active += 1;
+        Some(DeliveryGuard(Arc::clone(self)))
+    }
+}
+
+struct DeliveryGuard(Arc<Deliveries>);
+
+impl Drop for DeliveryGuard {
+    fn drop(&mut self) {
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.active -= 1;
+        if state.active == 0 {
+            self.0.completed.notify_waiters();
+        }
+    }
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct EventEmitter {
-    subscribers: Arc<Mutex<Vec<Arc<dyn EventSubscriber>>>>,
-    shutdown: Arc<Mutex<bool>>,
+    subscribers: Arc<Mutex<Vec<Arc<RegisteredSubscriber>>>>,
+    deliveries: Arc<Deliveries>,
 }
 
 impl EventEmitter {
@@ -123,18 +216,54 @@ impl EventEmitter {
         Self::default()
     }
 
-    pub fn subscribe(&self, subscriber: Arc<dyn EventSubscriber>) {
-        self.subscribers
+    pub fn subscribe(&self, subscriber: Arc<dyn EventSubscriber>) -> SubscriberHandle {
+        let explicit_id = subscriber.subscriber_id();
+        let mut subscriptions = self
+            .subscribers
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(subscriber);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let id = if explicit_id.is_empty() {
+            subscriptions
+                .iter()
+                .find(|entry| Arc::ptr_eq(&entry.subscriber, &subscriber))
+                .map_or_else(
+                    || uuid::Uuid::new_v4().to_string(),
+                    |entry| entry.id.clone(),
+                )
+        } else {
+            explicit_id.to_owned()
+        };
+        let handle = SubscriberHandle(NEXT_SUBSCRIPTION.fetch_add(1, Ordering::Relaxed));
+        subscriptions.push(Arc::new(RegisteredSubscriber {
+            handle,
+            id,
+            subscriber,
+        }));
+        handle
     }
 
+    /// Remove one subscription by its registration handle.
+    pub fn unsubscribe_handle(&self, handle: SubscriberHandle) -> bool {
+        let removed = {
+            let mut subscriptions = self
+                .subscribers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            subscriptions
+                .iter()
+                .position(|sub| sub.handle == handle)
+                .map(|index| subscriptions.remove(index))
+        };
+        removed.is_some()
+    }
+
+    /// Stop accepting new events. Previously accepted deliveries can be flushed.
     pub fn shutdown(&self) {
-        *self
-            .shutdown
+        self.deliveries
+            .state
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .shutdown = true;
     }
 
     fn matches(sub: &dyn EventSubscriber, event_type: &str, is_dlq: bool) -> bool {
@@ -147,34 +276,46 @@ impl EventEmitter {
 
     /// Deliver `event` to all matching subscribers asynchronously with per-subscriber retry and DLQ.
     pub async fn emit_async(&self, event: ApCoreEvent) {
-        let is_shutdown = *self
-            .shutdown
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if is_shutdown {
+        let Some(_delivery) = self.deliveries.begin() else {
             return;
-        }
-        let snapshot: Vec<Arc<dyn EventSubscriber>> = self
-            .subscribers
+        };
+        CURRENT_EMITTER
+            .scope(
+                self.delivery_scope(),
+                self.deliver(event, self.subscriber_snapshot()),
+            )
+            .await;
+    }
+
+    fn subscriber_snapshot(&self) -> Vec<Arc<RegisteredSubscriber>> {
+        self.subscribers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+            .clone()
+    }
+
+    fn delivery_scope(&self) -> usize {
+        Arc::as_ptr(&self.deliveries) as usize
+    }
+
+    async fn deliver(&self, event: ApCoreEvent, snapshot: Vec<Arc<RegisteredSubscriber>>) {
         let is_dlq = event.event_type == DLQ_EVENT_TYPE;
 
         for sub in &snapshot {
-            if !Self::matches(sub.as_ref(), &event.event_type, is_dlq) {
+            let subscriber = sub.subscriber.as_ref();
+            if !Self::matches(subscriber, &event.event_type, is_dlq) {
                 continue;
             }
             if is_dlq {
-                let _ = sub.on_event(&event).await;
+                sub.deliver_dlq(&event).await;
                 continue;
             }
-            let retry = sub.retry_config();
+            let retry = subscriber.retry_config();
             let mut last_err = String::new();
             let mut attempts = 0usize;
             let mut delivered = false;
             for attempt in 0..retry.max_attempts.max(1) {
-                match sub.on_event(&event).await {
+                match subscriber.on_event(&event).await {
                     Ok(()) => {
                         delivered = true;
                         break;
@@ -199,8 +340,8 @@ impl EventEmitter {
                     timestamp: ts.clone(),
                     severity: "error".to_string(),
                     data: json!({
-                        "subscriber_type": sub.subscriber_type(),
-                        "subscriber_id": sub.subscriber_id(),
+                        "subscriber_type": subscriber.subscriber_type(),
+                        "subscriber_id": sub.id,
                         "original_event": {
                             "name": event.event_type,
                             "payload": event.data,
@@ -215,22 +356,78 @@ impl EventEmitter {
                     }),
                 };
                 for dlq_sub in &snapshot {
-                    if Self::matches(dlq_sub.as_ref(), DLQ_EVENT_TYPE, true) {
-                        let _ = dlq_sub.on_event(&dlq).await;
+                    if Self::matches(dlq_sub.subscriber.as_ref(), DLQ_EVENT_TYPE, true) {
+                        dlq_sub.deliver_dlq(&dlq).await;
                     }
                 }
             }
         }
     }
 
-    /// Fire-and-forget emit onto the active Tokio runtime when present.
+    /// Schedule an event for delivery, including from synchronous host callbacks.
     pub fn emit(&self, event: ApCoreEvent) {
-        let emitter = self.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                emitter.emit_async(event).await;
-            });
+        let snapshot = self.subscriber_snapshot();
+        if !snapshot.iter().any(|entry| {
+            Self::matches(
+                entry.subscriber.as_ref(),
+                &event.event_type,
+                event.event_type == DLQ_EVENT_TYPE,
+            )
+        }) {
+            return;
         }
+        let Some(delivery) = self.deliveries.begin() else {
+            return;
+        };
+        let runtime = match delivery_runtime() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                tracing::error!(%error, "Failed to initialize event delivery runtime");
+                return;
+            }
+        };
+        let emitter = self.clone();
+        runtime.spawn(CURRENT_EMITTER.scope(self.delivery_scope(), async move {
+            let _delivery = delivery;
+            emitter.deliver(event, snapshot).await;
+        }));
+    }
+
+    /// Wait for delivery to finish. Returns false when the timeout elapses.
+    /// A zero timeout waits indefinitely.
+    pub async fn flush(&self, timeout_ms: u64) -> bool {
+        // A subscriber cannot wait on its own delivery.
+        if CURRENT_EMITTER
+            .try_with(|id| *id == self.delivery_scope())
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        let wait = async {
+            loop {
+                let pending = self.deliveries.completed.notified();
+                tokio::pin!(pending);
+                pending.as_mut().enable();
+                if self
+                    .deliveries
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .active
+                    == 0
+                {
+                    return;
+                }
+                pending.await;
+            }
+        };
+        if timeout_ms == 0 {
+            wait.await;
+            return true;
+        }
+        tokio::time::timeout(Duration::from_millis(timeout_ms), wait)
+            .await
+            .is_ok()
     }
 }
 
@@ -242,7 +439,6 @@ fn map_observation(obs: &ObservationEvent) -> (String, &'static str) {
         "registry.unregister" | "registry.unregistered" => {
             ("apcore.registry.module_unregistered".into(), "info")
         }
-        "registry.replaced" => ("apcore.module.reloaded".into(), "info"),
         "registry.disabled" => ("apcore.module.disabled".into(), "warn"),
         "registry.enabled" => ("apcore.module.enabled".into(), "info"),
         "executor.call_started" => ("apcore.module.call.started".into(), "info"),
@@ -272,7 +468,7 @@ pub fn attach_registry_observer(registry: &Registry, emitter: EventEmitter) -> u
             event_type,
             module_id: obs.module_id.clone(),
             timestamp: Utc::now().to_rfc3339(),
-            severity: severity.to_string(),
+            severity: obs.severity.as_deref().unwrap_or(severity).to_string(),
             data: payload,
         });
     });
@@ -297,7 +493,7 @@ pub fn attach_executor_observer(
             event_type,
             module_id: obs.module_id.clone(),
             timestamp: Utc::now().to_rfc3339(),
-            severity: severity.to_string(),
+            severity: obs.severity.as_deref().unwrap_or(severity).to_string(),
             data: payload,
         });
     });

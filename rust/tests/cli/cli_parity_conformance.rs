@@ -7,9 +7,7 @@ use std::process::Command;
 const EXTENSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/cli/extensions");
 
 fn fixture() -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
+    let path = PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
         .join("conformance/cli/fixtures/cli_parity.json");
     serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("parse")
 }

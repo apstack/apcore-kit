@@ -10,7 +10,6 @@ const localApcoreAliases = localApcoreDir
       { find: /^apcore-js\/core$/, replacement: path.resolve(localApcoreDir, "dist/core.js") },
       { find: /^apcore-js\/perception$/, replacement: path.resolve(localApcoreDir, "dist/perception/index.js") },
       { find: /^apcore-js\/context-keys$/, replacement: path.resolve(localApcoreDir, "dist/context-keys.js") },
-      { find: /^apcore-js\/full$/, replacement: path.resolve(localApcoreDir, "dist/full.js") },
     ]
   : [];
 
@@ -22,7 +21,7 @@ export default defineConfig({
       { find: /^apcore-kit\/toolkit\/browser$/, replacement: entry("toolkit/browser") },
       { find: /^apcore-kit\/mcp\/openai$/, replacement: fileURLToPath(new URL("./src/mcp/openai.ts", import.meta.url)) },
       { find: /^apcore-kit\/core$/, replacement: entry("core") },
-      ...["context-keys"].map(
+      ...["context-keys", "perception"].map(
         (name) => ({
           find: new RegExp(`^apcore-kit/core/${name}$`),
           replacement: entry(`core/${name}`),

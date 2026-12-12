@@ -82,7 +82,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import * as fs from 'node:fs';
 
-import { Config, RedactionConfig, redactSensitive } from "apcore-js/full";
+import { redactSensitive } from "apcore-js";
+import { Config } from "apcore-kit/config";
+import { RedactionConfig } from "apcore-kit/ops";
 import { fixturePath } from "./fixtures.js";
 
 // ---------------------------------------------------------------------------
@@ -171,8 +173,8 @@ function constructedFor(tc: RedactionCase): RedactionConfig {
     return RedactionConfig.default();
   }
   return new RedactionConfig({
-    fieldPatterns: [...sensitiveKeys],
-    valuePatterns: rc.regex_patterns.map((p) => new RegExp(p, 'i')),
+    sensitiveKeys,
+    regexPatterns: rc.regex_patterns,
     replacement: rc.replacement,
   });
 }
@@ -297,8 +299,9 @@ async function freshSdk(): Promise<{
   RedactionConfig: typeof RedactionConfig;
 }> {
   vi.resetModules();
-  const sdk = await import("apcore-js/full");
-  return { Config: sdk.Config, RedactionConfig: sdk.RedactionConfig };
+  const { Config } = await import("apcore-kit/config");
+  const { RedactionConfig } = await import("apcore-kit/ops");
+  return { Config, RedactionConfig };
 }
 
 const behaviourCases = fixture.test_cases.filter((c) => c.redaction_config !== undefined);

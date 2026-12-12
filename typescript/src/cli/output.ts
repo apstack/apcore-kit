@@ -4,8 +4,8 @@
  * Protocol spec: Output formatting (FE-08 / FE-09 enhanced)
  */
 
-import yaml from "js-yaml";
-import { formatCsv, formatJsonl } from "../toolkit/index.js";
+import { loadYamlParser } from "../internal/optional-yaml.js";
+import { formatCsv, formatJsonl } from "../internal/surface-format/tabular.js";
 import { EXIT_CODES } from "./errors.js";
 import type { ModuleDescriptor, PreflightResult } from "./cli.js";
 import { getCliDescriptions } from "./display-helpers.js";
@@ -20,7 +20,7 @@ import { padTerminalText, terminalColumns, terminalWidth, wrapTerminalText } fro
  */
 function descriptorToScanned(
   m: ModuleDescriptor,
-): import("../toolkit/index.js").ScannedModule {
+): import("../toolkit/types.js").ScannedModule {
   const metadata = (m.metadata ?? {}) as Record<string, unknown>;
   const display = (metadata["display"] ?? null) as
     | Record<string, unknown>
@@ -34,7 +34,7 @@ function descriptorToScanned(
     target: "",
     version: "1.0.0",
     annotations:
-      (m.annotations as unknown as import("../toolkit/index.js").ScannedModule["annotations"]) ??
+      (m.annotations as unknown as import("../toolkit/types.js").ScannedModule["annotations"]) ??
       null,
     documentation: null,
     suggestedAlias: null,
@@ -229,12 +229,12 @@ export async function formatModuleList(
       // Delegate to apcore-toolkit for byte-equivalent cross-SDK output.
       if (result.length > 0) process.stdout.write(formatCsv(result));
     } else if (format === "yaml") {
-      process.stdout.write(yaml.dump(result, { lineWidth: -1 }));
+      process.stdout.write(loadYamlParser("apcore-kit/cli").dump(result, { lineWidth: -1 }));
     } else if (format === "jsonl") {
       if (result.length > 0) process.stdout.write(formatJsonl(result));
     }
   } else if (format === "markdown" || format === "skill") {
-    const toolkit = await import("../toolkit/index.js");
+    const toolkit = await import("../internal/surface-format/surface.js");
     const scanned = modules.map(descriptorToScanned);
     process.stdout.write(
       (toolkit.formatModules(scanned, { style: format, display: true }) as string) + "\n",
@@ -354,12 +354,12 @@ export async function formatModuleDetail(
     } else if (format === "csv") {
       process.stdout.write(formatCsv([result]));
     } else if (format === "yaml") {
-      process.stdout.write(yaml.dump(result, { lineWidth: -1 }));
+      process.stdout.write(loadYamlParser("apcore-kit/cli").dump(result, { lineWidth: -1 }));
     } else if (format === "jsonl") {
       process.stdout.write(formatJsonl([result]));
     }
   } else if (format === "markdown" || format === "skill") {
-    const toolkit = await import("../toolkit/index.js");
+    const toolkit = await import("../internal/surface-format/surface.js");
     process.stdout.write(
       (toolkit.formatModule(descriptorToScanned(moduleDef), { style: format, display: true }) as string) + "\n",
     );
@@ -433,7 +433,7 @@ export function formatExecResult(
   } else if (effective === "yaml") {
     // Use js-yaml to produce spec-conformant output for values containing
     // special YAML characters (':', leading '-', '@', '#', CR/LF, etc.).
-    process.stdout.write(yaml.dump(effective_result, { lineWidth: -1 }));
+    process.stdout.write(loadYamlParser("apcore-kit/cli").dump(effective_result, { lineWidth: -1 }));
   } else if (effective === "jsonl") {
     const rows = toRowsForTabular(effective_result);
     if (rows !== null) {

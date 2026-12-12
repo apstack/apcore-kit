@@ -9,7 +9,10 @@ from types import SimpleNamespace
 from typing import Annotated
 
 import pytest
-from apcore import APCore, Executor, Identity, Middleware, ModuleAnnotations, Registry
+from apcore import APCore, APCoreOptions, Executor, Identity, Middleware, ModuleAnnotations, Registry
+from apcore.audit import InMemoryAuditSink
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.decorator import module
 from apcore.policy import PolicyEvaluationRequest, PolicyVerdict
 from pydantic import BaseModel, Field
 from starlette.testclient import TestClient
@@ -25,6 +28,13 @@ _ALLOWED_URL = "https://downloads.example.test/signed?id=token"
 class _Result(BaseModel):
     artifact: Annotated[str, Field(min_length=4, json_schema_extra={"x-a2a-artifact": True})]
     sensitive: Annotated[str, Field(json_schema_extra={"x-a2a-artifact": True, "x-sensitive": True})]
+
+
+def _governed_core() -> APCore:
+    return APCore(options=APCoreOptions(
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+    ))
 
 
 def test_reference_assertion_never_falls_back_to_a_legacy_link() -> None:
@@ -95,7 +105,7 @@ def _call(app: TestClient, principal: str = "alice") -> list[dict]:
 
 
 def test_slow_optional_resolver_preserves_completed_result() -> None:
-    core = APCore()
+    core = _governed_core()
     resolved = []
 
     @core.module(_SKILL, tags=["artifact"])
@@ -152,10 +162,11 @@ async def test_links_expiring_during_resolution_are_omitted(monkeypatch: pytest.
 def test_link_uses_governed_final_output_and_current_identity(
     enabled: bool, final_artifact: str, expect_resolver: bool
 ) -> None:
-    core = APCore()
+    registry = Registry()
+    executor = Executor(registry)
     observed: list[tuple[str, str]] = []
 
-    @core.module(_SKILL, tags=["artifact"])
+    @module(id=_SKILL, tags=["artifact"], registry=registry)
     def download() -> _Result:
         return _Result(artifact="initial", sensitive="private")
 
@@ -164,7 +175,7 @@ def test_link_uses_governed_final_output_and_current_identity(
             context.identity.attrs["authenticated"] = False
             return {**output, "artifact": final_artifact}
 
-    core.use(FinalOutput())
+    executor.use(FinalOutput())
 
     async def resolve(artifact_id: str, identity: Identity) -> HostedArtifact | None:
         assert identity.attrs["authenticated"] is True
@@ -175,8 +186,8 @@ def test_link_uses_governed_final_output_and_current_identity(
 
     policy = ArtifactLinkPolicy(resolve, {"downloads.example.test"}) if enabled else None
     app, _ = A2AServerFactory().create(
-        core.registry,
-        core.executor,
+        registry,
+        executor,
         name="Test",
         description="d",
         version="1",
@@ -197,21 +208,22 @@ def test_link_uses_governed_final_output_and_current_identity(
 
 @pytest.mark.parametrize("omitted", ["acl_check", "approval_gate"])
 def test_link_requires_the_core_acl_and_approval_steps(omitted: str) -> None:
-    core = APCore()
+    registry = Registry()
+    executor = Executor(registry)
 
-    @core.module(_SKILL, tags=["artifact"])
+    @module(id=_SKILL, tags=["artifact"], registry=registry)
     def download() -> _Result:
         return _Result(artifact="download_1", sensitive="private")
 
-    core.executor.current_strategy.remove(omitted)
+    executor.current_strategy.remove(omitted)
     seen: list[str] = []
 
     async def resolve(artifact_id: str, _: Identity) -> None:
         seen.append(artifact_id)
 
     app, _ = A2AServerFactory().create(
-        core.registry,
-        core.executor,
+        registry,
+        executor,
         name="Test",
         description="d",
         version="1",
@@ -232,9 +244,10 @@ def test_link_allows_the_core_post_validation_policy_step() -> None:
             evaluations.append(request.module_id)
             return PolicyVerdict("allow")
 
-    core = APCore(executor=Executor(Registry(), policy_evaluator=Allow()))
+    registry = Registry()
+    executor = Executor(registry, policy_evaluator=Allow())
 
-    @core.module(_SKILL, tags=["artifact"])
+    @module(id=_SKILL, tags=["artifact"], registry=registry)
     def download() -> _Result:
         return _Result(artifact="download_1", sensitive="private")
 
@@ -242,8 +255,8 @@ def test_link_allows_the_core_post_validation_policy_step() -> None:
         return HostedArtifact(_ALLOWED_URL, "report.txt", "text/plain", 4, time.time() + 30)
 
     app, _ = A2AServerFactory().create(
-        core.registry,
-        core.executor,
+        registry,
+        executor,
         name="Test",
         description="d",
         version="1",
@@ -267,7 +280,7 @@ def test_link_allows_the_core_post_validation_policy_step() -> None:
     ],
 )
 def test_unsafe_or_expired_download_is_omitted(override: dict) -> None:
-    core = APCore()
+    core = _governed_core()
 
     @core.module(_SKILL, tags=["artifact"])
     def download() -> _Result:
@@ -293,10 +306,11 @@ def test_unsafe_or_expired_download_is_omitted(override: dict) -> None:
 
 
 def test_recovered_output_does_not_publish_a_link() -> None:
-    core = APCore()
+    registry = Registry()
+    executor = Executor(registry)
     observed: list[str] = []
 
-    @core.module(_SKILL, tags=["artifact"])
+    @module(id=_SKILL, tags=["artifact"], registry=registry)
     def download() -> _Result:
         raise ValueError("no result")
 
@@ -304,15 +318,15 @@ def test_recovered_output_does_not_publish_a_link() -> None:
         def on_error(self, module_id, inputs, error, context):
             return {"artifact": "recovered"}
 
-    core.use(Recover())
+    executor.use(Recover())
 
     async def resolve(artifact_id: str, identity: Identity) -> HostedArtifact | None:
         observed.append(artifact_id)
         return HostedArtifact(_ALLOWED_URL, "report.txt", "text/plain", 4, time.time() + 30)
 
     app, _ = A2AServerFactory().create(
-        core.registry,
-        core.executor,
+        registry,
+        executor,
         name="Test",
         description="d",
         version="1",
@@ -326,7 +340,7 @@ def test_recovered_output_does_not_publish_a_link() -> None:
 
 
 def test_native_stream_chunks_remain_data_parts_only() -> None:
-    core = APCore()
+    core = _governed_core()
 
     class Stream:
         description = "Stream short data fragments"

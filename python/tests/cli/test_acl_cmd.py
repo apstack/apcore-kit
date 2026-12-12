@@ -616,10 +616,9 @@ class TestIdentityFlagsReachDispatch:
         registry = Registry()
         fm = _db_wipe.apcore_module
         registry.register(fm.module_id, fm)
-        executor = Executor(registry)
         path = tmp_path / "acl.yaml"
         path.write_text(_ROLE_GATED, encoding="utf-8")
-        return create_cli(registry=registry, executor=executor, acl=str(path), apcli=True)
+        return create_cli(registry=registry, acl=str(path), apcli=True)
 
     def test_role_flag_satisfies_the_condition(self, role_gated_cli):
         result = CliRunner().invoke(
@@ -692,7 +691,7 @@ class TestSandboxPathIsAclGated:
         registry.register(fm.module_id, fm)
         path = tmp_path / "acl.yaml"
         path.write_text(body, encoding="utf-8")
-        return create_cli(registry=registry, executor=Executor(registry), acl=str(path), apcli=True)
+        return create_cli(registry=registry, acl=str(path), apcli=True)
 
     @staticmethod
     def _spy_spawn(monkeypatch):
@@ -865,7 +864,7 @@ class TestDelegatedGateAlwaysSuppliesContext:
         registry.register(fm.module_id, fm)
         path = tmp_path / "acl.yaml"
         path.write_text(body, encoding="utf-8")
-        return create_cli(registry=registry, executor=Executor(registry), acl=str(path), apcli=True)
+        return create_cli(registry=registry, acl=str(path), apcli=True)
 
     def test_conditional_deny_fires_on_the_sandboxed_path(self, tmp_path, monkeypatch):
         """The case this requirement exists for.

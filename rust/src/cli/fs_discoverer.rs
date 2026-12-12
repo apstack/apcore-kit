@@ -4,30 +4,28 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use async_trait::async_trait;
 
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{Module, ModuleAnnotations};
-use apcore::registry::registry::{DiscoveredModule, Discoverer, ModuleDescriptor};
+use apcore::registry::registry::ModuleDescriptor;
+use apcore::Registry;
+use crate::toolkit::discovery::{DiscoveredModule, Discoverer};
 
-/// Placeholder `Module` carried in `DiscoveredModule.module` for subprocess-based
-/// modules discovered on the filesystem. It holds the module's schemas so the
-/// registry can report them for validation and description, but `execute()`
-/// intentionally fails — actual invocation goes through the subprocess dispatch
-/// path in `main.rs` which resolves the executable via
-/// [`FsDiscoverer::executables_snapshot`].
-struct SubprocessPlaceholderModule {
+/// Filesystem module that can run a discovered executable inside the Core invocation.
+struct FilesystemModule {
     module_id: String,
     input_schema: serde_json::Value,
     output_schema: serde_json::Value,
     description: String,
+    annotations: ModuleAnnotations,
+    executable: Option<PathBuf>,
 }
 
 #[async_trait]
-impl Module for SubprocessPlaceholderModule {
+impl Module for FilesystemModule {
     fn description(&self) -> &str {
         &self.description
     }
@@ -40,11 +38,20 @@ impl Module for SubprocessPlaceholderModule {
         self.output_schema.clone()
     }
 
+    fn annotations(&self) -> ModuleAnnotations {
+        self.annotations.clone()
+    }
+
     async fn execute(
         &self,
-        _inputs: serde_json::Value,
+        inputs: serde_json::Value,
         _ctx: &Context<serde_json::Value>,
     ) -> Result<serde_json::Value, ModuleError> {
+        if let Some(path) = &self.executable {
+            return crate::cli::cli::execute_script(path, &inputs)
+                .await
+                .map_err(|message| ModuleError::new(ErrorCode::ModuleExecuteError, message));
+        }
         Err(ModuleError::new(
             ErrorCode::ModuleExecuteError,
             format!(
@@ -71,6 +78,8 @@ struct ModuleJson {
     input_schema: serde_json::Value,
     #[serde(default = "default_schema")]
     output_schema: serde_json::Value,
+    #[serde(default)]
+    annotations: Option<ModuleAnnotations>,
     /// Optional relative path to an executable script (e.g. "run.sh").
     #[serde(default)]
     executable: Option<String>,
@@ -88,6 +97,7 @@ pub struct FsDiscoverer {
     root: PathBuf,
     /// Map of module name to resolved executable path (built during discovery).
     executables: std::sync::Mutex<HashMap<String, PathBuf>>,
+    subprocess_execution: bool,
 }
 
 impl FsDiscoverer {
@@ -96,7 +106,14 @@ impl FsDiscoverer {
         Self {
             root: root.into(),
             executables: std::sync::Mutex::new(HashMap::new()),
+            subprocess_execution: false,
         }
+    }
+
+    /// Register vetted executables as Core modules. The host supplies the governed executor.
+    pub fn with_subprocess_execution(mut self) -> Self {
+        self.subprocess_execution = true;
+        self
     }
 
     /// Return the resolved executable path for a module, if one was declared.
@@ -165,6 +182,23 @@ impl FsDiscoverer {
     }
 }
 
+impl FsDiscoverer {
+    /// Discover and register into a Core registry through Kit's own contract.
+    pub async fn register_into(
+        &self,
+        registry: &Registry,
+        roots: &[String],
+    ) -> Result<usize, ModuleError> {
+        let entries = self.discover(roots).await?;
+        let mut count = 0usize;
+        for entry in entries {
+            registry.register(&entry.name, entry.module, entry.descriptor)?;
+            count += 1;
+        }
+        Ok(count)
+    }
+}
+
 #[async_trait]
 impl Discoverer for FsDiscoverer {
     async fn discover(&self, _roots: &[String]) -> Result<Vec<DiscoveredModule>, ModuleError> {
@@ -203,6 +237,7 @@ impl Discoverer for FsDiscoverer {
 
             // Resolve executable path relative to module.json directory.
             // Security: validate the resolved path stays within the extensions root.
+            let mut executable = None;
             if let Some(ref exec_rel) = mj.executable {
                 if let Some(parent) = path.parent() {
                     let exec_path = parent.join(exec_rel);
@@ -218,6 +253,9 @@ impl Discoverer for FsDiscoverer {
                         };
                         if safe {
                             let exec_canon = exec_canon_res.unwrap();
+                            if self.subprocess_execution {
+                                executable = Some(exec_canon.clone());
+                            }
                             match self.executables.lock() {
                                 Ok(mut map) => {
                                     map.insert(mj.name.clone(), exec_canon);
@@ -240,6 +278,7 @@ impl Discoverer for FsDiscoverer {
             }
 
             let module_id = mj.name.clone();
+            let annotations = mj.annotations.unwrap_or_default();
             let descriptor = ModuleDescriptor {
                 module_id: module_id.clone(),
                 name: None,
@@ -249,7 +288,7 @@ impl Discoverer for FsDiscoverer {
                 output_schema: mj.output_schema.clone(),
                 version: "1.0.0".to_string(),
                 tags: mj.tags,
-                annotations: Some(ModuleAnnotations::default()),
+                annotations: Some(annotations.clone()),
                 examples: vec![],
                 metadata: HashMap::new(),
                 display: None,
@@ -258,11 +297,13 @@ impl Discoverer for FsDiscoverer {
                 enabled: true,
             };
 
-            let module: Arc<dyn Module> = Arc::new(SubprocessPlaceholderModule {
+            let module: Box<dyn Module> = Box::new(FilesystemModule {
                 module_id: module_id.clone(),
                 input_schema: mj.input_schema,
                 output_schema: mj.output_schema,
                 description: mj.description,
+                annotations,
+                executable,
             });
 
             modules.push(DiscoveredModule {
@@ -403,7 +444,7 @@ mod tests {
 
         let discoverer = FsDiscoverer::new(tmp.path());
         let registry = apcore::Registry::new();
-        let count = registry.discover(&discoverer).await.unwrap();
+        let count = discoverer.register_into(&registry, &[]).await.unwrap();
 
         assert_eq!(count, 1);
         assert!(registry.get_definition("math.add").ok().flatten().is_some());

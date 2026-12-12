@@ -10,14 +10,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import anyio
 import mcp_types as types
 from apcore import Context, Executor, Registry
-from apcore.acl import ACL, ACLRule
-from apcore.approval import AlwaysDenyHandler, AutoApproveHandler
-from apcore.config import Config
+from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.audit import InMemoryAuditSink
 from apcore.context import Identity
 from apcore.errors import ModuleError
-from apcore.sys_modules.audit import InMemoryAuditStore
-from apcore.sys_modules.control import ToggleState
-from apcore.sys_modules.registration import register_sys_modules
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule, Config
+from apcore_kit.ops import InMemoryAuditStore, ToggleState, register_ops_modules
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -177,29 +175,30 @@ async def serve(args: argparse.Namespace) -> None:
             conditions={"roles": ["operator"]},
         ),
     ]
-    approval = {"missing": None, "deny": AlwaysDenyHandler(), "allow": AutoApproveHandler()}
-    config = Config(
-        data={
-            "sys_modules": {"enabled": not args.disable_management, "events": {"enabled": args.enable_control}},
-        }
-    )
+    approval = {
+        "missing": None,
+        "deny": InMemoryGovernedApprovalHandler(default_decision="rejected"),
+        "allow": InMemoryGovernedApprovalHandler(default_decision="approved"),
+    }
     registry = Registry()
-    toggle_state = ToggleState()
+    authorizer = ACLAuthorizer(ACL(rules=rules, default_effect="deny"))
     executor = Executor(
         registry=registry,
-        acl=ACL(rules=rules, default_effect="deny"),
-        config=config,
-        approval_handler=approval[args.demo_approval],
-        toggle_state=toggle_state,
+        governed=True,
+        authorizer=authorizer,
+        audit_sink=InMemoryAuditSink(),
+        governed_approval_handler=approval[args.demo_approval],
     )
-    register_sys_modules(
-        registry=registry,
-        executor=executor,
-        config=config,
-        fail_on_error=True,
-        audit_store=InMemoryAuditStore(),
-        toggle_state=toggle_state,
-    )
+    if not args.disable_management:
+        register_ops_modules(
+            registry,
+            config=Config(),
+            authorizer=authorizer,
+            fail_on_error=True,
+            audit_store=InMemoryAuditStore(),
+            toggle_state=ToggleState(),
+            include_control=args.enable_control,
+        )
     server = management_server(executor, identity, advertise_extension=args.advertise_management)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())

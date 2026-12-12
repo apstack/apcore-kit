@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { Config, SchemaLoader } from "apcore-js/full";
+import { Config } from "apcore-kit/config";
+import { SchemaLoader } from "apcore-kit/toolkit";
 import { fixturePath } from "./fixtures.js";
 
 interface VersionCase {

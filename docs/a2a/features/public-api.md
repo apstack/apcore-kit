@@ -152,7 +152,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
             explorer_prefix: URL prefix for Explorer. Default: "/explorer".
             cancel_on_disconnect: Deprecated. Has no effect; DefaultRequestHandler does not support disabling cancel-on-disconnect. Default: True.
             shutdown_timeout: Seconds to wait for graceful shutdown. Default: 30.
-            execution_timeout: Seconds before task execution times out. Can also be set via APCORE_A2A_EXECUTION_TIMEOUT environment variable. When omitted, the server resolves the timeout from configuration with a 300-second fallback.
+            execution_timeout: Seconds before task execution times out. In-memory hosts use APCORE_A2A_EXECUTION_TIMEOUT or default to 300 seconds when omitted. Directory-backed hosts also read apcore-a2a.execution_timeout from Kit Config.
             metrics: Enable GET /metrics endpoint. Default: False.
             sys_modules: Register apcore's `system.*` modules (health/usage/manifest)
                 and wire observability middleware. Default: False. The three

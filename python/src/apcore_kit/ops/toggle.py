@@ -13,7 +13,7 @@ from typing import Any
 from apcore.errors import InvalidInputError, ModuleDisabledError, ModuleNotFoundError
 from apcore.module import ModuleAnnotations
 from apcore_kit.ops.audit import AuditEntry, AuditStore
-from apcore_kit.ops.identity import audit_payload_extras, extract_caller_id
+from apcore_kit.ops.identity import _actor_id, audit_payload_extras
 
 __all__ = [
     "ToggleState",
@@ -135,6 +135,7 @@ class ToggleFeatureModule:
         destructive=True,
         idempotent=True,
         requires_approval=True,
+        open_world=False,
     )
 
     def __init__(
@@ -160,11 +161,12 @@ class ToggleFeatureModule:
             raise InvalidInputError("enabled must be a boolean")
         if not isinstance(reason, str) or not reason:
             raise InvalidInputError("reason must be a non-empty string")
-        if target_id.startswith("system."):
-            raise InvalidInputError(f"System module '{target_id}' cannot be toggled")
-
         if self._registry.get(target_id) is None:
             raise ModuleNotFoundError(target_id)
+        if target_id == self.module_id:
+            if not enabled:
+                raise InvalidInputError("The toggle control module cannot disable itself")
+            return {"success": True, "module_id": target_id, "enabled": True}
 
         if enabled:
             if hasattr(self._registry, "enable"):
@@ -182,7 +184,7 @@ class ToggleFeatureModule:
                     timestamp=_iso_now(),
                     action="toggle_feature",
                     target_module_id=target_id,
-                    actor_id=extract_caller_id(context),
+                    actor_id=_actor_id(context),
                     actor_type=getattr(identity, "type", "unknown") if identity is not None else "unknown",
                     trace_id=getattr(context, "trace_id", "") or "",
                     change={"before": prev_enabled, "after": enabled, "previous_state": prev_enabled, "new_state": enabled, "reason": reason},

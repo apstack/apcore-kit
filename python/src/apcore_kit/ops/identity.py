@@ -41,6 +41,11 @@ def extract_caller_id(context: Any) -> str:
     return str(caller_id)
 
 
+def _actor_id(context: Any) -> str:
+    identity_id = getattr(getattr(context, "identity", None), "id", None)
+    return identity_id or extract_caller_id(context)
+
+
 def _identity_audit_fields(context: Any) -> dict[str, Any]:
     identity = getattr(context, "identity", None)
     if not isinstance(identity, Identity) or identity.scopes is None:

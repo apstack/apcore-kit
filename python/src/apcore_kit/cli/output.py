@@ -8,12 +8,13 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 import click
-from apcore_kit.toolkit import format_csv, format_jsonl, format_module, format_modules
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
+from apcore_kit._surface_format.surface import format_module, format_modules
+from apcore_kit._surface_format.tabular import format_csv, format_jsonl
 from apcore_kit.cli.display_helpers import get_cli_display_fields as _get_cli_fields
 from apcore_kit.cli.display_helpers import get_display as _get_display
 
@@ -48,7 +49,7 @@ def _descriptor_to_scanned(module_def: Any) -> Any:
     `suggested_alias`, `warnings`, and `display`. Display is sourced from the
     descriptor's metadata via `get_display()`.
     """
-    from apcore_kit.toolkit.types import ScannedModule
+    from apcore_kit._surface_format.types import ScannedModule
 
     mid = getattr(module_def, "canonical_id", None) or module_def.module_id
     metadata = getattr(module_def, "metadata", None) or {}

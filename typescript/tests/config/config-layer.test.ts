@@ -97,7 +97,7 @@ describe("apcore-kit/config host layer", () => {
           callers: ["role:analyst"],
           targets: ["math.*"],
           effect: "allow",
-          conditions: { roles: ["analyst"], arguments: { allowed_keys: ["x"] } },
+          conditions: { roles: ["analyst"], arguments: { has_none_of: ["forbidden"] } },
         },
         {
           callers: ["role:admin"],
@@ -337,7 +337,7 @@ describe("apcore-kit/config host layer", () => {
           callers: ["*"],
           targets: ["*"],
           effect: "deny",
-          conditions: { $and: [{ roles: ["nonexistent_role"] }, { bogus_predicate: 123 }] },
+          conditions: { $or: [{ roles: ["nonexistent_role"] }, { bogus_predicate: 123 }] },
         },
       ],
       defaultEffect: "allow",
@@ -362,7 +362,7 @@ describe("apcore-kit/config host layer", () => {
       ],
       defaultEffect: "deny",
     });
-    const pendingRes = pendingApprovalAcl.checkAccess("role:ops", "pay.charge", undefined, null);
+    const pendingRes = pendingApprovalAcl.checkAccess("role:ops", "pay.charge", Context.create(), null);
     expect(pendingRes.access).toBe("allow");
     expect(pendingRes.approvalRequired).toBe(true);
 

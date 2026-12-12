@@ -4,7 +4,7 @@ use std::sync::{
     Arc,
 };
 
-use apcore::{Config, Context, Executor, Module, ModuleError, Registry};
+use apcore::{Context, Executor, Module, ModuleError, Registry};
 use apcore_kit::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
 use apcore_kit::cli::{
     build_module_command, dispatch_module_with_options, DispatchOptions, ErrorStream,
@@ -65,21 +65,18 @@ impl Module for Echo {
 
 async fn run_case(schema: &Value, args: &[String], id: &str, expected: &Expected) {
     let calls = Arc::new(AtomicUsize::new(0));
-    let registry = || {
-        let registry = Registry::new();
-        registry
-            .register_module(
-                MODULE,
-                Box::new(Echo {
-                    schema: schema.clone(),
-                    calls: Arc::clone(&calls),
-                }),
-            )
-            .unwrap();
-        registry
-    };
-    let provider = ApCoreRegistryProvider::new(registry());
-    let executor = Executor::new(registry(), Config::default());
+    let registry = Arc::new(Registry::new());
+    let provider = ApCoreRegistryProvider::from_shared(Arc::clone(&registry));
+    let executor = Executor::new_default(Arc::clone(&registry));
+    registry
+        .register_module(
+            MODULE,
+            Box::new(Echo {
+                schema: schema.clone(),
+                calls: Arc::clone(&calls),
+            }),
+        )
+        .unwrap();
     let descriptor = provider.get_module_descriptor(MODULE).unwrap();
     let matches = build_module_command(&descriptor)
         .unwrap()
@@ -114,6 +111,47 @@ async fn run_case(schema: &Value, args: &[String], id: &str, expected: &Expected
             "{id}: {errors:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn embedded_dispatch_ignores_standalone_input_limit() {
+    const CHILD: &str = "APCORE_TEST_EMBEDDED_DISPATCH_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        run_case(
+            &json!({"type": "object"}),
+            &["--input".into(), "input.json".into()],
+            "standalone config is ignored",
+            &Expected {
+                exit_code: 0,
+                calls: 1,
+                input: Some(json!({"value": 42})),
+            },
+        )
+        .await;
+        return;
+    }
+
+    // Isolate the working directory without changing it for other tests.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("apcore.yaml"),
+        "cli:\n  stdin_buffer_limit: 1\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("input.json"), br#"{"value":42}"#).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("embedded_dispatch_ignores_standalone_input_limit")
+        .current_dir(dir.path())
+        .env(CHILD, "1")
+        .env_remove("APCORE_CLI_STDIN_BUFFER_LIMIT")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }
 
 #[tokio::test]

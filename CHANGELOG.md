@@ -32,6 +32,13 @@
   webhook subscribers.
 - Adopt Python layer extras, TypeScript Option B optional peer dependencies,
   and Rust feature-gated authoring dependencies for strict install isolation.
+- Route MCP, CLI, and A2A ACL inputs through the official `ACLAuthorizer`
+  and Core Governed Assembly Mode in Python, TypeScript, and Rust. Supplied
+  ACLs are no longer attached through the legacy `set_acl` bridge.
+- Own the 16 host configuration, ACL, binding, metadata, and system-module
+  schemas, plus the migrated conformance fixtures and the canonical binding
+  YAML document. Added cross-language schema-structure tests for the moved
+  contracts.
 
 ## [0.2.1] - 2026-12-07
 

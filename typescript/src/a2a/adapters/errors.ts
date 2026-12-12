@@ -1,4 +1,5 @@
-import { ErrorCodes, StandardValidationError } from "apcore-js";
+import { ErrorCodes, StandardValidationError, auditRecoveryToDetails } from "apcore-js";
+import type { AuditRecoveryPayload } from "apcore-js";
 
 const CODE_METHOD_NOT_FOUND = -32601;
 const CODE_INVALID_PARAMS = -32602;
@@ -49,6 +50,35 @@ export function isGovernanceRefusal(code: string | undefined): boolean {
 export interface JsonRpcError {
   code: number;
   message: string;
+  data?: Record<string, unknown>;
+}
+
+export function auditErrorData(error: unknown, diagnostic?: AuditRecoveryPayload | null): Record<string, unknown> | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { code, details } = error as Error & { code?: string; details?: Record<string, unknown> };
+  if (typeof code !== "string") return undefined;
+  if (diagnostic) return { ...auditRecoveryToDetails(diagnostic), error_code: code };
+  if (!details) return undefined;
+  const { audit_status: status, execution_state: state } = details;
+  if ((status !== "reservation_failed" || code !== "AUDIT_RESERVATION_FAILED") &&
+      (status !== "post_commit_failed" || code !== "AUDIT_POST_COMMIT_FAILED") && status !== "dropped_fail_open") return undefined;
+  if (state !== "not_executed" && state !== "executed" && state !== "unknown") return undefined;
+  const { audit_id, attempt_id, trace_id, idempotency_key, module_outcome, module_error_code } = details;
+  if (typeof audit_id !== "string" || typeof attempt_id !== "string" || typeof trace_id !== "string") return undefined;
+  if (module_outcome !== "ok" && module_outcome !== "error" && module_outcome !== "cancelled" && module_outcome !== "unknown") return undefined;
+  return {
+    error_code: code, audit_id, attempt_id, trace_id,
+    idempotency_key: typeof idempotency_key === "string" ? idempotency_key : null,
+    execution_state: state, executed: state === "unknown" ? null : state === "executed",
+    audit_status: status, module_outcome,
+    module_error_code: typeof module_error_code === "string" ? module_error_code : null,
+    retryable: state === "not_executed" && details.retryable === true,
+  };
+}
+
+export function auditJsonRpcError(error: unknown): JsonRpcError | undefined {
+  const data = auditErrorData(error);
+  return data ? { code: CODE_INTERNAL_ERROR, message: "Invocation audit failed", data } : undefined;
 }
 
 export class ErrorMapper {
@@ -63,11 +93,12 @@ export class ErrorMapper {
 
   /** ErrorFormatter interface for apcore ErrorFormatterRegistry. */
   format(error: unknown, _context?: unknown): Record<string, unknown> {
-    const rpcError = this.toJsonRpcError(error);
-    return { code: rpcError.code, message: rpcError.message };
+    return { ...this.toJsonRpcError(error) };
   }
 
   toJsonRpcError(error: unknown): JsonRpcError {
+    const audit = auditJsonRpcError(error);
+    if (audit) return audit;
     const code = error instanceof Error ? (error as { code?: string }).code : undefined;
     // Policy results are fixed even when ACL/approval detail disclosure is
     // enabled. Do not include the original policy error in diagnostics.

@@ -2,17 +2,16 @@
 
 This stand-alone stdio example validates part of
 [#113](https://github.com/apstack/apcore-kit/issues/113) using the official MCP Python SDK
-2.3.0 and the Core 0.34.1 candidate. See the
+2.3.0 and the paired Core 0.35 and Kit 0.3 SDKs. See the
 [extension contract](../../../docs/mcp/features/system-management-extension.md).
 
 ## Run the checks
 
-From this directory, use Python 3.12 and the Core beta candidate wheel if the package is unavailable
-from your package index.
+From this directory, use Python 3.12 and the Core candidate wheel paired with this Kit checkout.
 
 ```sh
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements-test.txt /path/to/apcore-0.34.1-py3-none-any.whl
+uv pip install --python .venv/bin/python -r requirements-test.txt -e '../../..[mcp]' /path/to/apcore-0.35.0rc0-py3-none-any.whl
 .venv/bin/python -m pytest -q
 ```
 

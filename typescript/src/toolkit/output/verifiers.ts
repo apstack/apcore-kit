@@ -1,8 +1,8 @@
 import { readFileSync, openSync, readSync, closeSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import yaml from 'js-yaml';
-import Ajv from 'ajv';
+import { loadYamlParser } from "../../internal/optional-yaml.js";
 import type { default as AjvType } from 'ajv';
+import { ConfigError } from '../../config/errors.js';
 import type { Verifier, VerifyResult } from './types.js';
 
 // Re-export runtime-neutral verifier primitives so downstream imports from
@@ -21,12 +21,23 @@ function loadTypeScript(): typeof import('typescript') | null {
   }
 }
 
+function loadAjv(): typeof import('ajv').default {
+  try {
+    return (_require('ajv') as typeof import('ajv')).default;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw cause;
+    throw new ConfigError('apcore-kit/toolkit JSON schema verification requires ajv. Run npm install ajv or pnpm add ajv in the host project.', {
+      cause: cause instanceof Error ? cause : undefined,
+    });
+  }
+}
+
 export class YAMLVerifier implements Verifier {
   verify(path: string, _moduleId: string): VerifyResult {
     if (!path) return { ok: true };
     try {
       const content = readFileSync(path, 'utf-8');
-      const doc = yaml.load(content) as Record<string, unknown>;
+      const doc = loadYamlParser("apcore-kit/toolkit").load(content) as Record<string, unknown>;
       if (doc == null || typeof doc !== 'object') {
         return { ok: false, error: 'YAML parsed to non-object value' };
       }
@@ -138,6 +149,7 @@ export class JSONVerifier implements Verifier {
       // `strict: false` keeps v6-compatible permissive behaviour for
       // schemas that may include vendor extensions or unknown keywords;
       // tightening the schema is the schema author's responsibility.
+      const Ajv = loadAjv();
       this._ajv = new Ajv({ strict: false });
       this._schema = schema;
     }

@@ -16,7 +16,8 @@ import type { Express } from "express";
 import type { Server } from "node:http";
 import { TaskState } from "@a2a-js/sdk";
 import { InMemoryTaskStore, type TaskStore } from "@a2a-js/sdk/server";
-import { ACL, Executor, Registry as CoreRegistry, createIdentity } from "apcore-js";
+import { Executor, InMemoryAuditSink, Registry as CoreRegistry, createIdentity } from "apcore-js";
+import { ACL, ACLAuthorizer, type ACLRule } from "apcore-kit/config";
 import jwt from "jsonwebtoken";
 import { anonymousContext } from "../../../src/a2a/server/context.js";
 import { A2AServerFactory } from "../../../src/a2a/server/factory.js";
@@ -39,6 +40,15 @@ function makeRegistry(): Registry {
     list: () => Object.keys(modules),
     getDefinition: (id: string) => (modules[id] as never) ?? null,
   };
+}
+
+function makeGovernedExecutor(registry: CoreRegistry, rules: readonly ACLRule[]): Executor {
+  return new Executor({
+    registry,
+    governed: true,
+    authorizer: new ACLAuthorizer(new ACL(rules)),
+    auditSink: new InMemoryAuditSink(),
+  });
 }
 
 /** Authenticator whose bearer token *is* the principal id. */
@@ -179,10 +189,10 @@ describe("verified delegated A2A task authority", () => {
       inputSchema: { type: "object" }, outputSchema: { type: "object" },
       execute: () => ({ value: "private" }),
     });
-    const executor = new Executor({ registry, acl: new ACL([{
+    const executor = makeGovernedExecutor(registry, [{
       callers: ["@external"], targets: [skillId], effect: "allow",
       conditions: { scopes: ["write"], roles: ["runner"], subject_roles: ["subject-role"] },
-    }]) });
+    }]);
     const { app } = await new A2AServerFactory().create(registry as never, executor, {
       name: "Scoped Agent", description: "d", version: "1", url: "http://localhost",
       auth, pushNotifications: true,
@@ -221,10 +231,10 @@ describe("verified delegated A2A task authority", () => {
         execute: () => ({ value: "private" }),
       });
     }
-    const executor = new Executor({ registry, acl: new ACL([
+    const executor = makeGovernedExecutor(registry, [
       { callers: ["@external"], targets: [skillId], effect: "allow", conditions: { scopes: ["write"] } },
       { callers: ["@external"], targets: [readSkill], effect: "allow", conditions: { scopes: ["read"] } },
-    ]) });
+    ]);
     const { app } = await new A2AServerFactory().create(registry as never, executor, {
       name: "Scoped Agent", description: "d", version: "1", url: "http://localhost",
       auth, taskStore: new SingleRowStore(),
@@ -415,10 +425,10 @@ it.each(["anonymous", "scoped"])("includes the exact status timestamp boundary i
     inputSchema: { type: "object" }, outputSchema: { type: "object" },
     execute: () => ({ result: "ok" }),
   });
-  const executor = new Executor({ registry, acl: new ACL([{
+  const executor = makeGovernedExecutor(registry, [{
     callers: ["@external"], targets: ["echo"], effect: "allow",
     conditions: mode === "scoped" ? { scopes: ["read"] } : undefined,
-  }]) });
+  }]);
   const auth: Authenticator | undefined = mode === "scoped" ? {
     ...bearerIsPrincipal,
     authenticate: () => createIdentity(ALICE, "user", [], {}, { scopes: ["read"] }),

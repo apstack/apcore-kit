@@ -1,6 +1,10 @@
 //! Conformance & unit tests for `apcore_kit::{config, runtime, ops}` host layers.
 #![allow(clippy::result_large_err)]
 
+#[cfg(feature = "app")]
+#[path = "runtime/owned_reload_shutdown.rs"]
+mod owned_reload_shutdown;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -24,10 +28,78 @@ use apcore::registry::{ModuleDescriptor, Registry};
 
 use apcore_kit::app::AppBuilder;
 use apcore_kit::config::{
-    build_strategy_from_config, compile_pipeline_config, register_config_error_codes,
-    ACLAuthorizer, ACLEffect, ACLRule, Config, MiddlewareFactoryRegistry, PipelineCompileOptions,
-    ACL, CONFIG_ERROR_CODES,
+    build_strategy_from_config, compile_pipeline_config, register_config_error_codes, ACLAuthorizer,
+    ACLRule, Config, MiddlewareChainConfig, MiddlewareFactoryRegistry, PipelineCompileOptions, ACL,
+    CONFIG_ERROR_CODES,
 };
+
+#[test]
+fn declarative_middleware_loads_yaml_and_installs_runtime_factories() {
+    let chain = MiddlewareChainConfig::from_yaml(
+        "middleware:\n  - type: logging\n    priority: 327\n  - type: circuit_breaker\n    min_samples: 3\n",
+    )
+    .unwrap();
+    let app = AppBuilder::new()
+        .with_middleware_config(chain)
+        .with_metrics(false)
+        .with_usage(false)
+        .with_sys_modules(false)
+        .build()
+        .unwrap();
+
+    assert_eq!(
+        app.executor.find_middleware("logging").unwrap().priority(),
+        327
+    );
+    assert!(app.executor.find_middleware("circuit_breaker").is_some());
+}
+
+#[test]
+fn declarative_middleware_rejects_unknown_types_during_assembly() {
+    let chain = MiddlewareChainConfig::from_json(
+        r#"{"middleware":[{"type":"missing_factory"}]}"#,
+    )
+    .unwrap();
+    let err = AppBuilder::new()
+        .with_middleware_config(chain)
+        .build()
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::official("CONFIG_INVALID"));
+    assert!(err.message.contains("missing_factory"));
+}
+
+#[test]
+fn declarative_middleware_loads_host_factory_from_app_config() {
+    let mut factories = MiddlewareFactoryRegistry::new();
+    factories
+        .register(
+            "host.logger",
+            Box::new(|params| {
+                assert_eq!(params, &json!({"name": "probe"}));
+                Ok(Arc::new(apcore_kit::runtime::LoggingMiddleware::new(100)))
+            }),
+        )
+        .unwrap();
+    let config = Config::from_value(json!({
+        "middleware": [{
+            "type": "custom",
+            "handler": "host.logger",
+            "config": {"name": "probe"},
+            "priority": 215
+        }]
+    }));
+    let app = AppBuilder::new()
+        .with_config(Arc::new(config))
+        .with_middleware_factory_registry(factories)
+        .with_sys_modules(false)
+        .build()
+        .unwrap();
+
+    assert_eq!(
+        app.executor.find_middleware("logging").unwrap().priority(),
+        215
+    );
+}
 use apcore_kit::ops::{
     is_module_disabled, register_ops_error_codes, register_sys_modules, render_prometheus_metrics,
     AuditStore, ContextLogger, InMemoryAuditStore, ManifestFullModule, ManifestModule,
@@ -51,11 +123,13 @@ fn wire_code(code: &apcore::errors::ErrorCode) -> String {
 }
 
 fn conformance_dir(layer: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
-        .join("conformance")
-        .join(layer)
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let staged = manifest.join("conformance").join(layer);
+    if staged.is_dir() {
+        staged
+    } else {
+        manifest.join("..").join("conformance").join(layer)
+    }
 }
 
 #[derive(Debug)]
@@ -210,31 +284,21 @@ fn mcp_pipeline_convergence_fixture() {
 
 #[tokio::test]
 async fn acl_authorizer_two_phase_and_decoupled_middleware_registry() {
-    let acl = ACL::new(
+    let acl = ACL::try_new(
         vec![
-            ACLRule {
-                callers: vec!["role:analyst".into()],
-                targets: vec!["math.*".into()],
-                effect: ACLEffect::Allow,
-                conditions: Some(json!({
+            {
+                let mut rule =
+                    ACLRule::new(vec!["role:analyst".into()], vec!["math.*".into()], "allow");
+                rule.conditions = Some(json!({
                     "roles": ["analyst"],
-                    "arguments": { "allowed_keys": ["x"] }
-                })),
-                approval: None,
-                approval_required: false,
-                description: None,
+                    "arguments": { "has_none_of": ["forbidden"] }
+                }));
+                rule
             },
-            ACLRule {
-                callers: vec!["role:admin".into()],
-                targets: vec!["admin.*".into()],
-                effect: ACLEffect::Allow,
-                conditions: None,
-                approval: None,
-                approval_required: false,
-                description: None,
-            },
+            ACLRule::new(vec!["role:admin".into()], vec!["admin.*".into()], "allow"),
         ],
-        ACLEffect::Deny,
+        "deny",
+        None,
     )
     .expect("acl");
     let authorizer = ACLAuthorizer::new(acl);
@@ -486,11 +550,451 @@ async fn managed_reloader_conformance_fixture() {
     }
 }
 
+#[tokio::test]
+async fn managed_reloader_transfers_state_before_publish_and_compensates_failed_resume() {
+    use apcore::lifecycle::{DrainAbortedContext, DrainContext};
+    use apcore::module::{AsyncLifecycleModule, DrainableModule};
+
+    struct LifecycleProbe {
+        trace: Arc<Mutex<Vec<&'static str>>>,
+        candidate: bool,
+        resume_fails: bool,
+        recovery_fails: bool,
+        drain_waits_for_cancel: bool,
+        expected_handle: Option<apcore::registry::GenerationHandle>,
+        registry: Arc<Registry>,
+    }
+
+    #[async_trait]
+    impl Module for LifecycleProbe {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn description(&self) -> &'static str {
+            if self.candidate {
+                "candidate"
+            } else {
+                "original"
+            }
+        }
+        fn annotations(&self) -> ModuleAnnotations {
+            ModuleAnnotations::default()
+        }
+        fn as_async_lifecycle(&self) -> Option<&dyn AsyncLifecycleModule> {
+            Some(self)
+        }
+        fn as_drainable(&self) -> Option<&dyn DrainableModule> {
+            Some(self)
+        }
+        async fn execute(
+            &self,
+            _inputs: Value,
+            _ctx: &Context<Value>,
+        ) -> Result<Value, ModuleError> {
+            Ok(json!({}))
+        }
+    }
+
+    #[async_trait]
+    impl AsyncLifecycleModule for LifecycleProbe {
+        async fn on_load_async(&self) -> Result<(), ModuleError> {
+            self.trace.lock().unwrap().push("load");
+            Ok(())
+        }
+        async fn on_suspend_async(&self) -> Result<Option<Value>, ModuleError> {
+            self.trace.lock().unwrap().push("suspend");
+            Ok(Some(json!({"state": 42})))
+        }
+        async fn on_resume_async(&self, state: Value) -> Result<(), ModuleError> {
+            tokio::task::yield_now().await;
+            assert_eq!(state, json!({"state": 42}));
+            let initial = self.expected_handle.as_ref().unwrap();
+            assert_eq!(
+                &self
+                    .registry
+                    .current_generation_handle("fixture.reloader", Some(&initial.version_slot))
+                    .unwrap(),
+                initial
+            );
+            assert!(!self.registry.admissions_open(initial));
+            self.trace.lock().unwrap().push("resume");
+            if self.resume_fails {
+                return Err(ModuleError::new(
+                    ErrorCode::ModuleLoadError,
+                    "resume failed",
+                ));
+            }
+            Ok(())
+        }
+        async fn on_unload_async(&self) -> Result<(), ModuleError> {
+            self.trace.lock().unwrap().push(if self.candidate {
+                "candidate-unload"
+            } else {
+                "original-unload"
+            });
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl DrainableModule for LifecycleProbe {
+        async fn on_drain(&self, context: &DrainContext) -> Result<(), ModuleError> {
+            assert_eq!(context.module_id, "fixture.reloader");
+            assert!(!context.cancel_token.is_cancelled());
+            self.trace.lock().unwrap().push("drain");
+            if self.drain_waits_for_cancel {
+                context.cancel_token.cancelled().await;
+                self.trace.lock().unwrap().push("drain-cancelled");
+            }
+            Ok(())
+        }
+        async fn on_drain_aborted(&self, context: &DrainAbortedContext) -> Result<(), ModuleError> {
+            assert_eq!(context.module_id, "fixture.reloader");
+            assert!(!context.cancel_token.is_cancelled());
+            self.trace.lock().unwrap().push("recover");
+            if self.recovery_fails {
+                return Err(ModuleError::new(
+                    ErrorCode::GeneralInternalError,
+                    "recover failed",
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    for (resume_fails, recovery_fails, drain_waits_for_cancel) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
+        let registry = Arc::new(Registry::new());
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        registry
+            .register_async(
+                "fixture.reloader",
+                Box::new(LifecycleProbe {
+                    trace: Arc::clone(&trace),
+                    candidate: false,
+                    resume_fails,
+                    recovery_fails,
+                    drain_waits_for_cancel,
+                    expected_handle: None,
+                    registry: Arc::clone(&registry),
+                }),
+            )
+            .await
+            .unwrap();
+        trace.lock().unwrap().clear();
+        let initial = registry
+            .current_generation_handle("fixture.reloader", None)
+            .unwrap();
+        let original = registry.get("fixture.reloader").unwrap().unwrap();
+        let candidate = Arc::new(LifecycleProbe {
+            trace: Arc::clone(&trace),
+            candidate: true,
+            resume_fails,
+            recovery_fails,
+            drain_waits_for_cancel,
+            expected_handle: Some(initial.clone()),
+            registry: Arc::clone(&registry),
+        });
+        let reloader = ManagedReloader::new(
+            Arc::clone(&registry),
+            Arc::new(move |_, _| Ok(candidate.clone())),
+        );
+        let timeout = drain_waits_for_cancel.then_some(0);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            reloader.reload("fixture.reloader", Some(&initial.version_slot), timeout),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        if drain_waits_for_cancel {
+            assert_eq!(outcome.outcome, ReloadOutcome::Aborted);
+            assert_eq!(
+                outcome.abort_reason,
+                Some(apcore::lifecycle::DrainAbortReason::DrainTimeout)
+            );
+            assert!(outcome.drain_timed_out);
+            assert_eq!(
+                *trace.lock().unwrap(),
+                ["drain", "drain-cancelled", "recover"]
+            );
+            assert!(registry.admissions_open(&initial));
+        } else if resume_fails {
+            assert_eq!(outcome.outcome, ReloadOutcome::Aborted);
+            assert!(matches!(
+                outcome.error,
+                Some((
+                    ErrorCode::ModuleLoadError,
+                    apcore_kit::runtime::ReloadFailurePhase::Resuming
+                ))
+            ));
+            assert!(Arc::ptr_eq(
+                &registry.get("fixture.reloader").unwrap().unwrap(),
+                &original
+            ));
+            assert_eq!(
+                *trace.lock().unwrap(),
+                [
+                    "drain",
+                    "suspend",
+                    "load",
+                    "resume",
+                    "candidate-unload",
+                    "recover"
+                ]
+            );
+            assert_eq!(registry.admissions_open(&initial), !recovery_fails);
+            if recovery_fails {
+                let retry = ManagedReloader::new(
+                    Arc::clone(&registry),
+                    Arc::new(|_, _| {
+                        Err(ModuleError::new(ErrorCode::ModuleLoadError, "no candidate"))
+                    }),
+                );
+                assert_eq!(
+                    retry
+                        .reload("fixture.reloader", None, None)
+                        .await
+                        .unwrap()
+                        .outcome,
+                    ReloadOutcome::Aborted
+                );
+                assert!(!registry.admissions_open(&initial));
+            }
+        } else {
+            assert_eq!(outcome.outcome, ReloadOutcome::Reloaded);
+            assert_eq!(
+                *trace.lock().unwrap(),
+                ["drain", "suspend", "load", "resume", "original-unload"]
+            );
+        }
+    }
+}
+
 #[derive(Debug)]
 struct CaptureSub {
     pattern: String,
     fail: bool,
     events: Arc<Mutex<Vec<ApCoreEvent>>>,
+}
+
+#[tokio::test]
+async fn reload_control_reports_managed_outcomes_and_correlates_audit() {
+    use apcore_kit::app::ManagedReloaderOpsAdapter;
+
+    let registry = Arc::new(Registry::new());
+    register_simple(&registry, "fixture.a_ready", "original");
+    register_simple(&registry, "fixture.z_failed", "original");
+    let audit = Arc::new(InMemoryAuditStore::new());
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let before = registry
+        .current_generation_handle("fixture.z_failed", None)
+        .unwrap();
+    let original = registry.get("fixture.z_failed").unwrap().unwrap();
+    let replacement: Arc<dyn Module> = Arc::new(SimpleModule::new("candidate"));
+    let selected = Arc::clone(&replacement);
+    let reloader = ManagedReloader::new(
+        Arc::clone(&registry),
+        Arc::new(move |module_id, _| match module_id {
+            "fixture.z_failed" => Err(ModuleError::new(
+                ErrorCode::ModuleLoadError,
+                "private load details",
+            )),
+            _ => Ok(Arc::clone(&selected)),
+        }),
+    );
+    let reload = ReloadModule::new(
+        Arc::clone(&registry),
+        Some(Arc::new(ManagedReloaderOpsAdapter::new(Arc::new(reloader)))),
+        Some(audit.clone()),
+        Some(Arc::new({
+            let events = Arc::clone(&events);
+            move |event, _, payload| events.lock().unwrap().push((event.to_owned(), payload))
+        })),
+    );
+    let ctx = Context::anonymous();
+    let result = reload
+        .execute(json!({"path_filter": "fixture.*", "lifecycle": {}}), &ctx)
+        .await
+        .unwrap();
+    let report = &result["lifecycle_report"];
+    let operation_id = report["operation_id"].as_str().unwrap();
+    assert_eq!(report["status"], "failed");
+    assert_eq!(result["reloaded_modules"], json!(["fixture.a_ready"]));
+    assert_eq!(report["modules"][1]["outcome"], "failed");
+    assert_eq!(
+        report["modules"][1]["error"],
+        json!({"code": "MODULE_LOAD_ERROR", "phase": "loading"})
+    );
+    assert!(!result.to_string().contains("private load details"));
+    assert_eq!(
+        registry
+            .current_generation_handle("fixture.z_failed", None)
+            .unwrap(),
+        before
+    );
+    assert!(registry.admissions_open(&before));
+    assert_eq!(report["modules"][0]["outcome"], "reloaded");
+    assert!(Arc::ptr_eq(
+        &registry.get("fixture.z_failed").unwrap().unwrap(),
+        &original
+    ));
+    assert!(Arc::ptr_eq(
+        &registry.get("fixture.a_ready").unwrap().unwrap(),
+        &replacement
+    ));
+    let entries = audit.query(None, None, None);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].correlation_id, operation_id);
+    {
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, "apcore.module.reloaded");
+        assert_eq!(events[0].1["operation_id"], operation_id);
+    }
+    let no_match = reload
+        .execute(json!({"path_filter": "absent.*", "lifecycle": {}}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(no_match["lifecycle_report"]["status"], "completed");
+    assert_eq!(no_match["lifecycle_report"]["modules"], json!([]));
+    let version = registry
+        .current_generation_handle("fixture.a_ready", None)
+        .unwrap()
+        .version_slot;
+    for input in [
+        json!({"module_id": "fixture.a_ready"}),
+        json!({"module_id": "fixture.a_ready", "lifecycle": {}}),
+    ] {
+        let exact = reload.execute(input, &ctx).await.unwrap();
+        assert_eq!(exact["previous_version"], version);
+        assert_eq!(exact["new_version"], version);
+    }
+    assert!(result.get("previous_version").is_none());
+    assert!(result.get("new_version").is_none());
+    let legacy = reload
+        .execute(json!({"module_id": "fixture.z_failed"}), &ctx)
+        .await
+        .unwrap_err();
+    assert_eq!(legacy.code, ErrorCode::ReloadFailed);
+    let unconfigured = ReloadModule::new(registry, None, None, None);
+    let no_match = unconfigured
+        .execute(json!({"path_filter": "absent.*", "lifecycle": {}}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(no_match["lifecycle_report"]["status"], "completed");
+    let legacy = unconfigured
+        .execute(json!({"path_filter": "absent.*"}), &ctx)
+        .await
+        .unwrap_err();
+    assert_eq!(legacy.code, ErrorCode::ReloadFailed);
+}
+
+#[tokio::test]
+async fn toggle_control_cannot_disable_itself_and_self_enable_is_a_noop() {
+    let registry = Arc::new(Registry::new());
+    let toggle_id = "system.control.toggle_feature";
+    let state = Arc::new(ToggleState::default());
+    let build_module =
+        || ToggleFeatureModule::new(Arc::clone(&registry), Arc::clone(&state), None, None);
+    registry
+        .register_internal(
+            toggle_id,
+            Box::new(build_module()),
+            make_descriptor(toggle_id, "toggle"),
+        )
+        .unwrap();
+    let toggle = build_module();
+    let before = registry.current_generation_handle(toggle_id, None).unwrap();
+    let ctx = Context::anonymous();
+    let change = |enabled| json!({"module_id": toggle_id, "enabled": enabled, "reason": "self"});
+    let error = toggle.execute(change(false), &ctx).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::GeneralInvalidInput);
+    assert_eq!(
+        toggle.execute(change(true), &ctx).await.unwrap(),
+        json!({"success": true, "module_id": toggle_id, "enabled": true})
+    );
+    assert_eq!(
+        registry.current_generation_handle(toggle_id, None).unwrap(),
+        before
+    );
+    assert!(registry.admissions_open(&before));
+    assert!(!state.is_disabled(toggle_id));
+
+    let manifest_id = "system.manifest.search";
+    registry
+        .register_internal(
+            manifest_id,
+            Box::new(SimpleModule::new("manifest")),
+            make_descriptor(manifest_id, "manifest"),
+        )
+        .unwrap();
+    let change_manifest =
+        json!({"module_id": manifest_id, "enabled": false, "reason": "maintenance"});
+    assert_eq!(
+        toggle.execute(change_manifest, &ctx).await.unwrap()["enabled"],
+        false
+    );
+    assert!(state.is_disabled(manifest_id));
+    assert_eq!(registry.is_enabled(manifest_id), Some(false));
+}
+
+#[tokio::test]
+async fn managed_reload_finishes_after_the_caller_stops_waiting() {
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct BlockingReload {
+        entered: Notify,
+        may_finish: Notify,
+    }
+
+    #[async_trait]
+    impl OpsReloadHandler for BlockingReload {
+        async fn reload(&self, _module_id: &str, _timeout_ms: Option<i64>) -> Result<(), String> {
+            self.entered.notify_one();
+            self.may_finish.notified().await;
+            Ok(())
+        }
+    }
+
+    let registry = Arc::new(Registry::new());
+    register_simple(&registry, "fixture.waiting", "original");
+    let handler = Arc::new(BlockingReload::default());
+    let audit = Arc::new(InMemoryAuditStore::new());
+    let emitted = Arc::new(Notify::new());
+    let reload = ReloadModule::new(
+        registry,
+        Some(handler.clone()),
+        Some(audit.clone()),
+        Some(Arc::new({
+            let emitted = Arc::clone(&emitted);
+            move |_, _, _| emitted.notify_one()
+        })),
+    );
+    let caller = tokio::spawn(async move {
+        reload
+            .execute(
+                json!({"module_id": "fixture.waiting", "lifecycle": {}}),
+                &Context::anonymous(),
+            )
+            .await
+    });
+    handler.entered.notified().await;
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    handler.may_finish.notify_one();
+    tokio::time::timeout(Duration::from_secs(1), emitted.notified())
+        .await
+        .unwrap();
+    assert_eq!(audit.query(None, None, None).len(), 1);
 }
 
 #[async_trait]
@@ -659,20 +1163,22 @@ async fn runtime_resilience_events_observer_and_async_task() {
     assert!(!dlq_events.lock().unwrap().is_empty());
 
     // AsyncTaskManager
-    let mgr = AsyncTaskManager::new(Arc::new(EchoExecutor), 4);
+    let mgr = AsyncTaskManager::new(Arc::new(EchoExecutor), 4, 100);
     let tid = mgr
         .submit("demo.echo", json!({ "k": "v" }), None)
+        .await
         .expect("submit");
     for _ in 0..50 {
         if mgr
             .get_status(&tid)
+            .expect("store read")
             .is_some_and(|i| i.status == TaskStatus::Completed)
         {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let info = mgr.get_status(&tid).expect("status");
+    let info = mgr.get_status(&tid).expect("store read").expect("status");
     assert_eq!(info.status, TaskStatus::Completed);
     assert_eq!(
         info.result,
@@ -680,12 +1186,13 @@ async fn runtime_resilience_events_observer_and_async_task() {
     );
 }
 
-#[derive(Debug)]
-struct OkReloadHandler;
+#[derive(Debug, Default)]
+struct OkReloadHandler(Mutex<Vec<String>>);
 
 #[async_trait]
 impl OpsReloadHandler for OkReloadHandler {
-    async fn reload(&self, _module_id: &str, _timeout_ms: Option<i64>) -> Result<(), String> {
+    async fn reload(&self, module_id: &str, _timeout_ms: Option<i64>) -> Result<(), String> {
+        self.0.lock().unwrap().push(module_id.to_string());
         Ok(())
     }
 }
@@ -771,10 +1278,11 @@ async fn ops_conformance_fixtures_and_sys_modules() {
                         .unwrap();
                 }
                 "reload" => {
-                    let _ = regs[inst].unregister("executor.math.add");
-                    register_simple(&regs[inst], "executor.math.add", "a2");
+                    regs[inst]
+                        .replace("executor.math.add", SimpleModule::new("a2"), None)
+                        .expect("replace in original slot");
                 }
-                _ => {}
+                action => panic!("unexpected toggle fixture operation: {action}"),
             }
         }
         for (inst, expected_arr) in case["expected_disabled"].as_object().unwrap() {
@@ -786,6 +1294,7 @@ async fn ops_conformance_fixtures_and_sys_modules() {
                 .collect();
             for mid in ["executor.math.add", "executor.math.sub"] {
                 assert_eq!(is_module_disabled(mid, &states[inst]), exp.contains(mid));
+                assert_eq!(regs[inst].is_enabled(mid), Some(!exp.contains(mid)));
             }
         }
     }
@@ -796,21 +1305,61 @@ async fn ops_conformance_fixtures_and_sys_modules() {
     let rl_fix: Value = serde_json::from_str(&rl_raw).expect("parse");
     for case in rl_fix["test_cases"].as_array().expect("cases") {
         let reg = Arc::new(Registry::new());
-        for mid in case["registered_modules"].as_array().unwrap() {
-            register_simple(&reg, mid.as_str().unwrap(), "x");
-        }
         let audit = Arc::new(InMemoryAuditStore::new());
+        let reloader = Arc::new(OkReloadHandler::default());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
         let mod_r = ReloadModule::new(
             Arc::clone(&reg),
-            Some(Arc::new(OkReloadHandler) as Arc<dyn OpsReloadHandler>),
+            Some(Arc::clone(&reloader) as Arc<dyn OpsReloadHandler>),
             Some(Arc::clone(&audit) as Arc<dyn AuditStore>),
-            None,
+            Some(Arc::new(move |name, _, _| {
+                captured.lock().unwrap().push(name.to_string())
+            })),
         );
+        for mid in case["registered_modules"].as_array().unwrap() {
+            let mid = mid.as_str().unwrap();
+            if mid == "system.control.reload_module" {
+                reg.register_internal(
+                    mid,
+                    Box::new(ReloadModule::new(Arc::clone(&reg), None, None, None)),
+                    make_descriptor(mid, "reload"),
+                )
+                .expect("register reload control");
+            } else {
+                register_simple(&reg, mid, "x");
+            }
+        }
+        let generations = || {
+            let mut ids = reg.list(None, None, None);
+            ids.sort();
+            ids.iter()
+                .map(|id| reg.current_generation_handle(id, None).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let initial = generations();
         let expected = &case["expected"];
         let res = mod_r.execute(case["input"].clone(), &ctx).await;
         if let Some(code) = expected.get("error_code").and_then(Value::as_str) {
             let err = res.expect_err("expected error");
             assert_eq!(wire_code(&err.code), code);
+            assert!(reloader.0.lock().unwrap().is_empty());
+            assert!(audit.query(None, None, None).is_empty());
+            if let Some(expected_events) = expected.get("events") {
+                assert_eq!(json!(*events.lock().unwrap()), *expected_events);
+            }
+            if expected["registrations_preserved"] == true {
+                assert_eq!(generations(), initial);
+            }
+            if expected["control_usable"] == true {
+                assert_eq!(
+                    mod_r
+                        .execute(json!({"module_id": "executor.math.add"}), &ctx)
+                        .await
+                        .unwrap()["success"],
+                    true
+                );
+            }
         } else {
             let out = res.expect("ok");
             assert_eq!(out["success"], expected["success"]);
@@ -837,6 +1386,11 @@ async fn ops_conformance_fixtures_and_sys_modules() {
                 .map(|v| v.as_str().unwrap().to_string())
                 .collect();
             assert_eq!(actual, exp);
+            {
+                let attempts = reloader.0.lock().unwrap();
+                assert_eq!(attempts.len(), exp.len());
+                assert!(attempts.iter().all(|module_id| exp.contains(module_id)));
+            }
             if let Some(audit_set) = expected
                 .get("audit_target_module_ids_set")
                 .and_then(Value::as_array)
@@ -849,10 +1403,43 @@ async fn ops_conformance_fixtures_and_sys_modules() {
                     .map(|v| v.as_str().unwrap().to_string())
                     .collect();
                 assert_eq!(actual_targets, exp_targets);
+                for module_id in &exp_targets {
+                    let entries = audit.query(Some(module_id), None, None);
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(&entries[0].target_module_id, module_id);
+                }
                 let cids: HashSet<String> =
                     entries.iter().map(|e| e.correlation_id.clone()).collect();
-                assert_eq!(cids.len(), 1);
-                assert!(!cids.into_iter().next().unwrap().is_empty());
+                if expected["audit_correlation_ids_are_equal_and_non_empty"] == true {
+                    assert_eq!(cids.len(), 1);
+                    assert!(!cids.iter().next().unwrap().is_empty());
+                    mod_r.execute(case["input"].clone(), &ctx).await.unwrap();
+                    let groups: Vec<HashSet<String>> = exp_targets
+                        .iter()
+                        .map(|module_id| {
+                            audit
+                                .query(Some(module_id), None, None)
+                                .into_iter()
+                                .map(|entry| entry.correlation_id)
+                                .collect()
+                        })
+                        .collect();
+                    assert_eq!(groups[0].len(), 2);
+                    assert!(!groups[0].contains(""));
+                    assert!(groups.iter().all(|group| group == &groups[0]));
+                    let module_id = exp_targets.iter().next().unwrap();
+                    mod_r
+                        .execute(json!({"module_id": module_id}), &ctx)
+                        .await
+                        .unwrap();
+                    let exact: HashSet<_> = audit
+                        .query(Some(module_id), None, None)
+                        .into_iter()
+                        .map(|entry| entry.correlation_id)
+                        .collect();
+                    let expected: HashSet<_> = groups[0].iter().cloned().chain([String::new()]).collect();
+                    assert_eq!(exact, expected);
+                }
             }
         }
     }
@@ -919,7 +1506,7 @@ async fn ops_conformance_fixtures_and_sys_modules() {
             "system.control.reload_module" => {
                 let m = ReloadModule::new(
                     Arc::clone(&reg),
-                    Some(Arc::new(OkReloadHandler) as Arc<dyn OpsReloadHandler>),
+                    Some(Arc::new(OkReloadHandler::default()) as Arc<dyn OpsReloadHandler>),
                     None,
                     Some(cb),
                 );
@@ -1055,20 +1642,17 @@ impl TaskExecutor for CancelAwareExecutor {
         _inputs: Value,
         ctx: &Context<Value>,
     ) -> Result<Value, ModuleError> {
-        self.started.notify_one();
-        for _ in 0..80 {
-            if ctx
-                .cancel_token
-                .as_ref()
-                .is_some_and(CancelToken::is_cancelled)
-            {
-                self.saw_cancel
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                return Ok(json!({ "cancelled": true }));
+        struct RecordCancellation<'a>(&'a CancelToken, &'a std::sync::atomic::AtomicBool);
+        impl Drop for RecordCancellation<'_> {
+            fn drop(&mut self) {
+                self.1.store(self.0.is_cancelled(), std::sync::atomic::Ordering::SeqCst);
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        Ok(json!({ "cancelled": false }))
+        let token = ctx.cancel_token.as_ref().expect("background cancellation token");
+        let _record_cancellation = RecordCancellation(token, &self.saw_cancel);
+        self.started.notify_one();
+        token.cancelled().await;
+        Ok(json!({"cancelled": true}))
     }
 }
 
@@ -1086,8 +1670,8 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
         }
     });
     let rule: ACLRule = serde_json::from_value(rule_json).expect("deser rule");
-    assert!(rule.requires_approval());
-    let acl = ACL::new(vec![rule], ACLEffect::Deny).expect("acl");
+    assert!(rule.approval_required());
+    let acl = ACL::try_new(vec![rule], "deny", None).expect("acl");
     let authorizer = ACLAuthorizer::new(acl);
 
     let delegate: Identity = serde_json::from_value(json!({
@@ -1226,16 +1810,17 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
             started: Arc::clone(&started),
         }),
         4,
+        100,
     );
     let mut owner_ctx = Context::anonymous();
     owner_ctx.caller_id = Some("alice".into());
     let tid = mgr
-        .submit("demo.slow", json!({}), Some(owner_ctx))
+        .submit("demo.slow", json!({}), Some(owner_ctx)).await
         .expect("submit");
     started.notified().await;
     assert!(mgr.get_status_for(&tid, "mallory").is_err());
-    assert!(mgr.cancel_for(&tid, "mallory").is_err());
-    assert!(mgr.cancel_for(&tid, "alice").expect("owner cancel"));
+    assert!(mgr.cancel_for(&tid, "mallory").await.is_err());
+    assert!(mgr.cancel_for(&tid, "alice").await.expect("owner cancel"));
     for _ in 0..50 {
         if mgr
             .get_status_for(&tid, "alice")
@@ -1308,28 +1893,18 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
     assert_eq!(err.code, ErrorCode::ReloadFailed);
 
     // 6. P0 ACL scope-enabled identity + $not negation + whole-tree precheck + pending approval survival + pipeline.configure fail-fast + Config::path_typed_keys
-    let unscoped = ACL::new(
+    let unscoped = ACL::try_new(
         vec![
-            ACLRule {
-                callers: vec!["role:ops".into()],
-                targets: vec!["open.*".into()],
-                effect: ACLEffect::Allow,
-                conditions: None,
-                approval: None,
-                approval_required: false,
-                description: None,
-            },
-            ACLRule {
-                callers: vec!["role:ops".into()],
-                targets: vec!["open.*".into()],
-                effect: ACLEffect::Allow,
-                conditions: Some(json!({ "scopes": ["db:read"] })),
-                approval: None,
-                approval_required: false,
-                description: None,
+            ACLRule::new(vec!["role:ops".into()], vec!["open.*".into()], "allow"),
+            {
+                let mut rule =
+                    ACLRule::new(vec!["role:ops".into()], vec!["open.*".into()], "allow");
+                rule.conditions = Some(json!({ "scopes": ["db:read"] }));
+                rule
             },
         ],
-        ACLEffect::Allow,
+        "allow",
+        None,
     )
     .expect("unscoped");
     let mut scoped_ctx = Context::anonymous();
@@ -1347,64 +1922,58 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
         unscoped
             .check_access(Some("role:ops"), "open.read", Some(&scoped_ctx), None)
             .access,
-        ACLEffect::Deny
+        "deny"
     );
     assert_eq!(
         unscoped
             .check_access(Some("role:ops"), "other.read", Some(&scoped_ctx), None)
             .access,
-        ACLEffect::Deny
+        "deny"
     );
 
-    let not_acl = ACL::new(
-        vec![ACLRule {
-            callers: vec!["$not".into(), "banned_user".into()],
-            targets: vec!["*".into()],
-            effect: ACLEffect::Allow,
-            conditions: None,
-            approval: None,
-            approval_required: false,
-            description: None,
-        }],
-        ACLEffect::Deny,
+    let not_acl = ACL::try_new(
+        vec![ACLRule::new(
+            vec!["$not".into(), "banned_user".into()],
+            vec!["*".into()],
+            "allow",
+        )],
+        "deny",
+        None,
     )
     .expect("not_acl");
     assert_eq!(
         not_acl
             .check_access(Some("good_user"), "any", None, None)
             .access,
-        ACLEffect::Allow
+        "allow"
     );
     assert_eq!(
         not_acl
             .check_access(Some("banned_user"), "any", None, None)
             .access,
-        ACLEffect::Deny
+        "deny"
     );
 
-    let malformed_deny = ACL::new(
-        vec![ACLRule {
-            callers: vec!["*".into()],
-            targets: vec!["*".into()],
-            effect: ACLEffect::Deny,
-            conditions: Some(json!({
-                "$and": [{ "roles": ["nonexistent"] }, { "bogus_predicate": 123 }]
-            })),
-            approval: None,
-            approval_required: false,
-            description: None,
+    let malformed_deny = ACL::try_new(
+        vec![{
+            let mut rule = ACLRule::new(vec!["*".into()], vec!["*".into()], "deny");
+            rule.conditions = Some(json!({
+                "$or": [{ "roles": ["nonexistent"] }, { "bogus_predicate": 123 }]
+            }));
+            rule
         }],
-        ACLEffect::Allow,
+        "allow",
+        None,
     )
     .expect("malformed_deny");
     assert_eq!(
         malformed_deny
             .check_access(Some("u"), "any", None, None)
             .access,
-        ACLEffect::Deny
+        "deny"
     );
 
-    let pending_acl = ACL::new(
+    let pending_acl = ACL::try_new(
         vec![
             serde_json::from_value(json!({
                 "callers": ["role:ops"],
@@ -1421,11 +1990,17 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
             }))
             .expect("r2"),
         ],
-        ACLEffect::Deny,
+        "deny",
+        None,
     )
     .expect("pending_acl");
-    let pend = pending_acl.check_access(Some("role:ops"), "pay.charge", None, None);
-    assert_eq!(pend.access, ACLEffect::Allow);
+    let pend = pending_acl.check_access(
+        Some("role:ops"),
+        "pay.charge",
+        Some(&Context::anonymous()),
+        None,
+    );
+    assert_eq!(pend.access, "allow");
     assert!(pend.approval_required);
 
     let cfg_err = compile_pipeline_config(
@@ -1456,7 +2031,23 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
 // App composition: update_config reaches the executor settings
 // ---------------------------------------------------------------------------
 
-struct SlowModule;
+#[test]
+fn app_initializes_executor_settings_from_the_host_config() {
+    let mut config = Config::default();
+    config
+        .set("executor.default_timeout", json!(1234))
+        .expect("set timeout");
+    let app = AppBuilder::new()
+        .with_config(Arc::new(config))
+        .with_authorizer(Arc::new(DenyAllAuthorizer::default()))
+        .build()
+        .expect("app builds");
+
+    assert_eq!(app.executor.settings().default_timeout, 1234);
+    assert!(app.executor.governed_config().is_some());
+}
+
+struct SlowModule(Duration);
 
 #[async_trait]
 impl Module for SlowModule {
@@ -1473,20 +2064,44 @@ impl Module for SlowModule {
         ModuleAnnotations::default()
     }
     async fn execute(&self, _inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(self.0).await;
         Ok(json!({"ok": true}))
     }
 }
 
 #[tokio::test]
 async fn app_update_config_changes_the_next_call_timeout() {
+    let path = conformance_dir("ops").join("system_modules_hardening.json");
+    let fixture: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("read hardening fixture"))
+            .expect("parse hardening fixture");
+    let case = fixture["test_cases"]
+        .as_array()
+        .expect("hardening cases")
+        .iter()
+        .find(|case| case["id"] == "config_update_changes_default_execution_timeout")
+        .expect("timeout case");
+    let probe_duration =
+        Duration::from_millis(case["setup"]["probe_duration_ms"].as_u64().unwrap());
+    let mut config = Config::default();
+    config
+        .set(
+            "executor.default_timeout",
+            case["setup"]["initial_default_timeout_ms"].clone(),
+        )
+        .expect("set initial timeout");
     let registry = Arc::new(Registry::new());
     registry
-        .register_module("demo.slow", Box::new(SlowModule))
+        .register_module("demo.slow", Box::new(SlowModule(probe_duration)))
         .expect("register");
     let app = AppBuilder::new()
         .with_registry(Arc::clone(&registry))
-        .with_approval_handler(Box::new(apcore::approval::AutoApproveHandler))
+        .with_config(Arc::new(config))
+        .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
+        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_approval_handler(Arc::new(
+            apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+        ))
         .build()
         .expect("app builds");
 
@@ -1495,32 +2110,45 @@ async fn app_update_config_changes_the_next_call_timeout() {
         .executor
         .call(
             "system.control.update_config",
-            json!({"key": "executor.default_timeout", "value": 10, "reason": "test"}),
+            case["action"]["input"].clone(),
             Some(&ctx),
             None,
         )
         .await
         .expect("update accepted");
-    assert_eq!(updated["success"], true);
-    assert_eq!(app.executor.settings().default_timeout, 10);
+    assert_eq!(updated["success"], case["expected"]["call_success"]);
+    assert_eq!(
+        json!(app.executor.settings().default_timeout),
+        case["action"]["input"]["value"]
+    );
 
     let error = app
         .executor
         .call("demo.slow", json!({}), Some(&ctx), None)
         .await
         .expect_err("the next call must use the updated timeout");
-    assert_eq!(error.code, ErrorCode::ModuleTimeout);
+    assert_eq!(
+        json!(wire_code(&error.code)),
+        case["expected"]["probe_error_code"]
+    );
 }
 
 #[tokio::test]
 async fn app_update_config_does_not_change_an_in_flight_call() {
     let registry = Arc::new(Registry::new());
     registry
-        .register_module("demo.slow", Box::new(SlowModule))
+        .register_module(
+            "demo.slow",
+            Box::new(SlowModule(Duration::from_millis(100))),
+        )
         .expect("register");
     let app = AppBuilder::new()
         .with_registry(Arc::clone(&registry))
-        .with_approval_handler(Box::new(apcore::approval::AutoApproveHandler))
+        .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
+        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_approval_handler(Arc::new(
+            apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+        ))
         .build()
         .expect("app builds");
     let executor = Arc::clone(&app.executor);
@@ -1560,17 +2188,14 @@ async fn app_update_config_does_not_change_an_in_flight_call() {
 
 #[tokio::test]
 async fn app_with_acl_builds_a_governed_authorizer_assembly() {
-    let acl = ACL::new(
-        vec![ACLRule {
-            callers: vec!["*".into()],
-            targets: vec!["demo.allowed".into()],
-            effect: ACLEffect::Allow,
-            conditions: None,
-            approval: None,
-            approval_required: false,
-            description: None,
-        }],
-        ACLEffect::Deny,
+    let acl = ACL::try_new(
+        vec![ACLRule::new(
+            vec!["*".into()],
+            vec!["demo.allowed".into()],
+            "allow",
+        )],
+        "deny",
+        None,
     )
     .expect("acl");
     let registry = Arc::new(Registry::new());
@@ -1601,6 +2226,71 @@ async fn app_with_acl_builds_a_governed_authorizer_assembly() {
         .await
         .expect_err("denied call");
     assert_eq!(denied.code, ErrorCode::ACLDenied);
+}
+
+#[tokio::test]
+async fn app_manifest_search_uses_the_originating_frame_and_acl() {
+    let rules = serde_json::from_value(json!([
+        {"callers": ["worker.reader"], "targets": ["system.manifest.search"], "effect": "allow"},
+        {"callers": ["system.manifest.search"], "targets": ["demo.privileged"], "effect": "allow"},
+        {"callers": ["worker.reader"], "targets": ["demo.ordinary"], "effect": "allow",
+         "conditions": {"max_call_depth": 2}}
+    ]))
+    .expect("ACL rules");
+    let acl = ACL::try_new(rules, "deny", None).expect("ACL");
+    let registry = Arc::new(Registry::new());
+    for module_id in ["demo.privileged", "demo.ordinary"] {
+        registry
+            .register_module(module_id, Box::new(SimpleModule::new("ok")))
+            .expect("register module");
+    }
+    let app = AppBuilder::new()
+        .with_registry(registry)
+        .with_acl(acl)
+        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .build()
+        .expect("build app with Kit manifest modules");
+    let mut requester = Context::new(Identity::new(
+        "requester".into(),
+        "user".into(),
+        vec![],
+        HashMap::new(),
+    ));
+    requester.call_chain.push("worker.reader".into());
+
+    let args = json!({"prefix": "demo."});
+    let result = app
+        .executor
+        .call(
+            "system.manifest.search",
+            args.clone(),
+            Some(&requester),
+            None,
+        )
+        .await
+        .expect("search as the authorized caller");
+    let items = result["items"].as_array().expect("search items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["module_id"], "demo.ordinary");
+    assert_eq!(result["next_cursor"], Value::Null);
+
+    let null_query = app
+        .executor
+        .call(
+            "system.manifest.search",
+            json!({"query": null}),
+            Some(&requester),
+            None,
+        )
+        .await
+        .expect_err("null query violates the schema");
+    assert_eq!(null_query.code, ErrorCode::SchemaValidationError);
+    let anonymous = app
+        .executor
+        .call("system.manifest.search", args, None, None)
+        .await
+        .expect_err("this ACL limits search to the worker");
+    assert_eq!(anonymous.code, ErrorCode::ACLDenied);
 }
 
 #[tokio::test]
@@ -1654,8 +2344,8 @@ async fn event_naming_fixture_registry_cases() {
                     }
                     other => panic!("unhandled action {other}"),
                 }
+                assert!(emitter.flush(1000).await);
             }
-            tokio::time::sleep(Duration::from_millis(30)).await;
             registry.remove_observer(observer);
             let events = events.lock().unwrap().clone();
             events
@@ -1728,4 +2418,239 @@ async fn event_naming_fixture_registry_cases() {
         .filter_map(Value::as_str)
         .collect();
     assert_eq!(actual, expected, "[glob_subscription_registry]");
+}
+
+#[tokio::test]
+async fn app_usage_and_metrics_record_governed_execution_duration() {
+    struct TimedModule(Arc<FakeClock>);
+
+    #[async_trait]
+    impl Module for TimedModule {
+        fn description(&self) -> &str {
+            "Advance the injected clock during dispatch"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, _inputs: Value, _context: &Context<Value>) -> Result<Value, ModuleError> {
+            self.0.advance(12);
+            Ok(json!({"ok": true}))
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, None));
+    let registry = Arc::new(Registry::new());
+    registry.register_module("demo.timed", Box::new(TimedModule(clock.clone()))).unwrap();
+    let app = AppBuilder::new()
+        .with_registry(registry)
+        .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
+        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .build()
+        .unwrap();
+    let context = Context::anonymous().with_clock(clock);
+    assert_eq!(app.executor.call("demo.timed", json!({}), Some(&context), None).await.unwrap(), json!({"ok": true}));
+    let metrics = app.metrics.as_ref().unwrap().get_avg_latency_ms("demo.timed");
+    let usage = app.usage.as_ref().unwrap().get_module_summary("demo.timed").unwrap().avg_latency_ms;
+    assert!((metrics - 12.0).abs() < 0.01);
+    assert!((usage - 12.0).abs() < 0.01);
+}
+
+#[test]
+fn yaml_compiles_executor_settings_and_both_redaction_namespaces() {
+    for namespace in ["obs", "observability"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("apcore.yaml");
+        std::fs::write(
+            &path,
+            format!(
+                "apcore:\n  version: '2.1.0'\nexecutor:\n  max_call_depth: 42\n{namespace}:\n  redaction:\n    sensitive_keys: [username]\n"
+            ),
+        )
+        .unwrap();
+        let config = Config::load_from_path(Some(&path), None).unwrap();
+        let settings = apcore_kit::config::compile_executor_settings(&config).unwrap();
+        assert_eq!(settings.max_call_depth, 42);
+        let mut payload = json!({"username": "alice", "password": "unchanged"});
+        settings.redaction.redact(&mut payload);
+        assert_eq!(
+            payload,
+            json!({"username": "***REDACTED***", "password": "unchanged"}),
+            "source namespace: {namespace}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn governed_calls_apply_core_defaults_and_kit_yaml_redaction() {
+    struct RedactionProbe;
+
+    #[async_trait]
+    impl Module for RedactionProbe {
+        fn input_schema(&self) -> Value {
+            json!({
+                "type": "object",
+                "properties": {"username": {"type": "string"}, "password": {"type": "string"}, "payload": {"type": "string"}}
+            })
+        }
+
+        fn output_schema(&self) -> Value {
+            self.input_schema()
+        }
+
+        fn description(&self) -> &str {
+            "Echo a payload to verify audit redaction"
+        }
+
+        async fn execute(&self, inputs: Value, _context: &Context<Value>) -> Result<Value, ModuleError> {
+            Ok(inputs)
+        }
+    }
+
+    let registry = Arc::new(Registry::new());
+    registry.register_module("demo.redaction", Box::new(RedactionProbe)).unwrap();
+    let input = json!({"username": "alice", "password": "default-secret", "payload": "secret-42"});
+
+    let direct_audit = Arc::new(apcore::audit::InMemoryAuditSink::default());
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(direct_audit.clone());
+    let executor = apcore::Executor::in_memory_governed(registry.clone(), governance);
+    assert_eq!(executor.call("demo.redaction", input.clone(), None, None).await.unwrap(), input);
+    let direct = direct_audit.records();
+    assert_eq!(direct[0].redacted_inputs.as_ref().unwrap()["password"], "***REDACTED***");
+    assert_eq!(direct[1].redacted_output.as_ref().unwrap()["password"], "***REDACTED***");
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("apcore.yaml");
+    std::fs::write(&path, r#"
+apcore:
+  version: '2.1.0'
+obs:
+  redaction:
+    sensitive_keys: [username]
+    regex_patterns: ['secret-[0-9]+']
+    replacement: '[hidden]'
+"#).unwrap();
+    let config = Config::load_from_path(Some(&path), None).unwrap();
+    let kit_audit = Arc::new(apcore::audit::InMemoryAuditSink::default());
+    let app = AppBuilder::new().with_registry(registry).with_config(Arc::new(config))
+        .with_authorizer(Arc::new(apcore::AllowAllAuthorizer)).with_audit_sink(kit_audit.clone())
+        .build().unwrap();
+    assert_eq!(app.executor.call("demo.redaction", input.clone(), None, None).await.unwrap(), input);
+    let projected = json!({"username": "[hidden]", "password": "default-secret", "payload": "[hidden]"});
+    let records = kit_audit.records();
+    assert_eq!(records[0].redacted_inputs.as_ref(), Some(&projected));
+    assert_eq!(records[1].redacted_output.as_ref(), Some(&projected));
+}
+
+#[tokio::test]
+async fn configured_app_wires_acl_and_extension_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let policy = temp.path().join("global_acl.yaml");
+    std::fs::write(
+        &policy,
+        "version: '1.0'\ndefault_effect: deny\nrules:\n  - callers: ['@external']\n    targets: ['demo.greet']\n    effect: allow\n",
+    )
+    .unwrap();
+    let config_path = temp.path().join("apcore.yaml");
+    std::fs::write(
+        &config_path,
+        "apcore:\n  version: '2.1.0'\nacl:\n  root: global_acl.yaml\nextensions:\n  roots: [plugins, {root: tasks, namespace: task}]\n",
+    )
+    .unwrap();
+    let config = Arc::new(Config::load_from_path(Some(&config_path), None).unwrap());
+    let registry = Arc::new(Registry::new());
+    let echo = || {
+        apcore::FunctionModule::with_description(
+            ModuleAnnotations::default(),
+            json!({"type":"object"}),
+            json!({"type":"object"}),
+            "Echo",
+            None,
+            vec![],
+            "1.0.0",
+            HashMap::new(),
+            vec![],
+            |input, _| Box::pin(async move { Ok(input) }),
+        )
+    };
+    registry.register_module("demo.greet", Box::new(echo())).unwrap();
+    registry.register_module("demo.hidden", Box::new(echo())).unwrap();
+    let app = AppBuilder::new()
+        .with_config(Arc::clone(&config))
+        .with_registry(registry)
+        .with_audit_sink(Arc::new(apcore::NoopAuditSink))
+        .with_sys_modules(false)
+        .build()
+        .unwrap();
+    assert_eq!(app.executor.call("demo.greet", json!({"ok":true}), None, None).await.unwrap(), json!({"ok":true}));
+    assert_eq!(app.executor.call("demo.hidden", json!({}), None, None).await.unwrap_err().code, ErrorCode::ACLDenied);
+}
+
+#[test]
+fn configured_app_preserves_explicit_wiring_and_rejects_a_missing_policy() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = Arc::new(Config::from_value(json!({
+        "acl": {"root": temp.path().join("missing.yaml")},
+        "extensions": {"roots": [], "root": "from-config"}
+    })));
+    let startup = AppBuilder::new().with_config(Arc::clone(&config)).build().unwrap_err();
+    assert_eq!(startup.code, ErrorCode::official("CONFIG_INVALID"));
+    assert!(startup.message.contains("missing.yaml"));
+
+    let registry = Arc::new(Registry::new());
+    let _app = AppBuilder::new()
+        .with_config(config)
+        .with_registry(registry)
+        .with_authorizer(Arc::new(DenyAllAuthorizer::default()))
+        .build().unwrap();
+}
+
+#[test]
+fn p99_falls_back_to_the_largest_finite_bucket() {
+    let metrics = MetricsCollector::new();
+    metrics.observe_duration("probe.slow", 20.0);
+    metrics.observe_duration("probe.fast", 0.015);
+    assert_eq!(metrics.estimate_p99_latency_ms("probe.slow"), Some(10_000.0));
+    assert_eq!(metrics.estimate_p99_latency_ms("probe.fast"), Some(25.0));
+    assert_eq!(metrics.estimate_p99_latency_ms("probe.unused"), None);
+    assert!(metrics.export_prometheus().contains(
+        "apcore_module_duration_seconds_bucket{module_id=\"probe.slow\",le=\"+Inf\"} 1"
+    ));
+}
+
+#[test]
+fn metrics_escape_prometheus_label_values() {
+    let metrics = MetricsCollector::new();
+    metrics.record_call("quote\"back\\slash\nnewline", "success", None, None);
+    assert!(metrics.export_prometheus().contains(
+        "apcore_module_calls_total{module_id=\"quote\\\"back\\\\slash\\nnewline\",status=\"success\"} 1"
+    ));
+}
+
+#[tokio::test]
+async fn metrics_times_overlapping_invocations_in_one_trace_independently() {
+    use apcore_kit::ops::MetricsMiddleware;
+
+    let collector = Arc::new(MetricsCollector::new());
+    let metrics = MetricsMiddleware::new(Arc::clone(&collector), 800);
+    let first = Context::<Value>::anonymous();
+    let second = first.clone();
+    metrics.before("probe.first", json!({}), &first).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    metrics.before("probe.second", json!({}), &second).await.unwrap();
+    metrics.after("probe.first", json!({}), json!({}), &first).await.unwrap();
+    let error = ModuleError::new(ErrorCode::ModuleExecuteError, "probe failure");
+    metrics.on_error("probe.second", json!({}), &error, &second).await.unwrap();
+
+    assert!(collector.get_avg_latency_ms("probe.first") > collector.get_avg_latency_ms("probe.second"));
+    assert_eq!(collector.get_call_counts("probe.first"), (1, 0));
+    assert_eq!(collector.get_call_counts("probe.second"), (1, 1));
+    assert!(collector.export_prometheus().contains("error_code=\"MODULE_EXECUTE_ERROR\""));
 }

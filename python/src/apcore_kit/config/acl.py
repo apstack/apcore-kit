@@ -39,7 +39,7 @@ from apcore_kit.config.acl_handlers import (
 )
 from apcore_kit.config.config import Config
 from apcore.context import Context, Identity
-from apcore.errors import ACLRuleError
+from apcore_kit.config.errors import ACLRuleError
 from apcore.utils.pattern import match_pattern
 
 
@@ -549,6 +549,7 @@ class VisibilityDecision:
 
 
 _BUILTIN_SCOPES = _ScopesHandler()
+_BUILTIN_ARGUMENTS = _ArgumentsHandler()
 _VISIBILITY_HANDLERS = {
     "identity_types": _IdentityTypesHandler(),
     "roles": _RolesHandler(),
@@ -814,7 +815,7 @@ class ACL:
         # Being an ordinary registry entry also means §6.1.4's precheck covers
         # it for free: `argument:` written for `arguments:` is an unregistered
         # key, so the rule is unevaluable rather than silently inert.
-        "arguments": _ArgumentsHandler(),
+        "arguments": _BUILTIN_ARGUMENTS,
     }
 
     # Async condition handlers: used by _evaluate_conditions_async for compound
@@ -1862,27 +1863,42 @@ class ACL:
             _handler_error_var.reset(token)
 
     def evaluate_visibility(
-        self, caller_id: str | None, target_id: str, context: Context | None = None
+        self,
+        caller_id: str | None,
+        target_id: str,
+        context: Context | None = None,
+        *,
+        allow_conditional: bool = False,
+        defer_dynamic_conditions: bool = False,
     ) -> VisibilityDecision:
         """Prove visibility across reachable ACL outcomes without call arguments or audit effects."""
         effective_caller, rules, default_effect, _ = self._snapshot(caller_id)
         pending_approvals = {False}
         possible_approvals: set[bool] = set()
+        conditional = False
         for rule in rules:
             outcomes = self._visibility_rule(rule, effective_caller, target_id, context)
             if rule.effect != "allow" and outcomes != {_NO_MATCH}:
+                if conditional or (defer_dynamic_conditions and len(outcomes) > 1):
+                    return VisibilityDecision(True, approval_conditional=True)
                 return VisibilityDecision(False)
             if _MATCH in outcomes:
                 if not self._scope_grant(rule, context, async_path=True):
                     return VisibilityDecision(False)
+                if defer_dynamic_conditions and len(outcomes) > 1:
+                    return VisibilityDecision(True, approval_conditional=True)
                 possible_approvals.update(
                     pending or rule.approval == APPROVAL_REQUIRED for pending in pending_approvals
                 )
+                if allow_conditional and len(outcomes) > 1 and self._supports_conditional_visibility(rule.conditions):
+                    conditional = True
             if outcomes == {_MATCH}:
                 break
             if _FAULT in outcomes and self._raises_pending_approval(rule):
                 pending_approvals = (pending_approvals | {True}) if _NO_MATCH in outcomes else {True}
         else:
+            if conditional:
+                return VisibilityDecision(True, approval_conditional=True)
             if default_effect != "allow" or not self._scope_grant(None, context, async_path=True):
                 return VisibilityDecision(False)
             possible_approvals.update(pending_approvals)
@@ -1890,6 +1906,25 @@ class ACL:
         return VisibilityDecision(
             True, approval_required=possible_approvals == {True}, approval_conditional=len(possible_approvals) > 1
         )
+
+    @classmethod
+    def _supports_conditional_visibility(cls, conditions: dict[str, Any] | None) -> bool:
+        """Check that discovery depends only on stock predicates and validated inputs."""
+        if conditions is None:
+            return False
+        for key, value in conditions.items():
+            registered = cls._async_condition_handlers.get(key, cls._condition_handlers.get(key))
+            if key == "$or" and registered is _BUILTIN_ASYNC_OR:
+                if not all(cls._supports_conditional_visibility(branch) for branch in value):
+                    return False
+            elif key == "$not" and registered is _BUILTIN_ASYNC_NOT:
+                if not cls._supports_conditional_visibility(value):
+                    return False
+            else:
+                stock = _BUILTIN_ARGUMENTS if key == "arguments" else _VISIBILITY_HANDLERS.get(key)
+                if stock is None or registered is not stock:
+                    return False
+        return True
 
     def _visibility_rule(
         self, rule: ACLRule, caller: str, target: str, context: Context | None

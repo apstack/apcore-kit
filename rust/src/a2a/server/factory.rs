@@ -123,7 +123,6 @@ impl Default for A2AServerFactory {
 
 impl A2AServerFactory {
     pub fn new() -> Self {
-        register_a2a_namespace();
         register_a2a_error_formatter();
 
         let skill_mapper = SkillMapper::new();
@@ -379,12 +378,12 @@ async fn serve_extended_card(
     })
 }
 
-/// Register the `apcore-a2a` config namespace. Idempotent, and shared with the
-/// CLI, which reads `apcore-a2a.openapi` before any factory exists.
-pub(crate) fn register_a2a_namespace() {
+/// Register the `apcore-a2a` namespace on the Config instance used by the CLI.
+#[cfg(all(feature = "a2a-host", feature = "openapi"))]
+pub(crate) fn a2a_config() -> Result<crate::config::Config, apcore::ModuleError> {
     use crate::config::{Config, EnvStyle, NamespaceRegistration};
     let mut config = Config::new();
-    let _ = config.register_namespace_full(NamespaceRegistration {
+    config.register_namespace_full(NamespaceRegistration {
         name: "apcore-a2a".to_string(),
         env_prefix: Some("APCORE_A2A".to_string()),
         defaults: Some(json!({
@@ -414,5 +413,6 @@ pub(crate) fn register_a2a_namespace() {
         env_style: EnvStyle::default(),
         max_depth: 16,
         env_map: None,
-    });
+    })?;
+    Ok(config)
 }

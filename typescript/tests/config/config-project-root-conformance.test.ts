@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { ACL, Config, SchemaLoader } from "apcore-js/full";
+import { ACL, Config } from "apcore-kit/config";
+import { SchemaLoader } from "apcore-kit/toolkit";
 import { fixturePath } from "./fixtures.js";
 
 interface ProjectRootCase {
@@ -118,23 +119,20 @@ function assertConfigPaths(config: Config, testCase: ProjectRootCase): void {
   for (const [key, expected] of Object.entries(testCase.expected.resolved_config_paths)) {
     if (key === 'extensions.roots[]') {
       const entries = config.get('extensions.roots') as Array<string | { root: string }>;
-      const paths = entries.map((entry) => config.resolvePath(typeof entry === 'string' ? entry : entry.root));
+      const paths = entries.map((entry) => config.resolvePathValue(typeof entry === 'string' ? entry : entry.root));
       expect(paths, key).toEqual((expected as string[]).map(expectedPath));
     } else {
-      // Namespace-mode `Config.load()` seeds only REGISTERED namespace defaults;
-      // the canonical table is still the fallback for an undeclared
-      // path-typed key (here `bindings.dir`). Read it through `get()` exactly
-      // as a caller would, rather than comparing tables.
-      const value = config.get(key) ?? Config.fromDefaults().get(key);
+      const value = config.get(key);
       expect(typeof value, key).toBe('string');
-      expect(config.resolvePath(value as string), key).toBe(expectedPath(expected as string));
+      expect(config.resolvePath(key), key).toBe(expectedPath(expected as string));
     }
   }
 }
 
 function assertConsumers(config: Config, expected: ProjectRootCase['expected']): void {
   if (expected.resolved_acl_root !== undefined) {
-    expect(ACL.discover(config)?.rules[0]?.description).toBe(expected.resolved_acl_root);
+    const acl = ACL.discover(config);
+    expect(acl?.rules[0]?.description).toBe(expected.resolved_acl_root);
   }
   if (expected.resolved_schema_root !== undefined) {
     expect(new SchemaLoader(config).load('probe').description).toBe(expected.resolved_schema_root);
@@ -142,7 +140,7 @@ function assertConsumers(config: Config, expected: ProjectRootCase['expected']):
   for (const [key, readable] of Object.entries(expected.config_path_file_readable ?? {})) {
     const value = config.get(key);
     expect(typeof value, key).toBe('string');
-    const read = () => readFileSync(config.resolvePath(value as string));
+    const read = () => readFileSync(config.resolvePathValue(value as string));
     if (readable) {
       expect(read, key).not.toThrow();
     } else {

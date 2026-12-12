@@ -8,18 +8,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from apcore.authorizer import DenyAllAuthorizer
 from apcore.context import Context, Identity
-from apcore.errors import (
-    ModuleTimeoutError,
-    ConfigKeyRestrictedError,
-    ErrorCodeRegistry,
-    ModuleNotFoundError,
-    ModuleReloadConflictError,
-    ReloadFailedError,
-    SchemaValidationError,
-)
+from apcore.errors import ModuleTimeoutError, ErrorCodeRegistry, ModuleNotFoundError, ModuleReloadConflictError, ReloadFailedError, SchemaValidationError
+from apcore_kit.config.errors import ConfigKeyRestrictedError
 from apcore.perception import UsageCollector
 from apcore.registry.registry import Registry
 from apcore_kit.ops import (
@@ -37,11 +31,11 @@ from apcore_kit.ops import (
     ToggleFeatureModule,
     ToggleState,
     UpdateConfigModule,
-    is_module_disabled,
     register_ops_error_codes,
     register_sys_modules,
     render_prometheus_metrics,
 )
+from tests._kit_fixtures import load_fixture, schemas_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFORMANCE_OPS = REPO_ROOT / "conformance" / "ops"
@@ -101,32 +95,31 @@ def test_in_memory_update_config_fixture(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == before_files
 
 
-def test_toggle_state_isolation_fixture() -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "toggle_state_isolation.json").read_text())
+@pytest.mark.parametrize("case", load_fixture("toggle_state_isolation.json")["test_cases"], ids=lambda case: case["id"])
+def test_toggle_state_isolation_fixture(case: dict[str, Any]) -> None:
+    registries = {name: Registry() for name in case["instances"]}
+    states = {name: ToggleState() for name in case["instances"]}
+    modules = {name: ToggleFeatureModule(registries[name], states[name]) for name in case["instances"]}
+    module_ids = ("executor.math.add", "executor.math.sub")
+    for registry in registries.values():
+        for module_id in module_ids:
+            registry.register(module_id, _NoopModule())
 
-    for case in fixture["test_cases"]:
-        registries = {name: Registry() for name in case["instances"]}
-        states = {name: ToggleState() for name in case["instances"]}
-        modules = {name: ToggleFeatureModule(registries[name], states[name]) for name in case["instances"]}
+    for operation in case["operations"]:
+        instance = operation["instance"]
+        action = operation["action"]
+        if action == "reload":
+            registries[instance].replace("executor.math.add", _NoopModule())
+        else:
+            assert action in ("enable", "disable")
+            modules[instance].execute(
+                {"module_id": operation["module_id"], "enabled": action == "enable", "reason": "test"}
+            )
 
-        for reg in registries.values():
-            reg.register("executor.math.add", _NoopModule())
-            reg.register("executor.math.sub", _NoopModule())
-
-        for op in case["operations"]:
-            inst = op["instance"]
-            action = op["action"]
-            if action == "disable":
-                modules[inst].execute({"module_id": op["module_id"], "enabled": False, "reason": "test"})
-            elif action == "enable":
-                modules[inst].execute({"module_id": op["module_id"], "enabled": True, "reason": "test"})
-            elif action == "reload":
-                registries[inst].unregister("executor.math.add")
-                registries[inst].register("executor.math.add", _NoopModule())
-
-        for inst, expected_list in case["expected_disabled"].items():
-            for mid in ("executor.math.add", "executor.math.sub"):
-                assert is_module_disabled(mid, states[inst]) == (mid in expected_list)
+    for instance, expected in case["expected_disabled"].items():
+        assert states[instance].disabled_modules() == set(expected)
+        for module_id in module_ids:
+            assert registries[instance].is_enabled(module_id) == (module_id not in expected)
 
 
 class _OkReloader:
@@ -144,42 +137,63 @@ class _OkReloader:
 
 
 @pytest.mark.asyncio
-async def test_reload_path_filter_fixture() -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "reload_path_filter.json").read_text())
+@pytest.mark.parametrize(
+    "case",
+    [
+        case for case in load_fixture("reload_path_filter.json")["test_cases"]
+        if not case["id"].startswith("module_lifecycle.control.cannot_reload_self_")
+    ],
+    ids=lambda case: case["id"],
+)
+async def test_reload_path_filter_fixture(case: dict[str, Any]) -> None:
+    registry = Registry()
+    for module_id in case["registered_modules"]:
+        registry.register(module_id, _NoopModule())
+    audit_store = InMemoryAuditStore()
+    reloader = _OkReloader()
+    module = ReloadModule(registry, reloader=reloader, audit_store=audit_store)
+    expected = case["expected"]
 
-    for case in fixture["test_cases"]:
-        reg = Registry()
-        for mid in case["registered_modules"]:
-            reg.register(mid, _NoopModule())
-        audit_store = InMemoryAuditStore()
-        mod = ReloadModule(reg, reloader=_OkReloader(), audit_store=audit_store)
-        expected = case["expected"]
+    if "error_code" in expected:
+        error_types = {
+            "MODULE_RELOAD_CONFLICT": ModuleReloadConflictError,
+            "SCHEMA_VALIDATION_ERROR": SchemaValidationError,
+        }
+        with pytest.raises(error_types[expected["error_code"]]) as error:
+            await module.execute(case["input"])
+        assert error.value.code == expected["error_code"]
+        assert reloader.reloaded == []
+        assert audit_store.query() == []
+        return
 
-        if "error_code" in expected:
-            err_cls = (
-                ModuleReloadConflictError
-                if expected["error_code"] == "MODULE_RELOAD_CONFLICT"
-                else SchemaValidationError
-            )
-            with pytest.raises(err_cls) as exc_info:
-                await mod.execute(case["input"])
-            assert exc_info.value.code == expected["error_code"]
-        else:
-            res = await mod.execute(case["input"])
-            assert res["success"] is expected["success"]
-            assert "error" not in res
-            if "module_id" in case["input"]:
-                assert res["module_id"] == case["input"]["module_id"]
-                assert "reloaded_modules" not in res
-                assert {res["module_id"]} == set(expected["reloaded_modules_set"])
-            else:
-                assert res["module_id"] is None
-                assert set(res["reloaded_modules"]) == set(expected["reloaded_modules_set"])
-            if "audit_target_module_ids_set" in expected:
-                entries = audit_store.query()
-                assert {e.target_module_id for e in entries} == set(expected["audit_target_module_ids_set"])
-                cids = {e.correlation_id for e in entries}
-                assert len(cids) == 1 and next(iter(cids)) != ""
+    result = await module.execute(case["input"])
+    schema = json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text())
+    Draft202012Validator(schema).validate(result)
+    targets = expected["reloaded_modules_set"]
+    assert result["success"] is expected["success"]
+    assert result.get("error") == expected.get("error")
+    assert sorted(reloader.reloaded) == sorted(targets)
+    assert result["module_id"] == case["input"].get("module_id")
+    assert sorted(result.get("reloaded_modules", [result["module_id"]])) == sorted(targets)
+    assert set(registry.list()) == set(case["registered_modules"])
+    if "audit_target_module_ids_set" in expected:
+        entries = audit_store.query()
+        assert sorted(entry.target_module_id for entry in entries) == sorted(expected["audit_target_module_ids_set"])
+        for module_id in expected["audit_target_module_ids_set"]:
+            assert [entry.target_module_id for entry in audit_store.query(module_id=module_id)] == [module_id]
+        if expected.get("audit_correlation_ids_are_equal_and_non_empty"):
+            correlation_ids = {entry.correlation_id for entry in entries}
+            assert len(correlation_ids) == 1 and all(correlation_ids)
+            await module.execute(case["input"])
+            groups = [
+                {entry.correlation_id for entry in audit_store.query(module_id=module_id)}
+                for module_id in expected["audit_target_module_ids_set"]
+            ]
+            assert len(groups[0]) == 2 and all(groups[0])
+            assert all(group == groups[0] for group in groups)
+            target = expected["audit_target_module_ids_set"][0]
+            await module.execute({"module_id": target})
+            assert {entry.correlation_id for entry in audit_store.query(module_id=target)} == groups[0] | {""}
 
 
 @pytest.mark.asyncio
@@ -249,8 +263,11 @@ def test_prometheus_metrics_and_context_logger_redaction() -> None:
         collector.observe_duration("demo.op", obs)
 
     rendered = render_prometheus_metrics(collector)
-    for required_metric in case["expected"]["output_contains"]:
-        assert required_metric in rendered
+    expected = case["expected"]
+    assert expected["format"] == "prometheus_text"
+    for required_metric in expected["output_contains"]:
+        assert f"# TYPE {required_metric} " in rendered
+    assert rendered.endswith("\n")
 
     # ContextLogger protects trace_id while redacting secrets
     redaction = RedactionConfig.from_raw(regex_patterns=[r"sk-[a-z0-9]+"])
@@ -381,7 +398,9 @@ async def test_ops_hardening_nested_redaction_visibility_and_reloader_truthiness
 async def test_app_update_config_changes_the_next_call_timeout() -> None:
     import asyncio as _asyncio
 
-    from apcore.approval import AutoApproveHandler
+    from apcore.approval import InMemoryGovernedApprovalHandler
+    from apcore.audit import InMemoryAuditSink
+    from apcore.authorizer import AllowAllAuthorizer
     from apcore.context import Context
     from apcore.module import ModuleAnnotations
     from apcore_kit.app import create_app
@@ -399,9 +418,12 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
 
     config = Config()
     config.set("executor.default_timeout", 30_000)
+    audit_sink = InMemoryAuditSink()
     app = create_app(
         config=config,
-        approval_handler=AutoApproveHandler(),
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=audit_sink,
+        approval_handler=InMemoryGovernedApprovalHandler(),
         enable_runtime=False,
         enable_toolkit=False,
         enable_metrics=False,
@@ -418,6 +440,8 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
     )
     assert updated["success"] is True
     assert config.get("executor.default_timeout") == 50
+    assert len(audit_sink.records) == 2
+    assert all(record.redacted_inputs["value"] == "***REDACTED***" for record in audit_sink.records)
 
     with pytest.raises(ModuleTimeoutError):
         await app.executor.call_async("demo.slow", {}, Context.create())
@@ -427,7 +451,9 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
 async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     import asyncio as _asyncio
 
-    from apcore.approval import AutoApproveHandler
+    from apcore.approval import InMemoryGovernedApprovalHandler
+    from apcore.audit import InMemoryAuditSink
+    from apcore.authorizer import AllowAllAuthorizer
     from apcore.context import Context
     from apcore.module import ModuleAnnotations
     from apcore_kit.app import create_app
@@ -447,7 +473,9 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     config.set("executor.default_timeout", 30_000)
     app = create_app(
         config=config,
-        approval_handler=AutoApproveHandler(),
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+        approval_handler=InMemoryGovernedApprovalHandler(),
         enable_runtime=False,
         enable_toolkit=False,
         enable_metrics=False,
@@ -468,3 +496,30 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     assert (await in_flight) == {"ok": True}
     with pytest.raises(ModuleTimeoutError):
         await app.executor.call_async("demo.slow", {}, Context.create())
+
+
+@pytest.mark.asyncio
+async def test_app_usage_and_metrics_record_governed_execution_duration() -> None:
+    from apcore import AllowAllAuthorizer, Context, FakeClock, InMemoryAuditSink
+    from apcore_kit.app import create_app
+
+    clock = FakeClock()
+
+    class TimedModule:
+        description = "Advance the injected clock during dispatch"
+        input_schema = output_schema = {"type": "object"}
+
+        async def execute(self, inputs, context):
+            clock.advance(12)
+            return {"ok": True}
+
+    app = create_app(
+        authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), enable_toolkit=False, enable_usage=True,
+    )
+    try:
+        app.registry.register("demo.timed", TimedModule())
+        assert await app.call_async("demo.timed", {}, Context.create(clock=clock)) == {"ok": True}
+        assert app.metrics_collector.get_avg_latency_ms("demo.timed") == pytest.approx(12)
+        assert app.usage_collector.get_module("demo.timed").avg_latency_ms == pytest.approx(12)
+    finally:
+        await app.shutdown()

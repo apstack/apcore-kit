@@ -17,6 +17,16 @@ on:
 permissions:
   contents: read
 
+env:
+  PACKAGED_CONSUMER_PEERS: |
+    const { peerDependencies, devDependencies } = require(process.argv[1]);
+    for (const [name, range] of Object.entries(peerDependencies)) {
+      if (name !== 'apcore-js' && name !== 'keytar') console.log(`${name}@${range}`);
+    }
+    for (const name of ['@types/node', '@types/express', '@types/jsonwebtoken', '@types/js-yaml']) {
+      if (devDependencies[name]) console.log(`${name}@${devDependencies[name]}`);
+    }
+
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
@@ -58,14 +68,16 @@ jobs:
           pnpm --dir typescript pack --pack-destination "$temporary"
           cd "$temporary"
           npm init -y
-          npm install --no-audit --no-fund ./apcore-kit-*.tgz
+          peer_specs=$(node -e "$PACKAGED_CONSUMER_PEERS" "$GITHUB_WORKSPACE/typescript/package.json")
+          mapfile -t peers <<< "$peer_specs"
+          npm install --no-audit --no-fund ./apcore-kit-*.tgz "${peers[@]}"
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
           const packages = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages;
           assert.deepEqual(Object.keys(packages).filter(path => path.endsWith('/apcore-js')), ['node_modules/apcore-js']);
           assert.ok(Object.keys(packages).every(path => !path.endsWith('/keytar')));
-          for (const path of ['', '/toolkit', '/toolkit/browser', '/mcp', '/a2a', '/cli']) {
+          for (const path of ['', '/toolkit', '/toolkit/browser', '/mcp', '/a2a', '/cli', '/cli/embedded']) {
             await import(`apcore-kit${path}`);
           }
           JS
@@ -86,7 +98,8 @@ jobs:
           if (-not $archive) { throw 'No apcore-kit npm archive was built' }
           Set-Location $consumer
           npm init -y
-          npm install --no-audit --no-fund $archive.FullName
+          $peers = node -e $env:PACKAGED_CONSUMER_PEERS (Join-Path $sdk 'package.json')
+          npm install --no-audit --no-fund $archive.FullName @peers
           foreach ($command in 'apcore-mcp', 'apcore-a2a', 'apcore-cli') {
             & (Join-Path $consumer "node_modules/.bin/$command.cmd") --help
           }
@@ -101,5 +114,5 @@ jobs:
         working-directory: ${{ steps.packed.outputs.consumer }}
         shell: bash
         run: |
-          node --input-type=module -e 'for (const path of ["", "/toolkit", "/toolkit/browser", "/mcp", "/a2a", "/cli"]) await import(`apcore-kit${path}`)'
+          node --input-type=module -e 'for (const path of ["", "/toolkit", "/toolkit/browser", "/mcp", "/a2a", "/cli", "/cli/embedded"]) await import(`apcore-kit${path}`)'
           for command in apcore-mcp apcore-a2a apcore-cli; do ./node_modules/.bin/"$command" --help; done

@@ -41,7 +41,7 @@
 //! the test skips and names the unexercised fixture — "not verified", never
 //! "passed".
 
-use apcore::acl::{ACLRule, ACL};
+use apcore_kit::config::{ACLRule, ACL};
 use serde_json::Value;
 
 use crate::config_fixture_common::fixtures_root;

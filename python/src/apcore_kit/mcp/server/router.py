@@ -23,6 +23,7 @@ from mcp.server.session import ServerSession
 from apcore_kit.mcp.adapters.approval import _capture_pending_error
 from apcore_kit.mcp.adapters.errors import ErrorMapper
 from apcore_kit.mcp.helpers import MCP_ELICIT_KEY, MCP_PROGRESS_KEY, _bind_core_elicitation, _bind_core_progress
+from apcore_kit.mcp.server._audit import project_audit_metadata, request_idempotency_key
 
 logger = logging.getLogger(__name__)
 
@@ -604,12 +605,14 @@ class ExecutionRouter:
         # strict validation (all-zero/all-f → regen with WARN), so we do not
         # duplicate validation here.
         trace_parent: TraceParent | None = None
+        idempotency_key: str | None = None
         if extra is not None:
             meta = extra.get("_meta")
             if isinstance(meta, dict):
                 raw_tp = meta.get("traceparent")
                 if isinstance(raw_tp, str):
                     trace_parent = TraceContext.extract({"traceparent": raw_tp})
+                idempotency_key = request_idempotency_key(meta)
 
         # Pass the cancel token as a first-class Context.create() parameter
         # (apcore 0.22.0 D-24) so the executor can check it — replaces the
@@ -619,6 +622,7 @@ class ExecutionRouter:
             identity=identity,
             trace_parent=trace_parent,
             cancel_token=cancel_token,
+            idempotency_key=idempotency_key,
         )
 
         context = _bind_core_progress(context)
@@ -694,6 +698,11 @@ class ExecutionRouter:
         approval_token = extra.get("_mcp_approval_token") if extra is not None else None
         if approval_token is not None:
             arguments = {**arguments, "_approval_token": approval_token}
+
+        if self._core_backend and extra is not None:
+            capture_diagnostic = getattr(context, "with_audit_diagnostic_capture", None)
+            if callable(capture_diagnostic):
+                context = capture_diagnostic()
 
         has_progress = progress_token is not None and send_notification is not None
         if callable(self._open_completed_stream):
@@ -856,6 +865,15 @@ class ExecutionRouter:
             return text.replace(credential, "[redacted]")
         return text
 
+    @staticmethod
+    def _project_audit_diagnostic(
+        context: Context | None, wire_response: dict[str, Any] | None, error: Exception | None = None
+    ) -> None:
+        error_code = error.code if isinstance(error, ModuleError) else None
+        if error is not None and error_code is None:
+            error_code = "MODULE_EXECUTE_ERROR"
+        project_audit_metadata(wire_response, getattr(context, "audit_diagnostic", None), error_code)
+
     async def _handle_call_async(
         self,
         tool_name: str,
@@ -899,8 +917,10 @@ class ExecutionRouter:
             if trace_dict is not None:
                 content.append({"type": "text", "text": json.dumps(trace_dict, default=str)})
             trace_id = context.trace_id if context is not None else None
+            self._project_audit_diagnostic(context, wire_response)
             return (content, False, trace_id)
         except Exception as error:
+            self._project_audit_diagnostic(context, wire_response, error)
             if not isinstance(error, ApprovalPendingError) and "_approval_token" not in arguments:
                 logger.error("handle_call error for %s: %s", tool_name, error)
             error_content = [{"type": "text", "text": self._invocation_error_text(error, arguments)}]
@@ -941,8 +961,10 @@ class ExecutionRouter:
             formatted = self._format_result(self._maybe_redact(tool_name, result, output_schema))
             content: list[dict[str, Any]] = [{"type": "text", "text": formatted}]
             self._attach_traceparent(content, context)
+            self._project_audit_diagnostic(context, wire_response)
             return content, False, context.trace_id
         except Exception as error:
+            self._project_audit_diagnostic(context, wire_response, error)
             failure = [{"type": "text", "text": self._invocation_error_text(error, arguments)}]
             self._attach_traceparent(failure, context)
             return failure, True, context.trace_id

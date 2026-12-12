@@ -9,14 +9,14 @@
 
 import { Command, Option } from "commander";
 import { exitWith } from "./exit.js";
-import { checkApproval } from "./approval.js";
+import { checkApproval, withCliApproval } from "./approval.js";
 import { getAnnotation } from "./annotations.js";
 import { listAllDefinitions } from "./cli.js";
 import type { Executor, ModuleDescriptor, Registry } from "./cli.js";
 import { EXIT_CODES, exitCodeForError, InvalidCliInputError, ModuleNotFoundError } from "./errors.js";
-import { reportModuleError, resolveModuleError } from "./error-output.js";
-import { validateModuleId, collectInput, readModuleInput, validateSandboxOptions } from "./main.js";
-import type { ModuleResultOptions } from "./main.js";
+import { emitAuditDiagnostic, reportModuleError, resolveModuleError } from "./error-output.js";
+import { callCliWithTrace, validateModuleId, collectInput, readModuleInput, validateSandboxOptions } from "./program.js";
+import type { ModuleDispatchOptions } from "./program.js";
 import { assertValidModuleId } from "./validate.js";
 import { parseMaxInputBytes } from "./input-limits.js";
 import {
@@ -31,10 +31,11 @@ import {
   assertDelegatedAccess,
   buildCliContext,
   warnStrategyBypassesAcl,
-} from "./acl-loader.js";
+} from "./access.js";
 import { getAuditLogger } from "./security/audit.js";
 import { sortModulesByUsage } from "./system-usage.js";
-import { executeStrictStream, validateStrictStreamOptions } from "./strict-stream.js";
+import { executeStream, executeStrictStream, validateStrictStreamOptions } from "./strict-stream.js";
+import { beginCliInvocation, type CliInvocation } from "./invocation.js";
 
 const TAG_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
@@ -261,9 +262,9 @@ export function registerExecCommand(
   apcliGroup: Command,
   registry: Registry,
   executor: Executor,
-  resultOptions: ModuleResultOptions = {},
+  resultOptions: ModuleDispatchOptions = {},
 ): void {
-  const { printResult = true, onResult } = resultOptions;
+  const { printResult = true, onResult, hostConfig = true } = resultOptions;
   const execCmd = new Command("exec")
     .exitOverride()
     .description("Execute a module by ID with JSON input.")
@@ -307,9 +308,13 @@ export function registerExecCommand(
       },
     ) => {
       let merged: Record<string, unknown> = {};
+      let invocation: CliInvocation | undefined;
       const startTime = performance.now();
       try {
         if (!opts.dryRun) {
+          if (opts.sandbox && (!hostConfig || executor.isGoverned)) {
+            throw new InvalidCliInputError("--sandbox requires a dedicated governed subprocess host");
+          }
           validateSandboxOptions(opts.sandbox, opts.trace, opts.stream, opts.strategy);
           if (opts.strictStream) validateStrictStreamOptions(executor, opts.sandbox, opts.trace, opts.strategy);
         }
@@ -319,7 +324,7 @@ export function registerExecCommand(
         if (!moduleDef) throw new ModuleNotFoundError(`Module '${moduleId}' not found.`);
 
         if (opts.input === "-") {
-          merged = await readModuleInput("-", {}, opts.largeInput, opts.maxInputBytes);
+          merged = await readModuleInput("-", {}, opts.largeInput, opts.maxInputBytes, hostConfig);
         } else if (opts.input !== undefined) {
           let parsed: unknown;
           try {
@@ -350,7 +355,10 @@ export function registerExecCommand(
         const aclRequiresApproval = opts.sandbox
           ? assertDelegatedAccess(moduleId, merged)
           : false;
-        await checkApproval(moduleDef, opts.yes, opts.approvalTimeout, aclRequiresApproval);
+        if (!executor.isGoverned) {
+          await checkApproval(moduleDef, opts.yes, opts.approvalTimeout, aclRequiresApproval);
+        }
+        const invoke = <T>(dispatch: () => T) => withCliApproval(moduleId, opts.yes, opts.approvalTimeout, dispatch);
 
         // --dry-run: validate without executing
         if (opts.dryRun) {
@@ -363,8 +371,17 @@ export function registerExecCommand(
           return;
         }
 
+        invocation = beginCliInvocation(executor, hostConfig);
+        const { context, diagnostic } = invocation;
         if (opts.strictStream) {
-          await executeStrictStream(executor, moduleId, merged, startTime);
+          await invoke(() => executeStrictStream(executor, moduleId, merged, startTime, context));
+          emitAuditDiagnostic(diagnostic());
+          return;
+        }
+        if (opts.stream && executor.stream && getAnnotation(moduleDef.annotations, "streaming", false) === true) {
+          await invoke(() => executeStream(executor, moduleId, merged, executor.isGoverned ? context : undefined, printResult));
+          if (hostConfig) getAuditLogger()?.logExecution(moduleId, merged, "success", 0, Math.round(performance.now() - startTime));
+          emitAuditDiagnostic(diagnostic());
           return;
         }
 
@@ -376,13 +393,15 @@ export function registerExecCommand(
         if ((opts.trace || opts.strategy) && executor.callWithTrace) {
           // FE-14 §6.2 — a strategy that removes `acl_check` bypasses a
           // configured ACL; say so rather than enforcing nothing silently.
-          warnStrategyBypassesAcl(opts.strategy);
-          const [res] = await executor.callWithTrace(moduleId, merged, { strategy: opts.strategy });
+          if (!executor.isGoverned) warnStrategyBypassesAcl(opts.strategy);
+          const [res] = await invoke(() => callCliWithTrace(executor, moduleId, merged, opts.strategy, context));
           result = res;
+        } else if (opts.sandbox) {
+          const { Sandbox } = await import("./security/sandbox.js");
+          result = await invoke(() => new Sandbox(true).execute(moduleId, merged, executor, context));
         } else {
-          const { Sandbox } = await import("./security/index.js");
-          const sandbox = new Sandbox(opts.sandbox);
-          result = await sandbox.execute(moduleId, merged, executor, buildCliContext());
+          result = await invoke(() =>
+            context === undefined ? executor.call(moduleId, merged) : executor.call(moduleId, merged, context));
         }
         const durationMs = Math.round(performance.now() - startTime);
 
@@ -391,22 +410,26 @@ export function registerExecCommand(
         if (onResult) await onResult(result, moduleId);
 
         // Audit success AFTER format so a formatter exception suppresses the entry
-        const auditLogger = getAuditLogger();
+        const auditLogger = hostConfig ? getAuditLogger() : null;
         if (auditLogger) {
           auditLogger.logExecution(moduleId, merged, "success", 0, durationMs);
         }
+        emitAuditDiagnostic(diagnostic());
       } catch (err: unknown) {
-        const failure = resolveModuleError(err, moduleId, resultOptions.exitCodes, opts.strictStream);
+        const audit = invocation?.diagnostic();
+        const failure = resolveModuleError(err, moduleId, resultOptions.exitCodes, opts.strictStream, audit);
         const durationMs = Math.round(performance.now() - startTime);
         try {
-          const auditLogger = getAuditLogger();
+          const auditLogger = hostConfig ? getAuditLogger() : null;
           if (auditLogger) {
             auditLogger.logExecution(moduleId, merged, "error", failure.exitCode, durationMs);
           }
         } catch {
           // Ignore audit failures during error handling
         }
-        await reportModuleError(failure, opts.strictStream ? { ...resultOptions, errorStream: "stderr" } : resultOptions, opts.format);
+        await reportModuleError(failure, opts.strictStream ? { ...resultOptions, errorStream: "stderr" } : resultOptions, opts.format, audit);
+      } finally {
+        invocation?.close();
       }
     });
   apcliGroup.addCommand(execCmd);
@@ -419,6 +442,7 @@ export function registerValidateCommand(
   cli: Command,
   registry: Registry,
   executor: Executor,
+  hostConfig = true,
 ): void {
   const validateCmd = new Command("validate")
     .description("Run preflight checks without executing a module.")
@@ -434,7 +458,7 @@ export function registerValidateCommand(
         exitWith(EXIT_CODES.MODULE_NOT_FOUND);
       }
 
-      const merged = opts.input ? await collectInput(opts.input, {}, false) : {};
+      const merged = opts.input ? await collectInput(opts.input, {}, false, hostConfig) : {};
 
       if (!executor.validate) {
         process.stderr.write("Error: Executor does not support validate.\n");
@@ -451,7 +475,7 @@ export function registerValidateCommand(
       } catch (err: unknown) {
         const exitCode = exitCodeForError(err);
         try {
-          const auditLogger = getAuditLogger();
+          const auditLogger = hostConfig ? getAuditLogger() : null;
           if (auditLogger) {
             auditLogger.logExecution(moduleId, merged, "error", exitCode, 0);
           }

@@ -6,8 +6,6 @@ import logging
 import os
 from typing import Any
 
-import yaml
-
 logger = logging.getLogger("apcore_kit.cli.config")
 
 # Module-level Config Bus namespace defaults for the apcore-cli namespace.
@@ -153,14 +151,16 @@ class ConfigResolver:
         """Load and flatten a YAML config file."""
         try:
             with open(self._config_path) as f:
-                config = yaml.safe_load(f)
+                try:
+                    import yaml
+                except ImportError as error:
+                    raise ImportError("Reading CLI configuration requires apcore-kit[config]") from error
+                try:
+                    config = yaml.safe_load(f)
+                except yaml.YAMLError:
+                    logger.warning("Configuration file '%s' is malformed, using defaults.", self._config_path)
+                    return None
         except FileNotFoundError:
-            return None
-        except yaml.YAMLError:
-            logger.warning(
-                "Configuration file '%s' is malformed, using defaults.",
-                self._config_path,
-            )
             return None
         except OSError as e:
             # Cross-SDK parity: TypeScript/Rust both treat every non-"missing"

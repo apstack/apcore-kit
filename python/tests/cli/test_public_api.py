@@ -90,3 +90,68 @@ def test_dispatcher_symbols_reexported() -> None:
     ]:
         assert callable(obj), f"{name} should be callable"
         assert name in apcore_kit.cli.__all__, f"{name} should be in __all__"
+def test_embedded_cli_projects_and_dispatches_without_host_layers(tmp_path):
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    (tmp_path / "apcore.yaml").write_text("cli:\n  stdin_buffer_limit: 1\n", encoding="utf-8")
+    source = textwrap.dedent('''
+        import json
+        import sys
+
+        def guard(event, args):
+            if event == "open" and str(args[0]).endswith("apcore.yaml"):
+                raise AssertionError("embedded CLI read host YAML")
+
+        sys.addaudithook(guard)
+        from apcore import AllowAllAuthorizer, Executor, Registry
+        from apcore.audit import AuditAck
+        from apcore_kit.cli import create_cli
+        from click.testing import CliRunner
+
+        class Echo:
+            description = "Echo module input"
+            input_schema = {"type": "object", "properties": {"value": {"type": "integer"}}}
+            output_schema = {"type": "object"}
+
+            def execute(self, inputs, context):
+                return inputs
+
+        class RejectOutcome:
+            async def record(self, entry):
+                return AuditAck(entry.phase == "intent")
+
+        registry = Registry()
+        registry.register("fixture.echo", Echo())
+        executor = Executor(
+            registry,
+            governed=True,
+            authorizer=AllowAllAuthorizer(),
+            audit_sink=RejectOutcome(),
+            audit_failure_policy="fail_open",
+        )
+        cli = create_cli(registry=registry, executor=executor, host_config=False, apcli=True)
+        runner = CliRunner()
+        for args in (["fixture", "echo"], ["apcli", "exec", "fixture.echo"]):
+            result = runner.invoke(cli, [*args, "--input", "-", "--format", "json"], input='{"value":42}')
+            assert result.exit_code == 0, (result.output, result.exception)
+            assert json.loads(result.stdout) == {"value": 42}
+            diagnostic = json.loads(result.stderr)["audit_diagnostic"]
+            assert diagnostic["audit_status"] == "dropped_fail_open"
+            assert diagnostic["executed"] is True and diagnostic["attempt_id"]
+        for args in (["apcli", "list"], ["apcli", "describe", "fixture.echo"]):
+            result = runner.invoke(cli, [*args, "--format", "markdown"])
+            assert result.exit_code == 0 and "fixture.echo" in result.output, result.output
+        forbidden = {"apcore_kit.config", "apcore_kit.toolkit", "apcore_kit.ops"}
+        assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modules)
+    ''')
+    result = subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=tmp_path,
+        env={**os.environ, "APCORE_CLI_STDIN_BUFFER_LIMIT": "1"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

@@ -2,11 +2,8 @@
 //!
 //! The fixture pins the error code and (for some cases) the message for each
 //! binding failure. The Kit Rust surface splits these across two public paths:
-//! the pure-data `BindingLoader` for document validation and
-//! `register_yaml_into` for target resolution / schema inference. The message
-//! formats are not yet byte-identical to Python/TypeScript, so the assertions
-//! pin the code and the identifying tokens (module id, target, path) that an
-//! operator needs; the divergences are called out beside each case.
+//! the metadata scan and trusted registration. The registration tests check
+//! wire codes and the error messages defined by the fixture.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +14,6 @@ use apcore::context::Context;
 use apcore::errors::ErrorCode;
 use apcore::registry::Registry;
 use apcore_kit::toolkit::binding_loader::BindingLoadError;
-use apcore_kit::toolkit::resolve_target::resolve_target;
 use apcore_kit::toolkit::{BindingHandlerFn, BindingLoader, TypedBindingHandler};
 
 use crate::toolkit_fixture_support::load_json;
@@ -65,6 +61,16 @@ fn case_binding_file_invalid_missing_bindings_key() {
         error.to_string().contains("bindings"),
         "message must identify the missing key: {error}"
     );
+    let error = BindingLoader::new()
+        .register_yaml_into(
+            "spec_version: '1.0'",
+            &Registry::new(),
+            &HashMap::new(),
+            case["input"]["file_path"].as_str(),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::official("BINDING_FILE_INVALID"));
+    assert_eq!(error.message, case["expected_message"].as_str().unwrap());
 }
 
 #[test]
@@ -93,11 +99,8 @@ fn case_binding_schema_mode_conflict() {
             input["file_path"].as_str(),
         )
         .expect_err("auto_schema plus an explicit schema pair is a conflict");
-    assert_eq!(error.code, ErrorCode::BindingSchemaModeConflict);
-    assert!(
-        error.to_string().contains(module_id),
-        "message must name the binding: {error}"
-    );
+    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_MODE_CONFLICT"));
+    assert_eq!(error.message, case["expected_message"].as_str().unwrap());
 }
 
 #[test]
@@ -125,24 +128,36 @@ fn case_binding_schema_inference_failed_python() {
             input["file_path"].as_str(),
         )
         .expect_err("an untyped target under auto_schema must fail inference");
-    assert_eq!(error.code, ErrorCode::BindingSchemaInferenceFailed);
+    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
     let message = error.to_string();
     assert!(message.contains(module_id), "{message}");
     assert!(message.contains(target), "{message}");
-    // The Rust message does not yet carry the file path or the
-    // "See protocol-spec §5.12.5" suffix the fixture pins.
+    for fragment in case["expected_message_contains"].as_array().unwrap() {
+        assert!(
+            error.message.contains(fragment.as_str().unwrap()),
+            "{error}"
+        );
+    }
+    assert_eq!(error.details["file_path"], input["file_path"]);
 }
 
-#[ignore = "Kit Rust pipeline step handlers use register_step_type(); PIPELINE_HANDLER_NOT_SUPPORTED is a Core-Rust code with no Kit surface"]
 #[test]
 fn case_pipeline_handler_not_supported_rust() {
     let fixture = fixture();
     let case = case(&fixture, "pipeline_handler_not_supported_rust");
-    assert_eq!(
-        case["error_code"].as_str(),
-        Some("PIPELINE_HANDLER_NOT_SUPPORTED")
-    );
-    panic!("no Kit Rust error surface for a pipeline handler step");
+    let error = apcore_kit::config::build_strategy_from_config(
+        Some(&json!({"steps": [{
+            "name": case["input"]["step_name"],
+            "handler": case["input"]["handler_path"],
+            "after": "execute",
+        }]})),
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(error.wire_code(), case["error_code"].as_str().unwrap());
+    for fragment in case["expected_message_contains"].as_array().unwrap() {
+        assert!(error.message.contains(fragment.as_str().unwrap()), "{error}");
+    }
 }
 
 #[test]
@@ -150,9 +165,14 @@ fn case_binding_invalid_target_missing_colon() {
     let fixture = fixture();
     let case = case(&fixture, "binding_invalid_target_missing_colon");
     let target = case["input"]["target"].as_str().unwrap();
-    // The Kit target validator is the public `resolve_target`; it reports the
-    // format error directly rather than wrapping it in a ModuleError code.
-    let error = resolve_target(target).expect_err("a target without ':' is invalid");
+    let yaml = serde_yaml_ng::to_string(&json!({
+        "bindings": [{"module_id":"app.probe", "target": target}]
+    }))
+    .unwrap();
+    let error = BindingLoader::new()
+        .register_yaml_into(&yaml, &Registry::new(), &HashMap::new(), None)
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::official("BINDING_INVALID_TARGET"));
     assert!(
         error.to_string().contains(target),
         "message must name the target: {error}"
@@ -177,10 +197,7 @@ fn case_binding_module_not_found() {
     let error = BindingLoader::new()
         .register_yaml_into(&yaml, &registry, &HashMap::new(), Some("bindings.yaml"))
         .expect_err("a missing handler must fail");
-    // The fixture expects BINDING_MODULE_NOT_FOUND; the Kit Rust surface
-    // reports the missing handler as BINDING_CALLABLE_NOT_FOUND. The
-    // identifying token is the target.
-    assert_eq!(error.code, ErrorCode::BindingCallableNotFound);
+    assert_eq!(error.code, ErrorCode::official("BINDING_MODULE_NOT_FOUND"));
     assert!(
         error.to_string().contains(module_path),
         "message must name the target: {error}"

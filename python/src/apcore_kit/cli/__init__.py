@@ -111,10 +111,6 @@ from apcore_kit.cli.system_cmd import (
     register_usage_command,
 )
 
-# Config Bus namespace registration (apcore >= 0.15.0).
-# Side-effect at import time; helper is also exported for explicit re-registration.
-register_config_namespace()
-
 __all__ = [
     "__version__",
     # Factory

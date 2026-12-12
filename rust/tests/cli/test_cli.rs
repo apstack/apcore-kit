@@ -413,8 +413,21 @@ impl apcore::Module for StrictStreamModule {
         _inputs: Value,
         _ctx: &apcore::Context<Value>,
     ) -> Result<Value, apcore::ModuleError> {
-        assert_eq!(self.mode, "fallback");
+        assert!(
+            matches!(
+                self.mode.as_str(),
+                "fallback" | "reserve" | "open-intent" | "open-outcome"
+            ) || self.mode.starts_with("interrupt")
+        );
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.mode.starts_with("interrupt") {
+            std::fs::write(
+                std::env::var("APCORE_CLI_AUDIT_ENTERED").unwrap(),
+                b"entered",
+            )
+            .unwrap();
+            std::future::pending::<()>().await;
+        }
         Ok(json!({"value": 9}))
     }
 
@@ -436,7 +449,19 @@ impl apcore::StreamingModule for StrictStreamModule {
         } else {
             json!(9)
         };
-        Box::pin(futures_util::stream::iter([Ok(json!({"value": value}))]))
+        let chunks = futures_util::stream::iter([Ok(json!({"value": value}))]);
+        if self.mode == "interrupt-stream" {
+            use futures_util::StreamExt;
+            return Box::pin(chunks.chain(futures_util::stream::once(async {
+                std::fs::write(
+                    std::env::var("APCORE_CLI_AUDIT_ENTERED").unwrap(),
+                    b"entered",
+                )
+                .unwrap();
+                std::future::pending::<Result<Value, apcore::ModuleError>>().await
+            })));
+        }
+        Box::pin(chunks)
     }
 }
 
@@ -470,7 +495,7 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
             registry
         };
         let provider = ApCoreRegistryProvider::new(registry());
-        let executor = apcore::Executor::new(registry(), apcore::Config::default());
+        let executor = apcore::Executor::new_default(registry());
         set_audit_logger(Some(AuditLogger::new(Some(
             std::env::var(AUDIT_PATH).unwrap().into(),
         ))));
@@ -598,6 +623,211 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
     }
 }
 
+#[cfg(feature = "cli-host")]
+#[tokio::test]
+async fn governed_cli_reports_terminal_audit() {
+    verify_governed_cli_terminal_audit("governed_cli_reports_terminal_audit", true).await;
+}
+
+#[tokio::test]
+async fn embedded_governed_cli_reports_terminal_audit() {
+    verify_governed_cli_terminal_audit("embedded_governed_cli_reports_terminal_audit", false).await;
+}
+
+async fn verify_governed_cli_terminal_audit(test_name: &str, standalone: bool) {
+    use apcore::governed::GovernedConfig;
+    use apcore::{AuditAck, AuditFailurePolicy, AuditPhase, AuditRecord, AuditSink};
+    use apcore_kit::cli::cli::exec_command;
+    use apcore_kit::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
+    use apcore_kit::cli::dispatch_module_with_result;
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct Sink {
+        mode: String,
+    }
+
+    #[async_trait::async_trait]
+    impl AuditSink for Sink {
+        async fn record(&self, record: AuditRecord) -> Result<AuditAck, apcore::ModuleError> {
+            if record.phase == AuditPhase::Outcome && self.mode.starts_with("interrupt") {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                std::fs::write(
+                    std::env::var("APCORE_CLI_AUDIT_SETTLED").unwrap(),
+                    serde_json::to_vec(&record.outcome).unwrap(),
+                )
+                .unwrap();
+            }
+            let dropped = match self.mode.as_str() {
+                "reserve" | "open-intent" => AuditPhase::Intent,
+                "interrupt-recorded" => return Ok(AuditAck::ok(record.audit_id)),
+                _ => AuditPhase::Outcome,
+            };
+            Ok(if record.phase == dropped {
+                AuditAck::rejected(record.audit_id, "not acknowledged")
+            } else {
+                AuditAck::ok(record.audit_id)
+            })
+        }
+    }
+
+    const MODE: &str = "APCORE_CLI_GOVERNED_AUDIT_TEST";
+    const MODULE: &str = "test.governed_cli_audit";
+    if let Ok(mode) = std::env::var(MODE) {
+        let registry = || {
+            let registry = apcore::Registry::new();
+            registry
+                .register_module(
+                    MODULE,
+                    Box::new(StrictStreamModule {
+                        mode: mode.clone(),
+                        calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                    }),
+                )
+                .unwrap();
+            registry
+        };
+        let provider: Arc<dyn RegistryProvider> = Arc::new(ApCoreRegistryProvider::new(registry()));
+        let mut config = GovernedConfig::default();
+        config.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        config.audit_sink = Some(Arc::new(Sink { mode: mode.clone() }));
+        if mode.starts_with("open") {
+            config.audit_failure_policy = AuditFailurePolicy::FailOpen;
+        }
+        let executor = apcore::Executor::in_memory_governed(registry(), config);
+        let mut args = vec!["exec", MODULE, "--format", "json"];
+        if matches!(mode.as_str(), "post" | "interrupt-stream") {
+            args.push("--strict-stream");
+        }
+        if mode == "open-outcome" {
+            args.push("--trace");
+        }
+        let matches = exec_command().get_matches_from(args);
+        #[cfg(feature = "cli-host")]
+        if standalone {
+            apcore_kit::cli::dispatch_module(MODULE, &matches, &provider, &executor).await;
+        }
+        let result =
+            dispatch_module_with_result(MODULE, &matches, provider.as_ref(), &executor, true).await;
+        std::process::exit(result.err().unwrap_or(0));
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    for (mode, exit_code, audit_status, executed, error_code) in [
+        (
+            "reserve",
+            1,
+            "reservation_failed",
+            Some(false),
+            Some("AUDIT_RESERVATION_FAILED"),
+        ),
+        (
+            "post",
+            1,
+            "post_commit_failed",
+            Some(true),
+            Some("AUDIT_POST_COMMIT_FAILED"),
+        ),
+        ("open-intent", 0, "dropped_fail_open", Some(true), None),
+        ("open-outcome", 0, "dropped_fail_open", Some(true), None),
+        (
+            "interrupt-recorded",
+            130,
+            "recorded",
+            None,
+            Some("EXECUTION_CANCELLED"),
+        ),
+        (
+            "interrupt-failed",
+            130,
+            "post_commit_failed",
+            None,
+            Some("AUDIT_POST_COMMIT_FAILED"),
+        ),
+        (
+            "interrupt-stream",
+            130,
+            "post_commit_failed",
+            None,
+            Some("AUDIT_POST_COMMIT_FAILED"),
+        ),
+    ] {
+        let interrupt = mode.starts_with("interrupt");
+        if interrupt && (!standalone || !cfg!(unix)) {
+            continue;
+        }
+        let entered = temp.path().join(format!("{mode}-entered"));
+        let settled = temp.path().join(format!("{mode}-settled"));
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", test_name, "--nocapture"])
+            .env(MODE, mode)
+            .env("APCORE_CLI_AUDIT_ENTERED", &entered)
+            .env("APCORE_CLI_AUDIT_SETTLED", &settled)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        if interrupt {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !entered.exists()
+                && child.try_wait().unwrap().is_none()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !entered.exists() {
+                child.kill().ok();
+                let output = child.wait_with_output().unwrap();
+                panic!(
+                    "module did not start: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            assert!(Command::new("kill")
+                .args(["-INT", &child.id().to_string()])
+                .status()
+                .unwrap()
+                .success());
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if child.try_wait().unwrap().is_none() {
+            child.kill().ok();
+        }
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(exit_code), "{mode}: {stderr}");
+        let envelope: Value = serde_json::from_str(stderr.trim()).unwrap();
+        let audit = &envelope[if error_code.is_some() {
+            "recovery"
+        } else {
+            "audit_diagnostic"
+        }];
+        assert_eq!(audit["audit_status"], audit_status, "{mode}: {stderr}");
+        assert_eq!(audit["executed"], json!(executed));
+        assert_eq!(audit["retryable"], false);
+        assert!(audit["attempt_id"].is_string());
+        assert!(audit["trace_id"].is_string());
+        assert!(audit["audit_id"].is_string());
+        if let Some(code) = error_code {
+            assert_eq!(audit["error_code"], code);
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            stdout.contains("\"value\""),
+            executed == Some(true) || mode == "interrupt-stream",
+            "{mode}: {stdout}"
+        );
+        if interrupt {
+            assert_eq!(audit["execution_state"], "unknown");
+            assert_eq!(std::fs::read_to_string(&settled).unwrap(), "\"cancelled\"");
+        }
+    }
+}
+
 #[tokio::test]
 async fn embedded_dispatch_returns_raw_result() {
     use apcore_kit::cli::cli::exec_command;
@@ -605,7 +835,7 @@ async fn embedded_dispatch_returns_raw_result() {
     use apcore_kit::cli::{build_module_command, dispatch_module_with_result};
 
     let provider = ApCoreRegistryProvider::new(status_registry(false));
-    let executor = apcore::Executor::new(status_registry(false), apcore::Config::default());
+    let executor = apcore::Executor::new_default(status_registry(false));
     let descriptor = provider.get_module_descriptor("post.status").unwrap();
     let module_matches = build_module_command(&descriptor)
         .unwrap()
@@ -638,7 +868,7 @@ async fn embedded_dispatch_returns_exit_codes_to_the_host() {
     use apcore_kit::cli::{dispatch_module_with_result, EXIT_INVALID_INPUT, EXIT_MODULE_NOT_FOUND};
 
     let provider = ApCoreRegistryProvider::new(apcore::Registry::new());
-    let executor = apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+    let executor = apcore::Executor::new_default(apcore::Registry::new());
 
     for (id, code) in [
         ("INVALID!", EXIT_INVALID_INPUT),
@@ -662,7 +892,7 @@ async fn embedded_dispatch_suppresses_stdout_and_preserves_terminal_trace() {
     if let Ok(mode) = std::env::var(CHILD_MODE) {
         let streaming = mode == "stream";
         let provider = ApCoreRegistryProvider::new(status_registry(streaming));
-        let executor = apcore::Executor::new(status_registry(streaming), apcore::Config::default());
+        let executor = apcore::Executor::new_default(status_registry(streaming));
         if streaming {
             let matches = exec_command().get_matches_from(["exec", "post.status", "--stream"]);
             assert_eq!(
@@ -741,7 +971,7 @@ async fn embedded_dispatch_rejects_sandbox_before_constructing_dispatch_future()
     use apcore_kit::cli::{dispatch_module_with_result, EXIT_INVALID_INPUT};
 
     let provider = ApCoreRegistryProvider::new(status_registry(false));
-    let executor = apcore::Executor::new(status_registry(false), apcore::Config::default());
+    let executor = apcore::Executor::new_default(status_registry(false));
     for flags in [
         &["--sandbox"][..],
         &["--sandbox", "--trace"][..],
@@ -818,15 +1048,12 @@ async fn embedded_dispatch_merges_extra_input() {
     registry
         .register_module("echo.input", Box::new(EchoModule))
         .unwrap();
-    let executor = apcore::Executor::new(
-        {
-            let r = apcore::Registry::new();
-            r.register_module("echo.input", Box::new(EchoModule))
-                .unwrap();
-            r
-        },
-        apcore::Config::default(),
-    );
+    let executor = apcore::Executor::new_default({
+        let r = apcore::Registry::new();
+        r.register_module("echo.input", Box::new(EchoModule))
+            .unwrap();
+        r
+    });
     let provider = ApCoreRegistryProvider::new(registry);
     let matches = exec_command().get_matches_from([
         "exec",
@@ -861,7 +1088,7 @@ async fn embedded_dispatch_reports_failures_to_on_error_and_the_chosen_stream() 
     use std::sync::{Arc, Mutex};
 
     let provider = ApCoreRegistryProvider::new(apcore::Registry::new());
-    let executor = apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+    let executor = apcore::Executor::new_default(apcore::Registry::new());
     let matches = exec_command().get_matches_from(["exec", "missing.module", "--format", "json"]);
 
     let failures: Arc<Mutex<Vec<DispatchFailure>>> = Arc::new(Mutex::new(Vec::new()));
@@ -937,7 +1164,7 @@ async fn embedded_dispatch_translates_exit_codes_for_the_host() {
     use std::sync::{Arc, Mutex};
 
     let provider = ApCoreRegistryProvider::new(apcore::Registry::new());
-    let executor = apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+    let executor = apcore::Executor::new_default(apcore::Registry::new());
     let matches = exec_command().get_matches_from(["exec", "missing.module"]);
 
     let failures: Arc<Mutex<Vec<DispatchFailure>>> = Arc::new(Mutex::new(Vec::new()));
@@ -977,7 +1204,7 @@ async fn embedded_dispatch_reports_early_failures_once_as_json() {
         .register_module("echo.input", Box::new(EchoModule))
         .unwrap();
     let provider = ApCoreRegistryProvider::new(registry);
-    let executor = apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+    let executor = apcore::Executor::new_default(apcore::Registry::new());
     for (module_id, flags, code, fallback) in [
         ("missing.module", &[][..], "MODULE_NOT_FOUND", 44),
         ("INVALID", &[][..], "GENERAL_INVALID_INPUT", 2),

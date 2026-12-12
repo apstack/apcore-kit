@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { Registry } from 'apcore-js';
+import { AllowAllAuthorizer, Registry } from 'apcore-js';
 import { createApp } from 'apcore-kit/app';
 import { Config } from 'apcore-kit/config';
 import { UsageCollector, UsageMiddleware } from 'apcore-kit/ops';
@@ -165,6 +165,7 @@ describe('conformance: usage_contract.json', () => {
             project: { name: 'usage-contract' },
             sys_modules: { enabled: true, usage: { enabled: true } },
           }),
+          authorizer: new AllowAllAuthorizer(),
           enableAsyncTasks: false,
           enableEvents: false,
           enableMetrics: false,

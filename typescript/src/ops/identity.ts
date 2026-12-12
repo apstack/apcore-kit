@@ -41,6 +41,10 @@ export function extractCallerId(context?: Context | null): string {
   return "@external";
 }
 
+export function extractActorId(context?: Context | null): string {
+  return context?.identity?.id || extractCallerId(context);
+}
+
 function redactIdentityAttr(name: string, value: unknown): unknown {
   const lower = name.toLowerCase();
   for (const sub of IDENTITY_SENSITIVE_SUBSTRINGS) {

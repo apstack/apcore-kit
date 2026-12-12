@@ -6,13 +6,14 @@
  */
 
 import {
-  CircuitBreakerOpenError,
-  LOGGING_START,
+  ContextKey,
   Middleware,
-  RETRY_COUNT_BASE,
+  ModuleTimeoutError,
   RetrySignal,
   type Context,
-} from "apcore-js";
+} from 'apcore-js';
+import { CircuitBreakerOpenError } from './errors.js';
+import { waitForBackoff } from "./backoff.js";
 import type { EventEmitter } from "./events.js";
 
 export const CTX_CIRCUIT_STATE = "_apcore.mw.circuit.state";
@@ -28,7 +29,7 @@ export interface CircuitBreakerOptions {
   recoveryWindowMs?: number;
   windowSize?: number;
   minSamples?: number;
-  emitter?: EventEmitter | null;
+  emitter?: Pick<EventEmitter, "emit"> | null;
   priority?: number;
   clock?: () => number;
 }
@@ -37,8 +38,7 @@ interface CircuitRecord {
   state: CircuitBreakerState;
   window: boolean[];
   openedAt: number | null;
-  probeContext: Context | null;
-  probeStartedAt: number | null;
+  probe: { context: Context; unsubscribe: () => void } | null;
 }
 
 export class CircuitBreakerMiddleware extends Middleware {
@@ -46,7 +46,7 @@ export class CircuitBreakerMiddleware extends Middleware {
   private readonly _recoveryWindowMs: number;
   private readonly _windowSize: number;
   private readonly _minSamples: number;
-  private readonly _emitter: EventEmitter | null;
+  private readonly _emitter: Pick<EventEmitter, "emit"> | null;
   private readonly _clock: () => number;
   private readonly _circuits = new Map<string, CircuitRecord>();
 
@@ -56,7 +56,7 @@ export class CircuitBreakerMiddleware extends Middleware {
     const recoveryWindowMs = options.recoveryWindowMs ?? 30_000;
     const windowSize = options.windowSize ?? 20;
     const minSamples = Math.min(options.minSamples ?? 5, windowSize);
-    if (openThreshold < 0 || openThreshold > 1) {
+    if (!(openThreshold >= 0 && openThreshold <= 1)) {
       throw new RangeError(`openThreshold must be in [0, 1], got ${openThreshold}`);
     }
     if (recoveryWindowMs < 0) {
@@ -87,7 +87,7 @@ export class CircuitBreakerMiddleware extends Middleware {
     rec.state = CircuitBreakerState.CLOSED;
     rec.window.length = 0;
     rec.openedAt = null;
-    rec.probeContext = null;
+    this._clearProbe(rec);
   }
 
   override before(
@@ -104,20 +104,14 @@ export class CircuitBreakerMiddleware extends Middleware {
       throw new CircuitBreakerOpenError(moduleId, callerId || undefined);
     }
     if (rec.state === CircuitBreakerState.HALF_OPEN) {
-      if (rec.probeContext !== null) {
-        const probeCancelled = Boolean(rec.probeContext.cancelToken?.isCancelled);
-        const probeExpired =
-          rec.probeStartedAt !== null && this._clock() - rec.probeStartedAt >= this._recoveryWindowMs;
-        if (probeCancelled || probeExpired) {
-          rec.probeContext = null;
-          rec.probeStartedAt = null;
-        } else {
-          this._writeState(context, CircuitBreakerState.OPEN);
-          throw new CircuitBreakerOpenError(moduleId, callerId || undefined);
-        }
+      if (rec.probe !== null) {
+        this._writeState(context, CircuitBreakerState.OPEN);
+        throw new CircuitBreakerOpenError(moduleId, callerId || undefined);
       }
-      rec.probeContext = context;
-      rec.probeStartedAt = this._clock();
+      const unsubscribe = context.onExecutionSettled(() => {
+        if (rec.probe?.context === context) this._clearProbe(rec);
+      });
+      rec.probe = { context, unsubscribe };
     }
     this._writeState(context, rec.state);
     return null;
@@ -133,11 +127,12 @@ export class CircuitBreakerMiddleware extends Middleware {
     const rec = this._getRecord(this._makeKey(moduleId, callerId));
     rec.window.push(true);
     while (rec.window.length > this._windowSize) rec.window.shift();
-    if (rec.state === CircuitBreakerState.HALF_OPEN && rec.probeContext === context) {
+    if (rec.state === CircuitBreakerState.HALF_OPEN && rec.probe?.context === context) {
       rec.state = CircuitBreakerState.CLOSED;
       rec.window.length = 0;
       rec.openedAt = null;
-      rec.probeContext = null;
+      this._clearProbe(rec);
+      this._writeState(context, rec.state);
       this._emit("apcore.circuit.closed", moduleId, callerId, 0, "info");
     }
     return null;
@@ -159,7 +154,7 @@ export class CircuitBreakerMiddleware extends Middleware {
 
     const shouldOpen =
       rec.state === CircuitBreakerState.HALF_OPEN
-        ? rec.probeContext === context
+        ? rec.probe?.context === context
         : rec.state === CircuitBreakerState.CLOSED &&
           rec.window.length >= this._minSamples &&
           rate >= this._openThreshold;
@@ -167,8 +162,8 @@ export class CircuitBreakerMiddleware extends Middleware {
     if (shouldOpen) {
       rec.state = CircuitBreakerState.OPEN;
       rec.openedAt = this._clock();
-      rec.probeContext = null;
-      rec.probeStartedAt = null;
+      if (context.cancelToken === null) this._clearProbe(rec);
+      this._writeState(context, rec.state);
       this._emit("apcore.circuit.opened", moduleId, callerId, rate, "warn");
     }
     return null;
@@ -185,8 +180,7 @@ export class CircuitBreakerMiddleware extends Middleware {
         state: CircuitBreakerState.CLOSED,
         window: [],
         openedAt: null,
-        probeContext: null,
-        probeStartedAt: null,
+        probe: null,
       };
       this._circuits.set(key, rec);
     }
@@ -197,9 +191,12 @@ export class CircuitBreakerMiddleware extends Middleware {
     if (rec.state !== CircuitBreakerState.OPEN || rec.openedAt === null) return;
     if (this._clock() - rec.openedAt >= this._recoveryWindowMs) {
       rec.state = CircuitBreakerState.HALF_OPEN;
-      rec.probeContext = null;
-      rec.probeStartedAt = null;
     }
+  }
+
+  private _clearProbe(rec: CircuitRecord): void {
+    rec.probe?.unsubscribe();
+    rec.probe = null;
   }
 
   private _writeState(context: Context, state: CircuitBreakerState): void {
@@ -215,20 +212,23 @@ export class CircuitBreakerMiddleware extends Middleware {
     errorRate: number,
     severity: string,
   ): void {
-    if (!this._emitter) return;
-    this._emitter.emit(
-      Object.freeze({
-        eventType,
-        moduleId,
-        timestamp: new Date().toISOString(),
-        severity,
-        data: Object.freeze({
-          module_id: moduleId,
-          caller_id: callerId || null,
-          error_rate: errorRate,
+    try {
+      this._emitter?.emit(
+        Object.freeze({
+          eventType,
+          moduleId,
+          timestamp: new Date().toISOString(),
+          severity,
+          data: Object.freeze({
+            module_id: moduleId,
+            caller_id: callerId || null,
+            error_rate: errorRate,
+          }),
         }),
-      }),
-    );
+      );
+    } catch {
+      // Delivery failures must not change circuit state or an invocation outcome.
+    }
   }
 }
 
@@ -241,6 +241,7 @@ export interface RetryConfig {
 }
 
 const NON_RETRYABLE_EXECUTION_STATES = new Set(["executed", "unknown"]);
+const RETRY_COUNT_BASE = new ContextKey<number>("_apcore.mw.retry.count");
 
 function extractExecutionState(error: unknown): string | null {
   if (!error || typeof error !== "object") return null;
@@ -290,7 +291,6 @@ export class RetryMiddleware extends Middleware {
     const count = (retryKey.get(context) as number | undefined) ?? 0;
     if (count >= this._maxRetries) return null;
 
-    retryKey.set(context, count + 1);
     let delayMs =
       this._strategy === "fixed"
         ? this._baseDelayMs
@@ -298,9 +298,11 @@ export class RetryMiddleware extends Middleware {
     if (this._jitter && delayMs > 0) {
       delayMs = Math.floor(delayMs * (0.5 + Math.random()));
     }
-    if (delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
+    const signal = error instanceof ModuleTimeoutError && context.signal.aborted
+      ? context.cancelToken?.parentSignal
+      : context.signal;
+    await waitForBackoff(delayMs, signal);
+    retryKey.set(context, count + 1);
     return new RetrySignal({ ...inputs });
   }
 
@@ -328,6 +330,7 @@ export class LoggingMiddleware extends Middleware {
   private readonly _logInputs: boolean;
   private readonly _logOutputs: boolean;
   private readonly _logErrors: boolean;
+  private readonly _startedAt = new WeakMap<object, number>();
 
   constructor(options: LoggingMiddlewareOptions = {}) {
     super(options.priority ?? 700);
@@ -338,13 +341,13 @@ export class LoggingMiddleware extends Middleware {
   }
 
   override before(moduleId: string, _inputs: Record<string, unknown>, context: Context): null {
-    LOGGING_START.set(context, Date.now());
+    this._startedAt.set(context.cancelToken ?? context, performance.now());
     if (this._logInputs) {
       this._log("info", `[${context.traceId}] START ${moduleId}`, {
         trace_id: context.traceId,
         module_id: moduleId,
         caller_id: context.callerId,
-        inputs: context.redactedInputs,
+        ...(context.redactedInputs == null ? {} : { inputs: context.redactedInputs }),
       });
     }
     return null;
@@ -356,13 +359,16 @@ export class LoggingMiddleware extends Middleware {
     _output: Record<string, unknown>,
     context: Context,
   ): null {
-    const start = (LOGGING_START.get(context) as number | undefined) ?? Date.now();
-    const durationMs = Date.now() - start;
+    const scope = context.cancelToken ?? context;
+    const start = this._startedAt.get(scope);
+    this._startedAt.delete(scope);
+    const durationMs = context.executionDurationMs ?? (start === undefined ? 0 : performance.now() - start);
     if (this._logOutputs) {
-      this._log("info", `[${context.traceId}] END ${moduleId} (${durationMs}ms)`, {
+      this._log("info", `[${context.traceId}] END ${moduleId} (${durationMs.toFixed(2)}ms)`, {
         trace_id: context.traceId,
         module_id: moduleId,
         duration_ms: durationMs,
+        ...(context.redactedOutput == null ? {} : { output: context.redactedOutput }),
       });
     }
     return null;
@@ -374,12 +380,13 @@ export class LoggingMiddleware extends Middleware {
     error: Error,
     context: Context,
   ): null {
+    this._startedAt.delete(context.cancelToken ?? context);
     if (this._logErrors) {
       this._log("error", `[${context.traceId}] ERROR ${moduleId}: ${error.message}`, {
         trace_id: context.traceId,
         module_id: moduleId,
         error: error.message,
-        inputs: context.redactedInputs,
+        ...(context.redactedInputs == null ? {} : { inputs: context.redactedInputs }),
       });
     }
     return null;

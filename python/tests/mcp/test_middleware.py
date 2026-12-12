@@ -155,6 +155,25 @@ def test_middleware_on_executor_without_use_raises():
 # ---------------------------------------------------------------------------
 
 
+def test_apcore_mcp_checks_project_pipeline_limit_with_prebuilt_executor(monkeypatch, tmp_path):
+    from apcore import Executor, Registry
+    from apcore_kit.config import Config, PipelineConfigurationError
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
+
+    config_path = tmp_path / "apcore.yaml"
+    config_path.write_text(
+        'version: "1.0"\nproject: {name: pipeline}\n'
+        'validation: {pipeline: {timeout_ms_max: 20}}\n'
+        'mcp: {pipeline: {configure: {output_validation: {timeout_ms: 21}}}}\n',
+        encoding="utf-8",
+    )
+    config = Config.load(str(config_path))
+    monkeypatch.setattr(Config, "load", lambda: config)
+
+    with pytest.raises(PipelineConfigurationError, match=r"validation\.pipeline\.timeout_ms_max=20"):
+        APCoreMCP(Executor(Registry(), governed=True))
+
+
 def test_apcore_mcp_reads_config_bus_middleware():
     """APCoreMCP should load middleware from Config Bus `mcp.middleware`."""
     from apcore import Registry

@@ -3,8 +3,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ACL, Context, Executor, Registry, createAnnotations } from "apcore-js";
-import { AsyncTaskManager, TaskStatus } from "apcore-js/full";
+import { Context, Executor, InMemoryAuditSink, Registry, createAnnotations } from "apcore-js";
+import { ACL, ACLAuthorizer, type ACLRule } from "apcore-kit/config";
+import { AsyncTaskManager, TaskStatus } from "apcore-kit/runtime";
 import jwt from "jsonwebtoken";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -31,6 +32,15 @@ const auth = new JWTAuthenticator({
   delegatedClaims: { scpClaim: "scp", actorRolesClaim: "actorRoles" },
   claimMapping: { attrs: ["act"] },
 });
+
+function governedExecutor(registry: Registry, rules: readonly ACLRule[]): Executor {
+  return new Executor({
+    registry,
+    governed: true,
+    authorizer: new ACLAuthorizer(new ACL(rules)),
+    auditSink: new InMemoryAuditSink(),
+  });
+}
 
 describe("delegated MCP JWT", () => {
   it("projects only the verified current actor and normalized current scopes", async () => {
@@ -72,16 +82,26 @@ describe("delegated MCP JWT", () => {
   it("enforces signed ownership on the HTTP session and authority on polling and atomic resumption", async () => {
     const moduleId = "sample.review";
     const registry = new Registry();
+    const execute = vi.fn(() => ({ approved: true }));
+    const notify = vi.fn(async () => {});
+    const review = { text: "confidential review" };
     await registry.register(moduleId, {
       description: "Approve an example",
       annotations: createAnnotations({ requiresApproval: true }),
-      inputSchema: { type: "object" }, outputSchema: { type: "object" },
-      execute: () => ({ approved: true }),
+      inputSchema: { type: "object", properties: { text: { type: "string", "x-sensitive": true } } },
+      outputSchema: { type: "object" },
+      execute,
     });
     const store = new InMemoryApprovalStore();
-    const app = await asyncServe(registry as never, {
-      async: false, approvalStore: store, authenticator: auth,
-      acl: new ACL([{ callers: ["@external"], targets: [moduleId], effect: "allow", conditions: { scopes: ["read"] } }]),
+    const audit = new InMemoryAuditSink();
+    const executor = new Executor({
+      registry, governed: true, auditSink: audit,
+      authorizer: new ACLAuthorizer(new ACL([{
+        callers: ["@external"], targets: [moduleId], effect: "allow", conditions: { scopes: ["read"] },
+      }])),
+    });
+    const app = await asyncServe(executor, {
+      async: false, approvalStore: store, approvalNotify: notify, authenticator: auth,
     });
     const http = createServer(app.handler);
     const client = new Client({ name: "mcp-delegation", version: "1" });
@@ -98,9 +118,13 @@ describe("delegated MCP JWT", () => {
           return fetch(input, { ...options, headers });
         },
       }));
-      const pending = await client.callTool({ name: moduleId, arguments: {} });
+      const pending = await client.callTool({ name: moduleId, arguments: review });
+      expect(pending._meta?.apcore, JSON.stringify(pending)).toBeDefined();
       const approval = (pending._meta?.apcore as { approval: { approvalId: string; resumeToken: string } }).approval;
-      const resume = (session = client) => session.callTool({ name: moduleId, arguments: {}, _meta: { approvalId: approval.resumeToken } });
+      expect(notify).toHaveBeenCalledExactlyOnceWith(approval.approvalId, moduleId, { text: "***REDACTED***" });
+      expect(JSON.stringify(pending.content)).not.toContain(approval.resumeToken);
+      const resume = (session = client, args = review) =>
+        session.callTool({ name: moduleId, arguments: args, _meta: { approvalId: approval.resumeToken } });
 
       expect(await store.resolve(approval.approvalId, { approved: true })).toBe(true);
       credential = token({ scope: "read" });
@@ -117,8 +141,17 @@ describe("delegated MCP JWT", () => {
       credential = token({}, "incorrect");
       await expect(client.listTools()).rejects.toThrow("Unauthorized");
       credential = token();
+      expect((await resume(client, { text: "different review" })).isError).toBe(true);
+      expect(execute).not.toHaveBeenCalled();
+      audit.setAcknowledge(false);
+      expect((await resume()).isError).toBe(true);
+      expect(execute).not.toHaveBeenCalled();
+      audit.setAcknowledge(true);
       expect((await resume()).structuredContent).toEqual({ approved: true });
       expect((await resume()).isError).toBe(true);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(audit.records.some((entry) => entry.approvalCorrelationId === approval.approvalId)).toBe(true);
+      expect(JSON.stringify(audit.records)).not.toContain(approval.resumeToken);
     } finally {
       await client.close();
       await narrowed.close();
@@ -156,12 +189,10 @@ describe("delegated MCP JWT", () => {
       },
     });
     vi.stubEnv("APCORE_MAX_SCOPED_HTTP_SESSIONS", "1");
-    const app = await asyncServe(registry as never, {
-      async: true, authenticator: auth,
-      acl: new ACL([{
-        callers: ["@external"], targets: [moduleId, backgroundId], effect: "allow", conditions: { scopes: ["read"] },
-      }]),
-    });
+    const executor = governedExecutor(registry, [{
+      callers: ["@external"], targets: [moduleId, backgroundId], effect: "allow", conditions: { scopes: ["read"] },
+    }]);
+    const app = await asyncServe(executor, { async: true, authenticator: auth });
     const http = createServer(app.handler);
     const first = new Client({ name: "first", version: "1" });
     const next = new Client({ name: "next", version: "1" });
@@ -234,9 +265,9 @@ describe("delegated MCP JWT", () => {
       inputSchema: { type: "object" }, outputSchema: { type: "object" },
       execute: () => ({ privateResult: 42 }),
     });
-    const executor = new Executor({ registry, acl: new ACL([
+    const executor = governedExecutor(registry, [
       { callers: ["@external"], targets: [moduleId], effect: "allow", conditions: { scopes: ["write"] } },
-    ]) });
+    ]);
     const bridge = (await createAsyncTaskBridge(executor))!;
     const current = async (claims = {}) => Context.create(await auth.authenticate({ authorization: `Bearer ${token(claims)}` }));
     try {
@@ -244,7 +275,9 @@ describe("delegated MCP JWT", () => {
       const { task_id: taskId } = await bridge.submit(moduleId, {}, owner);
       const read = (context: Context) => bridge.handleMetaTool(META_TOOL_NAMES.STATUS, { task_id: taskId }, context);
       await expect.poll(() => read(owner)).toMatchObject({ status: "completed", result: { privateResult: 42 } });
-      expect(await read(await current())).toMatchObject({ status: "completed" });
+      const completed = await read(await current());
+      expect(completed).toMatchObject({ status: "completed" });
+      expect(Number.isFinite(completed.submitted_at)).toBe(true);
       for (const identity of [Context.create(), await current({ scope: "read" }), await current({ sub: "other" })]) {
         expect(await read(identity)).toMatchObject({ error: "ASYNC_TASK_NOT_FOUND" });
         expect(await bridge.handleMetaTool(META_TOOL_NAMES.CANCEL, { task_id: taskId }, identity))
@@ -266,10 +299,10 @@ describe("delegated MCP JWT", () => {
         inputSchema: { type: "object" }, outputSchema: { type: "object" }, execute: () => ({}),
       });
     }
-    const executor = new Executor({ registry, acl: new ACL([
+    const executor = governedExecutor(registry, [
       { callers: ["@external"], targets: [scopedId], effect: "allow", conditions: { scopes: ["write"] } },
       { callers: ["@external"], targets: [legacyId], effect: "allow" },
-    ]) });
+    ]);
     let notifyAllocating!: () => void;
     let allowWriteStart!: () => void;
     let notifyStored!: () => void;
@@ -278,15 +311,15 @@ describe("delegated MCP JWT", () => {
     const allowStore = new Promise<void>(resolve => { allowWriteStart = resolve; });
     const stored = new Promise<void>(resolve => { notifyStored = resolve; });
     const release = new Promise<void>(resolve => { allowWriteReturn = resolve; });
-    const manager = new AsyncTaskManager({ executor });
-    const save = manager.store.save.bind(manager.store);
+    const manager = new AsyncTaskManager(executor);
+    const write = manager.store.save.bind(manager.store);
     vi.spyOn(manager.store, "save").mockImplementation(async task => {
       const scopedPending = task.moduleId === scopedId && task.status === TaskStatus.PENDING;
       if (scopedPending) {
         notifyAllocating();
         await allowStore;
       }
-      await save(task);
+      await write(task);
       if (scopedPending) {
         notifyStored();
         await release;
@@ -295,7 +328,7 @@ describe("delegated MCP JWT", () => {
     });
     const bridge = new AsyncTaskBridge(manager, { executor, scopedTasks: true });
     const observer = new AsyncTaskBridge(manager, { executor, scopedTasks: true });
-    const aliased = new AsyncTaskBridge(new AsyncTaskManager({ executor, store: manager.store }), {
+    const aliased = new AsyncTaskBridge(new AsyncTaskManager(executor, { store: manager.store }), {
       executor, scopedTasks: true,
     });
     const owner = Context.create(await auth.authenticate({ authorization: `Bearer ${token()}` }));

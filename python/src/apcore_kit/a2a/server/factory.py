@@ -48,7 +48,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from apcore_kit.a2a._config import register_a2a_namespace
 from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
 from apcore_kit.a2a.adapters.card_visibility import build_extended_card, build_public_card, scoped_skill_callable
 from apcore_kit.a2a.adapters.errors import ErrorMapper
@@ -57,9 +56,11 @@ from apcore_kit.a2a.adapters.schema import SchemaConverter
 from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 from apcore_kit.a2a.artifacts import ArtifactLinkPolicy
 from apcore_kit.a2a.server.context import (
+    _RPC_AUDIT_KEY,
     TASK_OWNER_KEY,
     TASK_SKILL_KEY,
     AuthIdentityServerCallContextBuilder,
+    _RpcAudit,
     anonymous_context,
     scoped_owner,
 )
@@ -255,7 +256,10 @@ class _TerminalAwareRequestHandler(DefaultRequestHandler):
         # same identity-scoped path as GetTask.
         task = await self.on_get_task(GetTaskRequest(id=task_id), context)
         if task is not None and task.status.state in _TERMINAL_STATES:
-            yield TaskStatusUpdateEvent(task_id=task.id, context_id=task.context_id, status=task.status)
+            event = TaskStatusUpdateEvent(task_id=task.id, context_id=task.context_id, status=task.status)
+            if "apcore" in task.metadata:
+                event.metadata.fields["apcore"].CopyFrom(task.metadata.fields["apcore"])
+            yield event
 
     async def on_get_task(self, params: GetTaskRequest, context: ServerCallContext) -> Task | None:
         task = await super().on_get_task(params, context)
@@ -440,7 +444,10 @@ def _jsonrpc_route(
     async def dispatch(request: Request) -> Response:
         version = request.headers.get(VERSION_HEADER)
         if not version or version in supported:
-            return await dispatcher.handle_requests(request)
+            audit = _RpcAudit()
+            request.scope[_RPC_AUDIT_KEY] = audit
+            response = await dispatcher.handle_requests(request)
+            return _preserve_rpc_audit(response, audit)
 
         # The SDK dispatches legacy method names before it validates the
         # version, then maps their version exception to an internal error.
@@ -457,6 +464,41 @@ def _jsonrpc_route(
     return Route("/", dispatch, methods=["POST"])
 
 
+def _preserve_rpc_audit(response: Response, audit: _RpcAudit) -> Response:
+    def rewrite(content: str | bytes) -> dict[str, Any] | None:
+        if audit.recovery is None:
+            return None
+        try:
+            body = json.loads(content)
+        except (ValueError, UnicodeDecodeError):
+            return None
+        error = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(error, dict) or error.get("code") != -32603:
+            return None
+        body["error"] = {"code": -32603, "message": "Invocation audit failed", "data": audit.recovery}
+        return body
+
+    if isinstance(response, JSONResponse):
+        rewritten = rewrite(response.body)
+        if rewritten is not None:
+            response.body = response.render(rewritten)
+            response.headers["content-length"] = str(len(response.body))
+    elif response.headers.get("content-type", "").partition(";")[0] == "text/event-stream":
+        source = getattr(response, "body_iterator", None)
+        if source is not None:
+            async def stream() -> AsyncGenerator[Any, None]:
+                async with contextlib.aclosing(source):
+                    async for frame in source:
+                        data = frame.get("data") if isinstance(frame, dict) else None
+                        rewritten = rewrite(data) if isinstance(data, str | bytes) else None
+                        if rewritten is not None:
+                            frame = {**frame, "data": json.dumps(rewritten)}
+                        yield frame
+
+            response.body_iterator = stream()  # type: ignore[attr-defined]
+    return response
+
+
 class A2AServerFactory:
     def __init__(self) -> None:
         self._schema_converter = SchemaConverter()
@@ -467,8 +509,6 @@ class A2AServerFactory:
         self._error_mapper = ErrorMapper()
         self._part_converter = PartConverter(self._schema_converter)
 
-        # apcore 0.22.0: register config namespace and error formatter
-        register_a2a_namespace()
         try:
             ErrorFormatterRegistry.register("a2a", self._error_mapper)
         except Exception:
@@ -659,11 +699,8 @@ class A2AServerFactory:
             load_task=load_task,
         )
 
-        # P1-A: wire apcore observability middleware into the executor.
-        # ObsLoggingMiddleware: structured per-call logging (always, low overhead).
-        # ErrorHistoryMiddleware: tracks error patterns per module (only when metrics=True,
-        # since register_sys_modules may already add it when sys_modules=True).
-        if hasattr(executor, "use"):
+        # Explicitly enabled operations may attach host observability.
+        if (metrics or sys_modules) and hasattr(executor, "use"):
             try:
                 from apcore_kit.ops import ObsLoggingMiddleware
 

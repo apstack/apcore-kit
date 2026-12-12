@@ -6,8 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as core from "apcore-js";
-import { EventEmitter } from "apcore-js/events";
-import { AsyncTaskManager } from "apcore-js/full";
+import { AsyncTaskManager, EventEmitter, attachEventEmitter } from "apcore-kit/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { StorageBackedApprovalHandler, supportsScopedCore } from "../../../src/mcp/adapters/approval.js";
 import { InMemoryApprovalStore } from "../../../src/mcp/approval-store.js";
@@ -72,7 +71,8 @@ async function connect(options: { streaming?: boolean; background?: boolean; tra
     outputSchema: { type: "object" },
     execute: () => ({ job: "ordinary" }),
   } as never);
-  const executor = new core.Executor({ registry, approvalHandler: handler as never, eventEmitter: events });
+  const executor = new core.Executor({ registry, approvalHandler: handler as never });
+  attachEventEmitter(events, { executor });
   if (options.finalScope) {
     executor.setPolicyEvaluator({ async evaluate() { return { decision: "require_approval" }; } });
     class Normalize extends core.Middleware {
@@ -82,7 +82,7 @@ async function connect(options: { streaming?: boolean; background?: boolean; tra
     }
     executor.use(new Normalize());
   }
-  const manager = options.background ? new AsyncTaskManager({ executor }) : undefined;
+  const manager = options.background ? new AsyncTaskManager(executor) : undefined;
   const asyncTaskBridge = manager ? new AsyncTaskBridge(manager as never, {
     descriptorLookup: id => registry.getDefinition(id) as never,
   }) : undefined;

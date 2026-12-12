@@ -4,10 +4,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use apcore::config::Config;
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::events::{ApCoreEvent, EventSubscriber, StdoutSubscriber};
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::{ModuleDescriptor, Registry};
@@ -16,6 +14,7 @@ use apcore_kit::mcp::approval_store::{
     InMemoryApprovalStore, StoreResult,
 };
 use apcore_kit::mcp::{APCoreMCP, ServeOptions};
+use apcore_kit::runtime::{ApCoreEvent, EventEmitter, EventSubscriber};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -24,6 +23,19 @@ struct NoisyModule {
     wait: bool,
     cooperative: bool,
     started: Arc<tokio::sync::Notify>,
+    events: EventEmitter,
+}
+
+#[derive(Debug)]
+struct NoisySubscriber;
+
+#[async_trait]
+impl EventSubscriber for NoisySubscriber {
+    async fn on_event(&self, event: &ApCoreEvent) -> Result<(), String> {
+        let line = serde_json::to_string(event).map_err(|error| error.to_string())?;
+        println!("{line}");
+        Ok(())
+    }
 }
 
 struct CancellationCleanup;
@@ -131,9 +143,15 @@ impl Module for NoisyModule {
         }
         println!("stdio-business-print");
         tracing::warn!("stdio-runtime-tracing");
-        StdoutSubscriber::new()
-            .on_event(&ApCoreEvent::new("stdio-subscriber", json!({})))
-            .await?;
+        self.events
+            .emit_async(ApCoreEvent {
+                event_type: "stdio-subscriber".to_owned(),
+                module_id: context.call_chain.last().cloned(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                severity: "info".to_owned(),
+                data: json!({}),
+            })
+            .await;
         // A separate task does not inherit task-local ownership, but its stdout
         // must still be redirected by the process-wide descriptor boundary.
         tokio::spawn(async {
@@ -158,6 +176,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt().with_ansi(false).init();
     let registry = Registry::new();
     let started = Arc::new(tokio::sync::Notify::new());
+    let events = EventEmitter::new();
+    events.subscribe(Arc::new(NoisySubscriber));
     let mode = std::env::var("APCORE_STDIO_FIXTURE_MODE").unwrap_or_default();
     for (module_id, fail, wait, cooperative) in [
         ("stdio_noise", false, false, false),
@@ -170,6 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             wait,
             cooperative,
             started: started.clone(),
+            events: events.clone(),
         };
         let descriptor = ModuleDescriptor {
             module_id: module_id.into(),
@@ -194,11 +215,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         registry.register(module_id, Box::new(module), descriptor)?;
     }
-    let mut config = Config::default();
+    let executor = Arc::new(Executor::new_default(registry));
     if mode == "timeout" {
-        config.set("executor.default_timeout", json!(20));
+        executor.update_setting("executor.default_timeout", &json!(20))?;
     }
-    let executor = Arc::new(Executor::new(Arc::new(registry), Arc::new(config)));
     let mut builder = APCoreMCP::builder().backend(executor).transport("stdio");
     if mode == "sweep" {
         builder = builder.approval_store(Arc::new(NoisyApprovalStore::default()));

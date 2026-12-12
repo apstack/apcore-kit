@@ -5,7 +5,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::config_fixture_common::fixtures_root;
-use apcore::{Config, Registry, SchemaLoader, ACL};
+use apcore_kit::config::{Config, ACL};
+use apcore_kit::toolkit::SchemaLoader;
 use serde_json::Value;
 
 const FIXTURE: &str = "config_project_root.json";
@@ -153,10 +154,11 @@ fn load_case(root: &Path, fx: &Value, tc: &Value) -> Config {
         .expect("load cwd");
     std::env::set_current_dir(layout_path(root, fx, cwd)).expect("change load cwd");
     if let Some(data) = tc.get("config_from_mapping") {
-        return serde_json::from_value(data.clone()).expect("deserialize in-memory config");
+        return Config::from_value(data.clone());
     }
     if let Some(path) = tc["config_path"].as_str() {
-        return Config::load(&layout_path(root, fx, path)).expect("load explicit config");
+        return Config::load_from_path(Some(&layout_path(root, fx, path)), None)
+            .expect("load explicit config");
     }
     Config::discover().expect("discover config")
 }
@@ -164,41 +166,19 @@ fn load_case(root: &Path, fx: &Value, tc: &Value) -> Config {
 fn assert_resolved_paths(config: &Config, root: &Path, fx: &Value, want: &Value, id: &str) {
     for (key, raw_expected) in want.as_object().expect("resolved_config_paths mapping") {
         if let Some(list) = key.strip_suffix("[]") {
-            let raw = config.get(list).expect("configured path list");
-            let roots: Vec<PathBuf> = raw
-                .as_array()
-                .expect("path list")
-                .iter()
-                .map(|item| {
-                    let path = item
-                        .as_str()
-                        .or_else(|| item["root"].as_str())
-                        .expect("root value");
-                    config.resolve_path(path)
-                })
-                .collect();
+            assert_eq!(list, "extensions.roots", "[{id}] unknown path list");
             let expected: Vec<PathBuf> = raw_expected
                 .as_array()
                 .expect("expected paths")
                 .iter()
                 .map(|entry| layout_path(root, fx, entry.as_str().expect("expected path")))
                 .collect();
-            assert_eq!(roots, expected, "[{id}] {key}");
-            if list == "extensions.roots" {
-                let registry = Registry::new();
-                registry.set_extension_roots_from_config(config);
-                let consumed: Vec<PathBuf> = registry
-                    .extension_roots()
-                    .into_iter()
-                    .map(PathBuf::from)
-                    .collect();
-                assert_eq!(consumed, expected, "[{id}] registry path list");
-            }
+            assert_eq!(config.extension_roots(), expected, "[{id}] {key}");
         } else {
             let expected = layout_path(root, fx, raw_expected.as_str().expect("expected path"));
             let raw = config.get(key).expect("configured path");
             let raw = Path::new(raw.as_str().expect("path string"));
-            let actual = config.resolve_path(raw);
+            let actual = config.resolve_path(key).expect("resolve configured path");
             if raw.is_absolute() {
                 assert_eq!(
                     actual.as_os_str(),
@@ -214,14 +194,11 @@ fn assert_resolved_paths(config: &Config, root: &Path, fx: &Value, want: &Value,
                 assert_eq!(actual, expected, "[{id}] {key}");
             }
             if key == "extensions.root" {
-                let registry = Registry::new();
-                registry.set_extension_roots_from_config(config);
-                let consumed: Vec<PathBuf> = registry
-                    .extension_roots()
-                    .into_iter()
-                    .map(PathBuf::from)
-                    .collect();
-                assert_eq!(consumed, vec![expected], "[{id}] registry root");
+                assert_eq!(
+                    config.extension_roots(),
+                    vec![expected],
+                    "[{id}] extension root"
+                );
             }
         }
     }
@@ -241,7 +218,7 @@ fn conformance_config_project_root() {
         let load_cwd = std::env::current_dir().expect("load cwd");
         let source_dir = config
             .source_path()
-            .map(|source| canonical_dir(load_cwd.join(source).parent().expect("source directory")));
+            .map(|source| canonical_dir(source.parent().expect("source directory")));
         if let Some(dir) = tc["consume_from"].as_str() {
             std::env::set_current_dir(layout_path(&root, &fixture, dir))
                 .expect("change consumption cwd");
@@ -255,12 +232,12 @@ fn conformance_config_project_root() {
                     assert_eq!(source_dir, expected, "[{id}] source dir");
                 }
                 "project_root" => assert_eq!(
-                    canonical_dir(&config.project_root()),
+                    canonical_dir(config.project_root()),
                     canonical_dir(&layout_path(&root, &fixture, want.as_str().expect("root"))),
                     "[{id}] project root"
                 ),
                 "project_root_equals_cwd" => assert_eq!(
-                    canonical_dir(&config.project_root()) == canonical_dir(&load_cwd),
+                    canonical_dir(config.project_root()) == canonical_dir(&load_cwd),
                     want.as_bool().expect("root equality"),
                     "[{id}] project root compared to load cwd"
                 ),
@@ -288,8 +265,7 @@ fn conformance_config_project_root() {
                 }
                 "config_path_file_readable" => {
                     for (key, readable) in want.as_object().expect("file readability mapping") {
-                        let value = config.get(key).expect("configured file path");
-                        let path = config.resolve_path(value.as_str().expect("path string"));
+                        let path = config.resolve_path(key).expect("configured file path");
                         assert_eq!(
                             std::fs::read(path).is_ok(),
                             readable.as_bool().expect("readability flag"),
@@ -301,4 +277,15 @@ fn conformance_config_project_root() {
             }
         }
     }
+}
+
+#[test]
+fn empty_extension_root_list_falls_back_to_the_single_root() {
+    let config = Config::from_value(serde_json::json!({
+        "extensions": {"root": "./modules", "roots": []},
+    }));
+    assert_eq!(
+        config.extension_roots(),
+        [config.project_root().join("./modules")]
+    );
 }

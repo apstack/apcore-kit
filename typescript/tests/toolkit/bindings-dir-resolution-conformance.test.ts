@@ -5,10 +5,7 @@
  * Fixture source: conformance/toolkit/fixtures/bindings_dir_resolution.json
  * (canonical, read in place — never vendored).
  *
- * Kit's target-loading binding loader is the `apcore-js/full` re-export;
- * `apcore-kit/toolkit`'s `BindingLoader` is metadata-only and has no
- * `loadBindingDir` entry point. The fixture is still driven from the Kit test
- * home, through the Kit-owned re-export, so the contract stays pinned here.
+ * Invoke the Kit toolkit's public `BindingLoader.loadBindingDir` entry point.
  *
  * §5.12.6 through v1.34.0 was a MUST with no subject: "if `bindings.dir` is
  * configured, implementations MUST scan files matching `pattern` in that
@@ -78,14 +75,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import yaml from 'js-yaml';
 
-import type { Context, FunctionModule } from 'apcore-js';
-import {
-  APCore,
-  BindingFileInvalidError,
-  BindingLoader,
-  Config,
-  Registry,
-} from 'apcore-js/full';
+import { Registry, type Context, type FunctionModule } from 'apcore-js';
+import { createApp } from 'apcore-kit/app';
+import { Config } from 'apcore-kit/config';
+import { BindingFileInvalidError, BindingLoader } from 'apcore-kit/toolkit';
 
 // ---------------------------------------------------------------------------
 // Fixture loading
@@ -242,7 +235,7 @@ function loadConfig(testCase: BindingsDirCase): Config {
   writeFileSync(join(tmpDir, block.path), yaml.dump(block.content ?? {}), 'utf-8');
   const config = Config.discover({ validate: false });
   expect(config.sourcePath, `${testCase.id}: discovery did not find the case's config file`).toBe(
-    block.path,
+    join(tmpDir, block.path),
   );
   return config;
 }
@@ -453,7 +446,7 @@ describe('Conformance: binding-directory resolution (§5.12.6)', () => {
     process.chdir(tmpDir);
     const config = loadConfig(testCase);
 
-    const client = new APCore({ config });
+    const client = await createApp({ config, registerSysModules: false });
 
     // `includeHidden`: a startup scan that registered the module as hidden
     // would still be a startup scan, and the default visibility filter would

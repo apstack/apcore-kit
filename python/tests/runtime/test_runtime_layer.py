@@ -13,7 +13,8 @@ import pytest
 from apcore.cancel import CancelToken
 from apcore.clock import FakeClock
 from apcore.context import Context
-from apcore.errors import CircuitBreakerOpenError, ErrorCodeRegistry, ModuleError
+from apcore.errors import ErrorCodeRegistry, ModuleError
+from apcore_kit.runtime import CircuitBreakerOpenError
 from apcore.registry.registry import Registry
 from apcore_kit.runtime import (
     ApCoreEvent,
@@ -161,6 +162,47 @@ async def test_managed_reloader_conformance_fixture() -> None:
             assert registry.get("demo.mod").value == "v2"
 
 
+def test_cancelled_probe_releases_the_next_probe() -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    breaker = CircuitBreakerMiddleware(min_samples=1, recovery_window_ms=10, clock=lambda: now)
+    failing = Context.create()
+    breaker.before("test.probe", {}, failing)
+    breaker.on_error("test.probe", {}, RuntimeError("temporary failure"), failing)
+
+    now += timedelta(milliseconds=10)
+    token = CancelToken()
+    probe = Context.create(cancel_token=token)
+    breaker.before("test.probe", {}, probe)
+    token.cancel("caller_cancelled")
+
+    next_probe = Context.create()
+    breaker.before("test.probe", {}, next_probe)
+    breaker.after("test.probe", {}, {"healthy": True}, next_probe)
+    assert breaker.get_state("test.probe") == CircuitBreakerState.CLOSED
+
+
+@pytest.mark.asyncio
+async def test_execution_scope_releases_an_unsettled_probe() -> None:
+    from contextlib import AsyncExitStack
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    breaker = CircuitBreakerMiddleware(min_samples=1, recovery_window_ms=10, clock=lambda: now)
+    breaker.on_error("test.probe", {}, RuntimeError("temporary failure"), Context.create())
+    now += timedelta(milliseconds=10)
+
+    first_probe = Context.create()
+    async with AsyncExitStack() as scope:
+        first_probe._execution_scope = scope
+        breaker.before("test.probe", {}, first_probe)
+        with pytest.raises(CircuitBreakerOpenError):
+            breaker.before("test.probe", {}, Context.create())
+
+    next_probe = Context.create()
+    breaker.before("test.probe", {}, next_probe)
+    breaker.after("test.probe", {}, {"healthy": True}, next_probe)
+    assert breaker.get_state("test.probe") is CircuitBreakerState.CLOSED
+
+
 def test_circuit_breaker_and_retry_execution_state_guard() -> None:
     now = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
     cb = CircuitBreakerMiddleware(
@@ -282,6 +324,156 @@ async def test_async_task_manager_basic_lifecycle() -> None:
     assert info is not None
     assert info.status == TaskStatus.COMPLETED
     assert info.result == {"echo": {"k": "v"}, "module_id": "demo.echo"}
+
+
+@pytest.mark.asyncio
+async def test_reload_transfers_state_before_publishing_the_selected_version() -> None:
+    registry = Registry()
+    hooks = []
+
+    class Retiring(_SimpleModule):
+        def on_drain(self, context):
+            assert context.module_id == "demo.reload"
+            assert context.reason_kind == "reload"
+            hooks.append("drain old")
+
+        async def on_suspend(self):
+            hooks.append("suspend old")
+            return {"count": 7}
+
+        def on_unload(self):
+            hooks.append("unload old")
+
+    class Replacement(_SimpleModule):
+        async def on_resume(self, state):
+            assert state == {"count": 7}
+            assert registry.resolve_slot_snapshot("demo.reload", "1.0.0")[0] is old
+            hooks.append("resume new")
+
+    old = Retiring("old")
+    replacement = Replacement("new")
+    latest = _SimpleModule("latest")
+    await registry.register_async("demo.reload", old, version="1.0.0")
+    registry.register("demo.reload", latest, version="2.0.0")
+    result = await ManagedReloader(registry, lambda *_: replacement).reload("demo.reload", version_slot="1.0.0")
+
+    assert result.outcome == "reloaded"
+    assert registry.resolve_slot_snapshot("demo.reload", "1.0.0")[0] is replacement
+    assert registry.resolve_slot_snapshot("demo.reload", "2.0.0")[0] is latest
+    assert hooks == ["drain old", "suspend old", "resume new", "unload old"]
+
+
+@pytest.mark.asyncio
+async def test_failed_resume_keeps_original_generation_and_cleans_up_candidate() -> None:
+    registry = Registry()
+    hooks = []
+
+    class Replacement(_SimpleModule):
+        def on_resume(self, _state):
+            raise RuntimeError("cannot restore state")
+
+        def on_unload(self):
+            hooks.append("unload failed candidate")
+
+    class Retiring(_SimpleModule):
+        def on_suspend(self):
+            return {}
+
+        def on_drain_aborted(self, context):
+            assert context.module_id == "demo.reload"
+            assert context.abort_reason == "drain_error"
+            hooks.append("compensate old")
+
+    original = Retiring("original")
+    registry.register("demo.reload", original)
+    handle = registry.current_generation_handle("demo.reload")
+    result = await ManagedReloader(registry, lambda *_: Replacement("new")).reload("demo.reload")
+
+    assert result.outcome == "aborted"
+    assert registry.current_generation_handle("demo.reload") == handle
+    assert registry.admissions_open(handle)
+    assert registry.get("demo.reload") is original
+    assert hooks == ["unload failed candidate", "compensate old"]
+
+
+@pytest.mark.asyncio
+async def test_failed_readiness_recovery_retains_closed_admissions() -> None:
+    registry = Registry()
+
+    class Retiring(_SimpleModule):
+        def on_suspend(self):
+            return {}
+
+        def on_drain_aborted(self, _context):
+            raise RuntimeError("cannot restore readiness")
+
+    class Replacement(_SimpleModule):
+        def on_resume(self, _state):
+            raise RuntimeError("cannot restore state")
+
+    registry.register("demo.reload", Retiring("old"))
+    handle = registry.current_generation_handle("demo.reload")
+    result = await ManagedReloader(registry, lambda *_: Replacement("new")).reload("demo.reload")
+    assert result.outcome == "aborted"
+    assert registry.current_generation_handle("demo.reload") == handle
+    assert not registry.admissions_open(handle)
+
+    def unavailable_candidate(*_):
+        raise RuntimeError("candidate unavailable")
+
+    retry = await ManagedReloader(registry, unavailable_candidate).reload("demo.reload")
+    assert retry.outcome == "aborted"
+    assert not registry.admissions_open(handle)
+
+    restored = await ManagedReloader(registry, lambda *_: _SimpleModule("ready")).reload("demo.reload")
+    assert restored.outcome == "reloaded"
+    assert registry.admissions_open(registry.current_generation_handle("demo.reload"))
+
+
+@pytest.mark.asyncio
+async def test_reload_signals_timed_out_drain_hook_and_waits_before_recovery() -> None:
+    registry = Registry()
+    clock = FakeClock()
+    entered = asyncio.Event()
+    signalled = asyncio.Event()
+    settle = asyncio.Event()
+    recovered = asyncio.Event()
+
+    class Retiring(_SimpleModule):
+        async def on_drain(self, context) -> None:
+            assert context.remaining_ms() == 100
+            entered.set()
+            while not context.cancel_token.is_cancelled:
+                await asyncio.sleep(0)
+            assert context.remaining_ms() == 0
+            signalled.set()
+            await settle.wait()
+
+        def on_drain_aborted(self, context) -> None:
+            assert context.abort_reason == "drain_timeout"
+            assert not context.cancel_token.is_cancelled
+            recovered.set()
+
+    await registry.register_async("demo.reload", Retiring("old"))
+    handle = registry.current_generation_handle("demo.reload")
+    reloader = ManagedReloader(registry, lambda *_: _SimpleModule("new"), clock=clock, drain_timeout_ms=100)
+    reload = asyncio.create_task(reloader.reload("demo.reload"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        clock.advance(100)
+        await asyncio.wait_for(signalled.wait(), timeout=1)
+        assert not recovered.is_set()
+        assert not registry.admissions_open(handle)
+        settle.set()
+        result = await asyncio.wait_for(reload, timeout=1)
+        assert result.drain_timed_out and result.abort_reason == "drain_timeout"
+        assert recovered.is_set()
+        assert registry.admissions_open(handle)
+    finally:
+        settle.set()
+        if not reload.done():
+            reload.cancel()
+            await asyncio.gather(reload, return_exceptions=True)
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,8 @@
  * the way.
  */
 import { describe, it, expect } from "vitest";
-import { ACL, createIdentity } from "apcore-js";
+import { createIdentity, Executor, InMemoryAuditSink, Registry } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import type { AgentCard } from "@a2a-js/sdk";
 import { AgentCardBuilder } from "../../../src/a2a/adapters/agent-card.js";
 import { SkillMapper } from "../../../src/a2a/adapters/skill-mapper.js";
@@ -54,6 +55,30 @@ function cardOf(registry: RegistryLike): AgentCard {
   }) as AgentCard;
 }
 
+
+function executorWithAcl(acl: ACL, ids: string[]) {
+  return {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    listCallable(context: any, _options?: { limit?: number; cursor?: string | null }) {
+      const items = ids.flatMap((moduleId) => {
+        try {
+          const vis = acl.evaluateVisibility(context?.callerId ?? null, moduleId, context, true);
+          if (!vis.visible) return [];
+          const accessHint = vis.approvalRequired
+            ? "requires_approval"
+            : vis.approvalConditional
+              ? "conditional"
+              : "allowed";
+          return [{ moduleId, accessHint }];
+        } catch {
+          return [];
+        }
+      });
+      return { items, nextCursor: null };
+    },
+  };
+}
+
 const ids = (card: AgentCard): string[] => (card.skills ?? []).map((s) => s.id).sort();
 
 const GATED = [
@@ -66,6 +91,37 @@ const GATED = [
 ];
 
 describe("Agent Card skill visibility", () => {
+  it("uses governed visibility for both cards even when a legacy ACL is present", async () => {
+    const core = new Registry();
+    const allIds = ["math.public", "math.private", "math.conditional", "math.review"];
+    for (const id of allIds) {
+      await core.register(id, {
+        description: id,
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object" },
+        execute: () => ({}),
+      });
+    }
+    const acl = new ACL([
+      { callers: ["*"], targets: ["math.public"], effect: "allow" },
+      { callers: ["*"], targets: ["math.conditional"], effect: "allow", conditions: { arguments: { has_key: ["key"] } } },
+      { callers: ["*"], targets: ["math.review"], effect: "allow", approval: "required" },
+    ], "deny");
+    const executor = new Executor({
+      registry: core,
+      governed: true,
+      authorizer: new ACLAuthorizer(acl),
+      auditSink: new InMemoryAuditSink(),
+      acl: new ACL([], "allow"),
+    });
+    const registry = registryOf(allIds.map((id) => ({ module_id: id, description: id })));
+    const card = cardOf(registry);
+
+    expect(ids(buildPublicCard(card, executor, registry))).toEqual(["math.public"]);
+    expect(ids(buildExtendedCard(card, executor, createIdentity("operator", "user"))))
+      .toEqual(["math.conditional", "math.public", "math.review"]);
+  });
+
   it("hides requires_approval skills from the public card even without an ACL", () => {
     // srs FR-AGC-003 criterion 7. An approval gate is the operator saying "a
     // human decides each of these" — not something to advertise anonymously,
@@ -94,7 +150,7 @@ describe("Agent Card skill visibility", () => {
       [{ callers: ["@external"], targets: ["admin.*"], effect: "deny" }],
       "allow",
     );
-    expect(ids(buildPublicCard(cardOf(registry), { _acl: acl }, registry))).toEqual(["math.add"]);
+    expect(ids(buildPublicCard(cardOf(registry), executorWithAcl(acl, registry.list()), registry))).toEqual(["math.add"]);
   });
 
   it("evaluates a conditional rule against the caller's identity", () => {
@@ -115,7 +171,7 @@ describe("Agent Card skill visibility", () => {
       "deny",
     );
     const card = cardOf(registry);
-    const executor = { _acl: acl };
+    const executor = executorWithAcl(acl, registry.list());
     expect(ids(buildExtendedCard(card, executor, createIdentity("u1", "service")))).toEqual([
       "math.add",
     ]);
@@ -144,7 +200,7 @@ describe("Agent Card skill visibility", () => {
         throw new Error("audit sink is down");
       },
     };
-    expect(ids(buildPublicCard(cardOf(registry), { _acl: brokenAcl }, registry))).toEqual([]);
+    expect(ids(buildPublicCard(cardOf(registry), executorWithAcl(brokenAcl as ACL, registry.list()), registry))).toEqual([]);
   });
 
   it("keeps an ACL-approval-gated skill off the public card and on the extended one", () => {
@@ -172,7 +228,7 @@ describe("Agent Card skill visibility", () => {
       "deny",
     );
     const card = cardOf(registry);
-    const executor = { _acl: acl };
+    const executor = executorWithAcl(acl, registry.list());
     expect(ids(buildPublicCard(card, executor, registry))).toEqual(["math.add"]);
     expect(ids(buildExtendedCard(card, executor, createIdentity("u1", "service")))).toEqual([
       "math.add",
@@ -187,7 +243,7 @@ describe("Agent Card skill visibility", () => {
     const registry = registryOf([{ module_id: "math.add", description: "Adds" }]);
     const acl = new ACL([{ callers: ["*"], targets: ["math.add"], effect: "deny" }], "allow");
     const card = cardOf(registry);
-    const executor = { _acl: acl };
+    const executor = executorWithAcl(acl, registry.list());
     expect(ids(buildPublicCard(card, executor, registry))).toEqual([]);
     expect(ids(buildExtendedCard(card, executor, createIdentity("u1", "service")))).toEqual([]);
   });
@@ -220,7 +276,7 @@ describe("Agent Card skill visibility", () => {
     // them: an ACL that explicitly allows everything must not put them back.
     const registry = registryOf(SYSTEM);
     const acl = new ACL([{ callers: ["*"], targets: ["*"], effect: "allow" }], "allow");
-    expect(ids(buildPublicCard(cardOf(registry), { _acl: acl }, registry))).toEqual(["math.add"]);
+    expect(ids(buildPublicCard(cardOf(registry), executorWithAcl(acl, registry.list()), registry))).toEqual(["math.add"]);
   });
 
   it("keeps the system namespace on the extended card", () => {
@@ -244,7 +300,7 @@ describe("Agent Card skill visibility", () => {
     const registry = registryOf(SYSTEM);
     const acl = new ACL([{ callers: ["*"], targets: ["system.*"], effect: "deny" }], "allow");
     expect(
-      ids(buildExtendedCard(cardOf(registry), { _acl: acl }, createIdentity("u1", "service"))),
+      ids(buildExtendedCard(cardOf(registry), executorWithAcl(acl, registry.list()), createIdentity("u1", "service"))),
     ).toEqual(["math.add"]);
   });
 });

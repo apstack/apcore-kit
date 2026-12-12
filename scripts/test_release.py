@@ -41,6 +41,41 @@ class ReleaseVerificationTests(unittest.TestCase):
         self.assertEqual(names["pypi"][0], "apcore_kit-0.1.0rc2-py3-none-any.whl")
         self.assertEqual(names["npm"][0], "apcore-kit-0.1.0-rc.2.tgz")
 
+    def test_initial_bridge_candidate_is_valid_for_all_registries(self):
+        versions = dict.fromkeys(release.SDK_REGISTRIES, "0.3.0-rc.0")
+        manifest = create_manifest(make_plan(versions))
+        release.validate_manifest(manifest)
+        self.assertIn("apcore_kit-0.3.0rc0-py3-none-any.whl", manifest["files"]["pypi"])
+        self.assertIn("apcore-kit-0.3.0-rc.0.tgz", manifest["files"]["npm"])
+        self.assertIn("apcore-kit-0.3.0-rc.0.crate", manifest["files"]["crates.io"])
+        with self.assertRaises(ValueError):
+            release.artifact_names("0.3.0-rc.00")
+
+    def test_python_bridge_lock_requires_exact_core_from_pypi(self):
+        digest = f"sha256:{'a' * 64}"
+        valid = f'''[[package]]
+name = "apcore"
+version = "0.35.0rc0"
+source = {{ registry = "https://pypi.org/simple" }}
+sdist = {{ url = "https://files.pythonhosted.org/packages/apcore-0.35.0rc0.tar.gz", hash = "{digest}" }}
+wheels = [
+  {{ url = "https://files.pythonhosted.org/packages/apcore-0.35.0rc0-py3-none-any.whl", hash = "{digest}" }},
+]
+'''
+        release.check_bridge_python_lock(valid)
+        for invalid in (
+            valid.replace("0.35.0rc0", "0.35.0rc1"),
+            valid.replace("https://pypi.org/simple", "https://private.example/simple"),
+            valid.replace('registry = "https://pypi.org/simple"', 'directory = "../apcore/python"'),
+            valid.replace("files.pythonhosted.org", "private.example"),
+            valid.replace(digest, "sha256:bad"),
+            valid + valid.replace("0.35.0rc0", "0.35.0rc1"),
+            valid.split("wheels =", 1)[0],
+        ):
+            with self.subTest(lock=invalid):
+                with self.assertRaisesRegex(ValueError, "apcore 0.35.0rc0 from PyPI"):
+                    release.check_bridge_python_lock(invalid)
+
     def test_candidate_switch_preserves_extras_markers_and_features(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -240,6 +275,35 @@ class ReleasePlanTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "conformance/a2a/fixtures/agent_card.json"):
                         release.check_release_assets(self.root, {"rust": "0.1.1"})
+
+    def test_bridge_crate_must_pin_public_core_candidate(self):
+        version = "0.3.0-rc.0"
+        (crate,) = release.artifact_names(version)["crates.io"]
+        prefix = crate.removesuffix(".crate")
+        registry = 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        checksum = f'checksum = "{"a" * 64}"\n'
+        for core_version, source, digest in (
+            ("0.35.0-rc.0", registry, checksum),
+            ("0.35.0-rc.0", "", ""),
+            ("0.35.0-rc.0", registry, ""),
+            ("0.34.1", registry, checksum),
+        ):
+            with self.subTest(core_version=core_version, source=source, digest=digest):
+                lock = f'[[package]]\nname = "apcore"\nversion = "{core_version}"\n{source}{digest}'
+                files = {
+                    release.EXPLORER: (self.root / release.EXPLORER).read_bytes(),
+                    "Cargo.lock": lock.encode(),
+                }
+                with tarfile.open(self.root / crate, "w:gz") as archive:
+                    for name, contents in files.items():
+                        entry = tarfile.TarInfo(f"{prefix}/{name}")
+                        entry.size = len(contents)
+                        archive.addfile(entry, io.BytesIO(contents))
+                if (core_version, source, digest) == ("0.35.0-rc.0", registry, checksum):
+                    release.check_release_assets(self.root, {"rust": version})
+                else:
+                    with self.assertRaisesRegex(ValueError, "must lock apcore 0.35.0-rc.0 from crates.io"):
+                        release.check_release_assets(self.root, {"rust": version})
 
 
 if __name__ == "__main__":

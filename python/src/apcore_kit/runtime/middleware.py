@@ -17,15 +17,18 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
 
-from apcore.context_keys import LOGGING_START, RETRY_COUNT_BASE
-from apcore.errors import CircuitBreakerOpenError
-from apcore.middleware.base import Context, Middleware, RetrySignal
+from apcore.context import Context
+from apcore.context_key import ContextKey
+from apcore.context_keys import invocation_middleware_data
+from apcore.middleware.base import Middleware, RetrySignal
+from apcore_kit.runtime.errors import CircuitBreakerOpenError
 from apcore_kit.runtime.events import ApCoreEvent
 
 __all__ = [
     "CTX_CIRCUIT_STATE",
     "CircuitBreakerState",
     "CircuitBreakerMiddleware",
+    "RETRY_COUNT_BASE",
     "RetryConfig",
     "RetryMiddleware",
     "LoggingMiddleware",
@@ -35,7 +38,8 @@ __all__ = [
 _logger = logging.getLogger(__name__)
 
 CTX_CIRCUIT_STATE = "_apcore.mw.circuit.state"
-_NON_RETRYABLE_EXECUTION_STATES = frozenset({"executed", "unknown"})
+RETRY_COUNT_BASE: ContextKey[int] = ContextKey("_apcore.mw.retry.count")
+_LOGGING_START = "_apcore.mw.logging.start_time"
 
 
 class CircuitBreakerState(Enum):
@@ -50,7 +54,6 @@ class _CircuitRecord:
     window: deque[bool] = field(default_factory=deque)
     opened_at: datetime | None = None
     probe_context: Context[Any] | None = None
-    probe_started_at: datetime | None = None
     lock: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
 
     def error_rate(self) -> float:
@@ -126,22 +129,13 @@ class CircuitBreakerMiddleware(Middleware):
 
             if record.state == CircuitBreakerState.HALF_OPEN:
                 if record.probe_context is not None:
-                    # Release stale or cancelled half-open probes so cancellation never wedges the breaker.
                     probe_token = getattr(record.probe_context, "cancel_token", None)
-                    probe_cancelled = bool(getattr(probe_token, "is_cancelled", False))
-                    probe_expired = (
-                        record.probe_started_at is not None
-                        and (self._clock() - record.probe_started_at).total_seconds() * 1000
-                        >= self._recovery_window_ms
-                    )
-                    if probe_cancelled or probe_expired:
-                        record.probe_context = None
-                        record.probe_started_at = None
-                    else:
+                    if probe_token is None or not probe_token.is_cancelled:
                         self._write_state(context, CircuitBreakerState.OPEN)
                         raise CircuitBreakerOpenError(module_id=module_id, caller_id=key[1] or None)
                 record.probe_context = context
-                record.probe_started_at = self._clock()
+                if isinstance(context, Context):
+                    context.on_execution_exit(lambda: self._release_probe(record, context))
 
             self._write_state(context, record.state)
         return None
@@ -296,9 +290,7 @@ def _extract_execution_state(error: Exception) -> str | None:
 
 
 class RetryMiddleware(Middleware):
-    """Middleware that retries failed executions ONLY when retryable and never
-    when `execution_state` is `"executed"` or `"unknown"` (Core Contracts §3.3).
-    """
+    """Request retry only for retryable calls confirmed to have stopped before dispatch."""
 
     def __init__(self, config: RetryConfig | None = None, *, priority: int = 100) -> None:
         super().__init__(priority=priority)
@@ -311,9 +303,7 @@ class RetryMiddleware(Middleware):
         error: Exception,
         context: Context,
     ) -> RetrySignal | None:
-        # Never redispatch when side effects may have occurred (executed / unknown).
-        exec_state = _extract_execution_state(error)
-        if exec_state in _NON_RETRYABLE_EXECUTION_STATES:
+        if _extract_execution_state(error) != "not_executed":
             return None
 
         if getattr(error, "retryable", None) is not True:
@@ -388,7 +378,7 @@ class LoggingMiddleware(Middleware):
         self._log_errors = log_errors
 
     def before(self, module_id: str, inputs: dict[str, Any], context: Context) -> None:
-        LOGGING_START.set(context, time.time())
+        invocation_middleware_data(context)[_LOGGING_START] = time.monotonic()
         if self._log_inputs:
             self._logger.info(
                 f"[{context.trace_id}] START {module_id}",
@@ -408,8 +398,10 @@ class LoggingMiddleware(Middleware):
         output: dict[str, Any],
         context: Context,
     ) -> None:
-        start_time = LOGGING_START.get(context, default=time.time())
-        duration_ms = (time.time() - start_time) * 1000
+        start_time = invocation_middleware_data(context).pop(_LOGGING_START, None)
+        duration_ms = getattr(context, "execution_duration_ms", None)
+        if duration_ms is None:
+            duration_ms = 0.0 if start_time is None else (time.monotonic() - start_time) * 1000
         if self._log_outputs:
             self._logger.info(
                 f"[{context.trace_id}] END {module_id} ({duration_ms:.2f}ms)",
@@ -423,6 +415,7 @@ class LoggingMiddleware(Middleware):
         return None
 
     def on_error(self, module_id: str, inputs: dict[str, Any], error: Exception, context: Context) -> None:
+        invocation_middleware_data(context).pop(_LOGGING_START, None)
         if self._log_errors:
             self._logger.error(
                 f"[{context.trace_id}] ERROR {module_id}: {error}",

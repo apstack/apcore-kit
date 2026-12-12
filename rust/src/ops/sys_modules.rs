@@ -16,11 +16,13 @@ use crate::ops::usage_modules::{UsageModule, UsageSummaryModule};
 use apcore::authorizer::Authorizer;
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
+use apcore::lifecycle::DrainAbortReason;
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::{ModuleDescriptor, Registry};
 
 use crate::ops::audit::{AuditEntry, AuditStore};
-use crate::ops::identity::{audit_payload_extras, extract_caller_id};
+use crate::ops::errors::system_module_registration_error;
+use crate::ops::identity::{audit_payload_extras, extract_actor_id};
 use crate::ops::metrics::MetricsCollector;
 use crate::ops::toggle::{OpsEventCallback, ToggleFeatureModule, ToggleState};
 use crate::ops::update_config::UpdateConfigModule;
@@ -78,6 +80,46 @@ fn descriptor_for(id: &str, module: &dyn Module) -> ModuleDescriptor {
 #[async_trait]
 pub trait OpsReloadHandler: Send + Sync {
     async fn reload(&self, module_id: &str, timeout_ms: Option<i64>) -> Result<(), String>;
+
+    async fn reload_with_version(
+        &self,
+        module_id: &str,
+        timeout_ms: Option<i64>,
+    ) -> Result<Option<String>, String> {
+        self.reload(module_id, timeout_ms).await?;
+        Ok(None)
+    }
+
+    async fn reload_lifecycle(
+        &self,
+        module_id: &str,
+        options: &OpsLifecycleReloadOptions,
+    ) -> Result<OpsLifecycleReloadResult, ModuleError> {
+        let version_slot = self.reload_with_version(module_id, Some(options.timeout_ms))
+            .await
+            .map_err(|reason| ModuleError::new(ErrorCode::ReloadFailed, reason))?;
+        Ok(OpsLifecycleReloadResult {
+            reloaded: true,
+            version_slot,
+            ..Default::default()
+        })
+    }
+}
+
+pub struct OpsLifecycleReloadOptions {
+    pub timeout_ms: i64,
+    pub continue_waiting: bool,
+    pub operation_id: String,
+}
+
+#[derive(Default)]
+pub struct OpsLifecycleReloadResult {
+    pub reloaded: bool,
+    pub version_slot: Option<String>,
+    pub drain_timed_out: bool,
+    pub previous_ready: Option<bool>,
+    pub abort_reason: Option<DrainAbortReason>,
+    pub error: Option<(ErrorCode, &'static str)>,
 }
 
 pub struct HealthModule {
@@ -106,7 +148,11 @@ impl HealthModule {
         }
     }
 
-    fn compute_health(&self, module_id: &str) -> Result<Value, ModuleError> {
+    fn compute_health(
+        &self,
+        module_id: &str,
+        healthy_threshold: f64,
+    ) -> Result<Value, ModuleError> {
         if self.registry.get(module_id)?.is_none() {
             return Err(ModuleError::new(
                 ErrorCode::ModuleNotFound,
@@ -133,9 +179,9 @@ impl HealthModule {
         };
         let status = if disabled {
             "disabled"
-        } else if error_rate >= 0.5 {
+        } else if error_rate >= ERROR_THRESHOLD {
             "error"
-        } else if error_rate > 0.0 {
+        } else if error_rate > 0.0 && error_rate >= healthy_threshold {
             "degraded"
         } else {
             "healthy"
@@ -150,6 +196,9 @@ impl HealthModule {
         }))
     }
 }
+
+const DEFAULT_HEALTHY_THRESHOLD: f64 = 0.01;
+const ERROR_THRESHOLD: f64 = 0.10;
 
 #[async_trait]
 impl Module for HealthModule {
@@ -193,7 +242,7 @@ impl Module for HealthModule {
                 "module_id must be a non-empty string",
             ));
         }
-        self.compute_health(mid)
+        self.compute_health(mid, DEFAULT_HEALTHY_THRESHOLD)
     }
 }
 
@@ -233,7 +282,10 @@ impl HealthSummaryModule {
 #[async_trait]
 impl Module for HealthSummaryModule {
     fn input_schema(&self) -> Value {
-        json!({ "type": "object", "additionalProperties": false, "properties": {} })
+        json!({ "type": "object", "additionalProperties": false, "properties": {
+            "error_rate_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+            "include_healthy": { "type": "boolean" },
+        } })
     }
 
     fn output_schema(&self) -> Value {
@@ -256,20 +308,26 @@ impl Module for HealthSummaryModule {
         }
     }
 
-    async fn execute(&self, _inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
+    async fn execute(&self, inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
         let mut ids = self.registry.list(None, None, None);
         ids.sort();
+        let threshold = inputs["error_rate_threshold"]
+            .as_f64()
+            .unwrap_or(DEFAULT_HEALTHY_THRESHOLD);
+        let include_healthy = inputs["include_healthy"].as_bool().unwrap_or(true);
         let (mut healthy, mut degraded, mut error, mut disabled) = (0usize, 0usize, 0usize, 0usize);
         let mut modules = Vec::with_capacity(ids.len());
         for mid in &ids {
-            let info = self.health.compute_health(mid)?;
+            let info = self.health.compute_health(mid, threshold)?;
             match info.get("status").and_then(Value::as_str) {
                 Some("disabled") => disabled += 1,
                 Some("error") => error += 1,
                 Some("degraded") => degraded += 1,
                 _ => healthy += 1,
             }
-            modules.push(info);
+            if include_healthy || info["status"] != "healthy" {
+                modules.push(info);
+            }
         }
         let overall = if error > 0 {
             "error"
@@ -333,19 +391,24 @@ fn descriptor_json_visible(
     module_id: &str,
     ctx: &Context<Value>,
 ) -> Result<Value, ModuleError> {
-    let Some(desc) = registry.get_definition(module_id)? else {
-        return Err(ModuleError::new(
-            ErrorCode::ModuleNotFound,
-            format!("Module '{module_id}' not found"),
-        ));
-    };
+    let (module, desc, _) = registry.resolve_slot_snapshot(module_id, None)?;
     if check_module_visibility(authorizer, module_id, &desc, ctx).is_none() {
         return Err(ModuleError::new(
             ErrorCode::ModuleNotFound,
             format!("Module '{module_id}' not found"),
         ));
     }
-    Ok(descriptor_to_value(&desc))
+    let mut entry = descriptor_to_value(&desc);
+    if let Some(governance) =
+        ModuleAnnotations::governance_union(Some(&module.annotations()), desc.annotations.as_ref())
+    {
+        if entry["annotations"].is_null() {
+            entry["annotations"] = json!({});
+        }
+        entry["annotations"]["requires_approval"] = json!(governance.requires_approval);
+        entry["annotations"]["destructive"] = json!(governance.destructive);
+    }
+    Ok(entry)
 }
 
 #[derive(Debug)]
@@ -440,7 +503,12 @@ impl ManifestFullModule {
 #[async_trait]
 impl Module for ManifestFullModule {
     fn input_schema(&self) -> Value {
-        json!({ "type": "object", "additionalProperties": false, "properties": {} })
+        json!({ "type": "object", "additionalProperties": false, "properties": {
+            "prefix": { "type": ["string", "null"] },
+            "tags": { "type": ["array", "null"], "items": { "type": "string" } },
+            "include_schemas": { "type": "boolean" },
+            "include_source_paths": { "type": "boolean" },
+        } })
     }
     fn output_schema(&self) -> Value {
         json!({
@@ -465,15 +533,27 @@ impl Module for ManifestFullModule {
             ..Default::default()
         }
     }
-    async fn execute(&self, _inputs: Value, ctx: &Context<Value>) -> Result<Value, ModuleError> {
-        let mut ids = self.registry.list(None, None, None);
+    async fn execute(&self, inputs: Value, ctx: &Context<Value>) -> Result<Value, ModuleError> {
+        let tags = inputs["tags"]
+            .as_array()
+            .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+        let mut ids = self
+            .registry
+            .list(tags.as_deref(), inputs["prefix"].as_str(), None);
         ids.sort();
         let mut modules = Vec::with_capacity(ids.len());
         for mid in &ids {
-            if let Ok(d) =
+            if let Ok(mut entry) =
                 descriptor_json_visible(&self.registry, self.authorizer.as_ref(), mid, ctx)
             {
-                modules.push(d);
+                if inputs["include_schemas"] == false {
+                    entry["input_schema"] = Value::Null;
+                    entry["output_schema"] = Value::Null;
+                }
+                if inputs["include_source_paths"] == false {
+                    entry["source_path"] = Value::Null;
+                }
+                modules.push(entry);
             }
         }
         Ok(json!({
@@ -591,8 +671,16 @@ impl Module for ManifestSearchModule {
     }
 }
 
-const ALLOWED_RELOAD_KEYS: &[&str] = &["module_id", "path_filter", "reason", "timeout_ms"];
+const ALLOWED_RELOAD_KEYS: &[&str] = &[
+    "module_id",
+    "path_filter",
+    "reason",
+    "timeout_ms",
+    "lifecycle",
+];
+const RELOAD_MODULE_ID: &str = "system.control.reload_module";
 
+#[derive(Clone)]
 pub struct ReloadModule {
     registry: Arc<Registry>,
     reloader: Option<Arc<dyn OpsReloadHandler>>,
@@ -621,6 +709,16 @@ impl ReloadModule {
             event_cb,
         }
     }
+
+    fn reject_self_reload(&self, target: &str) -> Result<(), ModuleError> {
+        if target == RELOAD_MODULE_ID && self.registry.get(target)?.is_some() {
+            return Err(ModuleError::new(
+                ErrorCode::ReloadFailed,
+                "The reload control module cannot reload itself",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -633,7 +731,11 @@ impl Module for ReloadModule {
                 "module_id": { "type": "string", "minLength": 1 },
                 "path_filter": { "type": "string", "minLength": 1 },
                 "reason": { "type": "string" },
-                "timeout_ms": { "type": "integer", "minimum": 0 }
+                "timeout_ms": { "type": "integer", "minimum": 0 },
+                "lifecycle": { "type": "object", "additionalProperties": false, "properties": {
+                    "drain_timeout_ms": { "type": "integer", "minimum": 0, "maximum": i32::MAX },
+                    "on_drain_timeout": { "enum": ["abort_reload", "continue_waiting"] }
+                } }
             }
         })
     }
@@ -645,8 +747,11 @@ impl Module for ReloadModule {
             "properties": {
                 "success": { "type": "boolean" },
                 "module_id": { "type": ["string", "null"] },
+                "previous_version": { "type": "string" },
+                "new_version": { "type": "string" },
                 "reload_duration_ms": { "type": "number" },
-                "reloaded_modules": { "type": "array", "items": { "type": "string" } }
+                "reloaded_modules": { "type": "array", "items": { "type": "string" } },
+                "lifecycle_report": { "type": "object" }
             }
         })
     }
@@ -685,6 +790,53 @@ impl Module for ReloadModule {
         let path_filter = obj.get("path_filter");
         let reason = obj.get("reason").and_then(Value::as_str).unwrap_or("");
         let timeout_ms = obj.get("timeout_ms").and_then(Value::as_i64);
+        let lifecycle = obj
+            .get("lifecycle")
+            .map(|value| {
+                let options = value.as_object().ok_or_else(|| {
+                    ModuleError::invalid_input("Invalid lifecycle reload options")
+                })?;
+                if options
+                    .keys()
+                    .any(|key| key != "drain_timeout_ms" && key != "on_drain_timeout")
+                {
+                    return Err(ModuleError::invalid_input(
+                        "Invalid lifecycle reload options",
+                    ));
+                }
+                let timeout = options
+                    .get("drain_timeout_ms")
+                    .map_or(Some(5_000), Value::as_i64);
+                let policy = options
+                    .get("on_drain_timeout")
+                    .map_or(Some("abort_reload"), Value::as_str);
+                let Some(timeout) = timeout.filter(|ms| (0..=i64::from(i32::MAX)).contains(ms))
+                else {
+                    return Err(ModuleError::invalid_input(
+                        "Invalid lifecycle reload options",
+                    ));
+                };
+                let continue_waiting = match policy {
+                    Some("abort_reload") => false,
+                    Some("continue_waiting") => true,
+                    _ => {
+                        return Err(ModuleError::invalid_input(
+                            "Invalid lifecycle reload options",
+                        ))
+                    }
+                };
+                if timeout_ms.is_some() {
+                    return Err(ModuleError::invalid_input(
+                        "timeout_ms and lifecycle are mutually exclusive",
+                    ));
+                }
+                Ok(OpsLifecycleReloadOptions {
+                    timeout_ms: timeout,
+                    continue_waiting,
+                    operation_id: format!("rld-{}", uuid::Uuid::new_v4().simple()),
+                })
+            })
+            .transpose()?;
 
         if module_id.is_some() && path_filter.is_some() {
             return Err(ModuleError::new(
@@ -698,7 +850,7 @@ impl Module for ReloadModule {
             ));
         }
 
-        let (targets, correlation_id) = if let Some(mid_val) = module_id {
+        let (targets, mut correlation_id) = if let Some(mid_val) = module_id {
             let Some(mid) = mid_val.as_str() else {
                 return Err(ModuleError::invalid_input(
                     "module_id must be a non-empty string",
@@ -709,6 +861,7 @@ impl Module for ReloadModule {
                     "module_id must be a non-empty string",
                 ));
             }
+            self.reject_self_reload(mid)?;
             if mid.starts_with("system.") {
                 return Err(ModuleError::invalid_input(format!(
                     "System module '{mid}' cannot be reloaded via reload_module"
@@ -732,6 +885,9 @@ impl Module for ReloadModule {
                     "path_filter must be a non-empty string",
                 ));
             }
+            if match_glob_a25(pat, RELOAD_MODULE_ID) {
+                self.reject_self_reload(RELOAD_MODULE_ID)?;
+            }
             let mut matched: Vec<String> = self
                 .registry
                 .list(None, None, None)
@@ -747,72 +903,146 @@ impl Module for ReloadModule {
             (matched, cid)
         };
 
-        let Some(rel) = &self.reloader else {
+        if self.reloader.is_none() && (lifecycle.is_none() || !targets.is_empty()) {
             return Err(ModuleError::new(
                 ErrorCode::ReloadFailed,
                 "No reloader is configured for system.control.reload_module",
             ));
-        };
+        }
+        if let Some(lifecycle) = lifecycle.as_ref() {
+            correlation_id.clone_from(&lifecycle.operation_id);
+        }
 
-        let started = Instant::now();
-        let mut reloaded = Vec::new();
-        for target in targets {
-            if let Err(err) = rel.reload(&target, timeout_ms).await {
-                return Err(ModuleError::new(
-                    ErrorCode::ReloadFailed,
-                    format!("Reload aborted for module '{target}': {err}"),
-                ));
+        let managed = lifecycle.is_some();
+        let owner = self.clone();
+        let ctx = ctx.clone();
+        let module_id = module_id.and_then(Value::as_str).map(str::to_owned);
+        let path_filter = path_filter.and_then(Value::as_str).map(str::to_owned);
+        let reason = reason.to_owned();
+        let operation = async move {
+            let started = Instant::now();
+            let target_count = targets.len();
+            let mut reloaded = Vec::new();
+            let mut rows = Vec::new();
+            let mut version_slot = None;
+            for target in targets {
+                let rel = owner
+                    .reloader
+                    .as_ref()
+                    .expect("selected modules require a reloader");
+                if let Some(options) = &lifecycle {
+                    let outcome = match rel.reload_lifecycle(&target, options).await {
+                        Ok(result) => result,
+                        Err(error) => {
+                            rows.push(json!({ "module_id": target, "phase": "done",
+                            "outcome": if error.code == ErrorCode::ModuleNotFound { "absent" } else { "failed" },
+                            "error": { "code": error.code, "phase": "pending" },
+                        }));
+                            continue;
+                        }
+                    };
+                    let mut row = json!({ "module_id": target, "phase": "done",
+                        "outcome": if outcome.reloaded { "reloaded" } else { "failed" },
+                        "drain_timed_out": outcome.drain_timed_out,
+                    });
+                    let ready = outcome.previous_ready.unwrap_or(false);
+                    if let Some(reason) = outcome.abort_reason {
+                        row["abort_reason"] = json!(reason);
+                        row["outcome"] = json!(if ready {
+                            "retained_ready"
+                        } else {
+                            "retained_unavailable"
+                        });
+                    } else if !outcome.reloaded {
+                        row["compensation"] = json!(if ready { "restored" } else { "failed" });
+                    }
+                    if let Some((code, phase)) = outcome.error {
+                        row["error"] = json!({ "code": code, "phase": phase });
+                    }
+                    rows.push(row);
+                    if !outcome.reloaded {
+                        continue;
+                    }
+                    version_slot = outcome.version_slot;
+                } else {
+                    version_slot = rel.reload_with_version(&target, timeout_ms).await.map_err(|err| {
+                        ModuleError::new(
+                            ErrorCode::ReloadFailed,
+                            format!("Reload aborted for module '{target}': {err}"),
+                        )
+                    })?;
+                }
+                reloaded.push(target.clone());
+
+                if let Some(store) = &owner.audit_store {
+                    store.append(AuditEntry {
+                        timestamp: Utc::now().to_rfc3339(),
+                        action: "reload_module".to_string(),
+                        target_module_id: target.clone(),
+                        actor_id: extract_actor_id(Some(&ctx)),
+                        actor_type: ctx.identity.as_ref().map_or_else(
+                            || "unknown".to_string(),
+                            |i| i.identity_type().to_string(),
+                        ),
+                        trace_id: ctx.trace_id.clone(),
+                        change: json!({
+                            "reason": reason,
+                            "path_filter": path_filter,
+                        }),
+                        correlation_id: correlation_id.clone(),
+                    });
+                }
+
+                if let Some(cb) = &owner.event_cb {
+                    let mut payload = audit_payload_extras(Some(&ctx));
+                    payload.insert("module_id".into(), json!(target));
+                    payload.insert("reason".into(), json!(reason));
+                    if !correlation_id.is_empty() {
+                        payload.insert("correlation_id".into(), json!(correlation_id));
+                    }
+                    if let Some(lifecycle) = lifecycle.as_ref() {
+                        payload.insert("operation_id".into(), json!(lifecycle.operation_id));
+                    }
+                    cb(
+                        "apcore.module.reloaded",
+                        Some(&target),
+                        Value::Object(payload),
+                    );
+                }
             }
-            reloaded.push(target.clone());
 
-            if let Some(store) = &self.audit_store {
-                store.append(AuditEntry {
-                    timestamp: Utc::now().to_rfc3339(),
-                    action: "reload_module".to_string(),
-                    target_module_id: target.clone(),
-                    actor_id: extract_caller_id(Some(ctx)),
-                    actor_type: ctx
-                        .identity
-                        .as_ref()
-                        .map_or_else(|| "unknown".to_string(), |i| i.identity_type().to_string()),
-                    trace_id: ctx.trace_id.clone(),
-                    change: json!({
-                        "reason": reason,
-                        "path_filter": path_filter.and_then(Value::as_str),
-                    }),
-                    correlation_id: correlation_id.clone(),
+            let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let success = reloaded.len() == target_count;
+            let mut result = json!({
+                "success": success,
+                "module_id": module_id,
+                "reload_duration_ms": duration_ms,
+            });
+            if module_id.is_none() {
+                result["reloaded_modules"] = json!(reloaded);
+            } else if let Some(version_slot) = version_slot {
+                result["previous_version"] = json!(version_slot);
+                result["new_version"] = json!(version_slot);
+            }
+            if let Some(lifecycle) = lifecycle {
+                result["lifecycle_report"] = json!({ "operation_id": lifecycle.operation_id,
+                    "kind": "reload", "modules": rows, "event_flush": "not_applicable",
+                    "status": if success { "completed" } else { "failed" },
                 });
             }
-
-            if let Some(cb) = &self.event_cb {
-                let mut payload = audit_payload_extras(Some(ctx));
-                payload.insert("module_id".into(), json!(target));
-                payload.insert("reason".into(), json!(reason));
-                if !correlation_id.is_empty() {
-                    payload.insert("correlation_id".into(), json!(correlation_id));
-                }
-                cb(
-                    "apcore.module.reloaded",
-                    Some(&target),
-                    Value::Object(payload),
-                );
-            }
+            Ok(result)
+        };
+        if managed {
+            // Retain ownership of the batch when its caller stops waiting.
+            tokio::spawn(operation).await.map_err(|_| {
+                ModuleError::new(
+                    ErrorCode::GeneralInternalError,
+                    "Managed reload operation failed",
+                )
+            })?
+        } else {
+            operation.await
         }
-
-        let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if let Some(mid) = module_id.and_then(Value::as_str) {
-            return Ok(json!({
-                "success": true,
-                "module_id": mid,
-                "reload_duration_ms": duration_ms,
-            }));
-        }
-        Ok(json!({
-            "success": true,
-            "module_id": Value::Null,
-            "reloaded_modules": reloaded,
-            "reload_duration_ms": duration_ms,
-        }))
     }
 }
 
@@ -830,6 +1060,7 @@ pub struct RegisterSysModulesOptions {
     pub event_cb: Option<OpsEventCallback>,
     pub settings_cb: Option<crate::ops::update_config::SettingsUpdateCallback>,
     pub include_control: Option<bool>,
+    pub fail_on_error: bool,
 }
 
 /// Register all `apcore_kit::ops` system modules into `registry` via Core's `register_internal`.
@@ -951,7 +1182,7 @@ pub fn register_sys_modules(
             }),
         ));
         entries.push((
-            "system.control.reload_module",
+            RELOAD_MODULE_ID,
             Box::new(ReloadModule::new(
                 Arc::clone(registry),
                 options.reloader,
@@ -964,13 +1195,15 @@ pub fn register_sys_modules(
     let mut registered = Vec::with_capacity(entries.len());
     for (id, module) in entries {
         let desc = descriptor_for(id, module.as_ref());
-        registry.register_internal(id, module, desc).map_err(|e| {
-            ModuleError::new(
-                ErrorCode::SysModuleRegistrationFailed,
-                format!("System module '{id}' failed to register: {e}"),
-            )
-        })?;
-        registered.push(id.to_string());
+        match registry.register_internal(id, module, desc) {
+            Ok(()) => registered.push(id.to_string()),
+            Err(error) if options.fail_on_error => {
+                return Err(system_module_registration_error(id, &error)?);
+            }
+            Err(error) => {
+                tracing::error!(module_id = id, %error, "Failed to register system module")
+            }
+        }
     }
     Ok(registered)
 }

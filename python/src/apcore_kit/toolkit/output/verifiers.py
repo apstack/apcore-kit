@@ -11,8 +11,6 @@ import json
 import logging
 from typing import Any
 
-import yaml
-
 from apcore_kit.toolkit.output.types import Verifier, VerifyResult
 
 logger = logging.getLogger("apcore_kit.toolkit")
@@ -24,6 +22,8 @@ class YAMLVerifier:
     def verify(self, path: str, _module_id: str) -> VerifyResult:
         if not path:
             return VerifyResult(ok=True)
+        import yaml
+
         try:
             with open(path, encoding="utf-8") as f:
                 parsed = yaml.safe_load(f)

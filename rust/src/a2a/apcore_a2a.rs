@@ -1,11 +1,12 @@
 //! APCoreA2A — central orchestrator and builder.
 
+#[cfg(feature = "a2a-host")]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 
-use apcore::executor::Executor;
 use apcore::registry::registry::Registry;
+use apcore::{Executor, GovernedConfig};
 use axum::Router;
 
 use crate::a2a::adapters::agent_card::AgentCard;
@@ -16,6 +17,8 @@ use crate::a2a::auth::protocol::Authenticator;
 use crate::a2a::server::executor::ApCoreAgentExecutor;
 use crate::a2a::server::factory::{A2AServerFactory, CreateOptions};
 use crate::a2a::PushNotificationPolicy;
+#[cfg(feature = "a2a-host")]
+use crate::toolkit::DefaultDiscoverer;
 
 #[derive(Debug, Error)]
 pub enum APCoreA2AError {
@@ -34,6 +37,7 @@ pub enum APCoreA2AError {
 }
 
 pub enum BackendSource {
+    #[cfg(feature = "a2a-host")]
     ExtensionsDir(PathBuf),
     Registry(Arc<Registry>),
     Executor(Arc<Executor>),
@@ -55,15 +59,36 @@ pub enum BackendSource {
     },
 }
 
+#[cfg(feature = "a2a-host")]
 impl From<&str> for BackendSource {
     fn from(s: &str) -> Self {
         BackendSource::ExtensionsDir(PathBuf::from(s))
     }
 }
 
+#[cfg(feature = "a2a-host")]
 impl From<PathBuf> for BackendSource {
     fn from(p: PathBuf) -> Self {
         BackendSource::ExtensionsDir(p)
+    }
+}
+
+/// An authenticator supplied by the host. Its implementation and credentials
+/// are omitted from the configuration's debug output.
+#[derive(Clone)]
+pub struct HostAuthenticator(Arc<dyn Authenticator>);
+
+impl HostAuthenticator {
+    pub fn new(authenticator: Arc<dyn Authenticator>) -> Self {
+        Self(authenticator)
+    }
+}
+
+impl std::fmt::Debug for HostAuthenticator {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HostAuthenticator")
+            .finish_non_exhaustive()
     }
 }
 
@@ -105,6 +130,15 @@ pub struct APCoreA2AConfig {
     pub artifact_links: Option<ArtifactLinkPolicy>,
     /// A2A 1.0 webhook destination policy. Off by default.
     pub push_notifications: Option<PushNotificationPolicy>,
+    /// Host governance for Registry, extension directory, and OpenAPI backends.
+    /// A supplied Executor owns its own governance and cannot be combined with this field.
+    pub governance: Option<GovernedConfig>,
+    /// Authenticator used by network serving and router assembly. The explicit
+    /// authenticator passed to `*_with_auth` takes precedence when supplied.
+    pub authenticator: Option<HostAuthenticator>,
+    /// Toolkit discoverer for the extension-directory backend. Supply one with a module factory.
+    #[cfg(feature = "a2a-host")]
+    pub extension_discoverer: Option<Arc<DefaultDiscoverer>>,
 }
 
 impl Default for APCoreA2AConfig {
@@ -124,6 +158,10 @@ impl Default for APCoreA2AConfig {
             disclose_refusal_reason: false,
             artifact_links: None,
             push_notifications: None,
+            governance: None,
+            authenticator: None,
+            #[cfg(feature = "a2a-host")]
+            extension_discoverer: None,
         }
     }
 }
@@ -190,6 +228,25 @@ impl APCoreA2ABuilder {
         self
     }
 
+    /// Assemble the backend with the host's authorizer, audit sink, and optional approval.
+    pub fn governance(mut self, governance: GovernedConfig) -> Self {
+        self.config.governance = Some(governance);
+        self
+    }
+
+    /// Configure identity verification for the A2A transport.
+    pub fn authenticator(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
+        self.config.authenticator = Some(HostAuthenticator::new(authenticator));
+        self
+    }
+
+    /// Configure the Toolkit discoverer used for extension directory backends.
+    #[cfg(feature = "a2a-host")]
+    pub fn extension_discoverer(mut self, discoverer: DefaultDiscoverer) -> Self {
+        self.config.extension_discoverer = Some(Arc::new(discoverer));
+        self
+    }
+
     /// Bind `host:port` and publish the matching `http://host:port` on the Agent
     /// Card, in one call. The common case for a server with no proxy in front.
     pub fn bind(mut self, host: impl Into<String>, port: u16) -> Self {
@@ -222,38 +279,25 @@ impl APCoreA2A {
     }
 }
 
-/// A [`Discoverer`] that carries its own filesystem roots. `Registry::discover`
-/// invokes the discoverer with empty roots ("use defaults"); this wrapper
-/// substitutes the roots configured on the [`BackendSource::ExtensionsDir`].
-pub(crate) struct RootedDiscoverer {
-    inner: crate::toolkit::DefaultDiscoverer,
-    roots: Vec<String>,
-}
-
-#[async_trait::async_trait]
-impl apcore::registry::Discoverer for RootedDiscoverer {
-    async fn discover(
-        &self,
-        _roots: &[String],
-    ) -> Result<Vec<apcore::registry::DiscoveredModule>, apcore::errors::ModuleError> {
-        self.inner.discover(&self.roots).await
-    }
-}
-
 /// Discover apcore modules from an extensions directory into a fresh
 /// [`Registry`].
 ///
 /// Shared with the CLI so that a *mixed* deployment — an extensions directory
 /// plus an OpenAPI document — populates one registry through the same discovery
 /// path `BackendSource::ExtensionsDir` uses, rather than a second copy of it.
+#[cfg(feature = "a2a-host")]
 pub(crate) async fn discover_extensions(path: &Path) -> Result<Arc<Registry>, APCoreA2AError> {
+    discover_extensions_with(path, Arc::new(DefaultDiscoverer::new())).await
+}
+
+#[cfg(feature = "a2a-host")]
+async fn discover_extensions_with(
+    path: &Path,
+    discoverer: Arc<DefaultDiscoverer>,
+) -> Result<Arc<Registry>, APCoreA2AError> {
     let registry = Arc::new(Registry::new());
-    let discoverer = RootedDiscoverer {
-        inner: crate::toolkit::DefaultDiscoverer::new(),
-        roots: vec![path.to_string_lossy().to_string()],
-    };
-    registry
-        .discover(&discoverer)
+    discoverer
+        .register_into(&registry, &[path.to_string_lossy().to_string()])
         .await
         .map_err(|e| APCoreA2AError::Server(e.to_string()))?;
     Ok(registry)
@@ -264,38 +308,44 @@ pub(crate) async fn discover_extensions(path: &Path) -> Result<Arc<Registry>, AP
 /// `Executor` backend owns its registry internally, so no handle is returned.
 async fn resolve_backend(
     source: BackendSource,
+    config: &mut APCoreA2AConfig,
 ) -> Result<(Arc<Executor>, Option<Arc<Registry>>), APCoreA2AError> {
-    match source {
-        BackendSource::ExtensionsDir(path) => {
-            let registry = discover_extensions(&path).await?;
-            let executor = Arc::new(Executor::new_default(registry.clone()));
-            Ok((executor, Some(registry)))
+    let governance = config.governance.take();
+    if let Some(host) = &governance {
+        if matches!(&source, BackendSource::Executor(_)) {
+            return Err(APCoreA2AError::Config(
+                "governance must be configured on the supplied Executor".to_owned(),
+            ));
         }
-        BackendSource::Registry(registry) => {
-            let executor = Arc::new(Executor::new_default(registry.clone()));
-            Ok((executor, Some(registry)))
+        if host.authorizer.is_none() || host.audit_sink.is_none() {
+            return Err(APCoreA2AError::Config(
+                "governed backends require an Authorizer and an AuditSink".to_owned(),
+            ));
         }
-        BackendSource::Executor(executor) => Ok((executor, None)),
+    }
+    let registry = match source {
+        BackendSource::Executor(executor) => return Ok((executor, None)),
+        #[cfg(feature = "a2a-host")]
+        BackendSource::ExtensionsDir(path) => match config.extension_discoverer.take() {
+            Some(discoverer) => discover_extensions_with(&path, discoverer).await?,
+            None => discover_extensions(&path).await?,
+        },
+        BackendSource::Registry(registry) => registry,
         #[cfg(feature = "openapi")]
         BackendSource::OpenApi { spec, options } => {
-            // The registry is populated BEFORE the executor is constructed, so
-            // the executor never observes a half-built module set.
-            let registry = crate::a2a::openapi_backend::openapi_backend_from_spec(
+            crate::a2a::openapi_backend::openapi_backend_from_spec(
                 &spec,
                 Arc::new(Registry::new()),
                 *options,
             )
-            .await?;
-            let executor = Arc::new(Executor::new_default(registry.clone()));
-            // The owned `Arc<Registry>` is returned rather than `None` because
-            // `apcore::register_sys_modules` takes an owned `Arc<Registry>`
-            // while `Executor::registry()` yields only a `&Registry`. Returning
-            // `None` here would silently cost `system.*` registration on an
-            // OpenAPI-backed server — the feature spec's whole reason for making
-            // this source produce a `Registry` rather than an `Executor`.
-            Ok((executor, Some(registry)))
+            .await?
         }
-    }
+    };
+    let executor = match governance {
+        Some(host) => Executor::in_memory_governed(registry.clone(), host),
+        None => Executor::new_default(registry.clone()),
+    };
+    Ok((Arc::new(executor), Some(registry)))
 }
 
 /// Build the A2A ASGI-equivalent app (axum [`Router`]) and Agent Card without
@@ -318,19 +368,22 @@ pub async fn build_app_with_auth(
     // documented `url: str | None = None` default. The Agent Card must always
     // publish something resolvable.
     let mut config = config;
+    let auth = auth.or_else(|| config.authenticator.take().map(|auth| auth.0));
     if config.url.trim().is_empty() {
         config.url = format!("http://{}:{}", config.host, config.port);
     }
-    let (executor, registry) = resolve_backend(source).await?;
+    #[cfg(not(feature = "ops"))]
+    if config.sys_modules {
+        return Err(APCoreA2AError::Config(
+            "system modules require the ops feature".to_owned(),
+        ));
+    }
+    let (executor, registry) = resolve_backend(source, &mut config).await?;
+    #[cfg(not(feature = "ops"))]
+    let _ = registry;
     if executor.registry().list(None, None, None).is_empty() {
         return Err(APCoreA2AError::EmptyRegistry);
     }
-
-    // Observability: structured per-call logging (low overhead), mirroring the
-    // Python/TS adapters which install ObsLoggingMiddleware by default.
-    let _ = executor.use_middleware(Box::new(apcore::ObsLoggingMiddleware::new(
-        apcore::ContextLogger::new("apcore-a2a"),
-    )));
 
     // Optionally register apcore's system.* modules (health/usage/manifest).
     // Requires a shared registry handle, so it is unavailable for the
@@ -345,6 +398,7 @@ pub async fn build_app_with_auth(
     // `sys_modules.events` has no route in through this binding, so
     // `sys_modules = true` alone registers the six read modules and no
     // `system.control.*` — matching the Python and TypeScript bindings.
+    #[cfg(feature = "ops")]
     if config.sys_modules {
         match &registry {
             Some(reg) => {
@@ -482,18 +536,7 @@ fn warn_on_unprotected_control_surface(executor: &apcore::Executor) {
     }
 }
 
-fn warn_on_unauthenticated_public_bind(host: &str, has_auth: bool) {
-    let loopback = matches!(host, "127.0.0.1" | "::1" | "[::1]" | "localhost");
-    if !loopback && !has_auth {
-        tracing::warn!(
-            host,
-            "binding to a non-loopback interface without authentication; \
-             consider host=127.0.0.1 or configuring an Authenticator"
-        );
-    }
-}
-
-/// Build the app and serve it (blocking on the current async runtime).
+/// Build and serve the governed app using the configured authenticator.
 pub async fn async_serve(
     source: BackendSource,
     config: APCoreA2AConfig,
@@ -501,19 +544,37 @@ pub async fn async_serve(
     async_serve_with_auth(source, config, None).await
 }
 
-/// Like [`async_serve`], but with an [`Authenticator`].
+/// Like [`async_serve`], with an optional override for the configured authenticator.
 pub async fn async_serve_with_auth(
     source: BackendSource,
-    config: APCoreA2AConfig,
+    mut config: APCoreA2AConfig,
     auth: Option<Arc<dyn Authenticator>>,
 ) -> Result<(), APCoreA2AError> {
+    let auth = auth
+        .or_else(|| config.authenticator.take().map(|auth| auth.0))
+        .ok_or_else(|| {
+            APCoreA2AError::Config("governed network serving requires an Authenticator".to_owned())
+        })?;
+    let governance = match &source {
+        BackendSource::Executor(executor) => executor.governed_config(),
+        _ => config.governance.as_ref(),
+    };
+    if !governance
+        .is_some_and(|governed| governed.authorizer.is_some() && governed.audit_sink.is_some())
+    {
+        return Err(APCoreA2AError::Config(
+            "network serving requires a governed Executor with an Authorizer and an AuditSink"
+                .to_owned(),
+        ));
+    }
     let addr = bind_addr(&config)?;
-    warn_on_unauthenticated_public_bind(&config.host, auth.is_some());
-    let (router, _card) = build_app_with_auth(source, config.clone(), auth).await?;
+    let host = config.host.clone();
+    let port = config.port;
+    let (router, _card) = build_app_with_auth(source, config, Some(auth)).await?;
     let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
         APCoreA2AError::Server(format!(
             "failed to bind {addr} (host={:?}, port={}): {e}",
-            config.host, config.port
+            host, port
         ))
     })?;
     axum::serve(listener, router)

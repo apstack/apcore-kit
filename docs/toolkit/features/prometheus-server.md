@@ -1,10 +1,10 @@
 ---
-description: "Standalone Prometheus HTTP listener in the Toolkit: serves Core metrics exposition text on /metrics plus /healthz and /readyz probes across Python, TypeScript, and Rust."
+description: "Standalone Prometheus HTTP listener in the Toolkit serves metrics text on /metrics plus /healthz and /readyz probes across Python, TypeScript, and Rust."
 ---
 
 # Prometheus HTTP Listener
 
-Core retains pure Prometheus text rendering (`render_prometheus_metrics` / `renderPrometheusMetrics`), while the Toolkit provides the optional HTTP listener for scraping metrics and Kubernetes health probes.
+Use the Ops layer to render Prometheus text and the Toolkit HTTP listener to serve metrics and Kubernetes health probes.
 
 ## Endpoints & Behaviour
 
@@ -26,7 +26,7 @@ All three SDKs expose the same HTTP contract:
     ```python
     from threading import Event, Thread
 
-    from apcore.observability import MetricsCollector, UsageCollector, render_prometheus_metrics
+    from apcore_kit.ops import MetricsCollector, UsageCollector, render_prometheus_metrics
     from apcore_kit.toolkit import create_prometheus_server
 
     metrics = MetricsCollector()
@@ -51,7 +51,7 @@ All three SDKs expose the same HTTP contract:
 
     ```typescript
     import { once } from "node:events";
-    import { MetricsCollector, UsageCollector, renderPrometheusMetrics } from "apcore-js/observability";
+    import { MetricsCollector, UsageCollector, renderPrometheusMetrics } from "apcore-kit/ops";
     import { createPrometheusServer } from "apcore-kit/toolkit";
 
     const metrics = new MetricsCollector();
@@ -78,7 +78,7 @@ All three SDKs expose the same HTTP contract:
     ```rust
     use std::{io, net::SocketAddr};
 
-    use apcore::{render_prometheus_metrics, MetricsCollector, UsageCollector};
+    use apcore_kit::ops::{render_prometheus_metrics, MetricsCollector, UsageCollector};
     use apcore_kit::toolkit::{PrometheusServer, PrometheusServerHandle};
 
     async fn listen_for_scrapes(
@@ -86,7 +86,7 @@ All three SDKs expose the same HTTP contract:
         metrics: MetricsCollector,
         usage: UsageCollector,
     ) -> io::Result<PrometheusServerHandle> {
-        PrometheusServer::new(move || render_prometheus_metrics(&metrics, Some(&usage)))
+        PrometheusServer::new(move || render_prometheus_metrics(&metrics) + &usage.export_prometheus())
             .with_readiness(|| true)
             .listen(address)
             .await

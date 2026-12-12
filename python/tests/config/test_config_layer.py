@@ -9,11 +9,8 @@ import pytest
 
 from apcore.authorizer import AuthorizationRequest, Authorizer
 from apcore.context import Context, Identity
-from apcore.errors import (
-    ConfigError,
-    ErrorCodeCollisionError,
-    ErrorCodeRegistry,
-)
+from apcore.errors import ErrorCodeCollisionError, ErrorCodeRegistry
+from apcore_kit.config.errors import ConfigError
 from apcore.middleware.base import Middleware
 from apcore.module import ModuleAnnotations
 from apcore.registry.types import ModuleDescriptor
@@ -307,6 +304,35 @@ async def test_acl_argument_scoped_approval_and_phase2_fresh_inputs() -> None:
         )
     )
     assert export_missing.verdict == "deny"
+
+
+@pytest.mark.asyncio
+async def test_acl_authorizer_excludes_resume_credential_from_argument_conditions() -> None:
+    acl = ACL(
+        rules=[
+            ACLRule(
+                callers=["@external"],
+                targets=["db.export"],
+                effect="allow",
+                conditions={"arguments": {"has_key": ["_approval_token"]}},
+            )
+        ],
+        default_effect="deny",
+    )
+    authorizer = ACLAuthorizer(acl)
+    context = Context.create()
+    decision = await authorizer.authorize(
+        AuthorizationRequest(
+            caller_id=None,
+            module_id="db.export",
+            module_version="1.0.0",
+            annotations=ModuleAnnotations(),
+            context=context,
+            phase="post_validation",
+            inputs={"_approval_token": "test-credential"},
+        )
+    )
+    assert decision.verdict == "deny"
 
 
 def test_pipeline_configure_failfast_and_inplace_remove() -> None:

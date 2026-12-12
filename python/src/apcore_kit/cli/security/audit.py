@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from apcore_kit._governed_audit import GovernedAuditLog
+
 logger = logging.getLogger("apcore_kit.cli.security")
 
 #: The 13 fields of apcore's ``AuditEntry``, spelled in the ``snake_case`` wire
@@ -62,6 +64,9 @@ class AuditLogger:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             os.chmod(self._path.parent, 0o700)
+
+    def governed_sink(self) -> GovernedAuditLog:
+        return GovernedAuditLog(self._path.with_name(f"{self._path.stem}.governed.jsonl"))
 
     def log_execution(
         self,

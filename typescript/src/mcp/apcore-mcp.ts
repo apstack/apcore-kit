@@ -124,9 +124,9 @@ export interface APCoreMCPOptions {
    */
   middleware?: unknown[];
   /**
-   * Optional apcore `ACL` instance to install via `executor.setAcl()`.
-   * When omitted, the bridge falls back to any ACL declared under Config
-   * Bus key `mcp.acl`. Caller-supplied ACL takes precedence over Config Bus.
+   * Optional Kit ACL for a compatibility executor. When omitted, the
+   * compatibility executor uses `mcp.acl` from the Config Bus.
+   * Configure the authorizer on a governed executor before supplying it.
    */
   acl?: unknown;
 }

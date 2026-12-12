@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use apcore::{Config, Executor, Registry};
+use apcore::{Executor, Registry};
 use apcore_kit::cli::security::sandbox::{ModuleExecutionError, Sandbox};
 use serde_json::json;
 
@@ -15,7 +15,7 @@ use serde_json::json;
 /// Registry — module lookups will fail, which is acceptable for testing the
 /// passthrough plumbing (we only verify the executor *receives* the call).
 fn make_test_executor() -> Executor {
-    Executor::new(Registry::new(), Config::default())
+    Executor::new_default(Registry::new())
 }
 
 #[tokio::test]
@@ -161,7 +161,7 @@ async fn test_sandbox_with_max_output_bytes_enforces_smaller_cap() {
     assert_eq!(sandbox.max_output_bytes(), 1);
     // Disabled-path passthrough is unaffected by the cap (no subprocess),
     // so this just confirms the field doesn't break the disabled path.
-    let executor = Executor::new(Registry::new(), Config::default());
+    let executor = Executor::new_default(Registry::new());
     let _ = sandbox.execute("noop", json!({}), &executor).await;
 }
 

@@ -1,9 +1,7 @@
 // BindingLoader — parse `.binding.yaml` files back into `ScannedModule`.
 //
-// Inverse of `output::yaml_writer::YAMLWriter`. Unlike apcore's own
-// `BindingLoader` (which imports the target and registers a runtime module),
-// this loader is pure data: it parses YAML into `ScannedModule` objects for
-// validation, merging, diffing, or round-trip workflows. No code is loaded.
+// The metadata entry point produces `ScannedModule` for validation and
+// round trips. The registration entry point uses a host-supplied handler map.
 
 use std::collections::HashMap;
 use std::fs;
@@ -23,8 +21,13 @@ use serde_json::Value;
 use thiserror::Error;
 use tracing::warn;
 
+use crate::config::Config;
 use crate::toolkit::openai_strict::assert_openai_strict_compatible;
 use crate::toolkit::types::ScannedModule;
+
+mod validation;
+
+use validation::ValidationLimits;
 
 const SUPPORTED_SPEC_VERSIONS: &[&str] = &["1.0"];
 
@@ -35,6 +38,7 @@ const SUPPORTED_SPEC_VERSIONS: &[&str] = &["1.0"];
 /// with permissive empty schemas. This loader intentionally never imports or
 /// resolves a target.
 const ALLOWED_DOCUMENT_KEYS: &[&str] = &["spec_version", "bindings"];
+const REGISTRATION_ENTRY_KEYS: &[&str] = &["auto_schema", "schema_ref", "resources"];
 
 /// The closed binding-entry surface supported by this toolkit.
 ///
@@ -214,7 +218,7 @@ pub fn match_binding_pattern(pattern: &str, name: &str) -> bool {
 /// # Usage
 ///
 /// ```ignore
-/// let loader = BindingLoader;
+/// let loader = BindingLoader::new();
 /// let modules = loader.load(Path::new("bindings/"), false, false)?;
 /// let strict = loader.load(Path::new("foo.binding.yaml"), true, false)?;
 ///
@@ -234,12 +238,39 @@ pub fn match_binding_pattern(pattern: &str, name: &str) -> bool {
 /// In strict mode (`strict=true`), `input_schema` and `output_schema` are
 /// additionally required.
 #[derive(Debug, Default)]
-pub struct BindingLoader;
+pub struct BindingLoader {
+    schema_root: Option<PathBuf>,
+    bindings_dir: Option<PathBuf>,
+    pattern: Option<String>,
+    limits: ValidationLimits,
+}
 
 impl BindingLoader {
     /// Create a new BindingLoader.
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Resolve the schema root and binding validation limits from host configuration.
+    pub fn with_config(config: &Config) -> Result<Self, ModuleError> {
+        Ok(Self {
+            schema_root: config.resolve_path("schema.root"),
+            bindings_dir: config.resolve_path("bindings.dir"),
+            pattern: config
+                .get("bindings.pattern")
+                .and_then(Value::as_str)
+                .filter(|pattern| !pattern.is_empty())
+                .map(str::to_owned),
+            limits: ValidationLimits::from_config(config)?,
+        })
+    }
+
+    /// Authorize file-backed binding schemas under an explicit schema root.
+    /// References are still written relative to the declaring binding file.
+    #[must_use]
+    pub fn with_schema_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.schema_root = Some(root.into());
+        self
     }
 
     /// Load one file or every [`DEFAULT_BINDING_PATTERN`] match in a directory.
@@ -306,6 +337,54 @@ impl BindingLoader {
         recursive: bool,
         pattern: Option<&str>,
     ) -> Result<Vec<ScannedModule>, BindingLoadError> {
+        let files = Self::binding_files(path, recursive, pattern.or(self.pattern.as_deref()))?;
+        let mut modules = Vec::new();
+        for path in files {
+            let raw = Self::read_binding_document(&path)?;
+            if raw.is_null() {
+                log_warn(format_args!(
+                    "BindingLoader: {} is empty, skipping",
+                    path.display()
+                ));
+                continue;
+            }
+            modules.extend(self.parse_document(&raw, Some(&path.to_string_lossy()), strict)?);
+        }
+        Ok(modules)
+    }
+
+    /// Scan the configured binding directory, with optional directory and pattern overrides.
+    pub fn load_directory(
+        &self,
+        dir: Option<&Path>,
+        strict: bool,
+        recursive: bool,
+        pattern: Option<&str>,
+    ) -> Result<Vec<ScannedModule>, BindingLoadError> {
+        let dir = self.binding_directory(dir)?;
+        self.load_with_pattern(dir, strict, recursive, pattern)
+    }
+
+    fn binding_directory<'a>(
+        &'a self,
+        dir: Option<&'a Path>,
+    ) -> Result<&'a Path, BindingLoadError> {
+        let dir = dir
+            .or(self.bindings_dir.as_deref())
+            .unwrap_or_else(|| Path::new("bindings"));
+        if !dir.is_dir() {
+            return Err(BindingLoadError::PathNotFound {
+                path: dir.display().to_string(),
+            });
+        }
+        Ok(dir)
+    }
+
+    fn binding_files(
+        path: &Path,
+        recursive: bool,
+        pattern: Option<&str>,
+    ) -> Result<Vec<PathBuf>, BindingLoadError> {
         let pattern: &str = pattern.unwrap_or(DEFAULT_BINDING_PATTERN);
         let files: Vec<PathBuf> = if path.is_file() {
             vec![path.to_path_buf()]
@@ -397,49 +476,56 @@ impl BindingLoader {
             });
         }
 
-        let mut modules: Vec<ScannedModule> = Vec::new();
-        for f in files {
-            let file_size = fs::metadata(&f)
-                .map_err(|e| BindingLoadError::FileRead {
-                    path: f.display().to_string(),
-                    source: e,
-                })?
-                .len();
-            if file_size > MAX_BINDING_FILE_SIZE {
-                return Err(BindingLoadError::FileTooLarge {
-                    path: f.display().to_string(),
-                    size: file_size,
-                    max: MAX_BINDING_FILE_SIZE,
-                });
-            }
-            let content = fs::read_to_string(&f).map_err(|e| BindingLoadError::FileRead {
-                path: f.display().to_string(),
-                source: e,
-            })?;
-            let raw: serde_yaml_ng::Value =
-                serde_yaml_ng::from_str(&content).map_err(|e| BindingLoadError::YamlParse {
-                    path: f.display().to_string(),
-                    source: e,
-                })?;
-            if raw.is_null() {
-                log_warn(format_args!(
-                    "BindingLoader: {} is empty, skipping",
-                    f.display()
-                ));
-                continue;
-            }
-            let json_value =
-                serde_json::to_value(raw).map_err(|e| BindingLoadError::InvalidStructure {
-                    path: Some(f.display().to_string()),
-                    reason: format!("YAML → JSON conversion failed: {e}"),
-                })?;
-            modules.extend(self.parse_document(
-                &json_value,
-                Some(&f.display().to_string()),
-                strict,
-            )?);
+        Ok(files)
+    }
+
+    fn read_binding_document(path: &Path) -> Result<Value, BindingLoadError> {
+        let content = Self::read_limited_file(path)?;
+        Self::parse_yaml_document(&content, &path.to_string_lossy())
+    }
+
+    fn read_limited_file(path: &Path) -> Result<String, BindingLoadError> {
+        use std::io::Read;
+
+        let read_error = |source| BindingLoadError::FileRead {
+            path: path.display().to_string(),
+            source,
+        };
+        let file = fs::File::open(path).map_err(read_error)?;
+        let size = file.metadata().map_err(read_error)?.len();
+        let too_large = |size| BindingLoadError::FileTooLarge {
+            path: path.display().to_string(),
+            size,
+            max: MAX_BINDING_FILE_SIZE,
+        };
+        if size > MAX_BINDING_FILE_SIZE {
+            return Err(too_large(size));
         }
-        Ok(modules)
+
+        // The file can change between metadata and reading it.
+        let mut contents = Vec::new();
+        file.take(MAX_BINDING_FILE_SIZE + 1)
+            .read_to_end(&mut contents)
+            .map_err(read_error)?;
+        let size = contents.len() as u64;
+        if size > MAX_BINDING_FILE_SIZE {
+            return Err(too_large(size));
+        }
+        String::from_utf8(contents).map_err(|error| {
+            read_error(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+        })
+    }
+
+    fn parse_yaml_document(contents: &str, source_path: &str) -> Result<Value, BindingLoadError> {
+        let raw: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str(contents).map_err(|source| BindingLoadError::YamlParse {
+                path: source_path.to_string(),
+                source,
+            })?;
+        serde_json::to_value(raw).map_err(|error| BindingLoadError::InvalidStructure {
+            path: Some(source_path.to_string()),
+            reason: format!("YAML → JSON conversion failed: {error}"),
+        })
     }
 
     /// Parse a pre-loaded binding JSON value (`{"bindings": [...]}`).
@@ -461,6 +547,26 @@ impl BindingLoader {
         file_path: Option<&str>,
         strict: bool,
     ) -> Result<Vec<ScannedModule>, BindingLoadError> {
+        let (doc, bindings) = Self::document_parts(raw, file_path)?;
+        Self::check_spec_version(doc.get("spec_version"), file_path);
+        let mut modules: Vec<ScannedModule> = Vec::with_capacity(bindings.len());
+        for entry in bindings {
+            let entry_obj =
+                entry
+                    .as_object()
+                    .ok_or_else(|| BindingLoadError::InvalidStructure {
+                        path: file_path.map(String::from),
+                        reason: "binding entry must be a mapping".into(),
+                    })?;
+            modules.push(self.parse_entry(entry_obj, file_path, strict, false)?);
+        }
+        Ok(modules)
+    }
+
+    fn document_parts<'a>(
+        raw: &'a Value,
+        file_path: Option<&str>,
+    ) -> Result<(&'a serde_json::Map<String, Value>, &'a [Value]), BindingLoadError> {
         let obj = raw
             .as_object()
             .ok_or_else(|| BindingLoadError::InvalidStructure {
@@ -478,8 +584,6 @@ impl BindingLoader {
             });
         }
 
-        Self::check_spec_version(obj.get("spec_version"), file_path);
-
         let bindings = obj
             .get("bindings")
             .and_then(|v| v.as_array())
@@ -488,18 +592,7 @@ impl BindingLoader {
                 reason: "'bindings' key missing or not a list".into(),
             })?;
 
-        let mut modules: Vec<ScannedModule> = Vec::with_capacity(bindings.len());
-        for entry in bindings {
-            let entry_obj =
-                entry
-                    .as_object()
-                    .ok_or_else(|| BindingLoadError::InvalidStructure {
-                        path: file_path.map(String::from),
-                        reason: "binding entry must be a mapping".into(),
-                    })?;
-            modules.push(Self::parse_entry(entry_obj, file_path, strict)?);
-        }
-        Ok(modules)
+        Ok((obj, bindings))
     }
 
     fn check_spec_version(spec_version: Option<&Value>, file_path: Option<&str>) {
@@ -523,14 +616,17 @@ impl BindingLoader {
     }
 
     fn parse_entry(
+        &self,
         entry: &serde_json::Map<String, Value>,
         file_path: Option<&str>,
         strict: bool,
+        for_registration: bool,
     ) -> Result<ScannedModule, BindingLoadError> {
-        if let Some(key) = entry
-            .keys()
-            .find(|key| !ALLOWED_ENTRY_KEYS.contains(&key.as_str()))
-        {
+        if let Some(key) = entry.keys().find(|key| {
+            let key = key.as_str();
+            !ALLOWED_ENTRY_KEYS.contains(&key)
+                && !(for_registration && REGISTRATION_ENTRY_KEYS.contains(&key))
+        }) {
             return Err(BindingLoadError::InvalidStructure {
                 path: file_path.map(String::from),
                 reason: format!("unknown binding entry key: {key}"),
@@ -539,7 +635,10 @@ impl BindingLoader {
 
         let has_input_schema = entry.contains_key("input_schema");
         let has_output_schema = entry.contains_key("output_schema");
-        if has_input_schema != has_output_schema {
+        let other_schema_mode = ["auto_schema", "schema_ref"]
+            .into_iter()
+            .any(|key| entry.get(key).is_some_and(|value| !value.is_null()));
+        if has_input_schema != has_output_schema && !(for_registration && other_schema_mode) {
             return Err(BindingLoadError::InvalidStructure {
                 path: file_path.map(String::from),
                 reason: "input_schema and output_schema must be supplied together".into(),
@@ -678,10 +777,29 @@ impl BindingLoader {
 
         let display = Self::parse_display(entry.get("display"), &module_id);
 
-        let annotations = Self::parse_annotations(entry.get("annotations"), &module_id);
+        let annotations = if for_registration {
+            let value = entry.get("annotations").filter(|value| !value.is_null());
+            let mut annotations = value
+                .cloned()
+                .map(serde_json::from_value::<ModuleAnnotations>)
+                .transpose()
+                .map_err(|error| BindingLoadError::InvalidStructure {
+                    path: file_path.map(String::from),
+                    reason: format!("invalid annotations for '{module_id}': {error}"),
+                })?
+                .unwrap_or_default();
+            if let Some(resources) = entry.get("resources").filter(|value| !value.is_null()) {
+                annotations
+                    .extra
+                    .insert("resources".to_string(), resources.clone());
+            }
+            Some(annotations)
+        } else {
+            Self::parse_annotations(entry.get("annotations"), &module_id)
+        };
         let examples = Self::parse_examples(entry.get("examples"), &module_id);
 
-        Ok(ScannedModule {
+        let module = ScannedModule {
             module_id,
             description,
             input_schema,
@@ -696,7 +814,14 @@ impl BindingLoader {
             metadata,
             display,
             warnings,
-        })
+        };
+        self.limits
+            .check(&module)
+            .map_err(|reason| BindingLoadError::InvalidStructure {
+                path: file_path.map(String::from),
+                reason,
+            })?;
+        Ok(module)
     }
 
     fn parse_schema(value: Option<&Value>, field: &str, module_id: &str) -> Value {
@@ -797,54 +922,37 @@ impl BindingLoader {
         recursive: bool,
         pattern: Option<&str>,
     ) -> Result<Vec<String>, ModuleError> {
-        let pattern = pattern.unwrap_or(DEFAULT_BINDING_PATTERN);
-        let files: Vec<PathBuf> = if path.is_file() {
-            vec![path.to_path_buf()]
-        } else if path.is_dir() {
-            let mut found = Vec::new();
-            let walker = if recursive {
-                WalkDir::new(path).max_depth(64).follow_links(false)
-            } else {
-                WalkDir::new(path).max_depth(1).follow_links(false)
-            };
-            for entry in walker {
-                let entry = entry.map_err(|e| {
-                    ModuleError::new(
-                        ErrorCode::BindingFileInvalid,
-                        format!("Failed to traverse binding directory: {e}"),
-                    )
-                })?;
-                let p = entry.path();
-                if p.is_file() {
-                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                        if match_binding_pattern(pattern, name) {
-                            found.push(p.to_path_buf());
-                        }
-                    }
-                }
-            }
-            found.sort();
-            found
-        } else {
-            return Err(ModuleError::new(
-                ErrorCode::BindingFileInvalid,
-                format!("Binding path does not exist: {}", path.display()),
-            ));
-        };
-
+        let files = Self::binding_files(path, recursive, pattern.or(self.pattern.as_deref()))
+            .map_err(binding_file_error)?;
         let mut registered = Vec::new();
         for file in files {
-            let content = fs::read_to_string(&file).map_err(|e| {
-                ModuleError::new(
-                    ErrorCode::BindingFileInvalid,
-                    format!("Failed to read binding file '{}': {e}", file.display()),
-                )
-            })?;
-            let path_str = file.to_string_lossy();
-            let ids = self.register_yaml_into(&content, registry, handlers, Some(&path_str))?;
+            let raw = Self::read_binding_document(&file).map_err(binding_file_error)?;
+            if raw.is_null() {
+                continue;
+            }
+            let ids =
+                self.register_document(&raw, registry, handlers, Some(&file.to_string_lossy()))?;
             registered.extend(ids);
         }
         Ok(registered)
+    }
+
+    /// Register the configured binding directory, with optional directory and pattern overrides.
+    pub fn register_directory(
+        &self,
+        dir: Option<&Path>,
+        registry: &Registry,
+        handlers: &HashMap<String, TypedBindingHandler>,
+        recursive: bool,
+        pattern: Option<&str>,
+    ) -> Result<Vec<String>, ModuleError> {
+        self.register_into(
+            self.binding_directory(dir).map_err(binding_file_error)?,
+            registry,
+            handlers,
+            recursive,
+            pattern,
+        )
     }
 
     /// Parse a YAML binding document and register its modules directly into `registry`
@@ -857,86 +965,78 @@ impl BindingLoader {
         handlers: &HashMap<String, TypedBindingHandler>,
         source_path: Option<&str>,
     ) -> Result<Vec<String>, ModuleError> {
-        let parsed: Value = serde_yaml_ng::from_str(yaml_content).map_err(|e| {
-            ModuleError::new(
-                ErrorCode::BindingFileInvalid,
-                format!("Failed to parse binding YAML: {e}"),
-            )
-        })?;
-        let doc = parsed.as_object().ok_or_else(|| {
-            ModuleError::new(
-                ErrorCode::BindingFileInvalid,
-                "Binding document root must be a YAML mapping",
-            )
-        })?;
-        if let Some(sv) = doc.get("spec_version").and_then(Value::as_str) {
-            if !SUPPORTED_SPEC_VERSIONS.contains(&sv) {
-                return Err(ModuleError::new(
-                    ErrorCode::BindingFileInvalid,
-                    format!("Unsupported binding spec_version '{sv}'"),
-                ));
-            }
-        }
-        let entries = doc
-            .get("bindings")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                ModuleError::new(
-                    ErrorCode::BindingFileInvalid,
-                    "Binding document requires a 'bindings' list",
-                )
-            })?;
+        let parsed = Self::parse_yaml_document(yaml_content, source_path.unwrap_or("<inline>"))
+            .map_err(binding_file_error)?;
+        self.register_document(&parsed, registry, handlers, source_path)
+    }
 
+    fn register_document(
+        &self,
+        parsed: &Value,
+        registry: &Registry,
+        handlers: &HashMap<String, TypedBindingHandler>,
+        source_path: Option<&str>,
+    ) -> Result<Vec<String>, ModuleError> {
+        let location = source_path.unwrap_or("<inline>");
+        if parsed
+            .as_object()
+            .is_some_and(|document| !document.contains_key("bindings"))
+        {
+            return Err(ModuleError::new(
+                ErrorCode::official("BINDING_FILE_INVALID"),
+                format!(
+                    "Invalid binding file '{location}': missing required top-level key 'bindings'"
+                ),
+            ));
+        }
+        let (doc, entries) =
+            Self::document_parts(parsed, source_path).map_err(binding_file_error)?;
+        Self::check_spec_version(doc.get("spec_version"), source_path);
         let mut registered_ids = Vec::with_capacity(entries.len());
         for entry in entries {
             let obj = entry.as_object().ok_or_else(|| {
                 ModuleError::new(
-                    ErrorCode::BindingFileInvalid,
+                    ErrorCode::official("BINDING_FILE_INVALID"),
                     "Each binding entry must be a YAML mapping",
                 )
             })?;
-            let module_id = obj
-                .get("module_id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    ModuleError::new(
-                        ErrorCode::BindingFileInvalid,
-                        "Binding entry requires a non-empty 'module_id'",
-                    )
-                })?
-                .to_string();
-            let target = obj
-                .get("target")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    ModuleError::new(
-                        ErrorCode::BindingInvalidTarget,
-                        format!("Binding '{module_id}' requires a non-empty 'target'"),
-                    )
-                })?;
+            let mut module = self
+                .parse_entry(obj, source_path, false, true)
+                .map_err(binding_file_error)?;
+            let module_id = module.module_id;
+            let target = module.target.as_str();
+            if !target
+                .split_once(':')
+                .is_some_and(|(path, symbol)| !path.is_empty() && !symbol.is_empty())
+            {
+                return Err(ModuleError::new(
+                    ErrorCode::official("BINDING_INVALID_TARGET"),
+                    format!("Invalid binding target '{target}'. Expected format: 'module.path:callable_name'."),
+                ));
+            }
 
             let typed_handler = handlers.get(target).ok_or_else(|| {
                 ModuleError::new(
-                    ErrorCode::BindingCallableNotFound,
+                    ErrorCode::official("BINDING_MODULE_NOT_FOUND"),
                     format!("Handler not found for binding '{module_id}' target '{target}'"),
                 )
             })?;
 
-            let auto_mode = match obj.get("auto_schema") {
-                None | Some(Value::Null) => None,
+            let auto_schema = obj.get("auto_schema").filter(|value| !value.is_null());
+            let schema_ref = obj.get("schema_ref").filter(|value| !value.is_null());
+            let auto_mode = match auto_schema {
+                None => None,
                 Some(raw) => {
                     let parsed_auto: AutoSchemaValue = serde_json::from_value(raw.clone())
                         .map_err(|e| {
                             ModuleError::new(
-                                ErrorCode::BindingFileInvalid,
+                                ErrorCode::official("BINDING_FILE_INVALID"),
                                 format!("Invalid auto_schema for '{module_id}': {e}"),
                             )
                         })?;
                     parsed_auto
                         .normalize()
-                        .map_err(|msg| ModuleError::new(ErrorCode::BindingFileInvalid, msg))?
+                        .map_err(|msg| ModuleError::new(ErrorCode::official("BINDING_FILE_INVALID"), msg))?
                         .map(str::to_string)
                 }
             };
@@ -944,32 +1044,54 @@ impl BindingLoader {
             let explicit_input = obj.get("input_schema").filter(|v| !v.is_null()).cloned();
             let explicit_output = obj.get("output_schema").filter(|v| !v.is_null()).cloned();
 
-            if auto_mode.is_some() && (explicit_input.is_some() || explicit_output.is_some()) {
+            let explicit = explicit_input.is_some() || explicit_output.is_some();
+            let modes = [
+                ("auto_schema", auto_schema.is_some()),
+                ("input_schema/output_schema", explicit),
+                ("schema_ref", schema_ref.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, present)| present.then_some(name))
+            .collect::<Vec<_>>();
+            if modes.len() > 1 {
                 return Err(ModuleError::new(
-                    ErrorCode::BindingSchemaModeConflict,
-                    format!(
-                        "Binding '{module_id}' cannot specify both auto_schema and explicit input_schema/output_schema"
-                    ),
+                    ErrorCode::official("BINDING_SCHEMA_MODE_CONFLICT"),
+                    format!("{location}: binding '{module_id}' specifies multiple schema modes ({}). Choose one. See protocol-spec §5.12.2", modes.join(", ")),
                 ));
             }
 
-            let (input_schema, output_schema) = if let Some(mode) = auto_mode.as_deref() {
-                let in_s = typed_handler.input_schema.clone().ok_or_else(|| {
-                    ModuleError::new(
-                        ErrorCode::BindingSchemaInferenceFailed,
-                        format!(
-                            "Binding '{module_id}' uses auto_schema: {mode} but handler '{target}' has no inferred input_schema"
-                        ),
-                    )
-                })?;
-                let out_s = typed_handler.output_schema.clone().ok_or_else(|| {
-                    ModuleError::new(
-                        ErrorCode::BindingSchemaInferenceFailed,
-                        format!(
-                            "Binding '{module_id}' uses auto_schema: {mode} but handler '{target}' has no inferred output_schema"
-                        ),
-                    )
-                })?;
+            let inference_failed = |reason: &str| {
+                ModuleError::new(
+                    ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"),
+                    format!("{location}: binding '{module_id}' auto schema inference failed for target '{target}': {reason}. See protocol-spec §5.12.5"),
+                )
+                .with_details(HashMap::from([
+                    ("module_id".to_owned(), Value::String(module_id.clone())),
+                    ("target".to_owned(), Value::String(target.to_owned())),
+                    ("file_path".to_owned(), source_path.map_or(Value::Null, |path| Value::String(path.to_owned()))),
+                ]))
+            };
+            if auto_schema.is_some() && auto_mode.is_none() {
+                return Err(inference_failed(
+                    "auto_schema is disabled without explicit schemas",
+                ));
+            }
+
+            let inference_mode = auto_mode.as_deref().or_else(|| {
+                (auto_schema.is_none() && !explicit && schema_ref.is_none()).then_some("implicit")
+            });
+
+            let (input_schema, output_schema) = if let Some(reference) = schema_ref {
+                self.read_schema_ref(reference, source_path)?
+            } else if let Some(mode) = inference_mode {
+                let in_s = typed_handler
+                    .input_schema
+                    .clone()
+                    .ok_or_else(|| inference_failed("handler has no inferred input_schema"))?;
+                let out_s = typed_handler
+                    .output_schema
+                    .clone()
+                    .ok_or_else(|| inference_failed("handler has no inferred output_schema"))?;
                 if mode == "strict" {
                     assert_openai_strict_compatible(&in_s, &module_id, Some("input"), source_path)?;
                     assert_openai_strict_compatible(
@@ -983,83 +1105,55 @@ impl BindingLoader {
             } else {
                 let in_s = explicit_input.ok_or_else(|| {
                     ModuleError::new(
-                        ErrorCode::BindingSchemaMissing,
+                        ErrorCode::official("BINDING_SCHEMA_MISSING"),
                         format!("Binding '{module_id}' is missing 'input_schema'"),
                     )
                 })?;
                 let out_s = explicit_output.ok_or_else(|| {
                     ModuleError::new(
-                        ErrorCode::BindingSchemaMissing,
+                        ErrorCode::official("BINDING_SCHEMA_MISSING"),
                         format!("Binding '{module_id}' is missing 'output_schema'"),
                     )
                 })?;
                 (in_s, out_s)
             };
 
-            let description = obj
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let documentation = obj
-                .get("documentation")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let version = obj
-                .get("version")
-                .and_then(Value::as_str)
-                .unwrap_or("1.0.0")
-                .to_string();
-            let tags: Vec<String> = obj
-                .get("tags")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let annotations =
-                Self::parse_annotations(obj.get("annotations"), &module_id).unwrap_or_default();
-            let examples = Self::parse_examples(obj.get("examples"), &module_id);
-            let metadata: HashMap<String, Value> = obj
-                .get("metadata")
-                .and_then(Value::as_object)
-                .map(|m| {
-                    m.iter()
-                        .filter(|(k, _)| !FORBIDDEN_METADATA_KEYS.contains(&k.as_str()))
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let display = Self::parse_display(obj.get("display"), &module_id);
-
-            let handler_arc = Arc::clone(&typed_handler.handler);
-            let mut func_mod = FunctionModule::new::<_, ()>(
+            if let Some(display) = module.display.as_ref() {
+                module
+                    .metadata
+                    .insert("display".to_string(), display.clone());
+                module
+                    .metadata
+                    .entry("apcore.display".to_string())
+                    .or_insert_with(|| display.clone());
+            }
+            let annotations = module.annotations.unwrap_or_default();
+            let handler = Arc::clone(&typed_handler.handler);
+            let func_mod = FunctionModule::with_description(
                 annotations.clone(),
                 input_schema.clone(),
                 output_schema.clone(),
-                move |inputs, ctx| handler_arc(inputs, ctx),
+                module.description.clone(),
+                module.documentation.clone(),
+                module.tags.clone(),
+                module.version.clone(),
+                module.metadata.clone(),
+                module.examples.clone(),
+                move |inputs, ctx| handler(inputs, ctx),
             );
-            func_mod.documentation = documentation.clone();
-            func_mod.tags = tags.clone();
-            func_mod.version = version.clone();
-            func_mod.metadata = metadata.clone();
-            func_mod.examples = examples.clone();
-
             let descriptor = ModuleDescriptor {
                 module_id: module_id.clone(),
                 name: Some(module_id.clone()),
-                description,
-                documentation,
+                description: module.description,
+                documentation: module.documentation,
                 input_schema,
                 output_schema,
-                version,
-                tags,
+                version: module.version,
+                tags: module.tags,
                 annotations: Some(annotations),
-                examples,
-                metadata,
-                display,
+                examples: module.examples,
+                metadata: module.metadata,
+                display: module.display,
                 sunset_date: None,
                 dependencies: Vec::new(),
                 enabled: true,
@@ -1070,6 +1164,77 @@ impl BindingLoader {
         }
         Ok(registered_ids)
     }
+
+    fn read_schema_ref(
+        &self,
+        reference: &Value,
+        source_path: Option<&str>,
+    ) -> Result<(Value, Value), ModuleError> {
+        let invalid = |reason| {
+            ModuleError::new(
+                ErrorCode::official("BINDING_FILE_INVALID"),
+                format!("{}: schema_ref {reason}", source_path.unwrap_or("<inline>")),
+            )
+        };
+        let reference = reference
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(Path::new)
+            .ok_or_else(|| invalid("must be a non-empty relative path"))?;
+        if reference.has_root()
+            || matches!(
+                reference.components().next(),
+                Some(std::path::Component::Prefix(_))
+            )
+        {
+            return Err(invalid("must be a non-empty relative path"));
+        }
+        let source = source_path
+            .map(Path::new)
+            .ok_or_else(|| invalid("requires a declaring binding file"))?;
+        let binding_root = source
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .canonicalize()
+            .map_err(|_| invalid("binding directory is not readable"))?;
+        let target = binding_root
+            .join(reference)
+            .canonicalize()
+            .map_err(|_| invalid("file is not readable"))?;
+        let in_schema_root = match self.schema_root.as_ref() {
+            Some(root) => root
+                .canonicalize()
+                .is_ok_and(|root| target.starts_with(root)),
+            None => binding_root
+                .parent()
+                .is_some_and(|parent| target.starts_with(parent.join("schemas"))),
+        };
+        if !target.starts_with(&binding_root) && !in_schema_root {
+            return Err(invalid(
+                "resolves outside the binding directory and schema root",
+            ));
+        }
+        if !target.is_file() {
+            return Err(invalid("reference must point to a regular file"));
+        }
+        let contents = Self::read_limited_file(&target).map_err(binding_file_error)?;
+        let document: Value =
+            serde_yaml_ng::from_str(&contents).map_err(|_| invalid("file has invalid YAML"))?;
+        let fields = document
+            .as_object()
+            .ok_or_else(|| invalid("file must be a mapping"))?;
+        let schema = |name| match fields.get(name) {
+            Some(value @ Value::Object(_)) => Ok(value.clone()),
+            Some(_) => Err(invalid("input_schema and output_schema must be mappings")),
+            None => Ok(Value::Object(serde_json::Map::new())),
+        };
+        Ok((schema("input_schema")?, schema("output_schema")?))
+    }
+}
+
+fn binding_file_error(error: BindingLoadError) -> ModuleError {
+    ModuleError::new(ErrorCode::official("BINDING_FILE_INVALID"), error.to_string())
 }
 
 /// Boxed async handler function type used by [`BindingLoader::register_into`].
@@ -1088,6 +1253,38 @@ pub struct TypedBindingHandler {
     pub handler: BindingHandlerFn,
     pub input_schema: Option<Value>,
     pub output_schema: Option<Value>,
+}
+
+/// Convert a synchronous typed handler into a binding handler with inferred schemas.
+pub fn typed_handler<I, O>(
+    function: impl Fn(I) -> Result<O, ModuleError> + Send + Sync + 'static,
+) -> TypedBindingHandler
+where
+    I: schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static,
+    O: schemars::JsonSchema + serde::Serialize + Send + 'static,
+{
+    let function = Arc::new(function);
+    TypedBindingHandler {
+        handler: Arc::new(move |input, _| {
+            let function = Arc::clone(&function);
+            Box::pin(async move {
+                let input = serde_json::from_value(input).map_err(|error| {
+                    ModuleError::new(
+                        ErrorCode::GeneralInvalidInput,
+                        format!("Failed to deserialize input: {error}"),
+                    )
+                })?;
+                serde_json::to_value(function(input)?).map_err(|error| {
+                    ModuleError::new(
+                        ErrorCode::GeneralInternalError,
+                        format!("Failed to serialize output: {error}"),
+                    )
+                })
+            })
+        }),
+        input_schema: Some(serde_json::to_value(schemars::schema_for!(I)).unwrap_or_default()),
+        output_schema: Some(serde_json::to_value(schemars::schema_for!(O)).unwrap_or_default()),
+    }
 }
 
 /// `auto_schema` field accepting either a boolean or a mode string (`"permissive"` / `"strict"`).

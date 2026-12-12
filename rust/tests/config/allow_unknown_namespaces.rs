@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use apcore::config::Config;
+use apcore_kit::config::{Config, NamespaceRegistration};
 use serde_json::Value;
 
 use crate::config_fixture_common::fixtures_root;
@@ -102,7 +102,7 @@ fn conformance_allow_unknown_namespaces() {
         )
         .expect("write");
 
-        let (outcome, logs) = capture(|| Config::from_yaml_file(&path));
+        let (outcome, logs) = capture(|| Config::load_from_path(Some(&path), None));
 
         if expected["loads"].as_bool() == Some(false) {
             let err = outcome.expect_err(&format!("case {id} must be rejected"));
@@ -143,19 +143,14 @@ fn conformance_allow_unknown_namespaces() {
 /// if it were present the document would be answering, not the registration.
 fn drive_registered_namespace_default(id: &str, input: &Value, expected: &Value, base: &Value) {
     let registration = &input["registered_namespace"];
-    // Namespace registration is process-wide and permanent (§9.6.3 point 5), so
-    // each case registers under its own name rather than racing the other.
-    let declared = registration["name"].as_str().expect("name");
-    let name = format!("{declared}_{}", &id[..12.min(id.len())]);
-    let _ = Config::register_namespace(apcore::config::NamespaceRegistration {
-        name: name.clone(),
-        env_prefix: None,
-        defaults: Some(registration["defaults"].clone()),
-        schema: None,
-        env_style: apcore::config::EnvStyle::Auto,
-        max_depth: apcore::config::DEFAULT_MAX_DEPTH,
-        env_map: None,
-    });
+    let mut config = Config::new();
+    config
+        .register_namespace_full(NamespaceRegistration {
+            name: registration["name"].as_str().expect("name").into(),
+            defaults: Some(registration["defaults"].clone()),
+            ..NamespaceRegistration::default()
+        })
+        .expect("register namespace");
 
     let mut doc = serde_json::Map::new();
     if input["mode"] == "namespace" {
@@ -174,12 +169,11 @@ fn drive_registered_namespace_default(id: &str, input: &Value, expected: &Value,
     )
     .expect("write");
 
-    let config = Config::from_yaml_file(&path).unwrap_or_else(|e| panic!("case {id}: {e}"));
-    let key = input["key"]
-        .as_str()
-        .expect("key")
-        .replacen(declared, &name, 1);
-    let value = config.get(&key);
+    let config = config
+        .load(Some(&path), None)
+        .unwrap_or_else(|e| panic!("case {id}: {e}"));
+    let key = input["key"].as_str().expect("key");
+    let value = config.get(key);
 
     assert_eq!(
         value.is_some(),
@@ -190,6 +184,6 @@ fn drive_registered_namespace_default(id: &str, input: &Value, expected: &Value,
          namespace mode and stay silent for a legacy document"
     );
     if let Some(want) = expected.get("value") {
-        assert_eq!(value.as_ref(), Some(want), "case {id}");
+        assert_eq!(value, Some(want), "case {id}");
     }
 }

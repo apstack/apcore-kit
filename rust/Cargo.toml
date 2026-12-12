@@ -17,7 +17,7 @@ categories = ["api-bindings", "command-line-utilities", "web-programming"]
 autobins = false
 autoexamples = false
 autotests = false
-include = ["/src", "/tests", "/examples", "/assets/a2a/explorer/index.html", "/conformance", "/build.rs", "/LICENSE", "/README.md", "/CHANGELOG.md"]
+include = ["/src", "/tests", "/examples", "/assets/a2a/explorer/index.html", "/conformance", "/schemas", "/build.rs", "/LICENSE", "/README.md", "/CHANGELOG.md"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -25,11 +25,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-config = ["dep:serde_yaml_ng", "dep:regex"]
-runtime = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
+config = ["dep:futures-util", "dep:regex", "dep:serde_yaml_ng", "dep:tokio", "tokio/rt"]
+runtime = ["dep:dashmap", "dep:tokio", "tokio/rt-multi-thread", "tokio/sync", "tokio/time", "uuid/v4"]
 ops = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
 toolkit = [
-    "config", "dep:serde_yaml_ng", "dep:syn", "dep:walkdir", "dep:ureq",
+    "config", "dep:schemars", "dep:serde_yaml_ng", "dep:syn", "dep:walkdir", "dep:ureq",
     "dep:indexmap", "dep:percent-encoding", "dep:regex", "dep:tokio",
     "tokio/rt", "tokio/sync", "tokio/time",
 ]
@@ -41,35 +41,40 @@ prometheus-server = [
     "tokio/macros", "tokio/net", "tokio/rt", "tokio/sync",
 ]
 mcp = [
-    "config", "runtime", "ops", "toolkit", "http-proxy", "device-auth",
-    "dep:axum", "dep:clap", "dep:futures", "dep:hyper",
+    "dep:axum", "dep:dashmap", "dep:base64", "dep:futures", "dep:hyper", "dep:regex",
     "dep:jsonwebtoken", "dep:jsonschema", "dep:mcp-embedded-ui", "dep:referencing",
     "dep:rustix", "dep:schemars", "dep:sha2", "dep:strum", "dep:strum_macros",
-    "dep:subtle", "dep:tokio-stream", "dep:tower", "dep:tracing-subscriber",
+    "dep:subtle", "dep:tokio-stream", "dep:tower",
     "dep:rmcp", "dep:windows-sys", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
     "serde_json/float_roundtrip", "tokio/full", "tokio-stream/io-util",
 ]
+mcp-host = ["mcp", "config", "runtime", "ops", "toolkit", "http-proxy", "device-auth", "dep:clap", "dep:tracing-subscriber"]
 a2a = [
-    "config", "runtime", "ops", "toolkit", "dep:a2a-protocol", "dep:async-stream", "dep:axum",
-    "dep:clap", "dep:futures-util", "dep:hyper", "dep:jsonwebtoken",
-    "dep:reqwest", "dep:schemars", "dep:tokio", "dep:tokio-stream",
+    "dep:a2a-protocol", "dep:async-stream", "dep:axum", "dep:percent-encoding",
+    "dep:futures-util", "dep:hyper", "dep:jsonwebtoken",
+    "dep:regex", "dep:reqwest", "dep:schemars", "dep:tokio", "dep:tokio-stream",
     "dep:tower", "dep:tower-http", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
     "reqwest/stream", "tokio/full", "tower-http/cors",
 ]
+a2a-host = ["a2a", "config", "ops", "toolkit", "dep:clap", "dep:tracing-subscriber"]
 # A2A OpenAPI is opt-in. The shared proxy also serves MCP and the CLI.
 openapi = ["http-proxy"]
 cli = [
-    "config", "runtime", "ops", "toolkit", "apcore/config", "http-proxy", "device-auth", "dep:aes-gcm", "dep:anyhow",
-    "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs",
-    "dep:gethostname", "dep:jsonschema", "dep:keyring", "dep:libc", "dep:nix",
-    "dep:pbkdf2", "dep:sha2", "dep:tempfile", "dep:tracing-subscriber", "clap/string",
-    "jsonschema/default", "tokio/rt-multi-thread", "tokio/macros", "tokio/process",
-    "tokio/io-util", "tokio/io-std", "tokio/signal",
+    "dep:aes-gcm", "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs", "dep:indexmap",
+    "dep:jsonschema", "dep:libc", "dep:nix", "dep:regex", "dep:sha2", "dep:tempfile",
+    "dep:tokio", "clap/string", "tokio/rt", "tokio/macros",
+    "tokio/process", "tokio/io-util", "tokio/signal",
+]
+cli-host = [
+    "cli", "config", "toolkit", "http-proxy", "device-auth",
+    "dep:anyhow", "dep:base64", "dep:gethostname", "dep:keyring",
+    "dep:pbkdf2", "dep:tracing-subscriber", "jsonschema/default", "tokio/rt-multi-thread", "tokio/io-std",
 ]
 app = ["config", "runtime", "ops", "toolkit", "prometheus-server", "tokio/rt-multi-thread", "tokio/net"]
 mcp-openai = ["mcp", "toolkit"]
-all = ["config", "runtime", "ops", "toolkit", "mcp", "mcp-openai", "a2a", "cli", "openapi", "prometheus-server", "app"]
-test-support = ["apcore/config", "apcore/sys-modules", "apcore/observability", "apcore/events"]
+packs = ["dep:base64", "dep:ed25519-dalek", "dep:flate2", "dep:sha2", "dep:tar", "dep:unicode-normalization"]
+all = ["config", "runtime", "ops", "toolkit", "mcp-host", "mcp-openai", "a2a-host", "cli-host", "openapi", "prometheus-server", "app", "packs"]
+test-support = []
 # Core macro forwarding remains the one Core passthrough feature.
 core-macros = ["apcore/macros"]
 
@@ -78,6 +83,7 @@ apcore = { version = ">=0.35.0-rc.0, <0.36.0", default-features = false }
 a2a-protocol = { package = "a2a-lf", version = "0.4.3", optional = true }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
+dashmap = { version = "6", optional = true }
 indexmap = { version = "2", optional = true }
 parking_lot = "0.12"
 percent-encoding = { version = "2", optional = true }
@@ -94,11 +100,11 @@ aes-gcm = { version = "0.10", optional = true }
 anyhow = { version = "1", optional = true }
 async-stream = { version = "0.3", optional = true }
 axum = { version = "0.8", optional = true }
-base64 = "0.22"
-ed25519-dalek = "2"
-flate2 = "1"
-tar = "0.4"
-unicode-normalization = "0.1"
+base64 = { version = "0.22", optional = true }
+ed25519-dalek = { version = "2", optional = true }
+flate2 = { version = "1", optional = true }
+tar = { version = "0.4", optional = true }
+unicode-normalization = { version = "0.1", optional = true }
 clap = { version = "4", features = ["derive", "env"], optional = true }
 clap_complete = { version = "4", optional = true }
 comfy-table = { version = "7", optional = true }
@@ -111,7 +117,7 @@ http-body-util = { version = "0.1", optional = true }
 hyper = { version = "1", optional = true }
 hyper-util = { version = "0.1", optional = true }
 jsonwebtoken = { version = "10", features = ["rust_crypto"], optional = true }
-# Only the CLI keeps jsonschema's default retrieval support. MCP always supplies
+# Only cli-host enables jsonschema's default retrieval support. MCP supplies
 # its own local retriever and continues to reject external resources.
 jsonschema = { version = "0.28", default-features = false, optional = true }
 keyring = { version = "2", optional = true }
@@ -166,48 +172,62 @@ path = "tests/it.rs"
 [[test]]
 name = "allow_unknown_namespaces_conformance"
 path = "tests/allow_unknown_namespaces_conformance.rs"
+required-features = ["config"]
 
 [[test]]
 name = "config_env_conformance"
 path = "tests/config_env_conformance.rs"
+required-features = ["config"]
 
 [[test]]
 name = "config_project_root_conformance"
 path = "tests/config_project_root_conformance.rs"
+required-features = ["toolkit"]
 
 [[test]]
 name = "env_prefix_dispatch_conformance"
 path = "tests/env_prefix_dispatch_conformance.rs"
+required-features = ["config"]
 
 [[test]]
 name = "host_layers"
 path = "tests/host_layers.rs"
-required-features = ["config", "runtime", "ops"]
+required-features = ["app"]
 
 [[test]]
 name = "mcp_openapi_backend_option_plumbing"
 path = "tests/mcp/openapi_backend_option_plumbing.rs"
-required-features = ["mcp"]
+required-features = ["mcp-host"]
+
+[[example]]
+name = "acl_agent_governance"
+path = "examples/config/acl_agent_governance.rs"
+required-features = ["config"]
+
+[[example]]
+name = "acl_config_driven"
+path = "examples/config/acl_config_driven.rs"
+required-features = ["config"]
 
 [[example]]
 name = "mcp-server"
 path = "examples/mcp/mcp-server/main.rs"
-required-features = ["mcp"]
+required-features = ["mcp-host"]
 
 [[example]]
 name = "extensions"
 path = "examples/mcp/extensions/main.rs"
-required-features = ["mcp"]
+required-features = ["mcp-host"]
 
 [[example]]
 name = "binding_demo"
 path = "examples/mcp/binding_demo/main.rs"
-required-features = ["mcp"]
+required-features = ["mcp-host"]
 
 [[example]]
 name = "stdio_noise"
 path = "examples/mcp/stdio_noise.rs"
-required-features = ["mcp"]
+required-features = ["mcp", "runtime"]
 
 [[example]]
 name = "a2a-server"
@@ -222,12 +242,12 @@ required-features = ["cli"]
 [[test]]
 name = "cli_conformance_apcli_visibility"
 path = "tests/cli/conformance_apcli_visibility.rs"
-required-features = ["cli"]
+required-features = ["cli-host"]
 
 [[test]]
 name = "cli_test_auth"
 path = "tests/cli/security/test_auth.rs"
-required-features = ["cli"]
+required-features = ["cli-host"]
 
 [[test]]
 name = "cli_test_cli"
@@ -237,19 +257,29 @@ required-features = ["cli"]
 [[test]]
 name = "cli_test_config"
 path = "tests/cli/test_config.rs"
-required-features = ["cli"]
+required-features = ["cli-host"]
 
 [[bin]]
 name = "apcore-mcp"
 path = "src/bin/apcore-mcp.rs"
-required-features = ["mcp"]
+required-features = ["mcp-host"]
 
 [[bin]]
 name = "apcore-a2a"
 path = "src/bin/apcore-a2a.rs"
-required-features = ["a2a"]
+required-features = ["a2a-host"]
 
 [[bin]]
 name = "apcore-cli"
 path = "src/bin/apcore-cli.rs"
-required-features = ["cli"]
+required-features = ["cli-host"]
+
+[[example]]
+name = "format_date"
+path = "examples/bindings/format_date.rs"
+required-features = ["toolkit"]
+
+[[test]]
+name = "bindings_dir_resolution"
+path = "tests/toolkit/bindings_dir_resolution_conformance.rs"
+required-features = ["toolkit"]

@@ -82,7 +82,7 @@ const ALLOWED_RULE_KEYS: &[&str] = &[
 /// configuration, so the redundant spelling is accepted and passed through.
 const ALLOWED_APPROVALS: &[&str] = &["required", "not_required"];
 
-/// Construct an `apcore::ACL` from a Config Bus `mcp.acl` value.
+/// Construct an `crate::config::ACL` from a Config Bus `mcp.acl` value.
 ///
 /// Returns `Ok(None)` when `acl_config` is `None`, `Value::Null`, or an empty
 /// object (no rules / no default_effect). Returns `Err` on malformed entries.

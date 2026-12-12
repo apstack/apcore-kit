@@ -3,11 +3,15 @@
 //                        validate_module_id, set_audit_logger, dispatch_module)
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use apcore::audit::AuditDiagnosticCapture;
+use apcore::{AuditRecoveryPayload, AuditStatus, CancelToken, ModuleOutcome};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -610,25 +614,29 @@ fn parse_input_limit(value: &str) -> Result<u64, &'static str> {
         .ok_or("Input size limit must be a positive integer of at most 9007199254740991 bytes.")
 }
 
-fn dispatch_input_limit(matches: &clap::ArgMatches) -> Result<Option<u64>, &'static str> {
+fn dispatch_input_limit(
+    matches: &clap::ArgMatches,
+    #[cfg_attr(not(feature = "cli-host"), allow(unused_variables))] standalone: bool,
+) -> Result<Option<u64>, &'static str> {
     if matches.get_flag("large-input") {
         return Ok(None);
     }
     if let Ok(Some(limit)) = matches.try_get_one::<u64>("max-input-bytes") {
         return Ok(Some(*limit));
     }
-    let resolver =
-        crate::cli::config::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")));
-    resolver
-        .resolve(
+    #[cfg(feature = "cli-host")]
+    if standalone {
+        let resolver =
+            crate::cli::config::ConfigResolver::new(None, Some(PathBuf::from("apcore.yaml")));
+        if let Some(value) = resolver.resolve(
             "apcore-cli.stdin_buffer_limit",
             None,
             Some("APCORE_CLI_STDIN_BUFFER_LIMIT"),
-        )
-        .as_deref()
-        .map_or(Ok(Some(STDIN_SIZE_LIMIT_BYTES)), |value| {
-            parse_input_limit(value).map(Some)
-        })
+        ) {
+            return parse_input_limit(&value).map(Some);
+        }
+    }
+    Ok(Some(STDIN_SIZE_LIMIT_BYTES))
 }
 
 fn read_input_bytes(reader: impl Read, limit: Option<u64>) -> Result<Vec<u8>, CliError> {
@@ -913,6 +921,7 @@ pub(crate) fn map_apcore_error_to_exit_code(error_code: &str) -> i32 {
         "SCHEMA_CIRCULAR_REF" => EXIT_SCHEMA_CIRCULAR_REF,
         "ACL_DENIED" | "POLICY_DENIED" => EXIT_ACL_DENIED,
         "POLICY_EVALUATION_ERROR" => EXIT_POLICY_EVALUATION_ERROR,
+        "EXECUTION_CANCELLED" => crate::cli::EXIT_SIGINT,
         // Config Bus errors (apcore >= 0.15.0)
         "CONFIG_NAMESPACE_RESERVED"
         | "CONFIG_NAMESPACE_DUPLICATE"
@@ -927,18 +936,13 @@ pub(crate) fn map_apcore_error_to_exit_code(error_code: &str) -> i32 {
 
 /// Map an `apcore::errors::ModuleError` directly to an exit code.
 ///
-/// Converts the `ErrorCode` enum variant to its SCREAMING_SNAKE_CASE
-/// representation via serde JSON serialisation and delegates to
-/// `map_apcore_error_to_exit_code`.
+/// Uses Core's wire code so layer-registered errors keep their public spelling.
 pub(crate) fn map_module_error_to_exit_code(err: &apcore::errors::ModuleError) -> i32 {
     map_apcore_error_to_exit_code(&module_error_wire_code(err))
 }
 
 pub(crate) fn module_error_wire_code(error: &apcore::ModuleError) -> String {
-    match serde_json::to_value(error.code) {
-        Ok(Value::String(code)) => code,
-        _ => String::new(),
-    }
+    error.wire_code().into_owned()
 }
 
 pub(crate) fn policy_error_diagnostic(code: &str) -> Option<(&'static str, bool)> {
@@ -1068,6 +1072,7 @@ fn emit_error_json_to(
                 "suggestion",
                 "ai_guidance",
                 "retryable",
+                "recovery",
                 "user_fixable",
             ] {
                 if let Some(val) = obj.get(*key) {
@@ -1149,8 +1154,18 @@ fn emit_error_tty_to(
         .and_then(|d| d.get("retryable"))
         .and_then(|v| v.as_bool())
     {
+        let recovery = error_data.and_then(|data| data.get("recovery"));
+        if let Some(recovery) = recovery {
+            out.push_str(&format!(
+                "\n  Audit ID: {}\n  Attempt ID: {}\n",
+                recovery["audit_id"].as_str().unwrap_or_default(),
+                recovery["attempt_id"].as_str().unwrap_or_default(),
+            ));
+        }
         let label = if retryable {
             "Yes"
+        } else if recovery.is_some() {
+            "No"
         } else {
             "No (same input will fail again)"
         };
@@ -1262,6 +1277,22 @@ fn read_scalar_arg(matches: &clap::ArgMatches, id: &str) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
+fn decode_scalar_arg(raw: String, kind: Option<&str>) -> Option<Value> {
+    match kind {
+        Some("integer") => raw
+            .parse::<i64>()
+            .map(Value::from)
+            .or_else(|_| raw.parse::<u64>().map(Value::from))
+            .ok(),
+        Some("number") => raw
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number),
+        _ => Some(Value::String(raw)),
+    }
+}
+
 /// Read schema-derived flags and keep explicit structured values separate from defaults.
 fn extract_cli_kwargs(
     matches: &clap::ArgMatches,
@@ -1315,7 +1346,9 @@ fn extract_cli_kwargs(
         // Use try_get_one to avoid panicking when the arg doesn't exist
         // in ArgMatches (e.g. exec subcommand doesn't have schema-derived flags).
         if let Some(value) = read_scalar_arg(matches, id) {
-            inputs.kwargs.insert(id.to_owned(), Value::String(value));
+            let value = decode_scalar_arg(value, property["type"].as_str())
+                .ok_or_else(|| format!("Invalid value for '--{flag}'."))?;
+            inputs.kwargs.insert(id.to_owned(), value);
         }
     }
 
@@ -1339,16 +1372,8 @@ fn extract_cli_kwargs(
         let Some(raw) = raw else {
             continue;
         };
-        let value = match schema["properties"][positional.name]["type"].as_str() {
-            Some("integer") => raw.parse::<i64>().ok().map(Value::from),
-            Some("number") => raw
-                .parse::<f64>()
-                .ok()
-                .and_then(serde_json::Number::from_f64)
-                .map(Value::Number),
-            _ => Some(Value::String(raw)),
-        }
-        .ok_or_else(|| format!("Invalid value for argument '{}'.", positional.name))?;
+        let value = decode_scalar_arg(raw, schema["properties"][positional.name]["type"].as_str())
+            .ok_or_else(|| format!("Invalid value for argument '{}'.", positional.name))?;
         inputs.kwargs.insert(positional.name.to_owned(), value);
     }
 
@@ -1363,9 +1388,14 @@ fn extract_cli_kwargs(
 ///
 /// JSON input is written to stdin; JSON output is read from stdout.
 /// Stderr is captured and included in error messages on failure.
-async fn execute_script(executable: &std::path::Path, input: &Value) -> Result<Value, String> {
-    use tokio::io::AsyncWriteExt;
+pub(crate) async fn execute_script(
+    executable: &std::path::Path,
+    input: &Value,
+) -> Result<Value, String> {
+    use crate::cli::security::sandbox::write_subprocess_input;
 
+    let payload =
+        serde_json::to_vec(input).map_err(|e| format!("failed to serialize input: {e}"))?;
     let mut child = tokio::process::Command::new(executable)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1377,23 +1407,20 @@ async fn execute_script(executable: &std::path::Path, input: &Value) -> Result<V
         .spawn()
         .map_err(|e| format!("failed to spawn {}: {}", executable.display(), e))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let payload =
-            serde_json::to_vec(input).map_err(|e| format!("failed to serialize input: {e}"))?;
-        // A script may close stdin without consuming the JSON. Still collect
-        // its exit status and output so they determine the result.
-        match stdin.write_all(&payload).await {
-            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
-                return Err(format!("failed to write to stdin: {e}"));
-            }
-            _ => {}
-        }
-    }
-
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("failed to read output: {e}"))?;
+    let stdin = child.stdin.take();
+    let ((), output) = tokio::try_join!(
+        async {
+            write_subprocess_input(stdin, &payload)
+                .await
+                .map_err(|e| format!("failed to write to stdin: {e}"))
+        },
+        async {
+            child
+                .wait_with_output()
+                .await
+                .map_err(|e| format!("failed to read output: {e}"))
+        },
+    )?;
 
     if !output.status.success() {
         let code = output.status.code().unwrap_or(1);
@@ -1464,6 +1491,41 @@ fn strict_stream_error(completion: &apcore::StreamCompletion) -> Option<&str> {
                 .as_deref()
                 .unwrap_or("MODULE_EXECUTE_ERROR"),
         ),
+    }
+}
+
+async fn await_cli_execution<T>(
+    execution: impl Future<Output = T>,
+    signal: Pin<&mut impl Future<Output = ()>>,
+    token: Option<&CancelToken>,
+) -> Result<T, i32> {
+    if token.is_some_and(CancelToken::is_cancelled) {
+        return Ok(execution.await);
+    }
+    tokio::pin!(execution);
+    tokio::select! {
+        result = &mut execution => Ok(result),
+        () = signal => match token {
+            Some(token) => {
+                token.cancel();
+                Ok(execution.await)
+            }
+            None => {
+                eprintln!("Execution cancelled.");
+                Err(crate::cli::EXIT_SIGINT)
+            }
+        }
+    }
+}
+
+fn emit_audit_diagnostic(capture: Option<&AuditDiagnosticCapture>) {
+    if let Some(diagnostic) = capture.and_then(AuditDiagnosticCapture::diagnostic) {
+        if diagnostic.audit_status == AuditStatus::DroppedFailOpen {
+            eprintln!(
+                "{}",
+                serde_json::json!({ "audit_diagnostic": diagnostic.to_details() })
+            );
+        }
     }
 }
 
@@ -1583,7 +1645,21 @@ impl<'a> DispatchErrors<'a> {
         )
     }
 
-    fn module_error(&self, error: &apcore::ModuleError, input: &Value, duration_ms: u64) -> i32 {
+    fn module_error(
+        &self,
+        error: &apcore::ModuleError,
+        input: &Value,
+        duration_ms: u64,
+        capture: Option<&AuditDiagnosticCapture>,
+    ) -> i32 {
+        if let Some(recovery) = capture.and_then(AuditDiagnosticCapture::diagnostic) {
+            return self.report_recovery(
+                &module_error_wire_code(error),
+                &recovery,
+                input,
+                duration_ms,
+            );
+        }
         let data = serde_json::to_value(error).ok();
         self.report(
             map_module_error_to_exit_code(error),
@@ -1591,6 +1667,34 @@ impl<'a> DispatchErrors<'a> {
             data.as_ref(),
             Some((input, duration_ms)),
         )
+    }
+
+    fn report_recovery(
+        &self,
+        code: &str,
+        recovery: &AuditRecoveryPayload,
+        input: &Value,
+        duration_ms: u64,
+    ) -> i32 {
+        let exit = if recovery.module_outcome == ModuleOutcome::Cancelled {
+            crate::cli::EXIT_SIGINT
+        } else {
+            map_apcore_error_to_exit_code(code)
+        };
+        let message = match recovery.audit_status {
+            AuditStatus::ReservationFailed => "Audit reservation failed before execution.",
+            AuditStatus::Recorded => "Execution cancelled.",
+            _ => "Invocation audit failed. Reconcile the execution outcome without retrying this attempt.",
+        };
+        let mut details = recovery.to_details();
+        details.insert("error_code".into(), Value::String(code.to_string()));
+        let data = serde_json::json!({
+            "code": code, "message": message, "retryable": recovery.retryable, "recovery": details,
+        });
+        if !matches!(self.options.error_stream, ErrorStream::Stderr) {
+            eprintln!("{message} Audit ID: {}", recovery.audit_id);
+        }
+        self.report(exit, message, Some(&data), Some((input, duration_ms)))
     }
 
     fn report(
@@ -1633,27 +1737,58 @@ impl<'a> DispatchErrors<'a> {
     }
 }
 
+#[cfg(feature = "cli-host")]
 pub async fn dispatch_module(
     module_id: &str,
     matches: &clap::ArgMatches,
     registry: &Arc<dyn crate::cli::discovery::RegistryProvider>,
     apcore_executor: &apcore::Executor,
 ) -> ! {
+    dispatch_module_with_policy(module_id, matches, registry, apcore_executor, None).await
+}
+
+/// Dispatch a standalone command with the Kit ACL used to build its authorizer.
+#[cfg(feature = "cli-host")]
+#[doc(hidden)]
+pub async fn dispatch_module_with_policy(
+    module_id: &str,
+    matches: &clap::ArgMatches,
+    registry: &Arc<dyn crate::cli::discovery::RegistryProvider>,
+    apcore_executor: &apcore::Executor,
+    acl: Option<&crate::config::ACL>,
+) -> ! {
     let options = DispatchOptions::default();
     let errors = DispatchErrors::new(&options, module_id, matches);
     if let Err(message) = validate_sandbox_flags(matches, true) {
         crate::cli::exit::exit_with(errors.invalid_input(message));
     }
-    let exit_code = Box::pin(run_module_dispatch(
+    let dispatch = Box::pin(run_module_dispatch(
         module_id,
         matches,
         registry.as_ref(),
         apcore_executor,
         &errors,
         true,
-    ))
-    .await
-    .map_or_else(|code| code, |_| crate::cli::EXIT_SUCCESS);
+        acl,
+    ));
+    let result = if apcore_executor.governed_config().is_some() {
+        let timeout_secs = crate::cli::approval::resolve_approval_timeout(
+            matches
+                .get_one::<String>("approval-timeout")
+                .map(String::as_str),
+            true,
+        );
+        crate::cli::approval::with_invocation_approval(
+            module_id,
+            matches.get_flag("yes"),
+            timeout_secs,
+            dispatch,
+        )
+        .await
+    } else {
+        dispatch.await
+    };
+    let exit_code = result.map_or_else(|code| code, |_| crate::cli::EXIT_SUCCESS);
     crate::cli::exit::exit_with(exit_code);
 }
 
@@ -1665,6 +1800,7 @@ pub async fn dispatch_module(
 /// Dry runs and streaming output return `Ok(None)`. Errors return a CLI exit code.
 /// Sandbox execution requires the standalone executable. The host owns signal handling
 /// and interactive approval. After collecting approval, the host can pass `--yes`.
+/// Standalone settings from `apcore.yaml` and the process environment do not apply.
 /// The host can cancel module dispatch by dropping the future.
 pub async fn dispatch_module_with_result(
     module_id: &str,
@@ -1710,6 +1846,8 @@ pub async fn dispatch_module_with_options(
         apcore_executor,
         &errors,
         false,
+        #[cfg(feature = "cli-host")]
+        None,
     ))
     .await
 }
@@ -1721,6 +1859,7 @@ async fn run_module_dispatch(
     apcore_executor: &apcore::Executor,
     errors: &DispatchErrors<'_>,
     standalone: bool,
+    #[cfg(feature = "cli-host")] acl: Option<&crate::config::ACL>,
 ) -> Result<Option<Value>, i32> {
     let options = errors.options;
     let print_result = options.print_result;
@@ -1748,8 +1887,8 @@ async fn run_module_dispatch(
     // 3. Extract built-in flags from matches.
     let stdin_flag = matches.get_one::<String>("input").map(|s| s.as_str());
     let auto_approve = matches.get_flag("yes");
-    let input_limit =
-        dispatch_input_limit(matches).map_err(|message| errors.invalid_input(message))?;
+    let input_limit = dispatch_input_limit(matches, standalone)
+        .map_err(|message| errors.invalid_input(message))?;
     let format_flag = matches.get_one::<String>("format").cloned();
     let fields_flag = matches.get_one::<String>("fields").cloned();
     let dry_run = matches.get_flag("dry-run");
@@ -1760,20 +1899,21 @@ async fn run_module_dispatch(
     let approval_timeout_arg = matches.get_one::<String>("approval-timeout").cloned();
     let approval_token = matches.get_one::<String>("approval-token").cloned();
 
-    // FE-14 §6.2: bypassing a *configured* ACL is a materially different event
-    // from running with no rules at all, so the warning names the strategy and
-    // fires only when an ACL is actually attached.
-    crate::cli::acl_cmd::warn_if_strategy_bypasses_acl(
-        strategy_name.as_deref(),
-        apcore_executor.acl_provider.is_some(),
-    );
+    let governed = apcore_executor.governed_config().is_some();
+    if !governed {
+        #[cfg(feature = "cli-host")]
+        let acl_configured = acl.is_some();
+        #[cfg(not(feature = "cli-host"))]
+        let acl_configured = false;
+        crate::cli::identity::warn_if_strategy_bypasses_acl(strategy_name.as_deref(), acl_configured);
+    }
 
     // FE-14 §4.3: `--identity-id` / `--identity-type` / `--role` build the
     // Context handed to the executor. `None` when no flag was given, so apcore
     // constructs its own default context exactly as it did pre-FE-14 —
     // `Context::caller_id` is never set here, and a real execution always
     // presents `@external`.
-    let cli_ctx = crate::cli::acl_cmd::identity_context();
+    let cli_ctx = crate::cli::identity::identity_context();
 
     // 4. Decode schema-derived flags before validation and module execution.
     let cli_inputs = extract_cli_kwargs(matches, &module_def, input_limit).map_err(|message| {
@@ -1872,8 +2012,20 @@ async fn run_module_dispatch(
         }
     }
 
-    // 6. Schema validation (if module has input_schema with properties).
-    if let Some(schema) = module_def.input_schema.as_object() {
+    let use_sandbox = matches.get_flag("sandbox");
+    let discovered_executable = EXECUTABLES
+        .get()
+        .and_then(|map| map.get(module_id))
+        .cloned();
+    let discovered_script = discovered_executable.is_some();
+    let script_executable = if governed {
+        None
+    } else {
+        discovered_executable
+    };
+
+    // Governed calls validate the final argument snapshot after pre-admission.
+    if let Some(schema) = module_def.input_schema.as_object().filter(|_| !governed) {
         if schema.contains_key("properties") {
             if let Err(detail) = validate_against_schema(&merged, &module_def.input_schema) {
                 return Err(errors.fail(
@@ -1897,121 +2049,100 @@ async fn run_module_dispatch(
     // approval axis feeds the gate.
     let input_value = serde_json::to_value(&merged).unwrap_or(Value::Object(Default::default()));
 
-    // Determine sandbox flag.
-    let use_sandbox = matches.get_flag("sandbox");
-
-    // Check if this module has a script-based executable.
-    let script_executable = EXECUTABLES
-        .get()
-        .and_then(|map| map.get(module_id))
-        .cloned();
     if strict_stream && (script_executable.is_some() || use_sandbox) {
         return Err(errors.invalid_input("--strict-stream requires in-process Core execution."));
     }
 
-    // 6.5 FE-14 section 4.10: gate every execution path that does not carry
-    // the attached ACL.
-    //
-    // Attaching an ACL to the executor gates the calls that go *through that
-    // executor*. It gates nothing else, and this CLI has two paths that build
-    // their own:
-    //
-    // * **Sandbox subprocess** (`--sandbox`). `sandbox_runner` constructs a
-    //   fresh `Registry` + `Executor` from `APCORE_EXTENSIONS_ROOT` with no
-    //   ACL attached. This inverts the user's intent outright: `--sandbox` is
-    //   a *security* flag, so switching on stronger isolation would switch off
-    //   access control.
-    // * **Filesystem script modules.** `FsDiscoverer` executables are spawned
-    //   as subprocesses and never reach `Executor::call`, so the pipeline's
-    //   `acl_check` step never sees them.
-    //
-    // The decision is reached HERE, in the parent, which already holds the
-    // ACL, and a denial refuses BEFORE the subprocess is spawned -- one
-    // enforcement point rather than one per execution mechanism. The child
-    // re-loading `acl.root` is explicitly NOT the control: the sandbox
-    // forwards a narrow env allowlist by design, so the child's view is
-    // neither guaranteed nor trustworthy.
+    // The legacy delegate checks access in the parent before starting a subprocess.
+    // A governed sandbox request also gets its parent-side denial before the
+    // dispatcher reports that this host cannot execute the sandbox request.
     let mut acl_requires_approval = false;
     if bypasses_executor_acl(script_executable.is_some(), use_sandbox) {
-        if let Some(acl) = apcore_executor.acl_provider.as_deref() {
-            // The gate MUST supply both a context and the argument projection.
-            // PROTOCOL_SPEC 6.5 makes every conditional rule a non-match
-            // without a context, and apcore's pipeline creates one at Step 1
-            // for every real call -- so passing `None` here would leave
-            // conditional `deny` rules inert on the delegated path while they
-            // fire in-process. `arguments`-scoped rules go inert the same way
-            // without the projection.
-            let gate_ctx = crate::cli::acl_cmd::delegated_gate_context();
-            // `caller_id` is deliberately not passed: apcore makes it
-            // unsettable by callers, and a top-level CLI call is always
-            // `@external` (FE-14 section 4.3 / section 7 rule 2). The
-            // provider projects the argument map itself.
-            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&input_value));
-            if decision.access == "deny" {
+        // Match the in-process top-level identity and argument projection.
+        #[cfg(feature = "cli-host")]
+        let gate_ctx = crate::cli::identity::delegated_gate_context();
+        #[cfg(feature = "cli-host")]
+        let host_decision = acl.map(|policy| {
+            let projection = crate::config::GovernanceProjection::from_arguments(&input_value);
+            let decision = policy.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
+            (decision.access == "deny", decision.approval_required)
+        });
+        #[cfg(not(feature = "cli-host"))]
+        let host_decision = None;
+        let decision = host_decision;
+        if let Some((denied, approval_required)) = decision {
+            if denied {
                 return Err(errors.fail(
                     crate::cli::EXIT_ACL_DENIED,
                     "ACL_DENIED",
                     format!("Permission denied for module '{module_id}'."),
                 ));
             }
-            acl_requires_approval = decision.approval_required;
+            acl_requires_approval = approval_required;
         }
     }
 
-    if use_sandbox && script_executable.is_some() {
+    if use_sandbox && discovered_script {
         return Err(
             errors.invalid_input("--sandbox is not supported for filesystem script modules.")
         );
     }
+    if governed && use_sandbox {
+        return Err(
+            errors.invalid_input(crate::cli::security::sandbox::GOVERNED_SUBPROCESS_REQUIRED)
+        );
+    }
 
-    // 7. Approval gate (exit 46 on denial/timeout).
-    // Resolve the timeout: --approval-timeout flag > cli.approval_timeout
-    // config default > hardcoded 60s. Non-numeric values fall back to the
-    // next tier rather than failing the dispatch.
-    let approval_timeout_secs = approval_timeout_arg
-        .as_deref()
-        .and_then(|s| s.parse::<u64>().ok())
-        .or_else(|| {
-            // Tier 2: read cli.approval_timeout from apcore.yaml when the flag
-            // was not supplied, honouring the documented precedence order.
-            let resolver = crate::cli::config::ConfigResolver::new(
-                None,
-                Some(std::path::PathBuf::from("apcore.yaml")),
-            );
-            resolver
-                .resolve("cli.approval_timeout", None, None)
-                .and_then(|s| s.parse::<u64>().ok())
-        })
-        .unwrap_or(crate::cli::approval::DEFAULT_APPROVAL_TIMEOUT_SECS);
-    let mut module_json = serde_json::to_value(&module_def).unwrap_or_default();
-    // Since apcore 0.28.0 the approval gate fires on the UNION of the module
-    // annotation, an ACL rule carrying `approval: required`, and
-    // `gate_destructive`. On the sandbox and script paths this CLI *is* the
-    // gate, so it rewrites the annotation to the effective value the same way
-    // apcore's own gate does before building the request -- otherwise the same
-    // rule would demand a human on one path and not the other (section 4.10).
-    if acl_requires_approval {
-        if let Some(annotations) = module_json
-            .get_mut("annotations")
-            .and_then(Value::as_object_mut)
+    if !governed {
+        // 7. Approval gate (exit 46 on denial/timeout).
+        // Resolve the timeout: --approval-timeout flag > cli.approval_timeout
+        // config default > hardcoded 60s. Non-numeric values fall back to the
+        // next tier rather than failing the dispatch.
+        let approval_timeout_secs = crate::cli::approval::resolve_approval_timeout(
+            approval_timeout_arg.as_deref(),
+            standalone,
+        );
+        let mut module_json = serde_json::to_value(&module_def).unwrap_or_default();
+        // Since apcore 0.28.0 the approval gate fires on the UNION of the module
+        // annotation, an ACL rule carrying `approval: required`, and
+        // `gate_destructive`. On the sandbox and script paths this CLI *is* the
+        // gate, so it rewrites the annotation to the effective value the same way
+        // apcore's own gate does before building the request -- otherwise the same
+        // rule would demand a human on one path and not the other (section 4.10).
+        if acl_requires_approval {
+            if let Some(annotations) = module_json
+                .get_mut("annotations")
+                .and_then(Value::as_object_mut)
+            {
+                annotations.insert("requires_approval".to_string(), Value::Bool(true));
+            }
+        }
+        if let Err(e) = crate::cli::approval::check_approval_with_tty_timeout(
+            &module_json,
+            auto_approve,
+            standalone && std::io::stdin().is_terminal(),
+            approval_timeout_secs,
+        )
+        .await
         {
-            annotations.insert("requires_approval".to_string(), Value::Bool(true));
+            let code = match e {
+                crate::cli::approval::ApprovalError::Timeout { .. } => "APPROVAL_TIMEOUT",
+                _ => "APPROVAL_DENIED",
+            };
+            return Err(errors.fail(EXIT_APPROVAL_DENIED, code, e.to_string()));
         }
     }
-    if let Err(e) = crate::cli::approval::check_approval_with_tty_timeout(
-        &module_json,
-        auto_approve,
-        standalone && std::io::stdin().is_terminal(),
-        approval_timeout_secs,
-    )
-    .await
-    {
-        let code = match e {
-            crate::cli::approval::ApprovalError::Timeout { .. } => "APPROVAL_TIMEOUT",
-            _ => "APPROVAL_DENIED",
-        };
-        return Err(errors.fail(EXIT_APPROVAL_DENIED, code, e.to_string()));
-    }
+
+    let (cli_ctx, capture) = if governed {
+        let mut context = cli_ctx.unwrap_or_else(crate::cli::identity::delegated_gate_context);
+        context.cancel_token = Some(CancelToken::new());
+        let (context, capture) = context.with_audit_diagnostic_capture();
+        (Some(context), Some(capture))
+    } else {
+        (cli_ctx, None)
+    };
+    let capture = capture.as_ref();
+    let token = cli_ctx.as_ref().and_then(|ctx| ctx.cancel_token.as_ref());
 
     // Only the process entry point owns the SIGINT handler.
     let cancel = async {
@@ -2043,7 +2174,7 @@ async fn run_module_dispatch(
         }
         let start = std::time::Instant::now();
         if supports_streaming || strict_stream {
-            let (mut chunks, completion) = if strict_stream {
+            let (mut chunks, completion) = if strict_stream || governed {
                 let (chunks, completion) = apcore_executor.stream_with_completion(
                     module_id,
                     input_value.clone(),
@@ -2058,16 +2189,21 @@ async fn run_module_dispatch(
                 )
             };
             loop {
-                let chunk = tokio::select! {
-                    chunk = std::future::poll_fn(|cx| chunks.as_mut().poll_next(cx)) => chunk,
-                    _ = &mut cancel => {
-                        if strict_stream {
-                            audit_error(module_id, &input_value, EXIT_SIGINT, start.elapsed().as_millis() as u64);
-                        }
-                        eprintln!("Execution cancelled.");
-                        return Err(EXIT_SIGINT);
-                    }
-                };
+                let chunk = await_cli_execution(
+                    std::future::poll_fn(|cx| chunks.as_mut().poll_next(cx)),
+                    cancel.as_mut(),
+                    token,
+                )
+                .await;
+                if chunk.is_err() && strict_stream {
+                    audit_error(
+                        module_id,
+                        &input_value,
+                        EXIT_SIGINT,
+                        start.elapsed().as_millis() as u64,
+                    );
+                }
+                let chunk = chunk?;
                 match chunk {
                     Some(Ok(value)) => {
                         let write_result = {
@@ -2075,24 +2211,47 @@ async fn run_module_dispatch(
                             writeln!(stdout, "{value}").and_then(|()| stdout.flush())
                         };
                         if let Err(error) = write_result {
+                            if let Some(completion) = completion {
+                                drop(chunks);
+                                let _ = completion.await;
+                            }
                             let duration_ms = start.elapsed().as_millis() as u64;
+                            let mut data = serde_json::json!({"code": "MODULE_EXECUTE_ERROR"});
+                            if let Some(recovery) =
+                                capture.and_then(AuditDiagnosticCapture::diagnostic)
+                            {
+                                let mut details = recovery.to_details();
+                                details.insert("error_code".into(), data["code"].clone());
+                                data["recovery"] = Value::Object(details);
+                                data["retryable"] = Value::Bool(recovery.retryable);
+                            }
                             return Err(errors.report(
                                 crate::cli::EXIT_MODULE_EXECUTE_ERROR,
                                 &format!("Unable to write streaming output: {error}"),
-                                Some(&serde_json::json!({"code": "MODULE_EXECUTE_ERROR"})),
+                                Some(&data),
                                 Some((&input_value, duration_ms)),
                             ));
                         }
                     }
                     Some(Err(e)) => {
                         let duration_ms = start.elapsed().as_millis() as u64;
-                        return Err(errors.module_error(&e, &input_value, duration_ms));
+                        return Err(errors.module_error(&e, &input_value, duration_ms, capture));
                     }
                     None => {
                         let duration_ms = start.elapsed().as_millis() as u64;
-                        if let Some(completion) = completion {
+                        if let Some(completion) = completion.filter(|_| strict_stream) {
                             let outcome = completion.await;
                             if let Some(code) = strict_stream_error(&outcome) {
+                                if let Some(recovery) =
+                                    capture.and_then(AuditDiagnosticCapture::diagnostic)
+                                {
+                                    return Err(errors.report_recovery(
+                                        code,
+                                        &recovery,
+                                        &input_value,
+                                        duration_ms,
+                                    ));
+                                }
                                 return Err(errors.report(
                                     map_apcore_error_to_exit_code(code),
                                     &format!("Streaming completion failed ({code})."),
@@ -2102,6 +2261,7 @@ async fn run_module_dispatch(
                             }
                         }
                         audit_success(module_id, &input_value, duration_ms);
+                        emit_audit_diagnostic(capture);
                         return Ok(None);
                     }
                 }
@@ -2135,15 +2295,12 @@ async fn run_module_dispatch(
                 }
             }
         }
-        let res = tokio::select! {
-            res = apcore_executor.call(
-                module_id, input_value.clone(), cli_ctx.as_ref(), None,
-            ) => res,
-            _ = &mut cancel => {
-                eprintln!("Execution cancelled.");
-                return Err(EXIT_SIGINT);
-            }
-        };
+        let res = await_cli_execution(
+            apcore_executor.call(module_id, input_value.clone(), cli_ctx.as_ref(), None),
+            cancel.as_mut(),
+            token,
+        )
+        .await?;
         let duration_ms = start.elapsed().as_millis() as u64;
         match res {
             Ok(val) => {
@@ -2155,10 +2312,11 @@ async fn run_module_dispatch(
                     println!("{}", serde_json::to_string(&val).unwrap_or_default());
                 }
                 audit_success(module_id, &input_value, duration_ms);
+                emit_audit_diagnostic(capture);
                 return Ok(None);
             }
             Err(e) => {
-                return Err(errors.module_error(&e, &input_value, duration_ms));
+                return Err(errors.module_error(&e, &input_value, duration_ms, capture));
             }
         }
     }
@@ -2169,18 +2327,12 @@ async fn run_module_dispatch(
         // Use standard call; trace output is simulated from timing data.
         // Full PipelineTrace requires call_with_trace(), which may not be
         // available on all executor implementations.
-        let res = tokio::select! {
-            res = apcore_executor.call(
-                module_id,
-                input_value.clone(),
-                cli_ctx.as_ref(),
-                None,
-            ) => res,
-            _ = &mut cancel => {
-                eprintln!("Execution cancelled.");
-                return Err(EXIT_SIGINT);
-            }
-        };
+        let res = await_cli_execution(
+            apcore_executor.call(module_id, input_value.clone(), cli_ctx.as_ref(), None),
+            cancel.as_mut(),
+            token,
+        )
+        .await?;
         let duration_ms = start.elapsed().as_millis() as u64;
         match res {
             Ok(output) => {
@@ -2218,10 +2370,11 @@ async fn run_module_dispatch(
                 }
                 // Audit success AFTER format (canonical order: format -> audit).
                 audit_success(module_id, &input_value, duration_ms);
+                emit_audit_diagnostic(capture);
                 return Ok(Some(output));
             }
             Err(e) => {
-                return Err(errors.module_error(&e, &input_value, duration_ms));
+                return Err(errors.module_error(&e, &input_value, duration_ms, capture));
             }
         }
     }
@@ -2247,7 +2400,12 @@ async fn run_module_dispatch(
                 }
             }
         } else if use_sandbox {
-            let sandbox = crate::cli::security::Sandbox::new(true, 0);
+            #[allow(unused_mut)]
+            let mut sandbox = crate::cli::security::Sandbox::new(true, 0);
+            #[cfg(feature = "cli-host")]
+            {
+                sandbox = sandbox.with_acl(acl.cloned().map(std::sync::Arc::new));
+            }
             tokio::select! {
                 res = sandbox.execute(module_id, input_value.clone(), apcore_executor) => {
                     res.map_err(|e| {
@@ -2279,23 +2437,17 @@ async fn run_module_dispatch(
             // Note: strategy is configured at Executor construction, not per-call.
             // The strategy_name flag is available for future use when the Executor
             // supports per-call strategy overrides.
-            tokio::select! {
-                res = apcore_executor.call(
-                    module_id,
-                    input_value.clone(),
-                    cli_ctx.as_ref(),
-                    None,
-                ) => {
-                    res.map_err(|e| {
-                        let code = map_module_error_to_exit_code(&e);
-                        // Serialize the ModuleError for F3 structured error output.
-                        let data = serde_json::to_value(&e).ok();
-                        (code, e.to_string(), data)
-                    })
-                }
-                _ = &mut cancel => {
-                    eprintln!("Execution cancelled.");
-                    return Err(EXIT_SIGINT);
+            match await_cli_execution(
+                apcore_executor.call(module_id, input_value.clone(), cli_ctx.as_ref(), None),
+                cancel.as_mut(),
+                token,
+            )
+            .await?
+            {
+                Ok(output) => Ok(output),
+                Err(error) => {
+                    let duration_ms = start.elapsed().as_millis() as u64;
+                    return Err(errors.module_error(&error, &input_value, duration_ms, capture));
                 }
             }
         };
@@ -2311,6 +2463,7 @@ async fn run_module_dispatch(
             }
             // 11. Audit log success AFTER format.
             audit_success(module_id, &input_value, duration_ms);
+            emit_audit_diagnostic(capture);
             Ok(Some(output))
         }
         Err((exit_code, message, error_data)) => Err(errors.report(
@@ -2329,6 +2482,32 @@ async fn run_module_dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn script_can_write_output_before_reading_large_input() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("echo-json");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nawk 'BEGIN { for (i=0; i<262144; i++) printf \" \" }'\ncat\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let input = serde_json::json!({"message": "x".repeat(262144)});
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            execute_script(&script, &input),
+        )
+        .await
+        .expect("script exchange must finish before timeout")
+        .unwrap();
+
+        assert_eq!(output, input);
+    }
 
     #[test]
     fn policy_diagnostics_mask_protected_message_and_guidance() {
@@ -2811,13 +2990,11 @@ mod tests {
     }
 
     #[test]
-    fn test_acl_rule_error_maps_from_the_apcore_enum() {
-        // Guard against the enum's serialized name drifting from the string
-        // the map keys on.
-        let err = apcore::errors::ModuleError::new(
-            apcore::errors::ErrorCode::ACLRuleError,
-            "bad rule".to_string(),
-        );
+    fn test_acl_rule_error_maps_from_official_wire_code() {
+        let (_, authority) = apcore::errors::ErrorCodeRegistry::with_authority();
+        let token = authority.issue("config").unwrap();
+        let err =
+            apcore::ModuleError::new_official(&token, "ACL_RULE_ERROR", "bad rule").unwrap();
         assert_eq!(map_module_error_to_exit_code(&err), 47);
     }
 

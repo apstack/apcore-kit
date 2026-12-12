@@ -1,8 +1,8 @@
 //! Drive `config_key_governance.json` — the configuration key-surface guard.
 //!
 //! The fixture derives its `allowed_keys` / `canonical_defaults` from the
-//! canonical schemas, so this suite is really asking: does `apcore::config`'s
-//! idea of the config surface still match `apcore/schemas/`?
+//! canonical schemas, so this suite is really asking: does Kit's
+//! implementation agree with the schemas shipped in the crate?
 //!
 //! It exists because four separate instances of the same defect shipped
 //! undetected: `schema.validation.*` validated by every SDK and declared by no
@@ -13,6 +13,8 @@
 //! findable by any existing test.
 
 use std::collections::HashSet;
+
+use apcore_kit::config::Config;
 
 use crate::config_fixture_common::{fixtures_root, schemas_root as find_schemas_root};
 
@@ -48,9 +50,11 @@ fn allowed_keys(fx: &serde_json::Value) -> HashSet<String> {
 fn config_defaults_declare_no_undeclared_key() {
     let fx = fixture();
     let allowed = allowed_keys(&fx);
-    let mut violations: Vec<&str> = apcore::config::config_default_keys()
+    let mut defaults = Vec::new();
+    leaf_paths("", Config::new().as_value(), &mut defaults);
+    let mut violations: Vec<String> = defaults
         .into_iter()
-        .filter(|k| !allowed.contains(*k))
+        .filter(|key| !allowed.contains(key))
         .collect();
     violations.sort_unstable();
     // `violations` — compared against the list the fixture declares, not merely
@@ -60,9 +64,7 @@ fn config_defaults_declare_no_undeclared_key() {
     assert_eq!(
         serde_json::to_value(&violations).unwrap(),
         case["expected"]["violations"],
-        "CONFIG_DEFAULTS declares keys the fixture does not list under `violations`.\n\
-         Either add them to a schema in apcore/schemas/ (and regenerate the \
-         fixture) or remove them from CONFIG_DEFAULTS."
+        "Resolved Kit defaults declare keys the fixture does not list under `violations`."
     );
 }
 
@@ -72,7 +74,7 @@ fn config_defaults_declare_no_undeclared_key() {
 fn config_constraints_declare_no_undeclared_key() {
     let fx = fixture();
     let allowed = allowed_keys(&fx);
-    let mut violations: Vec<&str> = apcore::config::CONSTRAINED_CONFIG_KEYS
+    let mut violations: Vec<&str> = apcore_kit::config::CONSTRAINED_CONFIG_KEYS
         .iter()
         .copied()
         .filter(|k| !allowed.contains(*k))
@@ -85,6 +87,21 @@ fn config_constraints_declare_no_undeclared_key() {
         case["expected"]["violations"],
         "validate_key_constraint covers keys the fixture does not list under `violations`"
     );
+}
+
+#[test]
+fn config_load_reports_all_invalid_declared_scalar_values() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("apcore.yaml");
+    std::fs::write(
+        &path,
+        "executor: {max_call_depth: 0}\nacl: {default_effect: other}\n",
+    )
+    .expect("write configuration");
+    let error = Config::load_from_path(Some(&path), None).expect_err("reject invalid values");
+    assert_eq!(error.code, apcore::ErrorCode::official("CONFIG_INVALID"));
+    assert!(error.message.contains("executor.max_call_depth"), "{error}");
+    assert!(error.message.contains("acl.default_effect"), "{error}");
 }
 
 /// A missing entry means the key resolves to `None` here while its peers return
@@ -102,12 +119,8 @@ fn config_defaults_reproduce_every_canonical_default() {
     let canonical = fx["canonical_defaults"]
         .as_object()
         .expect("canonical_defaults is an object");
-    // Compare the RESOLVED default view, not the const table: an SDK may
-    // implement a default as a typed struct field (Rust's ExecutorConfig,
-    // ObservabilityConfig) rather than a table entry, and both are legitimate.
-    // The behavioural question is "does this key resolve to the documented
-    // value?", which is what a caller observes.
-    let resolved = apcore::config::Config::from_defaults();
+    // Read through Config so this assertion covers the defaults callers receive.
+    let resolved = Config::new();
     let mut missing: Vec<&String> = canonical
         .keys()
         .filter(|k| resolved.get(k).is_none())
@@ -127,13 +140,13 @@ fn config_default_values_match_canonical_defaults() {
     let canonical = fx["canonical_defaults"]
         .as_object()
         .expect("canonical_defaults is an object");
-    let resolved = apcore::config::Config::from_defaults();
+    let resolved = Config::new();
     let mut mismatched = Vec::new();
     for (key, want) in canonical {
         let got = resolved.get(key);
         // Compare numerically where both are numbers so 1.0 and 1 agree, as the
         // fixture's driver_contract requires.
-        let equal = match (&got, want) {
+        let equal = match (got, want) {
             (Some(g), w) if g.is_number() && w.is_number() => g.as_f64() == w.as_f64(),
             (Some(g), w) => g == w,
             (None, _) => false,
@@ -251,7 +264,7 @@ fn unknown_framework_key_is_retained_by_default() {
     // through `Config::deserialize`.
     for namespace_mode in [false, true] {
         let (_dir, path) = write_case_document(case, namespace_mode);
-        let config = apcore::config::Config::load(&path).unwrap_or_else(|e| {
+        let config = Config::load_from_path(Some(&path), None).unwrap_or_else(|e| {
             panic!(
                 "expected.load_succeeds is true but load failed in \
                  {} mode: {}",
@@ -270,7 +283,7 @@ fn unknown_framework_key_is_retained_by_default() {
         // not. Reported as a list so a driver failure names the offenders.
         let dropped: Vec<String> = flat
             .iter()
-            .filter(|(key, want)| config.get(key).as_ref() != Some(*want))
+            .filter(|(key, want)| config.get(key) != Some(*want))
             .map(|(key, want)| format!("{key}: want {want}, got {:?}", config.get(key)))
             .collect();
         assert!(
@@ -295,7 +308,7 @@ fn unknown_framework_key_is_retained_by_default() {
         );
         assert_eq!(
             config.get(undeclared[0]),
-            Some(case["expected"]["get_undeclared_key"].clone()),
+            Some(&case["expected"]["get_undeclared_key"]),
             "`{}` is the key the case is about; it MUST be retained and \
              readable through get()",
             undeclared[0]
@@ -308,7 +321,7 @@ fn unknown_framework_key_is_retained_by_default() {
         );
         assert_eq!(
             config.get(declared[0]),
-            Some(case["expected"]["get_declared_key"].clone()),
+            Some(&case["expected"]["get_declared_key"]),
             "retaining the undeclared key must not disturb `{}`",
             declared[0]
         );
@@ -340,13 +353,14 @@ fn unknown_framework_key_is_rejected_under_strict() {
             "legacy"
         };
         let (_dir, path) = write_case_document(case, namespace_mode);
-        let err = apcore::config::Config::load(&path).expect_err(&format!(
+        assert_eq!(case["expected"]["load_succeeds"], serde_json::json!(false));
+        let err = Config::load_from_path(Some(&path), None).expect_err(&format!(
             "expected.load_succeeds is false, but the {mode}-mode document loaded"
         ));
         assert_eq!(
-            format!("{:?}", err.code),
-            "ConfigInvalid",
-            "expected.error_code is CONFIG_INVALID, got {:?}: {}",
+            serde_json::json!(err.code),
+            case["expected"]["error_code"],
+            "unexpected strict-mode code {:?}: {}",
             err.code,
             err.message
         );
@@ -442,10 +456,7 @@ fn schema_defaults(node: &serde_json::Value, prefix: &str) -> Vec<(String, serde
 /// six extra `sys_modules` leaves under exactly that gap, so `get` on them
 /// answered a value there and `None` here over the same call (A-D-021).
 ///
-/// Read back through `get` rather than compared against `CONFIG_DEFAULTS`:
-/// this SDK resolves `executor.*` and `observability.*` from the typed structs'
-/// `Default` impls rather than the const table, so a key-set comparison would
-/// report seven false absences.
+/// Read back through `get` to verify the actual default tier.
 #[test]
 fn every_canonical_default_is_readable_from_a_bare_config() {
     let canonical = schema_defaults(&read_schema_file("defaults.schema.json"), "");
@@ -454,7 +465,7 @@ fn every_canonical_default_is_readable_from_a_bare_config() {
         "the canonical default set looks wrong: {canonical:?}"
     );
 
-    let config = apcore::config::Config::from_defaults();
+    let config = Config::new();
     let mut wrong: Vec<String> = Vec::new();
     for (key, expected) in &canonical {
         match config.get(key) {
@@ -506,14 +517,14 @@ fn the_sys_modules_namespace_supplies_every_default_its_schema_declares() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("apcore.json");
     std::fs::write(&path, r#"{"apcore": {"version": "1.0"}}"#).expect("write config");
-    let config = apcore::config::Config::load(&path).expect("namespace-mode load");
+    let config = Config::load_from_path(Some(&path), None).expect("namespace-mode load");
 
     let mut wrong: Vec<String> = Vec::new();
     for (key, expected) in &declared {
         let dotted = format!("sys_modules.{key}");
         match config.get(&dotted) {
             None => wrong.push(format!("{dotted}: absent, schema declares {expected}")),
-            Some(actual) if &actual != expected => {
+            Some(actual) if !numbers_equal(actual, expected) => {
                 wrong.push(format!(
                     "{dotted}: got {actual}, schema declares {expected}"
                 ));
@@ -530,7 +541,7 @@ fn the_sys_modules_namespace_supplies_every_default_its_schema_declares() {
 
 /// Load a namespace-mode document that declares nothing beyond the required
 /// `apcore` block, as the `builtin_namespace*` cases prescribe.
-fn load_bare_namespace_document() -> (tempfile::TempDir, apcore::config::Config) {
+fn load_bare_namespace_document() -> (tempfile::TempDir, Config) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("apcore.json");
     std::fs::write(
@@ -539,7 +550,7 @@ fn load_bare_namespace_document() -> (tempfile::TempDir, apcore::config::Config)
             .to_string(),
     )
     .expect("write config file");
-    let config = apcore::config::Config::load(&path).expect("bare namespace document loads");
+    let config = Config::load_from_path(Some(&path), None).expect("bare namespace document loads");
     (dir, config)
 }
 
@@ -547,7 +558,12 @@ fn leaf_paths(prefix: &str, value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) if !map.is_empty() => {
             for (key, child) in map {
-                leaf_paths(&format!("{prefix}.{key}"), child, out);
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                leaf_paths(&path, child, out);
             }
         }
         _ => out.push(prefix.to_string()),
@@ -569,9 +585,9 @@ fn observability_namespace_declares_what_the_schema_declares() {
     let allowed = allowed_keys(&fx);
     let (_dir, config) = load_bare_namespace_document();
 
-    let tree = serde_json::Value::Object(config.namespace(name).into_iter().collect());
+    let tree = config.get(name).expect("built-in namespace");
     let mut leaves = Vec::new();
-    leaf_paths(name, &tree, &mut leaves);
+    leaf_paths(name, tree, &mut leaves);
 
     let mut violations: Vec<&String> = leaves.iter().filter(|k| !allowed.contains(*k)).collect();
     violations.sort();
@@ -600,8 +616,7 @@ fn observability_namespace_declares_what_the_schema_declares() {
 fn the_three_builtin_namespaces_are_registered() {
     let fx = fixture();
     let case = fixture_case(&fx, "the_three_builtin_namespaces_are_registered");
-    let (_dir, _config) = load_bare_namespace_document();
-    let registered = apcore::config::Config::registered_namespaces();
+    let (_dir, config) = load_bare_namespace_document();
 
     let mut missing = Vec::new();
     for (name, prefix) in case["builtin_namespaces_registered"]
@@ -609,9 +624,7 @@ fn the_three_builtin_namespaces_are_registered() {
         .expect("builtin_namespaces_registered")
     {
         let prefix = prefix.as_str().expect("prefix");
-        let found = registered
-            .iter()
-            .any(|ns| ns.name == *name && ns.env_prefix.as_deref() == Some(prefix));
+        let found = config.namespace_env_prefix(name) == Some(prefix);
         if !found {
             missing.push(format!("{name} ({prefix})"));
         }
@@ -638,4 +651,13 @@ fn every_case_in_the_fixture_is_named_by_this_driver() {
             "fixture case '{id}' is not driven by this file"
         );
     }
+}
+
+#[test]
+fn config_get_empty_key_is_not_an_error() {
+    let config = Config::from_value(serde_json::json!({"executor": {"max_call_depth": 7}}));
+    assert_eq!(config.get(""), config.get("executor.absent_key"));
+    assert_eq!(config.get_declared(""), config.get_declared("executor.absent_key"));
+    assert_eq!(config.get("executor.max_call_depth"), Some(&serde_json::json!(7)));
+    assert_eq!(config.get_declared("executor.max_call_depth"), Some(&serde_json::json!(7)));
 }

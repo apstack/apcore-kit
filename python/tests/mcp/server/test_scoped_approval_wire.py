@@ -10,8 +10,6 @@ from typing import Any
 import httpx
 import pytest
 from apcore import (
-    ACL,
-    ACLRule,
     AlwaysDenyHandler,
     Executor,
     Identity,
@@ -20,10 +18,13 @@ from apcore import (
     PolicyVerdict,
     Registry,
 )
+from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.audit import AuditAck, InMemoryAuditSink
 from mcp.server.lowlevel import Server
 from mcp.shared import jsonrpc_dispatcher
 from starlette.responses import JSONResponse
 
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 from apcore_kit.mcp import APCoreMCP
 from apcore_kit.mcp.adapters.approval import _CORE_SCOPED_APPROVAL
 from apcore_kit.mcp.approval_store import InMemoryApprovalStore
@@ -63,8 +64,13 @@ class StreamingReport(Report):
         yield inputs
 
 
-def test_phase_b_preserves_a_supplied_executors_existing_handler() -> None:
-    executor = Executor(Registry(), approval_handler=AlwaysDenyHandler())
+@pytest.mark.parametrize("governed", [False, True])
+def test_phase_b_preserves_a_supplied_executors_existing_handler(governed: bool) -> None:
+    executor = (
+        Executor(Registry(), governed=True, governed_approval_handler=InMemoryGovernedApprovalHandler())
+        if governed
+        else Executor(Registry(), approval_handler=AlwaysDenyHandler())
+    )
 
     with pytest.raises(ValueError, match="already has an approval handler"):
         APCoreMCP(executor, approval_store=InMemoryApprovalStore())
@@ -83,8 +89,8 @@ async def test_pending_credentials_and_status_round_trip_through_core(tool_type,
 
     class EventRecorder:
         def emit(self, event):
-            if event.event_type == "apcore.approval.decision":
-                audit_events.append(event.data)
+            if event.event_type == "approval.decision":
+                audit_events.append(event.payload)
 
     class RequireFinalApproval:
         async def evaluate(self, request):
@@ -97,9 +103,9 @@ async def test_pending_credentials_and_status_round_trip_through_core(tool_type,
 
     executor = Executor(
         registry,
-        event_emitter=EventRecorder(),
         policy_evaluator=RequireFinalApproval() if post_validation else None,
     )
+    executor.add_observer(EventRecorder().emit)
     if post_validation:
         executor.use(Normalize())
     effective = {"count": 11 if post_validation else 1}
@@ -219,15 +225,28 @@ async def test_streamable_http_poll_and_resume_are_bound_to_the_authenticated_id
 
 
 @_requires_scoped_core
-async def test_delegated_jwt_binds_session_and_pending_approval() -> None:
+@pytest.mark.parametrize("tool_type", [Report, StreamingReport])
+async def test_delegated_jwt_binds_session_and_pending_approval(tool_type) -> None:
     registry = Registry()
-    report = Report()
+    report = tool_type()
     registry.register(_TOOL, report)
     acl = ACL(rules=[ACLRule(
         callers=["@external"], targets=[_TOOL], effect="allow", conditions={"scopes": ["reports:read"]},
     )])
+
+    class AuditSink(InMemoryAuditSink):
+        allow_intent = False
+
+        async def record(self, entry):
+            acknowledgment = await super().record(entry)
+            if entry.phase == "intent" and not self.allow_intent:
+                return AuditAck(acknowledged=False)
+            return acknowledgment
+
+    audit = AuditSink()
     store = InMemoryApprovalStore()
-    mcp = APCoreMCP(Executor(registry, acl=acl), approval_store=store, authenticator=delegated_authenticator(mcp_auth))
+    executor = Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=audit)
+    mcp = APCoreMCP(executor, approval_store=store, authenticator=delegated_authenticator(mcp_auth))
 
     def credentials(subject: str, scope: str) -> str:
         return f"Bearer {delegated_token(sub=subject, scope=scope, act={'sub': 'reports-agent'})}"
@@ -243,6 +262,7 @@ async def test_delegated_jwt_binds_session_and_pending_approval() -> None:
         pending = await writer.request("tools/call", request)
         approval = pending["_meta"]["apcore"]["approval"]
         public_id, credential = approval["approvalId"], approval["resumeToken"]
+        assert credential not in repr(pending["content"])
         poll = {"name": "__apcore_approval_check", "arguments": {"approval_id": public_id}}
         denied = await client.post(
             "/mcp/", headers={**writer.headers, "authorization": other.headers["authorization"]},
@@ -265,8 +285,25 @@ async def test_delegated_jwt_binds_session_and_pending_approval() -> None:
         assert (await narrowed.request("tools/call", retry))["isError"]
 
         writer.headers["authorization"] = credentials("owner", "reports:write reports:read")
+        assert (await writer.request("tools/call", retry))["isError"]
+        assert report.inputs == []
+        audit.allow_intent = True
         assert not (await writer.request("tools/call", retry))["isError"]
+        assert (await writer.request("tools/call", retry))["isError"]
         assert report.inputs == [{"count": 1}]
+        assert {record.approval_correlation_id for record in audit.records if record.approval_correlation_id} == {
+            public_id,
+        }
+        assert credential not in repr(audit.records)
+
+        next_pending = await writer.request("tools/call", request)
+        next_approval = next_pending["_meta"]["apcore"]["approval"]
+        assert await store.resolve(next_approval["approvalId"], approved=True)
+        replacement = tool_type()
+        registry.commit_replace(registry.begin_reload(_TOOL), replacement)
+        old_generation_retry = {**request, "_meta": {"approvalId": next_approval["resumeToken"]}}
+        assert (await writer.request("tools/call", old_generation_retry))["isError"]
+        assert replacement.inputs == []
 
 
 @pytest.mark.skipif(_CORE_SCOPED_APPROVAL, reason="exercises the minimum Core compatibility path")

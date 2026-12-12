@@ -1,0 +1,700 @@
+{
+  "profile": "config",
+  "description": "The official Kit ACL evaluates the restored actor and root subject against the fixture rules.",
+  "test_cases": [
+    {
+      "id": "legacy_identity_preserves_acl",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {}
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow"
+          }
+        ]
+      },
+      "expected": {
+        "effect": "allow"
+      }
+    },
+    {
+      "id": "delegated_scope_and_subject_grant",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ],
+              "identity_types": [
+                "agent"
+              ],
+              "roles": [
+                "runner"
+              ],
+              "subject_types": [
+                "user"
+              ],
+              "subject_roles": [
+                "approver"
+              ],
+              "max_delegation_depth": 1
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "allow"
+      }
+    },
+    {
+      "id": "insufficient_effective_scope",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read",
+                "deploy"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "subject_role_does_not_grant_actor_role",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ],
+              "roles": [
+                "approver"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "direct_identity_is_its_own_subject",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ]
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ],
+              "subject_types": [
+                "agent"
+              ],
+              "subject_roles": [
+                "runner"
+              ],
+              "max_delegation_depth": 0
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "allow"
+      }
+    },
+    {
+      "id": "first_matching_unscoped_allow_denies",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow"
+          },
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "compound_scope_does_not_grant",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "$or": [
+                {
+                  "scopes": [
+                    "read"
+                  ]
+                },
+                {
+                  "roles": [
+                    "runner"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "default_allow_denies",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [],
+        "default_effect": "allow"
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "explicit_empty_scopes_deny",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "excessive_acl_delegation_depth",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "user-1",
+            "type": "user",
+            "roles": [
+              "approver"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "deploy",
+              "read"
+            ]
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ],
+              "max_delegation_depth": 0
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "integral_numeric_depth_threshold",
+      "input": {
+        "identity": {
+          "id": "user-1",
+          "type": "user",
+          "roles": [],
+          "attrs": {},
+          "scopes": [
+            "read"
+          ]
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ],
+              "max_delegation_depth": 0.0
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "allow"
+      }
+    },
+    {
+      "id": "malformed_depth_denial_blocks_later_allow",
+      "input": {
+        "identity": {
+          "id": "user-1",
+          "type": "user",
+          "roles": [],
+          "attrs": {},
+          "scopes": [
+            "read"
+          ]
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "deny",
+            "conditions": {
+              "max_delegation_depth": 9
+            }
+          },
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "deny"
+      }
+    },
+    {
+      "id": "repeated_actor_keeps_bounded_authority",
+      "input": {
+        "identity": {
+          "id": "agent-1",
+          "type": "agent",
+          "roles": [
+            "runner"
+          ],
+          "attrs": {},
+          "issuer": "https://id.example",
+          "scopes": [
+            "read"
+          ],
+          "on_behalf_of": {
+            "id": "agent-1",
+            "type": "agent",
+            "roles": [
+              "runner"
+            ],
+            "attrs": {},
+            "issuer": "https://id.example",
+            "scopes": [
+              "read"
+            ],
+            "on_behalf_of": {
+              "id": "agent-1",
+              "type": "agent",
+              "roles": [
+                "runner"
+              ],
+              "attrs": {},
+              "issuer": "https://id.example",
+              "scopes": [
+                "read"
+              ],
+              "on_behalf_of": {
+                "id": "agent-1",
+                "type": "agent",
+                "roles": [
+                  "runner"
+                ],
+                "attrs": {},
+                "issuer": "https://id.example",
+                "scopes": [
+                  "read"
+                ],
+                "on_behalf_of": {
+                  "id": "agent-1",
+                  "type": "agent",
+                  "roles": [
+                    "runner"
+                  ],
+                  "attrs": {},
+                  "issuer": "https://id.example",
+                  "scopes": [
+                    "read"
+                  ],
+                  "on_behalf_of": {
+                    "id": "agent-1",
+                    "type": "agent",
+                    "roles": [
+                      "runner"
+                    ],
+                    "attrs": {},
+                    "issuer": "https://id.example",
+                    "scopes": [
+                      "read"
+                    ],
+                    "on_behalf_of": {
+                      "id": "agent-1",
+                      "type": "agent",
+                      "roles": [
+                        "runner"
+                      ],
+                      "attrs": {},
+                      "issuer": "https://id.example",
+                      "scopes": [
+                        "read"
+                      ],
+                      "on_behalf_of": {
+                        "id": "agent-1",
+                        "type": "agent",
+                        "roles": [
+                          "runner"
+                        ],
+                        "attrs": {},
+                        "issuer": "https://id.example",
+                        "scopes": [
+                          "read"
+                        ],
+                        "on_behalf_of": {
+                          "id": "user-1",
+                          "type": "user",
+                          "roles": [
+                            "approver"
+                          ],
+                          "attrs": {},
+                          "issuer": "https://id.example",
+                          "scopes": [
+                            "read"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "rules": [
+          {
+            "callers": [
+              "@external"
+            ],
+            "targets": [
+              "delegation.target"
+            ],
+            "effect": "allow",
+            "conditions": {
+              "scopes": [
+                "read"
+              ],
+              "max_delegation_depth": 8
+            }
+          }
+        ]
+      },
+      "expected": {
+        "effect": "allow"
+      }
+    }
+  ]
+}

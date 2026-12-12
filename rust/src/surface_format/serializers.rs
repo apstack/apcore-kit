@@ -8,7 +8,7 @@ use tracing::warn;
 
 use apcore::module::ModuleAnnotations;
 
-use crate::toolkit::types::ScannedModule;
+use super::types::ScannedModule;
 
 /// Convert annotations to a JSON Value, handling both present and absent forms.
 ///

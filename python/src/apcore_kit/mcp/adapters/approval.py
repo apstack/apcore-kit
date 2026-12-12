@@ -16,10 +16,18 @@ from typing import Any, Protocol, TypeGuard
 
 from apcore import Identity
 from apcore import approval as core_approval
-from apcore.approval import ApprovalHandler, ApprovalRequest, ApprovalResult
+from apcore.approval import (
+    ApprovalBinding,
+    ApprovalConsumeResult,
+    ApprovalHandler,
+    ApprovalRequest,
+    ApprovalResult,
+    ApprovalVerification,
+    GovernedApprovalHandler,
+)
 from apcore.errors import ApprovalPendingError
 
-from apcore_kit.mcp.approval_store import ApprovalPrincipal, ApprovalScope, ScopedApprovalStore
+from apcore_kit.mcp.approval_store import ApprovalPrincipal, ApprovalScope, GovernedApprovalStore, ScopedApprovalStore
 from apcore_kit.mcp.helpers import MCP_ELICIT_KEY
 
 logger = logging.getLogger(__name__)
@@ -165,6 +173,18 @@ def _argument_snapshot(arguments: dict[str, Any]) -> str:
 
 
 def _scope_for(request: ApprovalRequest, snapshot: str) -> ApprovalScope:
+    principal = _approval_principal(request.context.identity)
+    binding = request.binding
+    if binding is not None:
+        if (
+            binding.resolved_module_id != request.module_id
+            or binding.caller_id != request.caller_id
+            or binding.identity_projection != request.authority_key
+            or binding.module_version != request.module_version
+            or binding.canonical_args_digest != request.canonical_args_digest
+        ):
+            raise ValueError("Invalid governed approval binding")
+        return ApprovalScope(principal, request.caller_id, request.module_id, binding.canonical_args_digest, binding)
     digest = getattr(request, "canonical_args_digest", None)
     if digest is not None:
         version = getattr(request, "module_version", None)
@@ -177,7 +197,6 @@ def _scope_for(request: ApprovalRequest, snapshot: str) -> ApprovalScope:
         material = b"apcore-final-scope-v1\0" + encoded
     else:
         material = snapshot.encode("utf-8")
-    principal = _approval_principal(request.context.identity)
     authority = getattr(request, "authority_key", None)
     if isinstance(principal, str) or authority is not None:
         if not isinstance(principal, str) or authority != principal:
@@ -229,6 +248,10 @@ class StorageBackedApprovalHandler(ApprovalHandler):
         return _CORE_SCOPED_APPROVAL and isinstance(self._store, ScopedApprovalStore)
 
     @property
+    def governed_scoped_approval_available(self) -> bool:
+        return self.scoped_approval_available and isinstance(self._store, GovernedApprovalStore)
+
+    @property
     def supports_final_scope(self) -> bool:
         return self.scoped_approval_available
 
@@ -237,7 +260,9 @@ class StorageBackedApprovalHandler(ApprovalHandler):
         return self.scoped_approval_available
 
     async def request_approval(self, request: ApprovalRequest) -> ApprovalResult:
-        if not self.scoped_approval_available:
+        if not self.scoped_approval_available or (
+            request.binding is not None and not self.governed_scoped_approval_available
+        ):
             return ApprovalResult(status="rejected", reason=_NO_PHASE_B)
         try:
             snapshot = _argument_snapshot(request.arguments)
@@ -295,6 +320,40 @@ class StorageBackedApprovalHandler(ApprovalHandler):
             return ApprovalResult(status="pending", approval_id=credential, audit_id=approval_id)
         return ApprovalResult(status=decision.status, reason=decision.reason, audit_id=approval_id if record else None)
 
+    async def verify_approval(
+        self, credential: str, binding: ApprovalBinding, now_ms: int,
+    ) -> ApprovalVerification:
+        approval_id = await self._match_governed(credential, binding, consume=False)
+        if approval_id is None:
+            return ApprovalVerification(False, "mismatch")
+        return ApprovalVerification(True, "approved", approval_correlation_id=approval_id)
+
+    async def consume_approval(
+        self, credential: str, binding: ApprovalBinding, now_ms: int,
+    ) -> ApprovalConsumeResult:
+        approval_id = await self._match_governed(credential, binding, consume=True)
+        if approval_id is None:
+            return ApprovalConsumeResult(False, "mismatch")
+        return ApprovalConsumeResult(True, "consumed", approval_correlation_id=approval_id)
+
+    async def _match_governed(self, credential: str, binding: ApprovalBinding, *, consume: bool) -> str | None:
+        approval_id, _, secret = credential.partition(".")
+        if (
+            not isinstance(self._store, GovernedApprovalStore)
+            or not _is_public_approval_id(approval_id)
+            or not _TOKEN_SECRET.fullmatch(secret)
+        ):
+            return None
+        # Persistent grants use the store's own expiration clock. The Core
+        # clock is monotonic from the perspective of the running executor.
+        verifier = sha256(credential.encode("ascii")).hexdigest()
+        operation = self._store.consume_governed if consume else self._store.verify_governed
+        try:
+            return approval_id if await operation(approval_id, binding, verifier) else None
+        except Exception as exc:
+            self._storage_failure("consume" if consume else "verify", exc)
+            return None
+
     @staticmethod
     def _public_decision(record: dict[str, Any] | None) -> ApprovalResult:
         status = record.get("status") if record is not None else None
@@ -349,7 +408,13 @@ def _pending_metadata(result: ApprovalResult) -> dict[str, str] | None:
 
 def _capture_pending_error(error: ApprovalPendingError) -> None:
     delivery = _approval_delivery.get()
-    if delivery is not None and delivery.pending is not None and error.result is delivery.pending:
+    if delivery is None or not delivery.active or delivery.pending is None:
+        return
+    if error.result is delivery.pending or (
+        error.result.approval_id is None
+        and error.result.audit_id == delivery.pending.audit_id
+        and error.module_id == delivery.module_id
+    ):
         delivery.metadata = _pending_metadata(delivery.pending)
 
 
@@ -367,6 +432,20 @@ class _MCPScopedApprovalGate:
     def supports_authority_scope(self) -> bool:
         return getattr(self._handler, "supports_authority_scope", None) is True
 
+    def _governed_handler(self, binding: ApprovalBinding) -> GovernedApprovalHandler | None:
+        delivery = _approval_delivery.get()
+        if (
+            delivery is not None
+            and delivery.active
+            and delivery.handler is self._handler
+            and binding.caller_id is None
+            and binding.resolved_module_id == delivery.module_id
+            and getattr(self._handler, "governed_scoped_approval_available", None) is True
+            and isinstance(self._handler, GovernedApprovalHandler)
+        ):
+            return self._handler
+        return None
+
     def _delivery_for(self, request: ApprovalRequest) -> _ApprovalDelivery | None:
         delivery = _approval_delivery.get()
         if (
@@ -382,7 +461,7 @@ class _MCPScopedApprovalGate:
 
     @staticmethod
     def _record_decision(
-        result: ApprovalResult, delivery: _ApprovalDelivery, credential: str | None = None,
+        result: ApprovalResult, delivery: _ApprovalDelivery, credential: str | None = None, *, governed: bool = False,
     ) -> ApprovalResult:
         if result.status == "pending":
             metadata = _pending_metadata(result)
@@ -394,6 +473,8 @@ class _MCPScopedApprovalGate:
                 status="pending", approval_id=metadata["resumeToken"], audit_id=metadata["approvalId"],
             )
             delivery.pending = pending
+            if governed:
+                return ApprovalResult(status="pending", audit_id=metadata["approvalId"])
             return pending
 
         credentials = {value for value in (credential, result.approval_id) if isinstance(value, str) and value}
@@ -418,11 +499,11 @@ class _MCPScopedApprovalGate:
 
     async def request_approval(self, request: ApprovalRequest) -> ApprovalResult:
         delivery = self._delivery_for(request)
-        if delivery is None:
+        if delivery is None or (request.binding is not None and self._governed_handler(request.binding) is None):
             return ApprovalResult(status="rejected", reason=_NO_PHASE_B)
         try:
             result = await self._handler.request_approval(request)
-            return self._record_decision(result, delivery)
+            return self._record_decision(result, delivery, governed=request.binding is not None)
         except Exception:
             logger.warning("Scoped approval request failed")
             return ApprovalResult(status="rejected", reason=_NO_PHASE_B)
@@ -440,3 +521,36 @@ class _MCPScopedApprovalGate:
         except Exception:
             logger.warning("Scoped approval resumption failed")
             return ApprovalResult(status="rejected", reason=_NO_PHASE_B)
+
+    async def verify_approval(
+        self, credential: str, binding: ApprovalBinding, now_ms: int,
+    ) -> ApprovalVerification:
+        handler = self._governed_handler(binding)
+        if handler is not None:
+            try:
+                decision = await handler.verify_approval(credential, binding, now_ms)
+                correlation = decision.approval_correlation_id
+                return ApprovalVerification(
+                    decision.valid, decision.status,
+                    approval_correlation_id=correlation if _is_public_approval_id(correlation) else None,
+                    expires_at_ms=decision.expires_at_ms,
+                )
+            except Exception:
+                logger.warning("Scoped approval verification failed")
+        return ApprovalVerification(False, "mismatch")
+
+    async def consume_approval(
+        self, credential: str, binding: ApprovalBinding, now_ms: int,
+    ) -> ApprovalConsumeResult:
+        handler = self._governed_handler(binding)
+        if handler is not None:
+            try:
+                decision = await handler.consume_approval(credential, binding, now_ms)
+                correlation = decision.approval_correlation_id
+                return ApprovalConsumeResult(
+                    decision.consumed, decision.status,
+                    approval_correlation_id=correlation if _is_public_approval_id(correlation) else None,
+                )
+            except Exception:
+                logger.warning("Scoped approval consumption failed")
+        return ApprovalConsumeResult(False, "mismatch")

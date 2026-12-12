@@ -6,9 +6,15 @@
  */
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createApprovalResult } from "apcore-js";
-import { canIssueApprovalReply, recordPendingApproval } from "../approval-reply.js";
-import { supportsScopedApprovalStore } from "../approval-store.js";
+import {
+  createApprovalResult,
+  type ApprovalBinding,
+  type ApprovalConsumeResult,
+  type ApprovalVerification,
+  type GovernedApprovalHandler,
+} from "apcore-js";
+import { canIssueApprovalReply, hasGovernedApprovalInvocation, recordPendingApproval } from "../approval-reply.js";
+import { supportsGovernedApprovalStore, supportsScopedApprovalStore } from "../approval-store.js";
 import { MCP_ELICIT_KEY } from "../helpers.js";
 import { canonicalJsonValue } from "../canonical-json.js";
 import type { ApprovalPrincipal, ApprovalScope, ApprovalStore } from "../approval-store.js";
@@ -19,6 +25,7 @@ export interface ApprovalRequest {
   arguments: Record<string, unknown>;
   callerId?: string | null;
   authorityKey?: string;
+  binding?: ApprovalBinding;
   context?: {
     data?: Record<string, unknown>;
     identity?: ApprovalIdentity | null;
@@ -188,12 +195,24 @@ function argumentsScopeDigest(request: ApprovalRequest, args: Record<string, unk
 
 function invocationScope(request: ApprovalRequest, args: Record<string, unknown>): ApprovalScope {
   const identity = request.context?.identity;
+  const binding = request.binding;
+  const callerId = request.callerId ?? request.context?.callerId ?? null;
+  if (binding) {
+    const { moduleVersion, canonicalArgsDigest } = request as { moduleVersion?: unknown; canonicalArgsDigest?: unknown };
+    if (binding.resolvedModuleId !== request.moduleId || binding.callerId !== callerId ||
+        (binding.identityProjection ?? undefined) !== request.authorityKey ||
+        binding.moduleVersion !== moduleVersion || binding.canonicalArgsDigest !== canonicalArgsDigest) {
+      throw new Error("Invalid governed approval binding");
+    }
+    return { principal: approvalPrincipal(identity), callerId, moduleId: request.moduleId,
+      argumentsDigest: binding.canonicalArgsDigest, binding };
+  }
   if ((identity?.authorityKey?.() ?? undefined) !== request.authorityKey) {
     throw new Error("Invalid approval authority binding");
   }
   return {
     principal: approvalPrincipal(identity),
-    callerId: request.callerId ?? request.context?.callerId ?? null,
+    callerId,
     moduleId: request.moduleId,
     argumentsDigest: argumentsScopeDigest(request, args),
   };
@@ -234,24 +253,31 @@ export class StorageBackedApprovalHandler {
     return this.supportsFinalScope && this.store.supportsAuthorityScope === true;
   }
 
+  get supportsGovernedScope(): boolean {
+    return this.supportsFinalScope && supportsGovernedApprovalStore(this.store);
+  }
+
   /** Bind the provider to the server's private foreground response path. */
   forMcpServer(): Pick<StorageBackedApprovalHandler,
-    "requestApproval" | "checkApproval" | "checkApprovalForPrincipal" | "checkApprovalForCall" |
-    "supportsFinalScope" | "supportsAuthorityScope"> {
+    "checkApproval" | "checkApprovalForPrincipal" | "checkApprovalForCall" |
+    "supportsFinalScope" | "supportsAuthorityScope"> & GovernedApprovalHandler {
     const isForeground = (request: ApprovalRequest) => canIssueApprovalReply(
       request.moduleId, request.callerId ?? request.context?.callerId ?? null, request.context?.data, true,
     );
     return {
       supportsFinalScope: this.supportsFinalScope,
       supportsAuthorityScope: this.supportsAuthorityScope,
-      requestApproval: async request => isForeground(request)
-        ? this.requestApproval(request)
-        : rejected("Scoped approval requires a direct tool call"),
+      requestApproval: async request => createApprovalResult(isForeground(request) &&
+        (!request.binding || hasGovernedApprovalInvocation(request.moduleId, request.callerId ?? null, this))
+        ? await this.requestApproval(request)
+        : rejected("Scoped approval requires a direct tool call")),
       checkApproval: this.checkApproval.bind(this),
       checkApprovalForPrincipal: this.checkApprovalForPrincipal.bind(this),
       checkApprovalForCall: async (credential, request) => isForeground(request)
         ? this.checkApprovalForCall(credential, request)
         : rejected("Scoped approval requires a direct tool call"),
+      verifyApproval: (credential, binding) => this.verifyApproval(credential, binding),
+      consumeApproval: (credential, binding) => this.consumeApproval(credential, binding),
     };
   }
 
@@ -259,7 +285,8 @@ export class StorageBackedApprovalHandler {
     if (!supportsScopedCore() || !supportsScopedApprovalStore(this.store)) {
       return rejected("Scoped approval unavailable");
     }
-    if (request.authorityKey !== undefined && !this.supportsAuthorityScope) {
+    if (request.binding && !this.supportsGovernedScope ||
+        request.authorityKey !== undefined && !this.supportsAuthorityScope) {
       return rejected("Approval authority binding unavailable");
     }
     const args = businessArguments(request);
@@ -334,5 +361,32 @@ export class StorageBackedApprovalHandler {
     } catch {
       return rejected("Approval verification failed");
     }
+  }
+
+  private async matchGoverned(credential: string, binding: ApprovalBinding, consume: boolean): Promise<string | null> {
+    const publicId = approvalRecordId(credential);
+    if (publicId === null || !supportsGovernedApprovalStore(this.store) ||
+        !hasGovernedApprovalInvocation(binding.resolvedModuleId, binding.callerId, this)) return null;
+    try {
+      const verifier = sha256(credential);
+      const matched = consume
+        ? await this.store.consumeGoverned(publicId, verifier, binding)
+        : await this.store.verifyGoverned(publicId, verifier, binding);
+      return matched ? publicId : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async verifyApproval(credential: string, binding: ApprovalBinding): Promise<ApprovalVerification> {
+    const publicId = await this.matchGoverned(credential, binding, false);
+    return publicId === null ? { valid: false, status: "rejected" }
+      : { valid: true, status: "approved", approvalCorrelationId: publicId };
+  }
+
+  private async consumeApproval(credential: string, binding: ApprovalBinding): Promise<ApprovalConsumeResult> {
+    const publicId = await this.matchGoverned(credential, binding, true);
+    return publicId === null ? { consumed: false, status: "rejected" }
+      : { consumed: true, status: "consumed", approvalCorrelationId: publicId };
   }
 }

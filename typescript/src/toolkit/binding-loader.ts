@@ -1,10 +1,8 @@
 /**
- * BindingLoader — parse `.binding.yaml` files back into `ScannedModule`.
+ * BindingLoader — parse binding files for inspection or register their targets.
  *
- * Inverse of {@link YAMLWriter}. Unlike apcore-js's binding loader (which
- * imports the target and creates a runtime `FunctionModule`), this loader
- * is pure data: it parses YAML into `ScannedModule` objects for validation,
- * merging, diffing, or round-trip workflows. No module resolution occurs.
+ * The `load` entry point is the inverse of {@link YAMLWriter}. Runtime target
+ * resolution runs only through the explicit registration entry points.
  *
  * This file adds the filesystem-reading entry point (`load(filePath)`) on
  * top of the runtime-neutral parsing in `binding-parser.ts`. Consumers that
@@ -15,7 +13,8 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as yaml from 'js-yaml';
+import { pathToFileURL } from 'node:url';
+import { loadYamlParser } from "../internal/optional-yaml.js";
 import {
   FunctionModule,
   jsonSchemaToTypeBox,
@@ -32,9 +31,15 @@ import {
 import {
   BindingInvalidTargetError,
   BindingNotCallableError,
+  BindingFileInvalidError,
+  BindingModuleNotFoundError,
+  BindingCallableNotFoundError,
+  BindingSchemaInferenceFailedError,
+  BindingSchemaModeConflictError,
 } from './errors.js';
 import { assertOpenAiStrictCompatible } from './openai-strict.js';
 import { resolveTarget } from './resolve-target.js';
+import { isWithinDirectory } from './schema-loader.js';
 import type { ScannedModule } from './types.js';
 
 export interface RegisterBindingsOptions {
@@ -69,6 +74,127 @@ export interface LoadAndRegisterOptions extends RegisterBindingsOptions {
   strict?: boolean;
   recursive?: boolean;
   pattern?: string;
+}
+
+export interface BindingConfigLike {
+  get(key: string, defaultValue?: unknown): unknown;
+  resolvePathValue?(value: string): string;
+}
+
+function configuredString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function readBindingYaml(filePath: string): unknown {
+  const parser = loadYamlParser('apcore-kit/toolkit');
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) throw new Error('path is not a regular file');
+  if (stat.size > MAX_BINDING_FILE_SIZE) {
+    throw new Error(`file too large: ${stat.size} bytes exceeds limit of ${MAX_BINDING_FILE_SIZE} bytes (16 MiB)`);
+  }
+  return parser.load(fs.readFileSync(filePath, 'utf-8'));
+}
+
+function isMapping(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+function validateBindingLimits(entry: Record<string, unknown>, filePath: string, config?: BindingConfigLike | null): void {
+  if (config == null) return;
+  const moduleId = String(entry.module_id ?? '<unknown>');
+  for (const field of ['description', 'documentation'] as const) {
+    const key = `validation.binding.${field}_max_length`;
+    const max = config.get(key);
+    const value = entry[field];
+    if (typeof max !== 'number' || !Number.isInteger(max) || max < 0 || typeof value !== 'string') continue;
+    const length = Array.from(value).length;
+    if (length > max) {
+      throw new BindingFileInvalidError(filePath, `binding '${moduleId}' field '${field}' is ${length} characters, over the ${max} configured by ${key}`);
+    }
+  }
+  const pattern = config.get('validation.binding.tags_pattern');
+  if (typeof pattern === 'string' && pattern && Array.isArray(entry.tags)) {
+    let regex: RegExp;
+    try {
+      regex = new RegExp(pattern);
+    } catch (error) {
+      throw new BindingFileInvalidError(filePath, `validation.binding.tags_pattern ${JSON.stringify(pattern)} does not compile`, { cause: error });
+    }
+    for (const tag of entry.tags) {
+      if (typeof tag === 'string' && !regex.test(tag)) {
+        throw new BindingFileInvalidError(filePath, `binding '${moduleId}' tag ${JSON.stringify(tag)} does not match validation.binding.tags_pattern ${JSON.stringify(pattern)}`);
+      }
+    }
+  }
+  if (config.get('validation.binding.version_require_semver') === true &&
+      typeof entry.version === 'string' && !SEMVER_RE.test(entry.version)) {
+    throw new BindingFileInvalidError(filePath, `binding '${moduleId}' version ${JSON.stringify(entry.version)} is not SemVer, required by validation.binding.version_require_semver`);
+  }
+}
+
+function readReferencedSchemas(reference: unknown, filePath: string, config?: BindingConfigLike | null): Record<string, unknown> {
+  if (typeof reference !== 'string' || reference.trim() === '' ||
+      path.isAbsolute(reference) || path.win32.isAbsolute(reference) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(reference)) {
+    throw new BindingFileInvalidError(filePath, 'schema_ref must be a non-empty relative file path');
+  }
+  const directory = fs.realpathSync.native(path.dirname(filePath));
+  const allowed = [directory];
+  const configured = configuredString(config?.get('schema.root'));
+  const sibling = path.join(path.dirname(directory), 'schemas');
+  const schemas = configured ? config?.resolvePathValue?.(configured) ?? path.resolve(configured) : sibling;
+  if (fs.existsSync(schemas)) {
+    const physical = fs.realpathSync.native(schemas);
+    if (configured || physical === sibling) allowed.push(physical);
+  }
+  let candidate: string;
+  try {
+    candidate = fs.realpathSync.native(`${directory}${path.sep}${reference}`);
+  } catch {
+    throw new BindingFileInvalidError(filePath, 'Schema reference file is not available');
+  }
+  if (!allowed.some((root) => isWithinDirectory(root, candidate))) {
+    throw new BindingFileInvalidError(filePath, 'Schema reference is outside the allowed directories');
+  }
+  let data: unknown;
+  try {
+    data = readBindingYaml(candidate);
+  } catch {
+    throw new BindingFileInvalidError(filePath, 'Schema reference could not be read or parsed as YAML');
+  }
+  if (!isMapping(data)) throw new BindingFileInvalidError(filePath, 'Schema reference must be a mapping');
+  for (const key of ['input_schema', 'output_schema']) {
+    if (key in data && !isMapping(data[key])) {
+      throw new BindingFileInvalidError(filePath, `Schema reference field '${key}' must be a mapping`);
+    }
+  }
+  return data;
+}
+
+type BindingCallable = (inputs: Record<string, unknown>, context: Context) => unknown;
+type BindingResources = NonNullable<ConstructorParameters<typeof FunctionModule>[0]['resources']>;
+
+function buildFunctionModule(
+  mod: ScannedModule, execute: BindingCallable,
+  input: Record<string, unknown>, output: Record<string, unknown>, resources?: BindingResources,
+): FunctionModule {
+  return new FunctionModule({
+    moduleId: mod.moduleId,
+    execute,
+    inputSchema: jsonSchemaToTypeBox(input),
+    outputSchema: jsonSchemaToTypeBox(output),
+    description: mod.description || undefined,
+    documentation: mod.documentation ?? null,
+    tags: mod.tags.length > 0 ? [...mod.tags] : null,
+    version: mod.version,
+    annotations: mod.annotations ?? null,
+    resources,
+    metadata: mod.metadata ?? null,
+    examples: mod.examples.length > 0 ? [...mod.examples] : null,
+    display: mod.display ?? null,
+  });
 }
 
 function isModuleObject(candidate: unknown): candidate is Module {
@@ -222,6 +348,181 @@ function entryKind(full: string, entry: fs.Dirent): 'file' | 'dir' | null {
  * ```
  */
 export class BindingLoader extends BindingParser {
+  private readonly _trustedPackagePrefixes?: readonly string[];
+
+  constructor(options: Pick<RegisterBindingsOptions, 'trustedPackagePrefixes'> = {}) {
+    super();
+    this._trustedPackagePrefixes = options.trustedPackagePrefixes && [...options.trustedPackagePrefixes];
+  }
+
+  /** Load and validate every registration in one declaration before publishing it. */
+  async loadBindings(
+    filePath: string,
+    registry: Registry,
+    config?: BindingConfigLike | null,
+  ): Promise<FunctionModule[]> {
+    let raw: unknown;
+    try {
+      raw = readBindingYaml(filePath);
+    } catch (error) {
+      throw new BindingFileInvalidError(filePath, String(error));
+    }
+    if (!isMapping(raw)) {
+      throw new BindingFileInvalidError(filePath, 'Top-level must be a mapping');
+    }
+    if (!Array.isArray(raw.bindings)) {
+      throw new BindingFileInvalidError(filePath, "Missing or invalid top-level key 'bindings'");
+    }
+    const declarations = raw.bindings.map((entry) => {
+      if (!isMapping(entry)) throw new BindingFileInvalidError(filePath, 'Binding entry must be a mapping');
+      validateBindingLimits(entry, filePath, config);
+      const { auto_schema: autoSchema, schema_ref: schemaRef, resources, ...descriptive } = entry;
+      const modes: string[] = [];
+      if ('auto_schema' in entry) {
+        if (![true, false, 'true', 'permissive', 'strict'].some((value) => value === autoSchema)) {
+          throw new BindingFileInvalidError(filePath, "auto_schema must be true, false, 'true', 'permissive', or 'strict'");
+        }
+        modes.push('auto_schema');
+      }
+      if ('input_schema' in descriptive || 'output_schema' in descriptive) {
+        if (!isMapping(descriptive.input_schema) || !isMapping(descriptive.output_schema)) {
+          throw new BindingFileInvalidError(filePath, 'input_schema and output_schema must be provided as mappings together');
+        }
+        modes.push('input_schema/output_schema');
+      }
+      if ('schema_ref' in entry) modes.push('schema_ref');
+      if (modes.length > 1) throw new BindingSchemaModeConflictError(String(entry.module_id), modes, filePath);
+      if ('display' in entry && !isMapping(entry.display)) {
+        throw new BindingFileInvalidError(filePath, 'display must be a mapping');
+      }
+      if (resources !== undefined && !isMapping(resources)) {
+        throw new BindingFileInvalidError(filePath, 'resources must be a mapping');
+      }
+      return { descriptive, autoSchema, schemaRef, mode: modes[0], resources: resources as BindingResources | undefined };
+    });
+    let scanned: ScannedModule[];
+    try {
+      scanned = parseBindingDocument({ ...raw, bindings: declarations.map((entry) => entry.descriptive) }, {}, filePath);
+    } catch (error) {
+      if (!(error instanceof BindingLoadError)) throw error;
+      throw new BindingFileInvalidError(filePath, error.reason, { cause: error });
+    }
+
+    const prepared: FunctionModule[] = [];
+    for (const [index, mod] of scanned.entries()) {
+      const binding = declarations[index]!;
+      if (binding.autoSchema === false) {
+        throw new BindingSchemaInferenceFailedError(mod.target, mod.moduleId, filePath);
+      }
+      let input = mod.inputSchema;
+      let output = mod.outputSchema;
+      if (binding.mode === 'schema_ref') {
+        const referenced = readReferencedSchemas(binding.schemaRef, filePath, config);
+        input = (referenced.input_schema as Record<string, unknown> | undefined) ?? {};
+        output = (referenced.output_schema as Record<string, unknown> | undefined) ?? {};
+      }
+      const { callable, module, symbol } = await this._resolveRegistrationTarget(mod.target, filePath);
+      if (binding.mode !== 'schema_ref' && binding.mode !== 'input_schema/output_schema') {
+        const inferredInput = module.inputSchema ?? module[`${symbol}InputSchema`];
+        const inferredOutput = module.outputSchema ?? module[`${symbol}OutputSchema`];
+        const isSchema = (value: unknown): value is Record<string, unknown> =>
+          isMapping(value) && (Symbol.for('TypeBox.Kind') in value || 'type' in value || 'properties' in value);
+        if (!isSchema(inferredInput) || !isSchema(inferredOutput)) {
+          throw new BindingSchemaInferenceFailedError(mod.target, mod.moduleId, filePath);
+        }
+        input = inferredInput;
+        output = inferredOutput;
+      }
+      if (binding.autoSchema === 'strict') {
+        assertOpenAiStrictCompatible(input, { moduleId: mod.moduleId, side: 'input', filePath });
+        assertOpenAiStrictCompatible(output, { moduleId: mod.moduleId, side: 'output', filePath });
+        input = toStrictSchema(input);
+        output = toStrictSchema(output);
+      }
+      prepared.push(buildFunctionModule(mod, callable, input, output, binding.resources));
+    }
+    for (const item of prepared) await registry.register(item.moduleId, item);
+    return prepared;
+  }
+
+  /** Scan only the selected directory using values from the supplied host configuration. */
+  async loadBindingDir(
+    directory: string | undefined,
+    registry: Registry,
+    pattern?: string,
+    config?: BindingConfigLike | null,
+  ): Promise<FunctionModule[]> {
+    const configured = configuredString(config?.get('bindings.dir')) ?? './bindings';
+    const selected = directory ?? config?.resolvePathValue?.(configured) ?? configured;
+    if (!fs.statSync(selected, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new BindingFileInvalidError(selected, 'Directory does not exist');
+    }
+    const effectivePattern = pattern ?? configuredString(config?.get('bindings.pattern')) ?? DEFAULT_BINDING_PATTERN;
+    const physical = fs.realpathSync.native(selected);
+    const files = fs.readdirSync(physical, { withFileTypes: true })
+      .filter((entry) => matchesBindingPattern(effectivePattern, entry.name) && entryKind(path.join(physical, entry.name), entry) === 'file')
+      .map((entry) => entry.name).sort();
+    if (files.length > MAX_BINDING_FILES_PER_DIR) {
+      throw new BindingFileInvalidError(selected, `Too many binding files (limit ${MAX_BINDING_FILES_PER_DIR})`);
+    }
+    const modules: FunctionModule[] = [];
+    for (const file of files) modules.push(...await this.loadBindings(path.join(physical, file), registry, config));
+    return modules;
+  }
+
+  /** Resolve a callable from a trusted binding target without registering it. */
+  async resolveTarget(target: string): Promise<BindingCallable> {
+    return (await this._resolveRegistrationTarget(target)).callable;
+  }
+
+  private async _resolveRegistrationTarget(target: string, filePath?: string): Promise<{
+    callable: BindingCallable;
+    module: Record<string, unknown>;
+    symbol: string;
+  }> {
+    if (typeof target !== 'string') throw new BindingInvalidTargetError(String(target));
+    const colon = target.lastIndexOf(':');
+    const rawPath = target.slice(0, colon);
+    const symbol = target.slice(colon + 1);
+    const components = symbol.split('.');
+    const ambiguousSpecifier = rawPath.includes(':') &&
+      !/^node:[a-z][a-z0-9_/-]*$/.test(rawPath) && !path.isAbsolute(rawPath);
+    if (colon < 1 || ambiguousSpecifier || rawPath.split(/[\\/]/).includes('..') ||
+        symbol.includes('/') || symbol.includes('\\') || components.length > 2 || components.some((part) => !part)) {
+      throw new BindingInvalidTargetError(target);
+    }
+    if (this._trustedPackagePrefixes && !this._trustedPackagePrefixes.some((prefix) => rawPath.startsWith(prefix))) {
+      throw new BindingInvalidTargetError(target, 'Target does not match the trusted package prefixes');
+    }
+    const nativePath = rawPath.startsWith('.')
+      ? path.resolve(filePath === undefined ? process.cwd() : path.dirname(filePath), rawPath)
+      : rawPath;
+    let module: Record<string, unknown>;
+    try {
+      module = await import(path.isAbsolute(nativePath) ? pathToFileURL(nativePath).href : nativePath);
+    } catch (cause) {
+      throw new BindingModuleNotFoundError(rawPath, { cause });
+    }
+    const [name, method] = components as [string, string?];
+    let resolved = module[name];
+    if (resolved == null) throw new BindingCallableNotFoundError(rawPath, name);
+    if (method) {
+      if (typeof resolved !== 'function') throw new BindingNotCallableError(target);
+      let instance: Record<string, unknown>;
+      try {
+        instance = new (resolved as new () => Record<string, unknown>)();
+      } catch (cause) {
+        throw new BindingNotCallableError(target, { cause });
+      }
+      const member = instance[method];
+      if (member == null) throw new BindingCallableNotFoundError(rawPath, symbol);
+      if (typeof member !== 'function') throw new BindingNotCallableError(target);
+      resolved = member.bind(instance);
+    }
+    if (typeof resolved !== 'function') throw new BindingNotCallableError(target);
+    return { callable: resolved as BindingCallable, module, symbol };
+  }
+
   /**
    * Load one file, or every file in a directory whose **name** matches
    * `pattern`.
@@ -346,7 +647,7 @@ export class BindingLoader extends BindingParser {
       }
       let raw: unknown;
       try {
-        raw = yaml.load(content);
+        raw = loadYamlParser("apcore-kit/toolkit").load(content);
       } catch (exc) {
         throw new BindingLoadError({
           reason: `failed to parse YAML: ${(exc as Error).message}`,
@@ -501,26 +802,13 @@ export class BindingLoader extends BindingParser {
         throw new BindingNotCallableError(mod.target);
       }
 
-      const fnModule = new FunctionModule({
-        moduleId: mod.moduleId,
-        execute: resolvedTarget as (inputs: Record<string, unknown>, context: Context) => unknown,
-        inputSchema: jsonSchemaToTypeBox(inputJsonSchema),
-        outputSchema: jsonSchemaToTypeBox(outputJsonSchema),
-        description: mod.description,
-        documentation: mod.documentation ?? null,
-        tags: mod.tags.length > 0 ? [...mod.tags] : null,
-        version: mod.version,
-        annotations: mod.annotations ?? null,
-        metadata: mod.metadata ?? null,
-        examples: mod.examples.length > 0 ? [...mod.examples] : null,
-        display: mod.display ?? null,
-      });
+      const fnModule = buildFunctionModule(mod, resolvedTarget as BindingCallable, inputJsonSchema, outputJsonSchema);
       prepared.push([mod.moduleId, fnModule]);
     }
 
     const registered: Module[] = [];
     for (const [moduleId, instance] of prepared) {
-      registry.register(moduleId, instance);
+      await registry.register(moduleId, instance);
       registered.push(instance);
     }
     return registered;

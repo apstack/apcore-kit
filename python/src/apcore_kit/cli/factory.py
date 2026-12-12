@@ -19,8 +19,6 @@ from typing import Any
 import click
 
 from apcore_kit import __version__
-from apcore_kit.toolkit import BindingLoader, DisplayResolver, RegistryWriter
-from apcore_kit.toolkit.convention_scanner import ConventionScanner
 
 from apcore_kit.cli.acl_cmd import register_acl_command
 from apcore_kit.cli.acl_loader import (
@@ -34,7 +32,7 @@ from apcore_kit.cli.acl_loader import (
 )
 from apcore_kit.cli.builtin_group import ApcliGroup
 from apcore_kit.cli.cli import GroupedModuleGroup, set_audit_logger, set_verbose_help
-from apcore_kit.cli.config import ConfigResolver
+from apcore_kit.cli.config import ConfigResolver, register_config_namespace
 from apcore_kit.cli.discovery import (
     register_describe_command,
     register_exec_command,
@@ -44,9 +42,7 @@ from apcore_kit.cli.discovery import (
 from apcore_kit.cli.exit import exit_with
 from apcore_kit.cli.exposure import ExposureFilter
 from apcore_kit.cli.init_cmd import register_init_command
-from apcore_kit.cli.openapi_cmd import register_openapi_command
 from apcore_kit.cli.security.audit import AuditLogger
-from apcore_kit.cli.security.device_login import register_login_command
 from apcore_kit.cli.shell import (
     configure_man_help,
     register_completion_command,
@@ -91,6 +87,7 @@ def create_cli(
     acl: str | Any | None = None,
     *,
     _login_only: bool = False,
+    host_config: bool = True,
     print_result: bool = True,
     on_result: Callable[[Any, str], None] | None = None,
     on_error: Callable[[Any], None] | None = None,
@@ -108,6 +105,10 @@ def create_cli(
     :func:`apcore_kit.cli.cli.build_module_command`.
 
     Args:
+        host_config: Apply standalone defaults and host integrations. Set to
+                     false with an in-memory registry for isolated command
+                     projection and dispatch. Configure authorization and audit
+                     on the supplied executor in that mode.
         extensions_dir: Override for extensions directory.
                         When None, resolves via ConfigResolver (env/file/default).
         prog_name: Name shown in help text and version output.
@@ -191,6 +192,9 @@ def create_cli(
              is an instruction and is always honoured. Also settable from the
              CLI via ``--acl PATH`` (standalone mode only).
     """
+    if not host_config and (registry is None or app is not None or acl is not None or _login_only):
+        raise ValueError("host_config=False requires an injected registry and executor-owned governance")
+
     if app is not None and (registry is not None or executor is not None):
         raise ValueError("app is mutually exclusive with registry/executor")
 
@@ -218,30 +222,41 @@ def create_cli(
     if prog_name is None:
         prog_name = os.path.basename(sys.argv[0]) or "apcore-cli"
 
-    # Pre-parse --all-options before Click runs so build_module_command knows
-    # whether to hide built-in options.
-    verbose = _has_all_options_flag()
-    set_verbose_help(verbose)
+    if host_config:
+        # Pre-parse --all-options before Click runs so build_module_command knows
+        # whether to hide built-in options.
+        verbose = _has_all_options_flag()
+        set_verbose_help(verbose)
 
-    # Resolve CLI log level (3-tier precedence, evaluated before Click runs):
-    #   APCORE_CLI_LOGGING_LEVEL (CLI-specific) > APCORE_LOGGING_LEVEL (global) > WARNING
-    # The --log-level flag (parsed later) can further override at runtime.
-    _cli_level_str = os.environ.get("APCORE_CLI_LOGGING_LEVEL", "").upper()
-    _global_level_str = os.environ.get("APCORE_LOGGING_LEVEL", "").upper()
-    _active_level_str = _cli_level_str or _global_level_str
-    _default_level = getattr(logging, _active_level_str, logging.WARNING) if _active_level_str else logging.WARNING
-    logging.basicConfig(level=_default_level, format="%(levelname)s: %(message)s")
-    # basicConfig is a no-op if handlers already exist; always set the root level explicitly.
-    logging.getLogger().setLevel(_default_level)
-    # Silence noisy upstream apcore loggers unless the user requests verbose output.
-    # Always set explicitly so the level is deterministic regardless of prior state.
-    apcore_level = _default_level if _default_level <= logging.INFO else logging.ERROR
-    logging.getLogger("apcore").setLevel(apcore_level)
+        # Resolve CLI log level (3-tier precedence, evaluated before Click runs):
+        #   APCORE_CLI_LOGGING_LEVEL (CLI-specific) > APCORE_LOGGING_LEVEL (global) > WARNING
+        # The --log-level flag (parsed later) can further override at runtime.
+        _cli_level_str = os.environ.get("APCORE_CLI_LOGGING_LEVEL", "").upper()
+        _global_level_str = os.environ.get("APCORE_LOGGING_LEVEL", "").upper()
+        _active_level_str = _cli_level_str or _global_level_str
+        _default_level = getattr(logging, _active_level_str, logging.WARNING) if _active_level_str else logging.WARNING
+        logging.basicConfig(level=_default_level, format="%(levelname)s: %(message)s")
+        # basicConfig is a no-op if handlers already exist; always set the root level explicitly.
+        logging.getLogger().setLevel(_default_level)
+        # Silence noisy upstream apcore loggers unless the user requests verbose output.
+        # Always set explicitly so the level is deterministic regardless of prior state.
+        apcore_level = _default_level if _default_level <= logging.INFO else logging.ERROR
+        logging.getLogger("apcore").setLevel(apcore_level)
 
-    config = ConfigResolver()
+    config = None
+    if host_config:
+        from apcore_kit.config.errors import ConfigNamespaceDuplicateError
+
+        try:
+            register_config_namespace()
+        except ConfigNamespaceDuplicateError:
+            pass
+        config = ConfigResolver()
 
     if extensions_dir is not None:
         ext_dir = extensions_dir
+    elif config is None:
+        ext_dir = None
     else:
         ext_dir = config.resolve(
             "extensions.root",
@@ -249,10 +264,12 @@ def create_cli(
             env_var="APCORE_EXTENSIONS_ROOT",
         )
 
-    help_text_max_length = config.resolve(
-        "cli.help_text_max_length",
-        env_var="APCORE_CLI_HELP_TEXT_MAX_LENGTH",
-    )
+    help_text_max_length = None
+    if config is not None:
+        help_text_max_length = config.resolve(
+            "cli.help_text_max_length",
+            env_var="APCORE_CLI_HELP_TEXT_MAX_LENGTH",
+        )
     try:
         help_text_max_length = int(help_text_max_length)
     except (TypeError, ValueError):
@@ -269,19 +286,7 @@ def create_cli(
         _skip_discovery = (app is None) or _app_registry_has_modules
 
         if _skip_discovery:
-            # Skip filesystem discovery entirely.
-            try:
-                from apcore.executor import Executor as _Executor
-
-                if executor is None:
-                    executor = _Executor(registry)
-                logger.info("Using pre-populated registry (%d modules).", len(list(registry.list())))
-            except Exception as e:
-                click.echo(
-                    f"Error: Failed to initialize executor from provided registry: {e}",
-                    err=True,
-                )
-                exit_with(EXIT_CONFIG_NOT_FOUND)
+            logger.info("Using pre-populated registry (%d modules).", len(list(registry.list())))
         else:
             # app= was provided but registry is empty — run discovery into app.registry.
             ext_dir_missing = not os.path.exists(ext_dir)
@@ -303,20 +308,14 @@ def create_cli(
                 exit_with(EXIT_CONFIG_NOT_FOUND)
 
             try:
+                from apcore_kit.toolkit import DefaultDiscoverer
+
                 logger.debug("Loading extensions from %s (into app.registry)", ext_dir)
-                count = registry.discover()
+                count = DefaultDiscoverer([ext_dir]).register_into(registry)
                 logger.info("Initialized apcore-cli with %d modules (via app.registry).", count)
             except Exception as e:
                 logger.warning("Discovery failed: %s", e)
 
-            try:
-                from apcore.executor import Executor as _Executor
-
-                if executor is None:
-                    executor = _Executor(registry)
-            except Exception as e:
-                click.echo(f"Error: Failed to initialize executor from app.registry: {e}", err=True)
-                exit_with(EXIT_CONFIG_NOT_FOUND)
     else:
         # Standard path: discover modules from filesystem.
         ext_dir_missing = not os.path.exists(ext_dir)
@@ -337,7 +336,6 @@ def create_cli(
             exit_with(EXIT_CONFIG_NOT_FOUND)
 
         try:
-            from apcore.executor import Executor as _Executor
             from apcore_kit.toolkit import create_discovery_registry
 
             registry = create_discovery_registry([ext_dir])
@@ -362,62 +360,84 @@ def create_cli(
                 allowed_prefixes=allowed_prefixes,
             )
 
-            executor = _Executor(registry)
         except Exception as e:
             click.echo(f"Error: Failed to initialize registry: {e}", err=True)
             exit_with(EXIT_CONFIG_NOT_FOUND)
 
-    # Initialize audit logger
-    try:
-        audit_logger = AuditLogger()
+    # The CLI owns governance only for executors it assembles.
+    from apcore.audit import NoopAuditSink
+    from apcore.authorizer import AllowAllAuthorizer
+    from apcore.executor import Executor
+    from apcore_kit.cli.approval import CliApprovalHandler, bind_sandbox_acl
+
+    audit_logger = None
+    if host_config:
+        try:
+            audit_logger = AuditLogger()
+        except Exception as e:
+            logger.warning("Failed to initialize audit logger: %s", e)
         set_audit_logger(audit_logger)
-    except Exception as e:
-        logger.warning("Failed to initialize audit logger: %s", e)
 
-    # Wire CliApprovalHandler to Executor (FE-11 §3.5)
+    raw_approval_timeout = (
+        config.resolve("cli.approval_timeout", env_var="APCORE_CLI_APPROVAL_TIMEOUT") if config is not None else None
+    )
     try:
-        import contextlib
+        approval_timeout = int(raw_approval_timeout) if raw_approval_timeout is not None else None
+    except (TypeError, ValueError):
+        approval_timeout = None
+    handler = CliApprovalHandler(timeout=approval_timeout)
+    resolved_acl, acl_source = (None, None)
+    if config is not None:
+        resolved_acl, acl_source = _resolve_cli_acl(config, acl, executor_injected=executor_injected)
+        set_cli_acl(None)
 
-        from apcore_kit.cli.approval import CliApprovalHandler
+    if not executor_injected:
+        authorizer = AllowAllAuthorizer()
+        if resolved_acl is not None:
+            from apcore_kit.config import ACLAuthorizer
 
-        approval_timeout = 60
-        with contextlib.suppress(TypeError, ValueError):
-            approval_timeout = int(config.resolve("cli.approval_timeout", env_var="APCORE_CLI_APPROVAL_TIMEOUT") or 60)
-        handler = CliApprovalHandler(auto_approve=False, timeout=approval_timeout)
+            authorizer = ACLAuthorizer(resolved_acl)
+        try:
+            audit_sink = audit_logger.governed_sink() if audit_logger is not None else None
+            if not host_config:
+                audit_sink = NoopAuditSink()
+            executor = Executor(
+                registry,
+                governed=True,
+                authorizer=authorizer,
+                governed_approval_handler=handler,
+                audit_sink=audit_sink,
+            )
+        except Exception as e:
+            click.echo(f"Error: Failed to initialize governed executor: {e}", err=True)
+            exit_with(EXIT_CONFIG_NOT_FOUND)
+        if host_config:
+            set_cli_acl(resolved_acl)
+            bind_sandbox_acl(executor, resolved_acl)
+    elif getattr(executor, "is_governed", None) is True:
+        if resolved_acl is not None:
+            # Governance is already installed on the supplied executor. The
+            # resolved ACL is retained for `acl` subcommands and the sandbox
+            # parent-side gate; it is never re-attached.
+            set_cli_acl(resolved_acl)
+            bind_sandbox_acl(executor, resolved_acl)
+    elif host_config:
+        # Preserve the bridge for explicitly supplied legacy executors.
         if hasattr(executor, "set_approval_handler"):
-            executor.set_approval_handler(handler)
-            logger.debug("CliApprovalHandler wired to Executor (timeout=%ds).", approval_timeout)
-    except Exception as e:
-        # Surface at WARNING so a misconfigured apcore runtime (e.g., signature
-        # drift in set_approval_handler) doesn't silently skip the gate — modules
-        # with requires_approval=True would otherwise execute with no prompt.
-        logger.warning("Failed to wire CliApprovalHandler: %s", e)
-
-    # Attach an ACL to the Executor (FE-14 §4.2). Enforcement-only-when-
-    # configured: a missing `acl.root` attaches nothing and changes no
-    # behaviour, preserving apcore's `ACL.discover` invariant that a missing
-    # path MUST NOT synthesize an empty default-deny ACL.
-    resolved_acl, acl_source = _resolve_cli_acl(config, acl, executor_injected=executor_injected)
-    set_cli_acl(None)
-    if resolved_acl is not None:
-        if executor is not None and hasattr(executor, "set_acl"):
             try:
-                executor.set_acl(resolved_acl)
-                # Also held process-wide: §4.10's gate for execution paths
-                # that never reach this Executor (notably `--sandbox`) has to
-                # reach an access decision in the parent.
-                set_cli_acl(resolved_acl)
-                logger.debug("ACL attached to Executor from %s.", acl_source or "<caller-supplied>")
+                executor.set_approval_handler(handler)
             except Exception as e:
-                logger.warning("Failed to attach ACL to Executor: %s", e)
-        else:
-            logger.warning("An ACL was resolved but the Executor does not support set_acl(); not attached.")
+                logger.warning("Failed to wire CliApprovalHandler: %s", e)
+        if resolved_acl is not None:
+            raise ValueError("Configure the Authorizer on the supplied Executor")
 
     # Build exposure filter (FE-12)
     if isinstance(expose, ExposureFilter):
         exposure_filter = expose
     elif isinstance(expose, dict):
         exposure_filter = ExposureFilter.from_config({"expose": expose})
+    elif config is None:
+        exposure_filter = ExposureFilter()
     else:
         expose_mode = config.resolve("expose.mode", env_var="APCORE_CLI_EXPOSE_MODE")
         expose_include = config.resolve("expose.include")
@@ -457,6 +477,12 @@ def create_cli(
                 registry_injected=registry_injected,
                 name=builtin_group_name,
             )
+        elif apcli is None and config is None:
+            apcli_cfg = ApcliGroup.from_cli_config(
+                {"disable_env": True},
+                registry_injected=registry_injected,
+                name=builtin_group_name,
+            )
         elif apcli is None:
             yaml_val = config.resolve_object("apcli")
             apcli_cfg = ApcliGroup.from_yaml(
@@ -492,6 +518,7 @@ def create_cli(
         exit=exit,
         error_stream=error_stream,
         extra_input=extra_input,
+        host_config=host_config,
         name=prog_name,
         help=_resolved_help,
     )
@@ -655,6 +682,7 @@ def create_cli(
         exit=exit,
         error_stream=error_stream,
         extra_input=extra_input,
+        host_config=host_config,
     )
 
     # Root-level --help --man support (stays at root per spec §4.1).
@@ -717,6 +745,9 @@ def _apply_toolkit_integration(
     """
     if commands_dir is None and binding_path is None:
         return
+
+    from apcore_kit.toolkit import BindingLoader, DisplayResolver, RegistryWriter
+    from apcore_kit.toolkit.convention_scanner import ConventionScanner
 
     scanned: list[Any] = []
 
@@ -785,7 +816,8 @@ def _resolve_cli_acl(
     invalid: the ACL could not be *read*, which is a configuration fault, not
     a denial, so ``77`` stays reserved for an actual access decision.
     """
-    from apcore.errors import ACLRuleError, ConfigNotFoundError
+    from apcore_kit.config.errors import ConfigNotFoundError
+    from apcore_kit.config.errors import ACLRuleError
 
     # A pre-built ACL instance is an instruction: attach it verbatim. This is
     # ahead of the §4.8 audit wiring on purpose — an embedder-supplied ACL is
@@ -831,6 +863,7 @@ def _register_apcli_subcommands(
     acl: Any | None = None,
     acl_source: str | None = None,
     *,
+    host_config: bool = True,
     print_result: bool = True,
     on_result: Callable[[Any, str], None] | None = None,
     on_error: Callable[[Any], None] | None = None,
@@ -852,7 +885,12 @@ def _register_apcli_subcommands(
     # carries `system.*` modules. Outside standalone+system-modules deploys,
     # invoking the subcommands would error at runtime with an opaque message;
     # probing here keeps `<cli> apcli --help` lean in the common case.
-    system_available = executor is not None and _system_modules_available(executor)
+    if not host_config:
+        system_available = False
+    elif getattr(executor, "is_governed", None) is True:
+        system_available = registry.has("system.health.summary")
+    else:
+        system_available = executor is not None and _system_modules_available(executor)
 
     register_exec = partial(
         register_exec_command,
@@ -866,6 +904,7 @@ def _register_apcli_subcommands(
         exit=exit,
         error_stream=error_stream,
         extra_input=extra_input,
+        host_config=host_config,
     )
 
     # Each entry: (name, requires_executor, callable that registers the
@@ -874,8 +913,8 @@ def _register_apcli_subcommands(
         ("list", False, lambda: register_list_command(apcli_group, registry, exposure_filter)),
         ("describe", False, lambda: register_describe_command(apcli_group, registry)),
         ("exec", True, register_exec),
-        ("validate", True, lambda: register_validate_command(apcli_group, registry, executor)),
-        ("init", False, lambda: register_init_command(apcli_group)),
+        ("validate", True, lambda: register_validate_command(apcli_group, registry, executor, host_config=host_config)),
+        ("init", False, lambda: register_init_command(apcli_group) if host_config else None),
         ("health", True, lambda: register_health_command(apcli_group, executor) if system_available else None),
         ("usage", True, lambda: register_usage_command(apcli_group, executor) if system_available else None),
         ("enable", True, lambda: register_enable_command(apcli_group, executor) if system_available else None),
@@ -888,10 +927,15 @@ def _register_apcli_subcommands(
         # group requires an executor even though `list` / `check` / `validate`
         # only read the ACL itself.
         ("acl", True, lambda: register_acl_command(apcli_group, executor, acl, acl_source)),
-        # FE-15a registers nothing and needs neither registry nor executor.
-        ("openapi", False, lambda: register_openapi_command(apcli_group)),
-        ("login", False, lambda: register_login_command(apcli_group)),
     ]
+    if host_config:
+        from apcore_kit.cli.openapi_cmd import register_openapi_command
+        from apcore_kit.cli.security.device_login import register_login_command
+
+        registrars.extend([
+            ("openapi", False, lambda: register_openapi_command(apcli_group)),
+            ("login", False, lambda: register_login_command(apcli_group)),
+        ])
 
     mode = apcli_cfg.resolve_visibility()
     for name, requires_executor, registrar in registrars:

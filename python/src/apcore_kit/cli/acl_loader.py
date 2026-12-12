@@ -357,12 +357,13 @@ def build_context(
         return None
 
     from apcore import Context as _Context
-    from apcore.context import GovernanceProjection
 
     context = _Context.create(identity=identity)
     if depth is not None:
         context.call_chain = [f"@synthetic.{index}" for index in range(depth)]
     if arguments is not None:
+        from apcore_kit.config.governance_projection import GovernanceProjection
+
         context.governance_projection = GovernanceProjection.of(arguments)
     return context
 
@@ -422,12 +423,12 @@ def delegated_context(
     it as a side effect.
     """
     from apcore import Context as _Context
-    from apcore.context import GovernanceProjection
+    from apcore_kit.config.governance_projection import GovernanceProjection
 
     resolved = _Context.create(identity=getattr(context, "identity", None))
     if context is not None:
         resolved.call_chain = list(getattr(context, "call_chain", None) or [])
-    resolved.governance_projection = GovernanceProjection.of(arguments if isinstance(arguments, dict) else {})
+    resolved.governance_projection = GovernanceProjection.of(arguments)
     return resolved
 
 

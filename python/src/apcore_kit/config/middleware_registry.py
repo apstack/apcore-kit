@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from apcore.errors import ConfigError
+from apcore_kit.config.errors import ConfigError
 from apcore.middleware.base import Middleware
 
 __all__ = ["MiddlewareFactory", "MiddlewareFactoryRegistry"]

@@ -8,7 +8,8 @@
 
 #![allow(clippy::result_large_err)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use apcore::errors::{ErrorCode, ModuleError};
@@ -105,22 +106,7 @@ fn read_schema_file(path: &Path) -> Result<Value, ModuleError> {
                     "Schema version must be a string",
                 )
             })?;
-            let major = declared
-                .split('.')
-                .next()
-                .and_then(|s| s.parse::<u64>().ok())
-                .ok_or_else(|| {
-                    ModuleError::new(
-                        ErrorCode::VersionIncompatible,
-                        format!("Invalid schema version '{declared}'"),
-                    )
-                })?;
-            if major > 1 {
-                return Err(ModuleError::new(
-                    ErrorCode::VersionIncompatible,
-                    format!("Unsupported schema major version '{declared}'"),
-                ));
-            }
+            crate::config::config::negotiate_document_version(declared)?;
         }
     }
     Ok(value)
@@ -202,8 +188,16 @@ impl FileRefResolver {
     /// handed to Core's [`InMemoryRefResolver`] for expansion, cycle detection,
     /// and depth enforcement.
     pub fn resolve(&self, schema: &Value) -> Result<Value, ModuleError> {
+        self.resolve_document(schema, false)
+    }
+
+    fn resolve_document(
+        &self,
+        schema: &Value,
+        uses_schema_fields: bool,
+    ) -> Result<Value, ModuleError> {
         let mut docs = self.documents.clone();
-        let mut loaded_files: HashSet<PathBuf> = HashSet::new();
+        let mut pending_files = Vec::new();
 
         let physical_root = self
             .schemas_dir
@@ -223,7 +217,7 @@ impl FileRefResolver {
             .and_then(|f| f.canonicalize().ok().or_else(|| Some(f.clone())));
 
         if let Some(ref rf) = root_file {
-            loaded_files.insert(rf.clone());
+            docs.insert(rf.to_string_lossy().into_owned(), schema.clone());
         }
 
         let rewritten_root = self.preload_and_rewrite(
@@ -231,17 +225,49 @@ impl FileRefResolver {
             root_file.as_deref(),
             physical_root.as_deref(),
             &mut docs,
-            &mut loaded_files,
+            &mut pending_files,
         )?;
 
         if let Some(ref rf) = root_file {
             let root_key = rf.to_string_lossy().into_owned();
-            docs.entry(root_key)
-                .or_insert_with(|| rewritten_root.clone());
+            docs.insert(root_key, rewritten_root.clone());
+        }
+
+        // Walk the file graph with an explicit worklist. A long chain of file
+        // references must reach Core's depth check without consuming the host call stack.
+        while let Some(file) = pending_files.pop() {
+            let key = file.to_string_lossy().into_owned();
+            let document = docs[&key].clone();
+            let rewritten = self.preload_and_rewrite(
+                &document,
+                Some(&file),
+                physical_root.as_deref(),
+                &mut docs,
+                &mut pending_files,
+            )?;
+            docs.insert(key, rewritten);
         }
 
         let core_resolver = InMemoryRefResolver::new(docs, self.max_depth);
-        core_resolver.resolve(&rewritten_root)
+        match core_resolver.resolve(&rewritten_root) {
+            Err(error) if uses_schema_fields && error.code == ErrorCode::SchemaNotFound => {
+                let Some(fields) = rewritten_root.as_object() else {
+                    return Err(error);
+                };
+                if !fields.keys().any(|key| is_schema_field(key)) {
+                    return Err(error);
+                }
+                let mut resolved = Map::with_capacity(fields.len());
+                for (key, value) in fields {
+                    let fallback = is_schema_field(key).then_some(value);
+                    let node =
+                        core_resolver.resolve_in_document(value, &rewritten_root, fallback)?;
+                    resolved.insert(key.clone(), node);
+                }
+                Ok(Value::Object(resolved))
+            }
+            result => result,
+        }
     }
 
     fn preload_and_rewrite(
@@ -250,7 +276,7 @@ impl FileRefResolver {
         current_file: Option<&Path>,
         physical_root: Option<&Path>,
         docs: &mut HashMap<String, Value>,
-        loaded_files: &mut HashSet<PathBuf>,
+        pending_files: &mut Vec<PathBuf>,
     ) -> Result<Value, ModuleError> {
         match node {
             Value::Object(map) => {
@@ -263,7 +289,7 @@ impl FileRefResolver {
                                 current_file,
                                 physical_root,
                                 docs,
-                                loaded_files,
+                                pending_files,
                             )?;
                             out.insert(k.clone(), Value::String(rewritten));
                             continue;
@@ -276,7 +302,7 @@ impl FileRefResolver {
                             current_file,
                             physical_root,
                             docs,
-                            loaded_files,
+                            pending_files,
                         )?,
                     );
                 }
@@ -290,7 +316,7 @@ impl FileRefResolver {
                         current_file,
                         physical_root,
                         docs,
-                        loaded_files,
+                        pending_files,
                     )?);
                 }
                 Ok(Value::Array(out))
@@ -305,7 +331,7 @@ impl FileRefResolver {
         current_file: Option<&Path>,
         physical_root: Option<&Path>,
         docs: &mut HashMap<String, Value>,
-        loaded_files: &mut HashSet<PathBuf>,
+        pending_files: &mut Vec<PathBuf>,
     ) -> Result<String, ModuleError> {
         let (doc_part, pointer) = match ref_str.split_once('#') {
             Some((d, p)) => (d, Some(p)),
@@ -330,11 +356,11 @@ impl FileRefResolver {
             ));
         };
 
-        let (target_file, effective_pointer) =
+        let (target_file, mut effective_pointer) =
             if let Some(rest) = doc_part.strip_prefix(CANONICAL_SCHEME) {
                 // Canonical form: `apcore://common.types.error/ErrorDetail`
                 let (mod_id, def_pointer) = match rest.split_once('/') {
-                    Some((m, def)) if !def.is_empty() => (m, format!("/$defs/{def}")),
+                    Some((m, def)) if !def.is_empty() => (m, format!("/{def}")),
                     _ => (rest, String::new()),
                 };
                 if !is_valid_canonical_module_id(mod_id) {
@@ -368,24 +394,42 @@ impl FileRefResolver {
             };
 
         let doc_key = target_file.to_string_lossy().into_owned();
-        if loaded_files.insert(target_file.clone()) {
-            let raw_doc = read_schema_file(&target_file)?;
-            let rewritten_doc = self.preload_and_rewrite(
-                &raw_doc,
-                Some(&target_file),
-                Some(root),
-                docs,
-                loaded_files,
-            )?;
-            docs.insert(doc_key.clone(), rewritten_doc);
-        }
+        let target = match docs.entry(doc_key.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let raw_doc = read_schema_file(&target_file)?;
+                pending_files.push(target_file);
+                entry.insert(raw_doc)
+            }
+        };
 
+        if !effective_pointer.is_empty() && target.pointer(&effective_pointer).is_none() {
+            for container in ["/definitions", "/$defs"] {
+                let candidate = format!("{container}{effective_pointer}");
+                if target.pointer(&candidate).is_some() {
+                    effective_pointer = candidate;
+                    break;
+                }
+            }
+        }
         if effective_pointer.is_empty() {
             Ok(doc_key)
         } else {
             Ok(format!("{doc_key}#{effective_pointer}"))
         }
     }
+}
+
+fn is_schema_field(key: &str) -> bool {
+    matches!(
+        key,
+        "input_schema"
+            | "output_schema"
+            | "error_schema"
+            | "inputSchema"
+            | "outputSchema"
+            | "errorSchema"
+    )
 }
 
 fn resolve_candidate_with_suffixes(
@@ -515,7 +559,8 @@ impl SchemaLoader {
         schema: &Value,
         current_file: Option<&Path>,
     ) -> Result<Value, ModuleError> {
-        self.build_resolver(current_file).resolve(schema)
+        self.build_resolver(current_file)
+            .resolve_document(schema, true)
     }
 
     /// Load a schema definition for `module_id` from memory or `<schemas_dir>/<module_id>.schema.{yaml,yml,json}`.

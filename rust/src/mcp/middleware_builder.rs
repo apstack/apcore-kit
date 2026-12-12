@@ -26,13 +26,12 @@
 // corresponding constructor. Unknown `type` returns an error so misconfiguration
 // fails loudly at startup.
 
-use apcore::{
-    ErrorHistory, ErrorHistoryMiddleware, LoggingMiddleware, Middleware, RetryConfig,
-    RetryMiddleware,
-};
+use apcore::perception::{ErrorHistory, ErrorHistoryPerceptionMiddleware};
+use apcore::Middleware;
 use serde_json::Value;
 
 use crate::mcp::apcore_mcp::APCoreMCPError;
+use crate::runtime::{LoggingMiddleware, RetryConfig, RetryMiddleware};
 
 /// Construct apcore middleware instances from a Config Bus value.
 ///
@@ -66,29 +65,14 @@ pub fn build_middleware_from_config(
 
         let mw: Box<dyn Middleware> = match mw_type.as_str() {
             "retry" => {
-                // Build a RetryConfig from the entry, stripping the `type` key.
-                let mut kwargs = obj.clone();
-                kwargs.remove("type");
-                let cfg: RetryConfig = if kwargs.is_empty() {
-                    RetryConfig::default()
-                } else {
-                    // `max_retries` is required by the struct; fall back to default if missing.
-                    if !kwargs.contains_key("max_retries") {
-                        kwargs.insert(
-                            "max_retries".to_string(),
-                            Value::from(RetryConfig::default().max_retries),
-                        );
-                    }
-                    serde_json::from_value(Value::Object(kwargs)).map_err(|e| {
-                        APCoreMCPError::Config(format!(
-                            "mcp.middleware[{idx}] (retry) invalid config: {e}"
-                        ))
-                    })?
-                };
-                Box::new(RetryMiddleware::new(cfg))
+                let cfg: RetryConfig = serde_json::from_value(entry.clone()).map_err(|e| {
+                    APCoreMCPError::Config(format!(
+                        "mcp.middleware[{idx}] (retry) invalid config: {e}"
+                    ))
+                })?;
+                Box::new(RetryMiddleware::new(cfg, 100))
             }
             "logging" => {
-                // LoggingMiddleware::new(log_inputs, log_outputs, log_errors)
                 let log_inputs = obj
                     .get("log_inputs")
                     .and_then(Value::as_bool)
@@ -117,7 +101,12 @@ pub fn build_middleware_from_config(
                         extra.join(", ")
                     )));
                 }
-                Box::new(LoggingMiddleware::new(log_inputs, log_outputs, log_errors))
+                Box::new(LoggingMiddleware::with_options(
+                    700,
+                    log_inputs,
+                    log_outputs,
+                    log_errors,
+                ))
             }
             "error_history" => {
                 let max_per = obj
@@ -144,13 +133,12 @@ pub fn build_middleware_from_config(
                         extra.join(", ")
                     )));
                 }
-                let history = match (max_per, max_total) {
-                    (Some(p), Some(t)) => ErrorHistory::with_limits(p, t),
-                    (Some(p), None) => ErrorHistory::new(p),
-                    (None, Some(t)) => ErrorHistory::with_limits(50, t),
-                    (None, None) => ErrorHistory::new(50),
-                };
-                Box::new(ErrorHistoryMiddleware::new(history))
+                let history = ErrorHistory::with_limits(
+                    max_total.unwrap_or(1000),
+                    max_per.unwrap_or(50),
+                    None,
+                );
+                Box::new(ErrorHistoryPerceptionMiddleware::new(std::sync::Arc::new(history)))
             }
             other => {
                 return Err(APCoreMCPError::Config(format!(
@@ -197,6 +185,43 @@ mod tests {
         let mws = build_middleware_from_config(Some(&entries)).unwrap();
         assert_eq!(mws.len(), 1);
         assert_eq!(mws[0].name(), "retry");
+    }
+
+    #[tokio::test]
+    async fn config_retry_requires_confirmed_non_execution() {
+        use apcore::middleware::OnErrorOutcome;
+        use apcore::{Context, ErrorCode, ModuleError};
+
+        let entries = json!([{"type": "retry", "base_delay_ms": 0, "max_retries": 1}]);
+        let middleware = build_middleware_from_config(Some(&entries))
+            .unwrap()
+            .remove(0);
+        let context = Context::anonymous();
+        let mut error =
+            ModuleError::new(ErrorCode::ModuleExecuteError, "transient").with_retryable(true);
+        let inputs = json!({"amount": 1});
+
+        assert!(middleware
+            .on_error_outcome("test.operation", inputs.clone(), &error, &context)
+            .await
+            .unwrap()
+            .is_none());
+
+        error
+            .details
+            .insert("execution_state".into(), json!("not_executed"));
+        assert!(matches!(
+            middleware
+                .on_error_outcome("test.operation", inputs.clone(), &error, &context)
+                .await
+                .unwrap(),
+            Some(OnErrorOutcome::Retry(_))
+        ));
+        assert!(middleware
+            .on_error_outcome("test.operation", inputs, &error, &context)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[test]

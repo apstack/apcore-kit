@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ACL, createAnnotations, createIdentity, Executor, Registry } from "apcore-js";
+import { createAnnotations, createIdentity, Executor, Registry } from "apcore-js";
+import { ACL } from "apcore-kit/config";
 import { expect, it, vi } from "vitest";
 
 import { asyncServe } from "../../../src/mcp/index.js";

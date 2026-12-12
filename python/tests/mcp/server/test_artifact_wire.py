@@ -8,8 +8,8 @@ import json
 import httpx
 import pytest
 from apcore import Executor, Identity, Registry
-from apcore import ACL, ACLRule
-from apcore.middleware import Middleware
+from apcore.audit import InMemoryAuditSink
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
 from apcore_kit.mcp import APCoreMCP, MCPArtifactStore
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession
@@ -46,11 +46,7 @@ async def test_tool_link_and_binary_read_require_the_registered_authority(artifa
             }
 
         async def execute(self, _inputs, _context):
-            return {"artifact": artifact_id if artifact_mode == "legacy" else reference}
-
-    class DowngradeArtifact(Middleware):
-        def after(self, _module_id, _inputs, output, _context):
-            output["artifact"] = artifact_id
+            return {"artifact": artifact_id if artifact_mode in ("legacy", "downgrade") else reference}
 
     registry = Registry()
     registry.register("media.preview", Preview())
@@ -58,9 +54,7 @@ async def test_tool_link_and_binary_read_require_the_registered_authority(artifa
         [ACLRule(callers=["@external"], targets=["media.preview"], effect="allow", conditions={"scopes": ["render"]})],
         default_effect="deny",
     )
-    executor = Executor(registry, acl=acl)
-    if downgrade_artifact:
-        executor.use(DowngradeArtifact())
+    executor = Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     mcp = APCoreMCP(executor, authenticator=Authenticator(), artifact_store=store, async_tasks=False)
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
@@ -71,13 +65,17 @@ async def test_tool_link_and_binary_read_require_the_registered_authority(artifa
         await guest_session.initialize()
         call = {"name": "media.preview", "arguments": {}}
         result = await owner_session.request("tools/call", call)
+        if downgrade_artifact:
+            assert result["isError"]
+            assert [item["type"] for item in result["content"]] == ["text"]
+            assert "Schema validation failed" in result["content"][0]["text"]
+            assert "/artifact" in result["content"][0]["text"]
+            assert artifact_id not in json.dumps(result)
+            return
         assert not result["isError"]
         expected = {"artifact": reference if artifact_mode == "reference" else artifact_id}
         assert result["structuredContent"] == expected
         assert json.loads(result["content"][0]["text"]) == expected
-        if downgrade_artifact:
-            assert [item["type"] for item in result["content"]] == ["text"]
-            return
         link = result["content"][1]
         assert link["type"] == "resource_link"
         assert link["name"] == "preview.png"

@@ -1,16 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CancelToken,
-  CircuitBreakerOpenError,
   Context,
   ErrorCodeRegistry,
   FakeClock,
   ModuleError,
   Registry,
-} from "apcore-js";
+} from 'apcore-js';
+import { CircuitBreakerOpenError } from '../../src/runtime/errors.js';
 import {
   AsyncTaskManager,
   CTX_CIRCUIT_STATE,
@@ -153,6 +153,99 @@ describe("apcore-kit/runtime host layer", () => {
     }
   });
 
+  it("loads and resumes the exact replacement slot before publishing it", async () => {
+    const registry = new Registry();
+    const state = { progress: 42 };
+    const trace: string[] = [];
+    const retiring = {
+      ...makeSimpleModule("v1"),
+      onDrain: (context: { reasonKind: string }) => { trace.push(context.reasonKind); },
+      onDrainAborted: () => {},
+      onSuspend: () => { trace.push("suspend"); return state; },
+      onUnload: () => { trace.push("old-unload"); },
+    };
+    await registry.registerVersionSlot("demo.mod", retiring, "1.0.0");
+    await registry.registerVersionSlot("demo.mod", makeSimpleModule("unrelated"), "2.0.0");
+    const handle = registry.currentGenerationHandle("demo.mod", "1.0.0");
+    const candidate = {
+      ...makeSimpleModule("replacement"),
+      onLoad: () => { trace.push("load"); },
+      onResume: async (snapshot: typeof state) => {
+        await Promise.resolve();
+        expect(snapshot).toEqual(state);
+        snapshot.progress++;
+        expect(registry.resolveSlotSnapshot("demo.mod", "1.0.0").module).toBe(retiring);
+        expect(registry.admissionsOpen(handle)).toBe(false);
+        trace.push("resume");
+      },
+    };
+    const reloader = new ManagedReloader(registry, (_moduleId, slot) => {
+      expect(slot).toBe("1.0.0");
+      return candidate;
+    });
+
+    await expect(reloader.reload("demo.mod", { versionSlot: "1.0.0" })).resolves.toMatchObject({ outcome: "reloaded" });
+    expect(trace).toEqual(["reload", "suspend", "load", "resume", "old-unload"]);
+    expect(state.progress).toBe(42);
+    expect(registry.resolveSlotSnapshot("demo.mod", "1.0.0").module).toBe(candidate);
+    expect(registry.resolveSlotSnapshot("demo.mod", "2.0.0").module).toMatchObject({ value: "unrelated" });
+  });
+
+  it.each([false, true])("compensates a failed resume before returning, with recovery failure %s", async (recoveryFails) => {
+    const registry = new Registry();
+    const trace: string[] = [];
+    const old = {
+      ...makeSimpleModule("v1"),
+      onSuspend: () => ({ state: 1 }),
+      onDrainAborted: (context: { abortReason: string }) => {
+        trace.push(context.abortReason);
+        if (recoveryFails) throw new Error("readiness recovery failed");
+      },
+      onUnload: () => { trace.push("old-unload"); },
+    };
+    await registry.register("demo.mod", old);
+    const initial = registry.currentGenerationHandle("demo.mod");
+    const reloader = new ManagedReloader(registry, () => ({
+      ...makeSimpleModule("v2"),
+      onResume: () => { throw new Error("candidate resume failed"); },
+      onUnload: () => { trace.push("candidate-unload"); },
+    }));
+    await expect(reloader.reload("demo.mod")).resolves.toMatchObject({ outcome: "aborted", newGeneration: initial.generation });
+    expect(trace).toEqual(["candidate-unload", "drain_error"]);
+    expect(registry.get("demo.mod")).toBe(old);
+    expect(registry.admissionsOpen(initial)).toBe(!recoveryFails);
+    if (recoveryFails) {
+      const retry = new ManagedReloader(registry, () => { throw new Error("no candidate"); });
+      await expect(retry.reload("demo.mod")).resolves.toMatchObject({ outcome: "aborted" });
+      expect(registry.admissionsOpen(initial)).toBe(false);
+    }
+  });
+
+  it("signals the drain deadline and awaits the hook before recovering", async () => {
+    const registry = new Registry();
+    const clock = new FakeClock(0);
+    const trace: string[] = [];
+    const old = {
+      ...makeSimpleModule("v1"),
+      onDrain: async ({ signal }: { signal: AbortSignal }) => {
+        trace.push("draining");
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        trace.push("drain-cancelled");
+      },
+      onDrainAborted: () => { trace.push("recovered"); },
+    };
+    registry.register("demo.mod", old);
+    const reloader = new ManagedReloader(registry, () => makeSimpleModule("v2"), { clock, drainTimeoutMs: 10 });
+    const reloading = reloader.reload("demo.mod");
+    await vi.waitFor(() => expect(trace).toEqual(["draining"]));
+    clock.advance(10);
+    await expect(reloading).resolves.toMatchObject({
+      outcome: "aborted", abortReason: "drain_timeout", drainTimedOut: true, previousReady: true,
+    });
+    expect(trace).toEqual(["draining", "drain-cancelled", "recovered"]);
+    expect(registry.get("demo.mod")).toBe(old);
+  }, 500);
+
   it("enforces CircuitBreaker state transitions, RetryMiddleware execution_state guard, and factories", async () => {
     let now = 1_000;
     const cb = new CircuitBreakerMiddleware({
@@ -255,11 +348,11 @@ describe("apcore-kit/runtime host layer", () => {
     });
     const id = await mgr.submit("demo.echo", { k: "v" });
     for (let i = 0; i < 30; i++) {
-      if (mgr.getStatus(id)?.status === TaskStatus.COMPLETED) break;
+      if ((await mgr.getStatus(id))?.status === TaskStatus.COMPLETED) break;
       await new Promise((r) => setTimeout(r, 5));
     }
-    expect(mgr.getStatus(id)?.status).toBe(TaskStatus.COMPLETED);
-    expect(mgr.getStatus(id)?.result).toEqual({ moduleId: "demo.echo", echo: { k: "v" } });
+    expect((await mgr.getStatus(id))?.status).toBe(TaskStatus.COMPLETED);
+    expect((await mgr.getStatus(id))?.result).toEqual({ moduleId: "demo.echo", echo: { k: "v" } });
   });
 
   it("propagates AsyncTaskManager cancelToken to executor, enforces caller ownership, and maps executor.call_completed", async () => {
@@ -288,17 +381,13 @@ describe("apcore-kit/runtime host layer", () => {
     await started;
 
     // Non-owner cannot inspect or cancel
-    expect(() => mgr.getStatus(tid, "mallory")).toThrow();
-    expect(() => mgr.cancel(tid, "mallory")).toThrow();
+    await expect(mgr.getStatus(tid, "mallory")).rejects.toThrow();
+    await expect(mgr.cancel(tid, "mallory")).rejects.toThrow();
 
     // Owner cancels -> token propagates to running callAsync
-    expect(mgr.cancel(tid, "alice")).toBe(true);
-    for (let i = 0; i < 40; i++) {
-      if (mgr.getStatus(tid, "alice")?.status === TaskStatus.CANCELLED) break;
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    expect(sawCancelled).toBe(true);
-    expect(mgr.getStatus(tid, "alice")?.status).toBe(TaskStatus.CANCELLED);
+    expect(await mgr.cancel(tid, "alice")).toBe(true);
+    await vi.waitFor(() => expect(sawCancelled).toBe(true));
+    expect((await mgr.getStatus(tid, "alice"))?.status).toBe(TaskStatus.CANCELLED);
 
     // Observer bridge maps executor.call_completed -> apcore.module.call.completed
     const emitter = new EventEmitter();

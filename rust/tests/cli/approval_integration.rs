@@ -96,7 +96,7 @@ fn embedded_approval_rejects_without_reading_tty() {
             "output_schema": {"type": "object"},
             "annotations": {"requires_approval": true}
         })]);
-        let executor = apcore::Executor::new(apcore::Registry::new(), apcore::Config::default());
+        let executor = apcore::Executor::new_default(apcore::Registry::new());
         let matches =
             exec_command().get_matches_from(["exec", "test.guarded", "--approval-timeout", "1"]);
         let runtime = tokio::runtime::Builder::new_current_thread()

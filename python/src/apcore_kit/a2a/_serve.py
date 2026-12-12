@@ -10,6 +10,9 @@ from typing import Any
 
 from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
 from a2a.types import AgentExtension
+from apcore.approval import GovernedApprovalHandler
+from apcore.audit import AuditFailurePolicy, AuditSink
+from apcore.authorizer import Authorizer
 from starlette.applications import Starlette
 
 from apcore_kit.a2a._config import resolve_execution_timeout
@@ -26,6 +29,11 @@ _TASK_STORE_REQUIRED = ("save", "get", "delete")
 
 def _resolve_registry_and_executor(
     registry_or_executor: Any,
+    *,
+    authorizer: Authorizer | None = None,
+    audit_sink: AuditSink | None = None,
+    audit_failure_policy: AuditFailurePolicy = "fail_closed",
+    approval_handler: GovernedApprovalHandler | None = None,
 ) -> tuple[Any, Any]:
     """Duck-type resolve a registry and executor from the given object.
 
@@ -38,21 +46,43 @@ def _resolve_registry_and_executor(
       ``obj.registry``).
 
     Returns:
-        (registry, executor) tuple. A bare Registry is wrapped with
-        ``Executor.from_registry()``. An attached ``registry.executor`` is
+        (registry, executor) tuple. A bare Registry uses governed execution.
+        An attached ``registry.executor`` is
         preserved when it provides a callable ``call_async`` method.
 
     Raises:
         TypeError: if the object matches neither shape.
     """
-    # Path shortcut: "./extensions" → Registry + discover + Executor
-    if isinstance(registry_or_executor, str | Path):
+    def create_executor(registry: Any) -> Any:
         from apcore.executor import Executor
 
+        if audit_failure_policy not in ("fail_closed", "fail_open"):
+            raise ValueError("audit_failure_policy must be fail_closed or fail_open")
+        if approval_handler is not None and not isinstance(approval_handler, GovernedApprovalHandler):
+            raise TypeError("approval_handler must implement GovernedApprovalHandler")
+        return Executor(
+            registry,
+            governed=True,
+            authorizer=authorizer,
+            audit_sink=audit_sink,
+            audit_failure_policy=audit_failure_policy,
+            governed_approval_handler=approval_handler,
+        )
+
+    def validate_owned_governance() -> None:
+        if (
+            authorizer is not None
+            or audit_sink is not None
+            or audit_failure_policy != "fail_closed"
+            or approval_handler is not None
+        ):
+            raise TypeError("Configure governance on the supplied Executor")
+
+    if isinstance(registry_or_executor, str | Path):
         from apcore_kit.toolkit import create_discovery_registry
 
         registry = create_discovery_registry([registry_or_executor])
-        return registry, Executor(registry)
+        return registry, create_executor(registry)
 
     has_list = hasattr(registry_or_executor, "list")
     has_get_def = hasattr(registry_or_executor, "get_definition")
@@ -68,6 +98,7 @@ def _resolve_registry_and_executor(
         registry = getattr(executor, "registry", None)
         if registry is None:
             raise TypeError("Expected apcore Registry or Executor: executor has no .registry attribute")
+        validate_owned_governance()
         return registry, executor
 
     if has_list and has_get_def:
@@ -75,11 +106,11 @@ def _resolve_registry_and_executor(
         registry = registry_or_executor
         executor = getattr(registry, "executor", None)
         if executor is None:
-            from apcore.executor import Executor
-
-            executor = Executor.from_registry(registry)
+            executor = create_executor(registry)
         elif not callable(getattr(executor, "call_async", None)):
             raise TypeError("Expected apcore Executor: registry.executor must provide callable call_async")
+        else:
+            validate_owned_governance()
         return registry, executor
 
     raise TypeError("Expected apcore Registry, Executor, or path string")
@@ -93,6 +124,10 @@ async def async_serve(
     version: str | None = None,
     url: str = "http://localhost:8000",
     auth: Any | None = None,
+    authorizer: Authorizer | None = None,
+    audit_sink: AuditSink | None = None,
+    audit_failure_policy: AuditFailurePolicy = "fail_closed",
+    approval_handler: GovernedApprovalHandler | None = None,
     task_store: Any | None = None,
     cors_origins: list[str] | None = None,
     push_notifications: bool = False,
@@ -120,6 +155,11 @@ async def async_serve(
         url: Public URL of the agent (default "http://localhost:8000").
         auth: Optional Authenticator implementing authenticate() and
             security_schemes().
+        authorizer: Core Authorizer for a Registry or path backend. Without
+            one, governed execution denies admission.
+        audit_sink: Core AuditSink for a Registry or path backend.
+        audit_failure_policy: Defaults to requiring acknowledged audit before dispatch.
+        approval_handler: Optional governed approval handler for a Registry or path backend.
         task_store: Optional TaskStore; defaults to InMemoryTaskStore().
         cors_origins: Optional list of allowed CORS origins.
         push_notifications: Enable push notification capability.
@@ -128,8 +168,8 @@ async def async_serve(
         cancel_on_disconnect: Deprecated. Has no effect; DefaultRequestHandler
             does not support disabling cancel-on-disconnect.
         execution_timeout: Task execution timeout in seconds. When omitted,
-            resolved via apcore Config (apcore-a2a.execution_timeout, including
-            the APCORE_A2A_EXECUTION_TIMEOUT environment override).
+            resolved from APCORE_A2A_EXECUTION_TIMEOUT or the default.
+            Directory-backed hosts can also set apcore-a2a.execution_timeout.
 
     Returns:
         A configured Starlette ASGI application.
@@ -140,11 +180,18 @@ async def async_serve(
             missing required protocol methods.
         ValueError: If the registry contains zero modules.
     """
-    # Step 0: Resolve execution timeout via apcore Config (namespace + env)
-    execution_timeout = resolve_execution_timeout(execution_timeout)
+    execution_timeout = resolve_execution_timeout(
+        execution_timeout, config_backed=isinstance(registry_or_executor, str | Path)
+    )
 
     # Step 1: Resolve registry and executor
-    registry, executor = _resolve_registry_and_executor(registry_or_executor)
+    registry, executor = _resolve_registry_and_executor(
+        registry_or_executor,
+        authorizer=authorizer,
+        audit_sink=audit_sink,
+        audit_failure_policy=audit_failure_policy,
+        approval_handler=approval_handler,
+    )
 
     # Step 2: Validate registry has at least one module
     modules = registry.list()
@@ -213,6 +260,10 @@ def serve(
     version: str | None = None,
     url: str | None = None,
     auth: Any | None = None,
+    authorizer: Authorizer | None = None,
+    audit_sink: AuditSink | None = None,
+    audit_failure_policy: AuditFailurePolicy = "fail_closed",
+    approval_handler: GovernedApprovalHandler | None = None,
     task_store: Any | None = None,
     cors_origins: list[str] | None = None,
     push_notifications: bool = False,
@@ -244,6 +295,10 @@ def serve(
         version: Agent version.
         url: Public URL; defaults to f"http://{host}:{port}".
         auth: Optional Authenticator.
+        authorizer: Core Authorizer for a Registry or path backend.
+        audit_sink: Core AuditSink for a Registry or path backend.
+        audit_failure_policy: Defaults to requiring acknowledged audit before dispatch.
+        approval_handler: Optional governed approval handler for a Registry or path backend.
         task_store: Optional TaskStore; defaults to InMemoryTaskStore().
         cors_origins: Allowed CORS origins.
         push_notifications: Enable push notifications.
@@ -252,8 +307,8 @@ def serve(
         cancel_on_disconnect: Deprecated. Has no effect.
         shutdown_timeout: Graceful shutdown timeout in seconds.
         execution_timeout: Task execution timeout in seconds. When omitted,
-            resolved via apcore Config (apcore-a2a.execution_timeout, including
-            the APCORE_A2A_EXECUTION_TIMEOUT environment override).
+            resolved from APCORE_A2A_EXECUTION_TIMEOUT or the default.
+            Directory-backed hosts can also set apcore-a2a.execution_timeout.
         disclose_refusal_reason: Forward apcore's own reason for a governance
             refusal (ACL denial, approval denial, approval timeout) instead of
             the fixed per-class string. Off by default. The *class* of refusal
@@ -286,6 +341,10 @@ def serve(
             version=version,
             url=resolved_url,
             auth=auth,
+            authorizer=authorizer,
+            audit_sink=audit_sink,
+            audit_failure_policy=audit_failure_policy,
+            approval_handler=approval_handler,
             task_store=task_store,
             cors_origins=cors_origins,
             push_notifications=push_notifications,

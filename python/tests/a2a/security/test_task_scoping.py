@@ -255,7 +255,8 @@ def test_delegated_task_ownership_uses_subject_and_current_scope():
     from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
     from a2a.types import ListTasksRequest
     from apcore import Executor, Registry
-    from apcore import ACL, ACLRule
+    from apcore.audit import InMemoryAuditSink
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
     class Module:
         description = "Return the operation result"
@@ -289,7 +290,7 @@ def test_delegated_task_ownership_uses_subject_and_current_scope():
         ACLRule(["@external"], ["echo"], "allow", conditions={"scopes": ["run"]}),
         ACLRule(["@external"], ["restricted"], "allow", conditions={"scopes": ["admin"]}),
     ])
-    with Executor(registry, acl=acl) as executor:
+    with Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
         app, _ = A2AServerFactory().create(
             registry, executor, name="Task scoping", description="d", version="1", url="http://localhost",
             auth=Auth(), task_store=SingleRowStore(),

@@ -14,9 +14,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use apcore::acl::{ACLRule, ApprovalRequirement, ACL};
+use apcore_kit::config::{ACLAuthorizer, ACLDecision, ACLRule, ApprovalRequirement, ACL};
+use std::sync::Arc;
+
 use apcore::module::Module;
-use apcore::{Config, Executor, ModuleAnnotations, Registry};
+use apcore::{Executor, ModuleAnnotations, Registry};
 use apcore_kit::cli::acl_cmd::{
     check_exit_code, status_exit_code, validate_exit_code, warn_if_strategy_bypasses_acl,
 };
@@ -850,6 +852,15 @@ fn control_descriptor(module_id: &str) -> apcore::registry::registry::ModuleDesc
     }
 }
 
+fn governed_executor(registry: Arc<Registry>, acl: Option<ACL>) -> Executor {
+    let mut governance = apcore::GovernedConfig::default();
+    if let Some(acl) = acl {
+        governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
+    }
+    governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
+    Executor::new_default(registry).with_governed(governance)
+}
+
 fn executor_with_control_module() -> Executor {
     let registry = Registry::new();
     // `system` is a reserved first segment, so a control module must go
@@ -861,7 +872,7 @@ fn executor_with_control_module() -> Executor {
             control_descriptor("system.control.disable"),
         )
         .expect("registers");
-    Executor::new(std::sync::Arc::new(registry), Config::default())
+    Executor::new_default(std::sync::Arc::new(registry))
 }
 
 #[test]
@@ -893,14 +904,22 @@ fn t_acl_21_strict_exits_47_on_an_unprotected_surface() {
 fn attaching_an_acl_closes_the_unprotected_surface() {
     // The discriminating half of T-ACL-20: if `unprotected_control_surface`
     // were hardcoded, this assertion would fail.
-    let mut executor = executor_with_control_module();
     let mut rule = ACLRule::new(
         vec!["@external".to_string()],
         vec!["system.control.*".to_string()],
         "deny",
     );
     rule.description = Some("no external control".to_string());
-    executor.set_acl(ACL::try_new(vec![rule], "deny", None).expect("well-formed"));
+    let acl = ACL::try_new(vec![rule], "deny", None).expect("well-formed");
+    let registry = Arc::new(Registry::new());
+    registry
+        .register_internal(
+            "system.control.disable",
+            Box::new(ControlModule),
+            control_descriptor("system.control.disable"),
+        )
+        .expect("registers");
+    let executor = governed_executor(registry, Some(acl));
 
     let state = executor.governance_state();
     assert!(state.acl_configured);
@@ -1015,7 +1034,7 @@ async fn t_acl_23_preflight_reports_a_failed_acl_check_row() {
     registry
         .register_module("math.add", Box::new(AddModule))
         .expect("registers");
-    let mut executor = Executor::new(std::sync::Arc::new(registry), Config::default());
+    let executor = Executor::new_default(std::sync::Arc::new(registry));
 
     let permitted = executor
         .validate("math.add", &json!({"a": 1, "b": 2}), None)
@@ -1028,7 +1047,14 @@ async fn t_acl_23_preflight_reports_a_failed_acl_check_row() {
 
     let mut rule = ACLRule::new(vec!["*".to_string()], vec!["math.add".to_string()], "deny");
     rule.description = Some("math.add is off limits".to_string());
-    executor.set_acl(ACL::try_new(vec![rule], "allow", None).expect("well-formed"));
+    let acl = ACL::try_new(vec![rule], "allow", None).expect("well-formed");
+    // Rebuild the executor in governed mode; the no-ACL preflight above ran
+    // on the ungoverned instance.
+    let registry2 = Registry::new();
+    registry2
+        .register_module("math.add", Box::new(AddModule))
+        .expect("registers");
+    let executor = governed_executor(Arc::new(registry2), Some(acl));
 
     let denied = executor
         .validate("math.add", &json!({"a": 1, "b": 2}), None)
@@ -1477,11 +1503,11 @@ fn t_acl_34_a_module_without_an_acl_approval_rule_is_not_gated() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn t_acl_25_testing_strategy_warns_that_a_configured_acl_is_not_enforced() {
+fn t_acl_25_testing_strategy_keeps_the_governed_acl_enforced() {
     let project = Project::new();
     project.write(
         "acl/global_acl.yaml",
-        "default_effect: deny\nrules:\n  - callers: ['*']\n    targets: ['*']\n    effect: allow\n",
+        "default_effect: deny\nrules: []\n",
     );
     let ext = math_add_extensions();
     let out = project.run(&[
@@ -1496,9 +1522,10 @@ fn t_acl_25_testing_strategy_warns_that_a_configured_acl_is_not_enforced() {
         "2",
     ]);
     let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(77), "stderr: {err}");
     assert!(
-        err.contains("testing") && err.contains("configured ACL is not enforced"),
-        "the banner must name the strategy and say *configured*; stderr: {err}"
+        !err.contains("configured ACL is not enforced"),
+        "the compatibility warning would misreport the governed ACL; stderr: {err}"
     );
 }
 
@@ -1569,9 +1596,9 @@ fn t_acl_24_acl_sourced_approval_is_visible_in_preflight() {
 
 #[test]
 fn exit_code_helpers_match_the_spec_table() {
-    let allow = apcore::AccessDecision::new("allow", false, Some(0), "rule_match");
-    let allow_with_approval = apcore::AccessDecision::new("allow", true, Some(0), "rule_match");
-    let deny = apcore::AccessDecision::new("deny", false, Some(0), "rule_match");
+    let allow = ACLDecision::new("allow", false, Some(0), "rule_match");
+    let allow_with_approval = ACLDecision::new("allow", true, Some(0), "rule_match");
+    let deny = ACLDecision::new("deny", false, Some(0), "rule_match");
     assert_eq!(check_exit_code(&allow), 0);
     assert_eq!(
         check_exit_code(&allow_with_approval),
@@ -2074,21 +2101,16 @@ fn t_acl_27c_an_embedder_supplied_acl_is_attached_unchanged() {
     let embedder_acl = ACL::load(&project.acl_path()).expect("the embedder loads its own ACL");
     assert!(!has_audit_logger(&embedder_acl));
 
-    let mut executor = Executor::new(std::sync::Arc::new(Registry::new()), Config::default());
-    executor.set_acl(embedder_acl);
-
-    // Recover the exact instance the executor holds through the provider
-    // downcast hook.
-    let provider = executor
-        .acl_provider
-        .take()
-        .expect("an ACL is attached");
-    let held = provider
-        .as_any()
-        .downcast_ref::<ACL>()
-        .expect("provider is the Kit ACL")
-        .clone();
-    let mut held = held;
+    let authorizer = Arc::new(ACLAuthorizer::new(embedder_acl));
+    // The governed assembler holds the authorizer; its `acl()` accessor is the
+    // exact rule engine the executor enforces with, so the observables below
+    // still test the attached instance rather than a rebuild.
+    let mut held = authorizer.acl().clone();
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(authorizer);
+    governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
+    let _executor = Executor::new_default(std::sync::Arc::new(Registry::new()))
+        .with_governed(governance);
 
     assert!(
         !has_audit_logger(&held),

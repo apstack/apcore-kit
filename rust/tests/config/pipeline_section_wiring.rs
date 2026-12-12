@@ -1,22 +1,11 @@
-//! Drive `pipeline_section_wiring.json` — §5.16 requirements 6 and 7 (#118 D-72).
-//!
-//! Every case goes through `Executor::new` on a `Config` loaded from a real
-//! file. That is the whole point of the fixture, and it is why the three
-//! fixtures that already cover the pipeline builder could not have caught this:
-//! they hand the section straight to `build_strategy_from_config(section, …)`,
-//! whose first parameter is a `Value` the CALLER supplies. Nothing extracted
-//! that value from a `Config`, so `pipeline: remove: [acl_check]` left all
-//! eleven steps in place while every builder fixture stayed green.
-//!
-//! A driver here that called the builder directly would reproduce the defect
-//! and pass.
-
-use std::sync::{Arc, Mutex, PoisonError};
+//! Drive governed pipeline compilation from a loaded Kit Config.
 
 use apcore::errors::ModuleError;
-use apcore::pipeline::{PipelineContext, Step, StepResult};
-use apcore::pipeline_config::{register_step_type, unregister_step_type};
-use apcore::{Config, Executor, Registry};
+use apcore::pipeline::{ExecutionStrategy, PipelineContext, Step, StepResult};
+use apcore_kit::config::{
+    compile_pipeline_config, register_step_type, unregister_step_type, Config,
+    PipelineCompileOptions,
+};
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -51,51 +40,19 @@ impl Step for ProbeStep {
     }
 }
 
-// --- log capture -----------------------------------------------------------
-
-#[derive(Clone, Default)]
-struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for CaptureWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl tracing_subscriber::fmt::MakeWriter<'_> for CaptureWriter {
-    type Writer = Self;
-    fn make_writer(&self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-/// Build an executor from `config_doc` under a THREAD-LOCAL subscriber.
-///
-/// Thread-local, not global, so these cases neither steal nor are polluted by
-/// the output of anything else the harness runs beside them.
-fn build(config_doc: &Value) -> (Executor, String) {
+fn build(config_doc: &Value) -> Result<ExecutionStrategy, ModuleError> {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("apcore.yaml");
     std::fs::write(&path, serde_yaml_ng::to_string(config_doc).expect("yaml")).expect("write");
-    let config = Config::from_yaml_file(&path).expect("config loads");
-
-    let buf = CaptureWriter::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(buf.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .finish();
-    let executor =
-        tracing::subscriber::with_default(subscriber, || Executor::new(Registry::new(), config));
-    let bytes = buf.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    (executor, String::from_utf8_lossy(&bytes).into_owned())
+    let config = Config::load_from_path(Some(&path), None).expect("config loads");
+    compile_pipeline_config(
+        config.get("pipeline"),
+        PipelineCompileOptions {
+            governed: true,
+            ..PipelineCompileOptions::default()
+        },
+    )
+    .map(|result| result.strategy)
 }
 
 #[test]
@@ -114,58 +71,36 @@ fn conformance_pipeline_section_wiring() {
             let owned = name.to_string();
             register_step_type(
                 name,
-                Box::new(move |_cfg: &Value| {
-                    Ok(Box::new(ProbeStep(owned.clone())) as Box<dyn Step>)
-                }),
-            )
-            .expect("step type registers");
+                std::sync::Arc::new(move |_| Ok(Box::new(ProbeStep(owned.clone())))),
+            ).unwrap();
         }
 
-        let (executor, logs) = build(&input["config"]);
-
+        let result = build(&input["config"]);
         if let Some(name) = type_name {
-            let _ = unregister_step_type(name);
+            assert!(unregister_step_type(name));
         }
 
-        let want: Vec<&str> = expected["steps"]
-            .as_array()
-            .expect("expected.steps")
-            .iter()
-            .map(|v| v.as_str().expect("step name"))
-            .collect();
-        assert_eq!(executor.strategy().step_names(), want, "case {id}");
-
-        if let Some(configured) = expected.get("configured_step") {
-            let step_name = configured["name"].as_str().expect("configured_step.name");
-            let field = configured["field"].as_str().expect("configured_step.field");
-            let strategy = executor.strategy();
-            let step = strategy
-                .steps()
-                .iter()
-                .find(|s| s.name() == step_name)
-                .unwrap_or_else(|| panic!("case {id}: {step_name} is not in the pipeline"));
-            // The fixture names one field; this SDK exposes it on the Step trait.
-            let actual = match field {
-                "ignore_errors" => Value::Bool(step.ignore_errors()),
-                "pure" => Value::Bool(step.pure()),
-                other => panic!("case {id}: no accessor for configured field {other:?}"),
-            };
-            assert_eq!(actual, configured["value"], "case {id}: {field}");
-        }
-
-        let hits = logs.matches("pipeline.remove takes security step").count();
-        if expected["security_step_warning"].as_bool() == Some(true) {
-            // Once per configuration load, per §9.2.2's cadence, not once per step.
-            assert_eq!(hits, 1, "case {id}, logs:\n{logs}");
-            let named = expected["warning_names_step"]
-                .as_str()
-                .expect("warning_names_step");
+        if let Some(code) = expected["error_code"].as_str() {
+            let error = result.expect_err("governed compilation rejects the step edit");
+            assert_eq!(error.wire_code(), code, "case {id}");
             assert!(
-                logs.contains(named),
-                "case {id}: {named} not named:\n{logs}"
+                error
+                    .message
+                    .contains(expected["step"].as_str().expect("step name")),
+                "case {id}: {error}"
             );
         } else {
-            assert_eq!(hits, 0, "case {id}, logs:\n{logs}");
+            let steps: Vec<&str> = expected["steps"]
+                .as_array()
+                .expect("expected.steps")
+                .iter()
+                .map(|v| v.as_str().expect("step name"))
+                .collect();
+            assert_eq!(
+                result.expect("Kit strategy compiles").step_names(),
+                steps,
+                "case {id}"
+            );
         }
     }
 }

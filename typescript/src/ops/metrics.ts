@@ -11,7 +11,7 @@ const DEFAULT_BUCKETS: readonly number[] = Object.freeze([
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ]);
 
-function escapeLabel(value: string): string {
+export function escapeLabel(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 }
 
@@ -81,6 +81,21 @@ export class MetricsCollector {
     return ((this._durSum.get(moduleId) ?? 0) / count) * 1000;
   }
 
+  /** Estimate p99 from the cumulative histogram buckets. */
+  estimateP99LatencyMs(moduleId: string): number {
+    const count = this._durCount.get(moduleId) ?? 0;
+    const counts = this._durBuckets.get(moduleId);
+    if (count === 0 || counts === undefined) return 0;
+    const target = count * 0.99;
+    let lastBound = 0;
+    for (const [index, bound] of this._buckets.entries()) {
+      if (!Number.isFinite(bound)) continue;
+      lastBound = bound;
+      if (counts[index]! >= target) break;
+    }
+    return lastBound * 1000;
+  }
+
   exportPrometheus(): string {
     const lines: string[] = [];
 
@@ -134,15 +149,20 @@ export class MetricsMiddleware extends Middleware {
     return null;
   }
 
+  private _popDurationSeconds(context: Context): number {
+    if (context.executionDurationMs !== undefined) return context.executionDurationMs / 1000;
+    const starts = METRICS_STARTS.get(context) as number[] | undefined;
+    const start = starts?.pop();
+    return start !== undefined ? Math.max(0, (performance.now() - start) / 1000) : 0;
+  }
+
   override after(
     moduleId: string,
     _inputs: Record<string, unknown>,
     _output: Record<string, unknown>,
     context: Context,
   ): null {
-    const starts = METRICS_STARTS.get(context) as number[] | undefined;
-    const start = starts?.pop();
-    const durationSeconds = start !== undefined ? Math.max(0, (performance.now() - start) / 1000) : 0;
+    const durationSeconds = this._popDurationSeconds(context);
     this._collector.recordCall(moduleId, { status: "success", durationSeconds });
     return null;
   }
@@ -153,9 +173,7 @@ export class MetricsMiddleware extends Middleware {
     error: Error,
     context: Context,
   ): null {
-    const starts = METRICS_STARTS.get(context) as number[] | undefined;
-    const start = starts?.pop();
-    const durationSeconds = start !== undefined ? Math.max(0, (performance.now() - start) / 1000) : 0;
+    const durationSeconds = this._popDurationSeconds(context);
     const errorCode = error instanceof ModuleError ? error.code : error.name;
     this._collector.recordCall(moduleId, { status: "error", durationSeconds, errorCode });
     return null;
@@ -167,7 +185,7 @@ export interface UsagePrometheusSource {
 }
 
 export function renderPrometheusMetrics(
-  collector: MetricsCollector,
+  collector: Pick<MetricsCollector, "exportPrometheus">,
   usageCollector?: UsagePrometheusSource | null,
 ): string {
   let out = collector.exportPrometheus();

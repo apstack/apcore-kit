@@ -7,9 +7,11 @@ import { inputRequired } from "@modelcontextprotocol/server";
 import { Client as LegacyClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport as LegacyTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ACL, Executor, Identity, Registry } from "apcore-js";
+import { Executor, Identity, Registry } from "apcore-js";
+import { ACL } from "apcore-kit/config";
 import { expect, it, vi } from "vitest";
 import { APCoreMCP, type MultiRoundHandler, type MultiRoundOptions } from "../../../src/mcp/index.js";
+import { stdioCoreEnv, stdioNodeArgs } from "../fixtures/stdio-node-args.js";
 
 const question = inputRequired.elicit({
   message: "Enter a word",
@@ -223,7 +225,7 @@ it.each(["2026-07-28", "2025-11-25"])("serves multi-round through an actual %s s
   client.setRequestHandler("elicitation/create", respond);
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath,
-      args: ["--import", "tsx", "tests/mcp/fixtures/stdio-multi-round.ts"], stderr: "ignore" }));
+      args: stdioNodeArgs("tests/mcp/fixtures/stdio-multi-round.ts"), env: stdioCoreEnv(), stderr: "ignore" }));
     expect((await client.callTool({ name: "example.echo", arguments: { text: "original" } })).structuredContent)
       .toEqual({ text: "stdio answer" });
     expect(respond).toHaveBeenCalledOnce();

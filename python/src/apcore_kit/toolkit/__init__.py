@@ -28,6 +28,7 @@ from apcore_kit.toolkit.binding_loader import BindingLoader, BindingLoadError
 from apcore_kit.toolkit.conformance import assert_annotations_preserved
 from apcore_kit.toolkit.discovery import (
     DefaultDiscoverer,
+    DiscoveredModule,
     FilesystemDiscoverer,
     ModuleLoader,
     create_discovery_registry,
@@ -167,6 +168,7 @@ __all__ = [
     "FileRefResolver",
     "FilesystemDiscoverer",
     "DefaultDiscoverer",
+    "DiscoveredModule",
     "ModuleLoader",
     "create_discovery_registry",
     "load_module_from_file",

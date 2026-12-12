@@ -4,9 +4,8 @@ description: "Install APCore Kit in Python, TypeScript, or Rust, verify the comm
 
 # Install and first run
 
-`apcore-kit` is the package name on PyPI, npm, and crates.io. One install gives you
-Core, the Toolkit, and the MCP, A2A, and CLI adapters for your language. Nothing about
-your modules changes.
+`apcore-kit` is the package name on PyPI, npm, and crates.io. It re-exports Core and
+provides the Toolkit, MCP, A2A, and CLI as opt-in host capabilities.
 
 New here? Read [How APCore Kit works](concepts.md) first — five terms, two minutes —
 or jump straight to [Choose your surface](choose-surface.md) if you only want one adapter.
@@ -52,36 +51,37 @@ check that the resolver picks one Core.
 
 === "Python"
 
-    The base install includes Core and the Toolkit. Add an extra for each adapter you use.
+    The base install re-exports Core. Add an extra for each adapter you use.
 
     ```bash
     python -m pip install 'apcore-kit[mcp,a2a,cli]'
     ```
 
     Replace `python -m pip` with `uv add` or `poetry add` if that is how your project
-    manages dependencies; the requirement strings are the same. `apcore-kit[core-discovery]`,
-    `[core-events]`, and `[core-observability]` enable the matching Core capability.
+    manages dependencies. Use `apcore-kit[app]` for host assembly or opt into
+    `[config]`, `[runtime]`, `[ops]`, and `[toolkit]` individually.
 
 === "TypeScript"
 
-    One install supplies Core, the Toolkit, and all three adapters; adapters and Core
-    capabilities are separate subpath exports.
+    Install Core and Kit together, then add the optional peers for the surfaces
+    you use. `js-yaml` enables YAML configuration.
 
     ```bash
-    npm install apcore-kit
+    npm install apcore-js apcore-kit
     ```
 
     Import Core from `apcore-kit/core`, the Toolkit from `apcore-kit/toolkit`, and
-    browser code from `apcore-kit/toolkit/browser`.
+    browser code from `apcore-kit/toolkit/browser`. See the [package reference](reference/packages.md)
+    for the peer dependencies of each surface.
 
 === "Rust"
 
-    The base crate includes the Toolkit and re-exports Core; Cargo features enable the
+    The base crate re-exports Core. Cargo features enable the Toolkit,
     adapters, their binaries, and Core capabilities.
 
     ```bash
     cargo add apcore-kit --features mcp,a2a,cli
-    cargo add apcore-kit --features core-macros,core-discovery
+    cargo add apcore-kit --features core-macros,toolkit
     ```
 
     `apcore_kit::core` is the re-exported Core. The `#[module]` macro needs
@@ -115,7 +115,7 @@ check that the resolver picks one Core.
     Binaries are installed separately from the library dependency.
 
     ```bash
-    cargo install apcore-kit --locked --features mcp,a2a,cli --bins
+    cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
     apcore-mcp --help
     apcore-a2a --help
     apcore-cli --help

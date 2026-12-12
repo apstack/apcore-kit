@@ -20,20 +20,23 @@ from typing import Literal
 from uuid import uuid4
 
 import httpx
+from apcore.audit import InMemoryAuditSink
+from apcore.authorizer import AccessDecision, AuthorizationRequest
+from apcore.policy import PolicyEvaluationRequest
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+from apcore_kit.mcp import APCoreMCP, InMemoryApprovalStore
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from pydantic import BaseModel
+
 from apcore import (
-    ACL,
-    ACLRule,
     APCore,
+    APCoreOptions,
     Identity,
     InputRequiredError,
     ModuleError,
     prepare_input_resume,
 )
-from apcore.policy import PolicyEvaluationRequest, PolicyVerdict
-from apcore_kit.mcp import APCoreMCP, InMemoryApprovalStore
-from mcp.client.session import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-from pydantic import BaseModel
 
 MODULE = "delivery.confirm"
 VERSION = "1.2.3"
@@ -127,27 +130,42 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
                 identity if headers.get("authorization") == "Bearer fixture" else None
             )
 
-    class ResumePolicy:
-        async def evaluate(self, request: PolicyEvaluationRequest) -> PolicyVerdict:
-            return PolicyVerdict(
-                "allow" if binding.matches(request, clock()) else "deny"
+    class ResumeAuthorizer(ACLAuthorizer):
+        async def authorize(self, request: AuthorizationRequest) -> AccessDecision:
+            decision = await super().authorize(request)
+            if request.phase != "post_validation" or decision.verdict == "deny":
+                return decision
+            if request.inputs is None:
+                return AccessDecision("deny")
+            snapshot = PolicyEvaluationRequest(
+                module_id=request.module_id,
+                module_version=request.module_version,
+                caller_id=request.caller_id,
+                identity=request.context.identity,
+                arguments=request.inputs,
+                sensitive_fields=(),
+            )
+            return (
+                decision
+                if binding.matches(snapshot, clock())
+                else AccessDecision("deny")
             )
 
-    core = APCore()
-    core.executor.set_acl(
-        ACL(
-            [
-                ACLRule(
-                    callers=["@external"],
-                    targets=[MODULE],
-                    effect="allow",
-                    conditions={"roles": ["dispatcher"]},
-                ),
-            ],
-            default_effect="deny",
-        )
+    acl = ACL(
+        [
+            ACLRule(
+                callers=["@external"],
+                targets=[MODULE],
+                effect="allow",
+                conditions={"roles": ["dispatcher"]},
+            ),
+        ],
+        default_effect="deny",
     )
-    core.executor.set_policy_evaluator(ResumePolicy())
+    audit = InMemoryAuditSink()
+    core = APCore(
+        options=APCoreOptions(authorizer=ResumeAuthorizer(acl), audit_sink=audit)
+    )
 
     @core.module(
         MODULE,
@@ -221,13 +239,11 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
                 return {"mode": mode}
             if mode == "wrong-version":
                 assert not (pending.meta or {}).get("apcore", {}).get("approval")
-                message, separator, guidance = pending.content[0].text.partition("\n\n")
-                assert message == "Access denied" and separator
-                assert json.loads(guidance) == {
-                    "retryable": False,
-                    "userFixable": True,
-                    "aiGuidance": "Review the request against the host's policy before trying again.",
-                }
+                assert pending.content[0].text == "Access denied"
+                (entry,) = audit.records
+                assert entry.auth_phase == "post_validation"
+                assert entry.error_code == "ACL_DENIED"
+                assert entry.execution_state == "not_executed"
                 return {"mode": mode}
             if mode == "revoked":
                 assert pending.meta is None or "approval" not in pending.meta.get(
@@ -236,16 +252,17 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
                 assert "denied" in pending.content[0].text.lower()
                 return {"mode": mode}
             approval = pending.meta["apcore"]["approval"]
-            assert approval["resumeToken"] != request_id
-            assert await reviews.resolve(
-                approval["approvalId"], approved=mode != "denied"
-            )
+            correlation_id, credential = approval["approvalId"], approval["resumeToken"]
+            assert len({request_id, correlation_id, credential}) == 3
+            assert credential not in repr(pending.content)
+            assert await reviews.resolve(correlation_id, approved=mode != "denied")
             after_approval = True
             if mode == "tampered":
                 arguments["answer"] = "south"
             resumed = await session.call_tool(
-                MODULE, arguments, meta={"approvalId": approval["resumeToken"]}
+                MODULE, arguments, meta={"approvalId": credential}
             )
+            assert credential not in repr(audit.records)
             if mode == "competing" and resumed.is_error:
                 assert saw_answer_conflict
                 return {"mode": "conflicting"}
@@ -263,6 +280,11 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
                     assert saw_expiry_at_write
                 return {"mode": mode}
             assert not resumed.is_error, resumed
+            assert any(
+                entry.phase == "intent"
+                and entry.approval_correlation_id == correlation_id
+                for entry in audit.records
+            )
             return resumed.structured_content
     finally:
         await core.shutdown()

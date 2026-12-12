@@ -12,6 +12,7 @@ from apcore.registry import Registry
 
 from apcore_kit.mcp import serve
 from apcore_kit.mcp._stdio import configured_output
+from apcore_kit.mcp._utils import RegistryGovernance
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +160,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Comma-separated paths exempt from auth (default: /health,/metrics).",
     )
+    parser.add_argument("--acl-file", type=Path, help="Kit ACL YAML file (required for HTTP/SSE).")
+    parser.add_argument("--audit-file", type=Path, help="Durable JSONL audit destination (required for HTTP/SSE).")
 
     # Observability
     parser.add_argument(
@@ -215,7 +218,8 @@ def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
 
-    with configured_output(args.transport):
+    with configured_output(args.transport) as transport:
+        args.transport = transport.lower()
         _run(args, parser)
 
 
@@ -346,6 +350,12 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     else:
         jwt_key = os.environ.get("APCORE_JWT_SECRET")
 
+    network_transport = args.transport in ("streamable-http", "sse")
+    if network_transport and (
+        not jwt_key or not jwt_key.strip() or not args.jwt_require_auth or args.jwt_algorithm == "none"
+    ):
+        parser.error("MCP HTTP serving requires JWT authentication with a signed verification key.")
+
     # Build JWT authenticator if key resolved
     authenticator = None
     if jwt_key:
@@ -356,6 +366,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             algorithms=[args.jwt_algorithm],
             audience=args.jwt_audience,
             issuer=args.jwt_issuer,
+            require_claims=["sub", "exp"] if network_transport else None,
         )
         logger.info("JWT authentication enabled (algorithm=%s)", args.jwt_algorithm)
 
@@ -363,6 +374,25 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     exempt_paths_set = None
     if args.exempt_paths:
         exempt_paths_set = set(p.strip() for p in args.exempt_paths.split(","))
+
+    governance = None
+    if network_transport:
+        if args.approval != "off" or args.strategy is not None:
+            parser.error("MCP HTTP serving uses the fixed governed pipeline. Configure approval on an embedded executor.")
+        if exempt_paths_set and exempt_paths_set - {"/health", "/metrics"}:
+            parser.error("MCP HTTP serving allows authentication exemptions only for /health and /metrics.")
+        if args.acl_file is None or args.audit_file is None:
+            parser.error("MCP HTTP serving requires --acl-file and --audit-file.")
+        from apcore_kit._governed_audit import GovernedAuditLog
+        from apcore_kit.config import ACL, ACLAuthorizer
+
+        try:
+            governance = RegistryGovernance(
+                authorizer=ACLAuthorizer(ACL.load(str(args.acl_file))),
+                audit_sink=GovernedAuditLog.open(args.audit_file),
+            )
+        except Exception as exc:
+            parser.error(f"Could not load MCP HTTP governance: {exc}")
 
     # Build approval handler
     approval_handler = None
@@ -396,11 +426,13 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             allow_execute=args.allow_execute,
             authenticator=authenticator,
             require_auth=args.jwt_require_auth,
+            governance=governance,
             exempt_paths=exempt_paths_set,
             approval_handler=approval_handler,
             strategy=args.strategy,
             output_format=args.output_format,
             observability=args.observability,
+            _use_config_transport=False,
         )
     except Exception:
         logger.exception("Server startup failed.")

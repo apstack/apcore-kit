@@ -27,22 +27,21 @@ Then test with curl:
 import os
 from pathlib import Path
 
-from apcore import BindingLoader, Executor, Registry
+from apcore.audit import InMemoryAuditSink
+from apcore.authorizer import AllowAllAuthorizer
 
 from apcore_kit.a2a import serve
 from apcore_kit.a2a.auth import JWTAuthenticator
+from apcore_kit.toolkit import BindingLoader, create_discovery_registry
 
 # 1. Discover class-based modules from extensions/
 examples = Path(__file__).resolve().parent
-registry = Registry(extensions_dir=str(examples / "extensions"))
-n_class = registry.discover()
+registry = create_discovery_registry([examples / "extensions"])
+n_class = len(registry.list())
 
 # 2. Load binding.yaml modules into the same registry
 loader = BindingLoader()
 binding_modules = loader.load_binding_dir(str(examples / "binding_demo" / "extensions"), registry)
-
-# 3. Create executor (needed by A2A server for skill execution)
-executor = Executor(registry)
 
 print(f"Class-based modules: {n_class}")
 print(f"Binding modules:     {len(binding_modules)}")
@@ -73,7 +72,9 @@ print()
 
 # 5. Launch A2A server with Explorer UI
 serve(
-    executor,
+    registry,
+    authorizer=AllowAllAuthorizer(),
+    audit_sink=InMemoryAuditSink(),
     host="127.0.0.1",
     port=8000,
     explorer=True,

@@ -6,7 +6,7 @@
 
 import * as fs from "node:fs";
 import { Config } from "../config/index.js";
-import yaml from "js-yaml";
+import { loadYamlParser } from "../internal/optional-yaml.js";
 import { warn as logWarn } from "./logger.js";
 
 // ---------------------------------------------------------------------------
@@ -264,7 +264,7 @@ export class ConfigResolver {
 
     let parsed: unknown;
     try {
-      parsed = yaml.load(content);
+      parsed = loadYamlParser("apcore-kit/cli").load(content);
     } catch {
       logWarn(
         `Configuration file '${this.configPath}' is malformed, using defaults.`,

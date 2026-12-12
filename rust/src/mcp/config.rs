@@ -78,22 +78,7 @@ pub fn get_openapi_config() -> Option<serde_json::Value> {
     config.get("mcp.openapi").cloned().filter(|v| !v.is_null())
 }
 
-/// Scalar Config Bus values consumed by the convenience [`crate::mcp::serve`] /
-/// [`crate::mcp::async_serve`] functions. Mirrors the 9 scalar keys declared in
-/// [`mcp_defaults`] and the corresponding TypeScript `ConfigBusDefaults` so
-/// callers setting `APCORE_MCP_PORT=9000` actually see the change. [D9-003]
-#[derive(Debug, Default, Clone)]
-pub struct McpScalarConfig {
-    pub transport: Option<String>,
-    pub host: Option<String>,
-    pub port: Option<u16>,
-    pub name: Option<String>,
-    pub log_level: Option<String>,
-    pub validate_inputs: Option<bool>,
-    pub explorer: Option<bool>,
-    pub explorer_prefix: Option<String>,
-    pub require_auth: Option<bool>,
-}
+pub use super::apcore_mcp::{mcp_defaults, McpScalarConfig};
 
 /// Read the 9 scalar `mcp.*` keys from the Config Bus.
 ///
@@ -145,45 +130,6 @@ pub fn get_scalar_config() -> McpScalarConfig {
             })
         }),
     }
-}
-
-/// Returns the default configuration values for the MCP namespace.
-///
-/// Mirrors `apcore_mcp.MCP_DEFAULTS` in the Python SDK and
-/// `MCP_DEFAULTS` in the TypeScript SDK so all three language
-/// bindings expose the same top-level defaults surface.
-pub fn mcp_defaults() -> serde_json::Value {
-    serde_json::json!({
-        "transport": "stdio",
-        "host": "127.0.0.1",
-        "port": 8000,
-        "name": "apcore-mcp",
-        "log_level": null,
-        "validate_inputs": false,
-        "explorer": false,
-        "explorer_prefix": "/explorer",
-        "require_auth": true,
-        // [A-013] No `output_format` key. Python's MCP_DEFAULTS (config.py:14)
-        // and TypeScript's (config.ts:12) do not publish one, so honouring
-        // `mcp.output_format` / `APCORE_MCP_OUTPUT_FORMAT` here made the same
-        // Config Bus file produce CSV from the Rust bridge and JSON from the
-        // other two. The option remains available programmatically
-        // (`APCoreMCPBuilder::output_format`, `ServeConfig::output_format`) and
-        // via the CLI's `--output-format`, as it is in all three SDKs.
-        // Declarative middleware list. Each entry is { type: string, ...kwargs }.
-        // See `middleware_builder::build_middleware_from_config` for supported types.
-        "middleware": [],
-        // Declarative ACL — { default_effect: "deny"|"allow", rules: [ACLRule...] }.
-        // `null` or missing means "no ACL" (allow all). See `acl_builder::build_acl_from_config`.
-        "acl": null,
-        // OpenAPI backend — { spec, base_url, prefix, include, exclude,
-        // include_deprecated, timeout, headers, acknowledge_unapproved_writes }.
-        // `spec` is the FIRST path-typed key in this namespace and is
-        // explicitly NOT covered by apcore 0.30.0's `Config::path_typed_keys()`
-        // — see `openapi_backend::resolve_spec_location`, which owns its own
-        // empty/URL/relative-path rules instead.
-        "openapi": null
-    })
 }
 
 #[cfg(test)]

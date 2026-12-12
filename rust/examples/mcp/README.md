@@ -12,36 +12,25 @@ examples/
 
 ## Quick Start
 
+Set `APCORE_JWT_SECRET` to an HS256 secret of at least 32 bytes and use your test issuer to issue a JWT with `sub`, `exp`, and a `roles` claim containing `demo`. Save the following as `acl.yaml`.
+
+```yaml
+default_effect: deny
+rules:
+  - callers: ["@external"]
+    targets: ["text.echo", "math.calc", "greeting"]
+    effect: allow
+    conditions:
+      roles: [demo]
+```
+
 ```bash
 # From the Rust SDK directory (rust/ in the checkout)
-cargo run --features mcp --example mcp-server
+APCORE_MCP_ACL_FILE=./acl.yaml APCORE_MCP_AUDIT_FILE=./mcp-audit.jsonl \
+  cargo run --features mcp-host --example mcp-server
 ```
 
-Open http://127.0.0.1:8000/explorer to see the Tool Explorer UI.
-
-### Enable JWT Authentication
-
-```bash
-APCORE_JWT_SECRET=my-secret cargo run --features mcp --example mcp-server
-```
-
-The server will print a sample token you can use for testing:
-
-```bash
-# Health check (always exempt)
-curl http://localhost:8000/health
-
-# Without token → 401
-curl -X POST http://localhost:8000/mcp \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-
-# With token → 200
-curl -X POST http://localhost:8000/mcp \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <sample-token>" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-```
+The server serves `/explorer` and `/mcp` to authenticated requests. Set `MCP_BEARER_TOKEN` to the issued token for the cURL commands below.
 
 ## Example Modules
 
@@ -57,7 +46,7 @@ These modules mirror the Python examples in `python/examples/mcp/extensions/` an
 2. Register modules with a `Registry` and create an `Executor`
 3. Expose them as MCP tools via `APCoreMCP` builder
 4. Enable the Explorer UI for interactive testing
-5. Optionally enable JWT authentication
+5. Verify JWT callers and record governed invocations in a JSONL audit file
 
 ## Testing with cURL
 
@@ -68,37 +57,38 @@ curl http://localhost:8000/health
 # List tools
 curl -X POST http://localhost:8000/mcp \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 
 # Call text.echo
 curl -X POST http://localhost:8000/mcp \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"text.echo","arguments":{"text":"hello","uppercase":true}}}'
 
 # Call math.calc
 curl -X POST http://localhost:8000/mcp \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"math.calc","arguments":{"a":10,"b":3,"op":"mul"}}}'
 
 # Call greeting
 curl -X POST http://localhost:8000/mcp \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
   -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"greeting","arguments":{"name":"World","style":"pirate"}}}'
 ```
 
 ## Architecture
 
 ```rust
-// Create registry and register modules
-let mut registry = Registry::new();
+let registry = Registry::new();
 registry.register("text.echo", Box::new(TextEcho), descriptor)?;
 
-// Create executor (owns registry)
-let executor = Arc::new(Executor::new(registry, Config::default()));
-
-// Build and serve
 let mcp = APCoreMCP::builder()
-    .backend(executor)
+    .backend(Arc::new(registry))
+    .governance(governance)
+    .authenticator(jwt_authenticator)
     .transport("streamable-http")
     .port(8000)
     .include_explorer(true)
@@ -108,13 +98,7 @@ let mcp = APCoreMCP::builder()
 mcp.serve()?;
 ```
 
-This mirrors the Python example:
-
-```python
-registry = Registry(extensions_dir="./examples/extensions")
-registry.discover()
-serve(registry, transport="streamable-http", port=8000, explorer=True, allow_execute=True)
-```
+The examples build `governance` from the Kit ACL and a durable JSONL audit sink. They use the host JWT configuration for `jwt_authenticator`.
 
 ---
 
@@ -122,9 +106,9 @@ serve(registry, transport="streamable-http", port=8000, explorer=True, allow_exe
 
 | Scenario | Python | TypeScript | Rust |
 |---|---|---|---|
-| `mcp-server` (default unified demo) | ✓ | ✓ | ✓ — `cargo run --features mcp --example mcp-server` |
-| `extensions/` (modules grouped per-file, registered as a sweep) | ✓ | ✓ | ✓ — `cargo run --features mcp --example extensions` |
-| `binding_demo/` (`.binding.yaml`-driven, zero-code-intrusion modules) | ✓ | ✓ | ✓ — `cargo run --features mcp --example binding_demo` |
+| `mcp-server` (default unified demo) | ✓ | ✓ | ✓ — `cargo run --features mcp-host --example mcp-server` |
+| `extensions/` (modules grouped per-file, registered as a sweep) | ✓ | ✓ | ✓ — `cargo run --features mcp-host --example extensions` |
+| `binding_demo/` (`.binding.yaml`-driven, zero-code-intrusion modules) | ✓ | ✓ | ✓ — `cargo run --features mcp-host --example binding_demo` |
 
 ### `extensions/`
 

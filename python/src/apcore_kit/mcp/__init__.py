@@ -18,6 +18,7 @@ from starlette.applications import Starlette
 
 from apcore_kit import __version__ as __version__
 from apcore_kit.mcp._stdio import configured_output
+from apcore_kit.mcp._utils import RegistryGovernance
 from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler, StorageBackedApprovalHandler
 from apcore_kit.mcp.adapters.errors import ErrorMapper, internal_error_response
@@ -73,6 +74,7 @@ __all__ = [
     "MCPArtifactStore",
     # Public API
     "APCoreMCP",
+    "RegistryGovernance",
     "serve",
     "async_serve",
     "to_openai_tools",
@@ -181,10 +183,12 @@ def serve(
     trace: bool = False,
     middleware: list[object] | None = None,
     acl: object | None = None,
+    governance: RegistryGovernance | None = None,
     observability: bool = False,
     async_tasks: bool = True,
     async_max_concurrent: int = 10,
     async_max_tasks: int = 1000,
+    _use_config_transport: bool = True,
 ) -> None:
     """Launch an MCP Server that exposes all apcore modules as tools.
 
@@ -231,7 +235,9 @@ def serve(
         redact_output: Redact sensitive fields from tool outputs.
         trace: Enable pipeline trace capture.
         middleware: Optional list of apcore ``Middleware`` instances.
-        acl: Optional apcore ``ACL`` instance.
+        acl: Optional Kit ACL for a compatibility executor. Configure the
+            authorizer on a governed executor before supplying it.
+        governance: Authorizer and fail-closed audit sink for a registry backend.
         observability: Auto-provision metrics + usage middleware when True.
         async_tasks: Enable AsyncTaskBridge meta tools.
         async_max_concurrent: Max concurrent async tasks.
@@ -262,6 +268,7 @@ def serve(
             dynamic=dynamic,
             middleware=middleware,
             acl=acl,
+            governance=governance,
             observability=observability,
             async_tasks=async_tasks,
             async_max_concurrent=async_max_concurrent,
@@ -269,6 +276,7 @@ def serve(
         )
         mcp.serve(
             transport=transport,
+            _use_config_transport=_use_config_transport,
             host=host,
             port=port,
             on_startup=on_startup,

@@ -1,17 +1,14 @@
-import { CancelToken, Registry, type Context } from "apcore-js";
+import { Registry, type Context } from "apcore-js";
 import { setTimeout } from "node:timers/promises";
 import { serve } from "../../../src/mcp/index.js";
-const requireDrain = process.env.APCORE_TEST_EXECUTION_DRAIN === "1";
-if (requireDrain && typeof (new CancelToken() as CancelToken & { drain?: unknown }).drain !== "function") {
-  throw new Error("APCORE_TEST_EXECUTION_DRAIN requires the patched core CancelToken.drain capability");
-}
+import { governedStdioExecutor } from "./stdio-governed-executor.js";
 let releaseCleanup!: () => void;
 const cleanup = new Promise<void>((resolve) => { releaseCleanup = resolve; });
 const releaseFromPeer = (chunk: Buffer) => {
   if (chunk.toString().includes('"test/releaseCleanup"')) releaseCleanup();
 };
 const registry = new Registry();
-registry.register("wait_for_deadline", {
+const module = {
   description: "Timeout promptly while finalization remains owned", resources: { timeout: 30 },
   inputSchema: { type: "object" }, outputSchema: { type: "object" },
   async execute(_inputs: Record<string, unknown>, context: Context) {
@@ -23,14 +20,15 @@ registry.register("wait_for_deadline", {
         else context.signal.addEventListener("abort", () => { resolve(); }, { once: true });
       });
     } finally {
-      if (requireDrain) await cleanup;
+      await cleanup;
       console.log("timeout module cleaned");
     }
     return {};
   },
-} as never);
+};
+await registry.register("wait_for_deadline", module);
 try {
-  await serve(registry as never, {
+  await serve(governedStdioExecutor(registry, "wait_for_deadline"), {
     transport: "stdio", async: false,
     // Early client requests must survive asynchronous server startup.
     onStartup: () => setTimeout(50),

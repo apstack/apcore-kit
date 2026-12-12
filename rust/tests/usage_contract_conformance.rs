@@ -20,10 +20,12 @@ use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 
 fn workspace_root() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if manifest.join("conformance").is_dir() {
+        manifest
+    } else {
+        manifest.parent().expect("repo root").to_path_buf()
+    }
 }
 
 fn find_fixtures_root() -> std::path::PathBuf {
@@ -223,6 +225,7 @@ async fn rejection_code(case: &serde_json::Value) -> Option<String> {
     let config = Config::from_value(raw);
     let client = AppBuilder::new()
         .with_config(Arc::new(config))
+        .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
         .build()
         .expect("app builds");
     let module = case["module"].as_str().expect("module");

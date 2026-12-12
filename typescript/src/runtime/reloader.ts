@@ -5,11 +5,23 @@
  * private `Registry` state access (0.3-layer-architecture.md §4.3).
  */
 
-import type { CancelReason, Clock, GenerationHandle, Registry, SlotReloadReservation } from "apcore-js";
+import {
+  canonicalArgsDigest,
+  ModuleError,
+  SystemClock,
+  type CancelReason,
+  type Clock,
+  type DrainAbortReason,
+  type DrainContext,
+  type GenerationHandle,
+  type Registry,
+  type SlotReloadReservation,
+} from "apcore-js";
+import { hasDrainHook, validateDrainHookPair } from "../internal/drain-hooks.js";
 
 export type CandidateLoader = (moduleId: string, versionSlot?: string | null) => Promise<unknown> | unknown;
 export type OnDrainAborted = (handle: GenerationHandle, activeLeases: number) => void;
-export type ReloadTimeoutPolicy = "abort" | "cancel_and_drain";
+export type ReloadTimeoutPolicy = "abort" | "cancel_and_drain" | "continue_waiting";
 export type ReloadOutcome = "reloaded" | "aborted";
 
 export interface ReloadResult {
@@ -20,12 +32,24 @@ export interface ReloadResult {
   readonly newGeneration: number;
   readonly cancelledLeases: number;
   readonly reason?: string;
+  readonly drainTimedOut?: boolean;
+  readonly abortReason?: DrainAbortReason;
+  readonly previousReady?: boolean;
+  readonly errorCode?: string;
+  readonly errorPhase?: "draining" | "suspending" | "loading" | "resuming" | "committing";
+}
+
+export interface ReloadRequestOptions {
+  readonly versionSlot?: string | null;
+  readonly timeoutMs?: number;
+  readonly timeoutPolicy?: ReloadTimeoutPolicy;
+  readonly operationId?: string;
 }
 
 export interface ModuleReloader {
   reload(
     moduleId: string,
-    options?: { versionSlot?: string | null; timeoutMs?: number },
+    options?: ReloadRequestOptions,
   ): Promise<ReloadResult>;
 }
 
@@ -46,7 +70,7 @@ export class ManagedReloader implements ModuleReloader {
   private readonly _cancelReason: CancelReason;
   private readonly _postCancelTimeoutMs: number;
   private readonly _onDrainAborted?: OnDrainAborted;
-  private readonly _clock?: Clock;
+  private readonly _clock: Clock;
 
   constructor(
     registry: Registry,
@@ -67,32 +91,47 @@ export class ManagedReloader implements ModuleReloader {
     this._cancelReason = options.cancelReason ?? "host_shutdown";
     this._postCancelTimeoutMs = options.postCancelTimeoutMs ?? Math.max(drainTimeoutMs, 1_000);
     this._onDrainAborted = options.onDrainAborted;
-    this._clock = options.clock;
+    this._clock = options.clock ?? new SystemClock();
   }
 
   async reload(
     moduleId: string,
-    options: { versionSlot?: string | null; timeoutMs?: number } = {},
+    options: ReloadRequestOptions = {},
   ): Promise<ReloadResult> {
-    let activeReservation: SlotReloadReservation | null = this._registry.beginReload(
-      moduleId,
-      options.versionSlot ?? null,
+    return this._registry.ownReload(
+      moduleId, options.versionSlot ?? null, (reservation) => this._reloadReserved(reservation, options),
     );
-    const handle = activeReservation.handle;
-    const effectiveTimeout = options.timeoutMs ?? this._drainTimeoutMs;
-    const oldModule = options.versionSlot == null ? this._registry.get(handle.moduleId) : null;
-    let cancelledLeases = 0;
+  }
 
-    const abortActive = (): void => {
+  private async _reloadReserved(
+    reservation: SlotReloadReservation,
+    options: ReloadRequestOptions,
+  ): Promise<ReloadResult> {
+    let activeReservation: SlotReloadReservation | null = reservation;
+    const handle = reservation.handle;
+    const initiallyOpen = this._registry.admissionsOpen(handle);
+    const operationId = options.operationId ?? reservation.reservationId;
+    const effectiveTimeout = options.timeoutMs ?? this._drainTimeoutMs;
+    const timeoutPolicy = options.timeoutPolicy ?? this._timeoutPolicy;
+    let cancelledLeases = 0;
+    let drainTimedOut = false;
+
+    const abortActive = (reopenAdmissions = initiallyOpen): void => {
       if (activeReservation !== null) {
         const res = activeReservation;
         activeReservation = null;
-        this._registry.abortReload(res);
+        this._registry.abortReload(res, reopenAdmissions);
       }
     };
 
     try {
       // 1. Load replacement candidate BEFORE closing admissions.
+      const snapshot = this._registry.resolveSlotSnapshot(handle.moduleId, handle.versionSlot);
+      if (snapshot.handle.generation !== handle.generation) {
+        throw new Error("The retiring slot changed before candidate loading");
+      }
+      const oldModule = snapshot.module;
+      validateDrainHookPair(oldModule);
       let candidate: unknown;
       try {
         candidate = await this._candidateLoader(handle.moduleId, handle.versionSlot);
@@ -106,20 +145,69 @@ export class ManagedReloader implements ModuleReloader {
           newGeneration: handle.generation,
           cancelledLeases: 0,
           reason: `candidate_load_failed: ${err instanceof Error ? err.message : String(err)}`,
+          previousReady: this._registry.admissionsOpen(handle),
+          errorCode: err instanceof ModuleError ? err.code : "GENERAL_INTERNAL_ERROR",
+          errorPhase: "loading" as const,
         });
       }
 
+      const drainSignal = new AbortController();
+      const recover = async (abortReason: DrainAbortReason): Promise<boolean> => {
+        drainSignal.abort();
+        let reopened = true;
+        try {
+          await this._callHook(oldModule, ["onDrainAborted", "on_drain_aborted"], {
+            operationId,
+            moduleId: handle.moduleId,
+            signal: new AbortController().signal,
+            abortReason,
+          });
+        } catch {
+          reopened = false;
+        }
+        abortActive(reopened);
+        return reopened && this._registry.admissionsOpen(handle);
+      };
+      let candidateStarted = false;
+      let admissionsClosed = false;
+      let phase: NonNullable<ReloadResult["errorPhase"]> = "draining";
       // 2. Close admissions and wait for active leases to drain.
       try {
         this._registry.closeAdmissions(handle);
-        await this._invokeHook(oldModule, ["onDrain", "on_drain"], handle, true);
-        const drained = await this._registry.waitForDrain(handle, effectiveTimeout, this._clock);
+        admissionsClosed = true;
+        const deadline = this._clock.monotonicMs() + effectiveTimeout;
+        const drainContext: DrainContext = {
+          operationId,
+          moduleId: handle.moduleId,
+          reasonKind: "reload",
+          signal: drainSignal.signal,
+          remainingMs: () => Math.max(0, deadline - this._clock.monotonicMs()),
+        };
+        if (hasDrainHook(oldModule)) {
+          const draining = this._callHook(oldModule, ["onDrain", "on_drain"], drainContext);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const deadlineReached = this._clock.constructor === SystemClock
+            ? new Promise<void>((resolve) => { timer = setTimeout(resolve, drainContext.remainingMs()); })
+            : this._clock.sleepUntilMs(deadline);
+          try {
+            drainTimedOut = await Promise.race([draining.then(() => false), deadlineReached.then(() => true)]);
+            if (drainTimedOut) drainSignal.abort();
+            await draining;
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+        }
+        let drained = !drainTimedOut &&
+          await this._registry.waitForDrain(handle, drainContext.remainingMs(), this._clock);
+        drainTimedOut = !drained;
+        if (!drained && timeoutPolicy === "continue_waiting") {
+          drained = await this._registry.waitForDrain(handle, undefined, this._clock);
+        }
 
         if (!drained) {
           const remaining = this._registry.activeLeases(handle);
-          if (this._timeoutPolicy === "abort") {
-            await this._invokeHook(oldModule, ["onDrainAborted", "on_drain_aborted"], handle, false);
-            abortActive();
+          if (timeoutPolicy === "abort") {
+            const previousReady = await recover("drain_timeout");
             if (this._onDrainAborted) {
               try {
                 this._onDrainAborted(handle, remaining);
@@ -135,10 +223,14 @@ export class ManagedReloader implements ModuleReloader {
               newGeneration: handle.generation,
               cancelledLeases: 0,
               reason: `drain_timeout_aborted (${remaining} active leases)`,
+              drainTimedOut,
+              previousReady,
+              abortReason: "drain_timeout" as const,
             });
           }
 
           // cancel_and_drain
+          drainSignal.abort();
           cancelledLeases = this._registry.cancelGeneration(handle, this._cancelReason);
           const drainedAfterCancel = await this._registry.waitForDrain(
             handle,
@@ -147,8 +239,7 @@ export class ManagedReloader implements ModuleReloader {
           );
           if (!drainedAfterCancel) {
             const stillRemaining = this._registry.activeLeases(handle);
-            await this._invokeHook(oldModule, ["onDrainAborted", "on_drain_aborted"], handle, false);
-            abortActive();
+            const previousReady = await recover("drain_timeout");
             if (this._onDrainAborted) {
               try {
                 this._onDrainAborted(handle, stillRemaining);
@@ -164,19 +255,35 @@ export class ManagedReloader implements ModuleReloader {
               newGeneration: handle.generation,
               cancelledLeases,
               reason: `post_cancel_drain_timeout (${stillRemaining} active leases)`,
+              drainTimedOut,
+              previousReady,
+              abortReason: "drain_timeout" as const,
             });
           }
         }
 
-        // 3. Prepare candidate (`onLoad`), atomically publish new generation, and ONLY THEN
-        //    tear down the retired generation (`onUnload`) so failures never leave an unloaded
-        //    module reopened for service.
-        await this._invokeHook(candidate, ["onLoad", "on_load"], handle, true);
+        phase = "suspending";
+        const snapshot = await this._callHook(oldModule, ["onSuspend", "on_suspend"]);
+        let state: Record<string, unknown> | null = null;
+        if (snapshot != null) {
+          if (typeof snapshot !== "object" || Array.isArray(snapshot)) {
+            throw new TypeError("onSuspend must return a JSON object or null");
+          }
+          state = structuredClone(snapshot) as Record<string, unknown>;
+          await canonicalArgsDigest(state, handle.moduleId);
+        }
+
+        // Initialise and restore the candidate while the retiring slot still owns admissions.
+        candidateStarted = true;
+        phase = "loading";
+        await this._callHook(candidate, ["onLoad", "on_load"]);
+        phase = "resuming";
+        if (state !== null) await this._callHook(candidate, ["onResume", "on_resume"], state);
+        phase = "committing";
         const res = activeReservation!;
         const newHandle = this._registry.commitReplace(res, candidate);
         activeReservation = null;
-        await this._invokeHook(oldModule, ["onUnload", "on_unload"], handle, false);
-        await this._invokeHook(candidate, ["onResume", "on_resume"], newHandle, false);
+        await this._unload(oldModule);
         return Object.freeze({
           moduleId: newHandle.moduleId,
           versionSlot: newHandle.versionSlot,
@@ -184,10 +291,12 @@ export class ManagedReloader implements ModuleReloader {
           previousGeneration: handle.generation,
           newGeneration: newHandle.generation,
           cancelledLeases,
+          drainTimedOut,
         });
       } catch (err) {
-        await this._invokeHook(oldModule, ["onDrainAborted", "on_drain_aborted"], handle, false);
-        abortActive();
+        if (candidateStarted) await this._unload(candidate);
+        const abortReason = drainTimedOut && timeoutPolicy === "abort" ? "drain_timeout" : "drain_error";
+        const previousReady = admissionsClosed ? await recover(abortReason) : this._registry.admissionsOpen(handle);
         return Object.freeze({
           moduleId: handle.moduleId,
           versionSlot: handle.versionSlot,
@@ -196,6 +305,11 @@ export class ManagedReloader implements ModuleReloader {
           newGeneration: handle.generation,
           cancelledLeases,
           reason: `commit_failed: ${err instanceof Error ? err.message : String(err)}`,
+          drainTimedOut,
+          previousReady,
+          ...(phase === "draining" ? { abortReason } : {}),
+          errorCode: err instanceof ModuleError ? err.code : "GENERAL_INTERNAL_ERROR",
+          errorPhase: phase,
         });
       }
     } finally {
@@ -203,24 +317,22 @@ export class ManagedReloader implements ModuleReloader {
     }
   }
 
-  private async _invokeHook(
-    target: unknown,
-    names: readonly string[],
-    handle: GenerationHandle,
-    propagateError: boolean,
-  ): Promise<void> {
+  private async _callHook(target: unknown, names: readonly string[], ...args: unknown[]): Promise<unknown> {
     if (!target || typeof target !== "object") return;
     const obj = target as Record<string, unknown>;
     for (const name of names) {
       const fn = obj[name];
       if (typeof fn === "function") {
-        try {
-          await (fn as (arg: GenerationHandle) => unknown).call(target, handle);
-        } catch (err) {
-          if (propagateError) throw err;
-        }
-        return;
+        return await (fn as (...values: unknown[]) => unknown).apply(target, args);
       }
+    }
+  }
+
+  private async _unload(target: unknown): Promise<void> {
+    try {
+      await this._callHook(target, ["onUnload", "on_unload"]);
+    } catch (error) {
+      console.warn("Managed reload unload hook failed", error);
     }
   }
 }

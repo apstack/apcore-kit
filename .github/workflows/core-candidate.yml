@@ -59,9 +59,6 @@ permissions:
   contents: read
   actions: read
 
-env:
-  CORE_CANDIDATE_VERSION: '0.34.1'
-
 jobs:
   verify-source:
     runs-on: ubuntu-latest
@@ -140,29 +137,50 @@ jobs:
           CORE_DIGEST: ${{ inputs.python_sha256 }}
         run: |
           shopt -s nullglob
-          wheels=("$RUNNER_TEMP"/apcore-wheel/apcore-"$CORE_CANDIDATE_VERSION"-*.whl)
+          wheels=("$RUNNER_TEMP"/apcore-wheel/apcore-[0-9]*.whl)
           [[ ${#wheels[@]} == 1 ]]
           if [[ -n "$CORE_DIGEST" ]]; then
             [[ "$CORE_DIGEST" =~ ^[0-9a-fA-F]{64}$ ]]
             printf '%s  %s\n' "$CORE_DIGEST" "${wheels[0]}" | sha256sum -c
           fi
           python -m pip install uv
-          uv sync --project python --locked --all-extras
+          uv venv python/.venv
           python=python/.venv/bin/python
-          uv pip install --python "$python" --no-deps --reinstall "${wheels[0]}"
+          uv pip install --python "$python" "${wheels[0]}" -e './python[all]' --group python/pyproject.toml:dev
           uv pip check --python "$python"
+          "$python" scripts/gen-core-forwarders.py --check
           "$python" -m pytest python/tests
           "$python" scripts/verify-durable-input.py
           "$python" scripts/verify-media-pilots.py --artifact-ref
           "$python" scripts/verify-media-pilots.py --artifact-ref --mismatch
           uv build --project python --wheel --out-dir "$RUNNER_TEMP/kit-wheel"
-          uv pip install --python "$python" --no-deps --reinstall "$RUNNER_TEMP"/kit-wheel/apcore_kit-*.whl
+          kit_wheels=("$RUNNER_TEMP"/kit-wheel/apcore_kit-*.whl)
+          [[ ${#kit_wheels[@]} == 1 ]]
+          consumer="$RUNNER_TEMP/python-wheel-consumer"
+          uv venv "$consumer"
+          uv pip install --python "$consumer/bin/python" "${wheels[0]}" "${kit_wheels[0]}"
+          uv pip check --python "$consumer/bin/python"
+          "$consumer/bin/python" -I - <<'PY'
+          from importlib.util import find_spec
+          from apcore import APCore, Registry
+          from apcore_kit import core
+
+          assert core.APCore is APCore and core.Registry is Registry
+          assert all(find_spec(name) is None for name in (
+              "apcore.sys_modules", "apcore.acl", "apcore.acl_handlers", "apcore.acl_loader", "apcore.full",
+          ))
+          assert all(not hasattr(APCore, name) for name in ("enable", "disable", "events", "sys_modules_errors"))
+          assert all(find_spec(name) is None for name in ("yaml", "watchdog", "aiohttp", "mcp", "click"))
+          PY
+          uv pip install --python "$python" --no-deps --reinstall "${kit_wheels[0]}"
+          management=python/examples/mcp/management-reference
+          "$python" -m pytest -q "$management"
+          legacy="$RUNNER_TEMP/mcp-management-legacy"
+          uv venv "$legacy"
+          uv pip install --python "$legacy/bin/python" 'mcp==1.30.0'
+          "$legacy/bin/python" "$management/legacy_smoke.py" "$python"
           example="$RUNNER_TEMP/python-golden-path"
           cp -R core-source/examples/python/golden-path "$example"
-          sed -i 's/from apcore_mcp\b/from apcore_kit.mcp/g' "$example"/*.py
-          sed -i -e 's/\.isError\b/.is_error/g' -e 's/\.structuredContent\b/.structured_content/g' \
-            -e 's/\.inputSchema\b/.input_schema/g' -e 's/\.outputSchema\b/.output_schema/g' \
-            -e 's/as (read, write, _),/as (read, write),/g' "$example"/*.py
           "$python" "$example/verify.py"
 
   typescript:
@@ -198,11 +216,18 @@ jobs:
         env:
           CORE_DIGEST: ${{ inputs.npm_sha256 }}
         run: |
-          tarball="$RUNNER_TEMP/apcore-npm/apcore-js-$CORE_CANDIDATE_VERSION.tgz"
-          [[ -f "$tarball" ]]
+          shopt -s nullglob
+          tarballs=("$RUNNER_TEMP"/apcore-npm/apcore-js-[0-9]*.tgz)
+          [[ ${#tarballs[@]} == 1 ]]
+          tarball=${tarballs[0]}
           if [[ -n "$CORE_DIGEST" ]]; then
             [[ "$CORE_DIGEST" =~ ^[0-9a-fA-F]{64}$ ]]
             printf '%s  %s\n' "$CORE_DIGEST" "$tarball" | sha256sum -c
+          fi
+          tar -tzf "$tarball" > "$RUNNER_TEMP/core-npm-files.txt"
+          if grep -E '^package/dist/(sys-modules(/|$)|acl(-handlers|-yaml)?(\.d)?\.(js|ts)(\.map)?$)' "$RUNNER_TEMP/core-npm-files.txt"; then
+            echo "The Core tarball contains retired system modules or ACL files." >&2
+            exit 1
           fi
           TARBALL="$tarball" node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
@@ -211,9 +236,45 @@ jobs:
           pnpm --dir typescript install --no-frozen-lockfile
           pnpm --dir typescript build
           pnpm --dir typescript test
+          pnpm --dir typescript pack --pack-destination "$RUNNER_TEMP/kit-npm"
+          kit_tarballs=("$RUNNER_TEMP"/kit-npm/apcore-kit-*.tgz)
+          [[ ${#kit_tarballs[@]} == 1 ]]
+          for manager in npm pnpm yarn; do
+            (
+              consumer=$(mktemp -d)
+              cd "$consumer"
+              printf '%s\n' '{"name":"apcore-candidate-consumer","private":true}' > package.json
+              case "$manager" in
+                npm) npm install --no-audit --no-fund "$tarball" "${kit_tarballs[0]}" ;;
+                pnpm) pnpm add "$tarball" "${kit_tarballs[0]}" ;;
+                yarn) npm exec --yes --package yarn@1.22.22 -- yarn add "file:$tarball" "file:${kit_tarballs[0]}" ;;
+              esac
+              node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { APCore, Registry } from 'apcore-js';
+          import { Registry as KitRegistry } from 'apcore-kit/core';
+          import * as perception from 'apcore-js/perception';
+          import * as kitPerception from 'apcore-kit/core/perception';
+
+          assert.strictEqual(KitRegistry, Registry);
+          for (const name of ['enable', 'disable', 'events', 'sysModulesErrors']) {
+            assert.equal(name in APCore.prototype, false);
+          }
+          for (const subpath of ['acl', 'sys-modules']) {
+            await assert.rejects(import(`apcore-js/${subpath}`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+          }
+          for (const name of Object.keys(perception)) assert.strictEqual(kitPerception[name], perception[name]);
+          const { createApp } = await import('apcore-kit/app');
+          const app = await createApp();
+          assert.equal((await app.shutdown()).status, 'completed');
+          await import('apcore-kit/toolkit');
+          await import('apcore-kit/toolkit/browser');
+          await import('apcore-kit/packs');
+          JS
+            )
+          done
           mkdir -p typescript/.candidate
-          sed "s/from 'apcore-mcp'/from 'apcore-kit\/mcp'/" \
-            core-source/examples/typescript/golden-path/verify.ts > typescript/.candidate/verify.ts
+          cp core-source/examples/typescript/golden-path/verify.ts typescript/.candidate/verify.ts
           cd typescript
           pnpm exec tsc --strict --module NodeNext --target ES2022 --rootDir . --outDir .candidate/compiled .candidate/verify.ts
           node .candidate/compiled/.candidate/verify.js
@@ -243,26 +304,30 @@ jobs:
           ref: ${{ needs.verify-source.outputs.example_sha }}
           path: core-source
           persist-credentials: false
-      - name: Test with the selected Core and macro crates
+      - name: Test with the selected Core crate and its published dependencies
         shell: bash
         env:
           CORE_DIGEST: ${{ inputs.rust_sha256 }}
         run: |
-          crate="$RUNNER_TEMP/apcore-crate/apcore-$CORE_CANDIDATE_VERSION.crate"
-          macros="$RUNNER_TEMP/apcore-crate/apcore-macros-$CORE_CANDIDATE_VERSION.crate"
-          [[ -f "$crate" && -f "$macros" ]]
+          shopt -s nullglob
+          crates=("$RUNNER_TEMP"/apcore-crate/apcore-[0-9]*.crate)
+          [[ ${#crates[@]} == 1 ]]
+          crate=${crates[0]}
           if [[ -n "$CORE_DIGEST" ]]; then
             [[ "$CORE_DIGEST" =~ ^[0-9a-fA-F]{64}$ ]]
             printf '%s  %s\n' "$CORE_DIGEST" "$crate" | sha256sum -c
           fi
           temporary=$(mktemp -d)
-          tar -xf "$crate" -C "$temporary"
-          tar -xf "$macros" -C "$temporary"
-          patches=(--config "patch.crates-io.apcore.path='$temporary/apcore-$CORE_CANDIDATE_VERSION'")
-          patches+=(--config "patch.crates-io.apcore-macros.path='$temporary/apcore-macros-$CORE_CANDIDATE_VERSION'")
+          mkdir "$temporary/core"
+          tar -xf "$crate" --strip-components=1 -C "$temporary/core"
+          cargo tree --manifest-path "$temporary/core/Cargo.toml" --locked --features macros --edges normal
+          for module in acl acl_handlers pipeline_config sys_modules; do
+            test ! -e "$temporary/core/src/$module"
+            test ! -e "$temporary/core/src/$module.rs"
+          done
+          patches=(--config "patch.crates-io.apcore.path='$temporary/core'")
           cargo test --manifest-path rust/Cargo.toml "${patches[@]}" --all-features
-          sed 's/use apcore_mcp::/use apcore_kit::mcp::/' \
-            core-source/examples/rust/golden-path/verify.rs > rust/tests/candidate_typed_module.rs
+          cp core-source/examples/rust/golden-path/verify.rs rust/tests/candidate_typed_module.rs
           cat >> rust/Cargo.toml <<'TOML'
 
           [[test]]
@@ -270,3 +335,26 @@ jobs:
           path = "tests/candidate_typed_module.rs"
           TOML
           cargo test --manifest-path rust/Cargo.toml "${patches[@]}" --all-features --features apcore/macros --test candidate_typed_module
+          python3 scripts/stage-rust-release.py "$temporary/kit-stage"
+          CARGO_TARGET_DIR="$temporary/package-target" cargo package \
+            --manifest-path "$temporary/kit-stage/Cargo.toml" "${patches[@]}" --all-features --no-verify
+          kit_crates=("$temporary"/package-target/package/apcore-kit-*.crate)
+          [[ ${#kit_crates[@]} == 1 ]]
+          mkdir -p "$temporary/kit" "$temporary/consumer/src"
+          tar -xf "${kit_crates[0]}" --strip-components=1 -C "$temporary/kit"
+          cat > "$temporary/consumer/Cargo.toml" <<'TOML'
+          [package]
+          name = "apcore-candidate-consumer"
+          version = "0.0.0"
+          edition = "2021"
+
+          [dependencies]
+          apcore = { path = "../core", default-features = false }
+          apcore-kit = { path = "../kit", default-features = false }
+          TOML
+          cat > "$temporary/consumer/src/main.rs" <<'RUST'
+          fn main() {
+              let _: apcore::Registry = apcore_kit::core::Registry::new();
+          }
+          RUST
+          cargo run --manifest-path "$temporary/consumer/Cargo.toml" "${patches[@]}"

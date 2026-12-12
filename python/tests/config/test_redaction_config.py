@@ -27,7 +27,7 @@ reads the wrong key: apcore-rust read only the legacy ``observability.redaction.
 path, so an operator writing the documented ``obs.redaction.sensitive_keys`` had
 their configuration silently discarded (apcore-rust#32). Config-key cases are
 therefore built by writing the exact dot-path the case names into a real
-:class:`~apcore.config.Config` and reading it back through
+:class:`~apcore_kit.config.Config` and reading it back through
 :meth:`RedactionConfig.from_config` — never by constructing the RedactionConfig
 directly, which would skip the very step under test.
 
@@ -50,7 +50,8 @@ import pytest
 
 from apcore_kit.config import Config
 from apcore_kit.config.config import _DEFAULT_OBS_REDACTION_SENSITIVE_KEYS
-from apcore.observability import ContextLogger, RedactionConfig
+from apcore_kit.ops import ContextLogger, RedactionConfig
+from apcore_kit.ops import compile_context_log_redaction
 from apcore.utils.redaction import redact_sensitive
 
 from tests._kit_fixtures import load_fixture
@@ -74,7 +75,7 @@ RULE_CASES: list[dict[str, Any]] = [c for c in CASES if "redaction_config" in c]
 CONFIG_KEY_CASES: list[dict[str, Any]] = [c for c in CASES if any(marker in c for marker in _CONFIG_KEY_MARKERS)]
 
 #: The replacement token the config-key cases expect. None of them sets
-#: ``obs.redaction.replacement``, so ``RedactionConfig.from_config`` uses the
+#: ``obs.redaction.replacement``, so ``compile_context_log_redaction`` uses the
 #: spec default and every redacted field comes back as exactly this string.
 _REPLACEMENT = "***REDACTED***"
 
@@ -290,7 +291,7 @@ def _config_from_case(case: dict[str, Any]) -> Config:
 
 
 def _redaction_from_case(case: dict[str, Any]) -> RedactionConfig:
-    return RedactionConfig.from_config(_config_from_case(case))
+    return compile_context_log_redaction(_config_from_case(case))
 
 
 def _via(case: dict[str, Any], sink: str) -> str:
@@ -378,7 +379,7 @@ def test_python_has_no_legacy_redaction_spelling() -> None:
     config = Config()
     config.set("observability.redaction.sensitive_keys", ["username"])
     config.set("observability.redaction.field_patterns", ["username"])
-    resolved = RedactionConfig.from_config(config)
+    resolved = compile_context_log_redaction(config)
     assert "username" not in resolved.sensitive_keys, (
         "apcore-python read an `observability.redaction.*` key. That fallback was "
         "deliberately NOT adopted (it would create a deprecated surface for zero "

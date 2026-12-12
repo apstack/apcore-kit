@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use apcore::acl::{AuditEntry, ACL, AUDIT_EVENT_NAME};
+use apcore_kit::config::{AuditEntry, ACL, AUDIT_EVENT_NAME};
 use serde_json::Value;
 
 use crate::config_fixture_common::fixtures_root;

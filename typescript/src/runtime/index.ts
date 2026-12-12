@@ -40,8 +40,8 @@ export type {
   RetryConfig,
 } from "./middleware.js";
 
-export { AsyncTaskManager, InMemoryTaskStore, TaskStatus } from "./async-task.js";
-export type { AsyncTaskManagerOptions, ExecutorProtocol, TaskInfo, TaskStore } from "./async-task.js";
+export { AsyncTaskManager, InMemoryTaskStore, TaskRetryConfig, TaskStatus } from "./async-task.js";
+export type { AsyncTaskManagerOptions, ExecutorProtocol, ReaperHandle, TaskInfo, TaskStore, TaskSubmitOptions } from "./async-task.js";
 
 export { ManagedReloader } from "./reloader.js";
 export type {
@@ -53,3 +53,5 @@ export type {
   ReloadResult,
   ReloadTimeoutPolicy,
 } from "./reloader.js";
+
+export { CircuitBreakerOpenError, TaskLimitExceededError, TaskStoreError } from "./errors.js";

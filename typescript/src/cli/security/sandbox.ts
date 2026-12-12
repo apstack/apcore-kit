@@ -13,12 +13,13 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { Executor as CoreExecutor } from "apcore-js";
 import { createDiscoveryRegistry } from "../../toolkit/index.js";
-import { assertDelegatedAccess } from "../acl-loader.js";
+import { assertDelegatedAccess } from "../access.js";
 import type { Executor } from "../cli.js";
-import { ModuleExecutionError } from "../errors.js";
+import { InvalidCliInputError, ModuleExecutionError } from "../errors.js";
 
 // Environment forwarding strategy: allow PATH, LANG, LC_ALL + all APCORE_*
 // except APCORE_AUTH_* (credentials must not cross the trust boundary).
@@ -103,6 +104,9 @@ export class Sandbox {
         ? executor.call(moduleId, inputData)
         : executor.call(moduleId, inputData, context);
     }
+    if (executor.isGoverned) {
+      throw new InvalidCliInputError("--sandbox requires a dedicated governed subprocess host");
+    }
     // FE-14 §4.10 — the child builds a fresh Registry + Executor from
     // APCORE_EXTENSIONS_ROOT and carries NO ACL, so the decision has to be
     // reached here, in the parent, and BEFORE the spawn. Without this,
@@ -138,8 +142,8 @@ export class Sandbox {
     } else if (env.APCORE_EXTENSIONS_ROOT) {
       env.APCORE_EXTENSIONS_ROOT = resolvePath(env.APCORE_EXTENSIONS_ROOT);
     }
-    const binaryPath = process.argv[1];
-    const child = spawn(process.execPath, [binaryPath, "--internal-sandbox-runner", moduleId], {
+    const workerPath = fileURLToPath(new URL("./sandbox-worker.js", import.meta.url));
+    const child = spawn(process.execPath, [workerPath, moduleId], {
       env,
       cwd: tmpDir,
       stdio: ["pipe", "pipe", "pipe"],
@@ -245,7 +249,7 @@ export class Sandbox {
 
 /**
  * Entry point for the sandbox child process.
- * Called when `--internal-sandbox-runner <module_id>` appears in argv.
+ * Called by the package-internal sandbox worker.
  * Reads JSON from stdin, runs the module, writes JSON to stdout.
  */
 export async function runSandboxRunner(moduleId: string): Promise<void> {

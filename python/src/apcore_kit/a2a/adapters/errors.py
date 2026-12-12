@@ -171,16 +171,16 @@ class ErrorMapper:
         ):
             return {"code": _CODE_INTERNAL_ERROR, "message": "Safety limit exceeded"}
 
-        if error_code in (ErrorCodes.CIRCUIT_BREAKER_OPEN, ErrorCodes.TASK_LIMIT_EXCEEDED):
+        if error_code in ("CIRCUIT_BREAKER_OPEN", "TASK_LIMIT_EXCEEDED"):
             return {"code": _CODE_INTERNAL_ERROR, "message": "Service temporarily unavailable"}
 
         if error_code == ErrorCodes.MODULE_DISABLED:
             return {"code": _CODE_INTERNAL_ERROR, "message": "Module is currently disabled"}
 
         if error_code in (
-            ErrorCodes.CONFIG_NAMESPACE_DUPLICATE,
-            ErrorCodes.CONFIG_MOUNT_ERROR,
-            ErrorCodes.CONFIG_BIND_ERROR,
+            "CONFIG_NAMESPACE_DUPLICATE",
+            "CONFIG_MOUNT_ERROR",
+            "CONFIG_BIND_ERROR",
         ):
             return {"code": _CODE_INTERNAL_ERROR, "message": "Configuration error"}
 

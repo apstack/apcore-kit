@@ -196,6 +196,7 @@ pub trait MetricsExporter: Send + Sync {
 
 /// Blanket adapter: a shared apcore [`MetricsCollector`] already exposes a
 /// `export_prometheus()` method, so wrap it directly as a `MetricsExporter`.
+#[cfg(feature = "ops")]
 impl MetricsExporter for crate::ops::MetricsCollector {
     fn export_prometheus(&self) -> String {
         crate::ops::MetricsCollector::export_prometheus(self)

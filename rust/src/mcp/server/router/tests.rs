@@ -2624,7 +2624,7 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
 /// inside the handler and keep the identity.
 #[tokio::test]
 async fn async_bridge_submit_uses_the_ambient_identity() {
-    use crate::runtime::TaskStatus;
+    use crate::task_management::TaskStatus;
 
     let bridge = Arc::new(AsyncTaskBridge::new(make_apcore_executor_echoing_identity(
         "echo.module",

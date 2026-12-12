@@ -14,6 +14,9 @@ import httpx
 import pytest
 from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
 from apcore import Executor, Registry
+from apcore.audit import InMemoryAuditSink
+from apcore.authorizer import AllowAllAuthorizer, StaticAllowlistAuthorizer
+from apcore.errors import AuditReservationError
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -429,7 +432,7 @@ async def test_async_serve_with_path_string(tmp_path):
         '        return {"text": inputs.get("text", "")}\n'
     )
 
-    app = await async_serve(str(ext_dir))
+    app = await async_serve(str(ext_dir), authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     assert isinstance(app, Starlette)
 
     # Verify the discovered module appears in the agent card
@@ -505,10 +508,13 @@ async def test_registry_resolver_creates_an_executable_executor() -> None:
     from apcore_kit.a2a._serve import _resolve_registry_and_executor
 
     registry = _real_registry()
-    resolved, executor = _resolve_registry_and_executor(registry)
+    resolved, executor = _resolve_registry_and_executor(
+        registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()
+    )
     assert resolved is registry
     assert isinstance(executor, Executor)
     assert executor.registry is registry
+    assert executor.is_governed
     assert await executor.call_async("demo.echo", {"message": "hello"}) == {"echo": "hello"}
 
 
@@ -523,7 +529,8 @@ async def test_async_serve_real_registry_executes_send_message(backend: str, mon
         supplied = executor
     elif backend == "attached_executor":
         monkeypatch.setattr(registry, "executor", executor, raising=False)
-    app = await async_serve(supplied, name="Echo", url="http://test")
+    governance = {"authorizer": AllowAllAuthorizer(), "audit_sink": InMemoryAuditSink()} if backend == "registry" else {}
+    app = await async_serve(supplied, name="Echo", url="http://test", **governance)
     request = {
         "jsonrpc": "2.0",
         "id": "echo",
@@ -543,6 +550,30 @@ async def test_async_serve_real_registry_executes_send_message(backend: str, mon
     task = response.json()["result"]["task"]
     assert task["status"]["state"] == "TASK_STATE_COMPLETED"
     assert task["artifacts"][0]["parts"][0]["data"] == {"echo": "hello"}
+
+
+async def test_async_serve_bare_registry_without_authorizer_hides_skills() -> None:
+    from apcore_kit.a2a import async_serve
+
+    app = await async_serve(_real_registry(), name="Echo", url="http://test")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        response = await client.get("/.well-known/agent-card.json")
+    assert response.status_code == 200
+    assert response.json().get("skills", []) == []
+
+
+async def test_registry_resolver_requires_audit_acknowledgment_unless_delivery_is_optional() -> None:
+    from apcore_kit.a2a._serve import _resolve_registry_and_executor
+
+    authorizer = StaticAllowlistAuthorizer([(None, "demo.echo")])
+    _, default_executor = _resolve_registry_and_executor(_real_registry(), authorizer=authorizer)
+    with pytest.raises(AuditReservationError):
+        await default_executor.call_async("demo.echo", {"message": "hello"})
+
+    _, optional_executor = _resolve_registry_and_executor(
+        _real_registry(), authorizer=authorizer, audit_failure_policy="fail_open"
+    )
+    assert await optional_executor.call_async("demo.echo", {"message": "hello"}) == {"echo": "hello"}
 
 
 def test_registry_resolver_preserves_an_attached_executor(monkeypatch: pytest.MonkeyPatch) -> None:

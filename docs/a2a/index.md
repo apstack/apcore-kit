@@ -40,7 +40,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 
     ```bash
     cargo add apcore-kit --features a2a
-    cargo install apcore-kit --locked --features a2a --bin apcore-a2a
+    cargo install apcore-kit --locked --features a2a-host,openapi --bin apcore-a2a
     ```
 
     Requires Rust 1.88+ and Core 0.34.1.
@@ -73,20 +73,8 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 
 === "Rust"
 
-    ```rust
-    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
-
-    #[tokio::main]
-    async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let config = APCoreA2AConfig {
-            name: "My Agent".into(),
-            url: "http://0.0.0.0:8000".into(),   // bind address comes from `url`
-            ..Default::default()
-        };
-        serve(BackendSource::ExtensionsDir("./extensions".into()), config).await?;
-        Ok(())
-    }
-    ```
+    Register your modules in memory and supply an Authorizer, AuditSink, and Authenticator.
+    See [the Rust quickstart](getting-started.md#step-2-define-a-module).
 
 The agent is now discoverable at `http://localhost:8000/.well-known/agent-card.json`
 (with `/.well-known/agent.json` as an alias for 0.3 clients).
@@ -98,7 +86,7 @@ The agent is now discoverable at `http://localhost:8000/.well-known/agent-card.j
 apcore-a2a serve --extensions-dir ./extensions --name "CLI Agent" --port 8000
 
 # Rust
-apcore-a2a --extensions-dir ./extensions --name "CLI Agent" --port 8000
+apcore-a2a --from-openapi ./openapi.json --name "CLI Agent" --port 8000
 ```
 
 Add `--explorer` for the browser UI and `--push-notifications` to enable webhook

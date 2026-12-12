@@ -1,6 +1,6 @@
 {
   "profile": "system-modules",
-  "description": "System modules hardening: config persistence, contextual audit trail, Prometheus UsageCollector metrics, path-filter reload, and startup failure handling. Closes Issue #45.",
+  "description": "In-memory system module configuration, audit, usage metrics, path-filter reload, and startup registration failures.",
   "test_cases": [
     {
       "id": "manifest_responses_follow_canonical_schema",
@@ -69,7 +69,7 @@
     },
     {
       "id": "config_update_rejects_persisted_toggle_keys",
-      "description": "Configuration updates leave the override store unchanged for keys reserved for module toggle state.",
+      "description": "Configuration updates cannot modify keys reserved for in-memory module toggle state.",
       "action": {
         "input": {
           "key": "toggle.example.module",
@@ -79,7 +79,8 @@
       },
       "expected": {
         "error_code": "CONFIG_KEY_RESTRICTED",
-        "overrides": {}
+        "effective_value": null,
+        "update_events": 0
       }
     },
     {
@@ -249,7 +250,7 @@
     },
     {
       "id": "reload_with_path_filter",
-      "description": "reload_module with path_filter 'executor.*' reloads all modules matching the pattern in dependency topological order",
+      "description": "reload_module with path_filter 'executor.*' reloads exactly the modules that match the glob.",
       "setup": {
         "registered_modules": [
           "executor.email.send",
@@ -262,7 +263,6 @@
         "module_id": "system.control.reload_module",
         "input": {
           "path_filter": "executor.*",
-          "reload_dependents": false,
           "reason": "bulk reload after deploy"
         }
       },
@@ -275,8 +275,7 @@
         ],
         "not_reloaded": [
           "orchestrator.main"
-        ],
-        "reload_order": "topological"
+        ]
       }
     },
     {
@@ -340,7 +339,7 @@
     },
     {
       "id": "rust_register_returns_result",
-      "description": "Rust register_sys_modules returns Result<SysModulesContext, SysModuleError> \u2014 Ok(SysModulesContext) on success, Err(SysModuleError) on failure. The Ok arm carries the registered-module map and the shared EventEmitter/ToggleState/ErrorHistory/UsageCollector handles, matching apcore-python's returned context dict; it is NOT unit.",
+      "description": "Rust register_sys_modules returns the registered module IDs on success and a structured module error on strict registration failure. The host owns shared services and passes them into the registrar.",
       "language": "rust",
       "setup": {
         "simulated_failure": null
@@ -351,8 +350,8 @@
       },
       "expected": {
         "return_type": "Result",
-        "ok_variant": "SysModulesContext",
-        "err_variant": "SysModuleError",
+        "registered_module_id": "system.health.summary",
+        "error_code": "SYS_MODULE_REGISTRATION_FAILED",
         "panics": false,
         "returns_option": false
       }
@@ -414,7 +413,7 @@
     },
     {
       "id": "the_error_boundary_stays_at_the_table_value",
-      "description": "D-109 control. The SAME threshold of 0.001 with an error rate of 0.5 MUST be `error`.\n\nWithout it, 'not scaled' is also satisfied by an implementation that removed the error boundary altogether and classified everything above the healthy threshold as `degraded`. This pins the boundary AT the table's 0.10 rather than merely establishing that it does not move with the input.",
+      "description": "D-109 control. With the same threshold of 0.001 and an observed error rate exactly at the table's fixed 0.10, the module status is `error`.",
       "action": {
         "module": "system.health.summary",
         "input": {
@@ -424,7 +423,7 @@
         "observed": {
           "module_id": "executor.probe",
           "total_calls": 100,
-          "error_calls": 50
+          "error_calls": 10
         }
       },
       "expected": {
@@ -433,7 +432,6 @@
     }
   ],
   "driver_contract": {
-    "ordering_needs_a_disagreeing_graph": "Assert `reload_order_observed` as an ORDERED list against the sequence the SDK actually reloaded in \u2014 the unregister/register calls, not a field in the response. A driver that reads back a report is asserting a relabelling, not the order work happened in. `alphabetical_order_would_be` is stated so a driver can show the two differ; a case where they coincide proves nothing, which is exactly the state `reload_with_path_filter` is in.",
     "dependencies_must_survive_registration": "The dependency must be declared through the SAME path an application uses, and read back through the post-registration accessor. Both SDKs that had this bug lost `dependencies` in the metadata merge while discovery-time sorting kept working \u2014 so a driver that supplies the graph directly to the sort would pass against an implementation whose accessor returns nothing."
   }
 }

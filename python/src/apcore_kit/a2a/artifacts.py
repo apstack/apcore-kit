@@ -25,6 +25,7 @@ from apcore.builtin_steps import (
     BuiltinOutputValidation,
     BuiltinReturnResult,
 )
+from apcore.registry.registry import GenerationHandle
 from apcore.schema.hardening import validate_schema_dict
 from pydantic import ValidationError
 
@@ -223,9 +224,13 @@ class _ArtifactDeclaration:
     schema: dict[str, Any]
     fields: tuple[tuple[str, dict[str, Any] | None], ...]
     identity: Identity
+    generation: GenerationHandle | None = None
 
     def is_current(self) -> bool:
         try:
+            if self.generation is not None:
+                _, descriptor, handle = self.registry.resolve_slot_snapshot(self.skill_id)
+                return handle == self.generation and descriptor.output_schema == self.schema
             resolved = self.registry._resolve_registration(self.skill_id, None)
             if resolved is not self.registration:
                 return False
@@ -254,20 +259,31 @@ def _artifact_declaration(
     try:
         if getattr(executor.call_async_with_trace, "__func__", None) is not Executor.call_async_with_trace:
             return None
-        steps = executor.current_strategy.steps
-        if any(getattr(step.execute, "__func__", None) is not type(step).execute for step in steps):
+        generation = None
+        registration = None
+        if executor.is_governed:
+            # A successful call through the unmodified governed executor has passed
+            # both authorization phases and output validation before returning.
+            if type(executor) is not Executor:
+                return None
+            module, descriptor, generation = registry.resolve_slot_snapshot(skill_id)
+        else:
+            steps = executor.current_strategy.steps
+            if any(getattr(step.execute, "__func__", None) is not type(step).execute for step in steps):
+                return None
+            # The bridge's legacy execution path can use mutable custom steps.
+            if (
+                tuple((type(step), step.name) for step in steps if type(step) not in _OTHER_CORE_STEPS)
+                != _GOVERNED_OUTPUT_STEPS
+            ):
+                return None
+            registration = registry._resolve_registration(skill_id, None)
+            if registration is None:
+                return None
+            module = registration.module
+            descriptor = registry._describe_registration(skill_id, registration, warn_deprecation=False)
+        if callable(getattr(module, "stream", None)):
             return None
-        # Other Core steps can run around the required steps. Custom steps
-        # have mutable pipeline state and can replace the module or output.
-        if (
-            tuple((type(step), step.name) for step in steps if type(step) not in _OTHER_CORE_STEPS)
-            != _GOVERNED_OUTPUT_STEPS
-        ):
-            return None
-        registration = registry._resolve_registration(skill_id, None)
-        if registration is None or callable(getattr(registration.module, "stream", None)):
-            return None
-        descriptor = registry._describe_registration(skill_id, registration, warn_deprecation=False)
         annotations = descriptor.annotations
         streaming = (
             annotations.get("streaming") if isinstance(annotations, dict) else getattr(annotations, "streaming", False)
@@ -276,14 +292,16 @@ def _artifact_declaration(
         fields = _link_fields(schema)
         if streaming or not fields:
             return None
-        return _ArtifactDeclaration(registry, skill_id, registration, schema, fields, deepcopy(identity))
+        return _ArtifactDeclaration(registry, skill_id, registration, schema, fields, deepcopy(identity), generation)
     except Exception:
         # Older Core or an unprovable declaration keeps ordinary output behavior.
         return None
 
 
-def _validated_output(trace: Any) -> bool:
+def _validated_output(trace: Any, *, governed: bool = False) -> bool:
     """Require ordered governance and final validation in the last attempt."""
+    if governed:
+        return trace.strategy_name == "governed" and trace.success
     required = tuple(name for _, name in _GOVERNED_OUTPUT_STEPS)
     next_step = 0
     for step in trace.steps:

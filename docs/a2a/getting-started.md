@@ -72,7 +72,7 @@ Point `apcore-a2a` at an OpenAPI 3.0/3.1 document to expose its operations as A2
 === "Rust"
 
     ```bash
-    cargo install apcore-kit --locked --features a2a,openapi --bin apcore-a2a
+    cargo install apcore-kit --locked --features a2a-host,openapi --bin apcore-a2a
     apcore-a2a --from-openapi ./openapi.yaml --openapi-prefix my-api
     ```
 
@@ -246,12 +246,15 @@ If you don't have existing modules, here's the fastest way to create one:
 
 === "Rust"
 
-    Add `async-trait` and `serde_json` to your dependencies for this example.
+    Add `async-trait` and `serde_json` to your dependencies. Set `APCORE_JWT_SECRET`
+    to your loopback demo's HS256 secret and set `A2A_TOKEN` to a signed token
+    with `sub` and `exp` before invoking the Rust server.
 
     ```rust
     use apcore_kit::core::{context::Context, errors::ModuleError, module::Module};
+    use apcore_kit::core::{authorizer::StaticAllowlistAuthorizer, GovernedConfig, InMemoryAuditSink};
     use apcore_kit::core::registry::registry::Registry;
-    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource, HostAuthenticator, JWTAuthenticator};
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Arc;
@@ -284,9 +287,22 @@ If you don't have existing modules, here's the fastest way to create one:
         let registry = Registry::new();
         registry.register_module("greeting.hello", Box::new(Hello))?;
 
+        let secret = std::env::var("APCORE_JWT_SECRET")?;
+        let authenticator = JWTAuthenticator::new(secret)
+            .with_require_claims(vec!["sub".into(), "exp".into()]);
+        let mut governance = GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(StaticAllowlistAuthorizer::new([
+            (None, "greeting.hello".into()),
+            (Some("@external".into()), "greeting.hello".into()),
+        ])));
+        governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
+
         let config = APCoreA2AConfig {
             name: "Greeter Agent".into(),
+            host: "127.0.0.1".into(),
             url: "http://localhost:8000".into(),
+            governance: Some(governance),
+            authenticator: Some(HostAuthenticator::new(Arc::new(authenticator))),
             ..Default::default()
         };
         serve(BackendSource::Registry(Arc::new(registry)), config).await?;
@@ -375,7 +391,10 @@ returned artifact.
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let client = A2AClient::new("http://localhost:8000");
+        let token = std::env::var("A2A_TOKEN")?;
+        let client = A2AClient::try_new(
+            "http://localhost:8000", Some(format!("Bearer {token}")), None, None,
+        )?;
 
         // Discover the agent
         let card = client.discover().await?;
@@ -471,7 +490,10 @@ from the same Greeter Agent and handle both flat and wrapped update events.
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let client = A2AClient::new("http://localhost:8000");
+        let token = std::env::var("A2A_TOKEN")?;
+        let client = A2AClient::try_new(
+            "http://localhost:8000", Some(format!("Bearer {token}")), None, None,
+        )?;
 
         let stream = client.stream_message(
             json!({

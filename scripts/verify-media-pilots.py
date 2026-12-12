@@ -15,8 +15,10 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import httpx
-from apcore import ACL, ACLRule, APCore, Identity
+from apcore import APCore, APCoreOptions, Identity
+from apcore.audit import InMemoryAuditSink
 from apcore_kit.a2a import A2AServerFactory, ArtifactLinkPolicy, HostedArtifact
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 from apcore_kit.mcp import APCoreMCP, MCPArtifactStore
 from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX
 from mcp.client.session import ClientSession
@@ -182,20 +184,20 @@ async def main(*, canonical: bool, mismatch: bool) -> None:
             url, artifact.name, artifact.mime_type, len(artifact.content), expires_at
         )
 
-    core = APCore()
-    core.executor.set_acl(
-        ACL(
-            [
-                ACLRule(
-                    callers=["@external"],
-                    targets=[MODULE_ID],
-                    effect="allow",
-                    conditions={"scopes": ["render"]},
-                ),
-                # Advertise the capability publicly. The store still requires the bound authority.
-                ACLRule(callers=["@external"], targets=[MODULE_ID], effect="allow"),
-            ],
-            default_effect="deny",
+    rules = [
+        ACLRule(
+            callers=["@external"],
+            targets=[MODULE_ID],
+            effect="allow",
+            conditions={"scopes": ["render"]},
+        ),
+        # Advertise the capability publicly. The store still requires the bound authority.
+        ACLRule(callers=["@external"], targets=[MODULE_ID], effect="allow"),
+    ]
+    core = APCore(
+        options=APCoreOptions(
+            authorizer=ACLAuthorizer(ACL(rules, default_effect="deny")),
+            audit_sink=InMemoryAuditSink(),
         )
     )
 

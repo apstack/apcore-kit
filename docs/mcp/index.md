@@ -59,7 +59,7 @@ your own agent loop — that manages its own conversation and approval UX. Compa
     ```bash
     cargo add apcore-kit --features mcp
     # or install the server binary
-    cargo install apcore-kit --locked --features mcp --bin apcore-mcp
+    cargo install apcore-kit --locked --features mcp-host --bin apcore-mcp
     ```
 
     Requires Rust 1.88+ and Core 0.34.1.
@@ -137,9 +137,10 @@ The `APCoreMCP` object is one entry point for serving, exporting, and configurin
         .backend(executor)                 // Arc<Executor> from your APCore instance
         .build()?;
 
-    mcp.serve()?;                          // spawns its own Tokio runtime
-    let tools = mcp.to_openai_tools(false, true)?;   // (embed_annotations, strict)
+    mcp.serve()?;
     ```
+
+    Enable `mcp-openai` to call `mcp.to_openai_tools(false, true)` without starting a server.
 
 Python and TypeScript default to strict OpenAI schemas. Rust takes `strict` explicitly.
 

@@ -6,15 +6,19 @@ field access (0.3-layer-architecture.md §4.3).
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from apcore.cancel import CancelReason
-from apcore.clock import Clock
+from apcore.cancel import CancelReason, CancelToken
+from apcore.clock import Clock, SystemClock
+from apcore.errors import ErrorCodes, ModuleError
+from apcore.lifecycle import DrainAbortedContext, DrainContext
 from apcore.registry.registry import GenerationHandle, Registry, ReloadReservation
 
 __all__ = [
@@ -37,6 +41,7 @@ class ReloadTimeoutPolicy(str, Enum):
 
     ABORT = "abort"
     CANCEL_AND_DRAIN = "cancel_and_drain"
+    CONTINUE_WAITING = "continue_waiting"
 
 
 ReloadOutcome = Literal["reloaded", "aborted"]
@@ -53,6 +58,11 @@ class ReloadResult:
     new_generation: int
     cancelled_leases: int = 0
     reason: str | None = None
+    drain_timed_out: bool = False
+    abort_reason: Literal["drain_timeout", "drain_error"] | None = None
+    previous_ready: bool | None = None
+    error_code: str | None = None
+    error_phase: str | None = None
 
 
 @runtime_checkable
@@ -65,6 +75,8 @@ class ModuleReloader(Protocol):
         *,
         version_slot: str | None = None,
         timeout_ms: int | None = None,
+        timeout_policy: ReloadTimeoutPolicy | None = None,
+        operation_id: str | None = None,
     ) -> ReloadResult: ...
 
 
@@ -82,8 +94,8 @@ class ManagedReloader:
          - `CANCEL_AND_DRAIN`: calls `cancel_generation(handle, reason=cancel_reason)` and waits
            for clean lease release (`post_cancel_timeout_ms`), aborting cleanly if leases still do
            not release rather than unloading code out from under active executions.
-      6. `commit_replace(reservation, candidate)` — atomically validates and publishes the new
-         generation. If validation fails, `abort_reload(reservation)` preserves the old generation.
+      6. Snapshot the drained module and prepare the candidate through its load and resume hooks.
+         Publish only after successful preparation, then unload the retired generation.
     """
 
     def __init__(
@@ -124,29 +136,53 @@ class ManagedReloader:
         *,
         version_slot: str | None = None,
         timeout_ms: int | None = None,
+        timeout_policy: ReloadTimeoutPolicy | None = None,
+        operation_id: str | None = None,
     ) -> ReloadResult:
         """Reload *module_id* (optionally scoped to *version_slot*) safely."""
-        reservation: ReloadReservation = self._registry.begin_reload(module_id, version_slot=version_slot)
+        with self._registry.own_reload(module_id, version_slot) as reservation:
+            return await self._reload_reserved(reservation, timeout_ms, timeout_policy, operation_id)
+
+    async def _reload_reserved(
+        self,
+        reservation: ReloadReservation,
+        timeout_ms: int | None,
+        timeout_policy: ReloadTimeoutPolicy | None,
+        operation_id: str | None,
+    ) -> ReloadResult:
         handle = reservation.handle
+        module_id = handle.module_id
         effective_timeout = self._drain_timeout_ms if timeout_ms is None else timeout_ms
+        policy = self._timeout_policy if timeout_policy is None else timeout_policy
+        operation_id = operation_id or reservation.reservation_id
+        timeout_context = DrainAbortedContext(operation_id, module_id, "drain_timeout", CancelToken())
+        failure_context = DrainAbortedContext(operation_id, module_id, "drain_error", CancelToken())
         cancelled_count = 0
         reservation_active = True
+        admissions_closed = False
+        admissions_were_open = self._registry.admissions_open(handle)
 
-        def _abort_if_active() -> None:
+        def _abort_if_active(*, reopen_admissions: bool) -> None:
             nonlocal reservation_active
             if reservation_active:
                 reservation_active = False
-                self._registry.abort_reload(reservation)
+                self._registry.abort_reload(reservation, reopen_admissions=reopen_admissions)
 
-        # Resolve the retiring module reference only when no explicit non-default slot was requested.
-        old_module = self._registry.get(handle.module_id) if version_slot is None else None
+        async def _recover(module: Any, context: DrainAbortedContext) -> bool:
+            recovered = await self._invoke_hook(module, "on_drain_aborted", context)
+            _abort_if_active(reopen_admissions=recovered)
+            return recovered and self._registry.admissions_open(handle)
+
         try:
             # 1. Load replacement candidate BEFORE closing admissions when possible.
             try:
+                old_module, _, current_handle = self._registry.resolve_slot_snapshot(handle.module_id, handle.version_slot)
+                if current_handle != handle:
+                    raise RuntimeError("The retiring slot changed before candidate loading")
                 loaded = self._candidate_loader(handle.module_id, handle.version_slot)
                 candidate = await loaded if inspect.isawaitable(loaded) else loaded
             except Exception as exc:
-                _abort_if_active()
+                _abort_if_active(reopen_admissions=admissions_were_open)
                 return ReloadResult(
                     module_id=handle.module_id,
                     version_slot=handle.version_slot,
@@ -154,23 +190,38 @@ class ManagedReloader:
                     previous_generation=handle.generation,
                     new_generation=handle.generation,
                     reason=f"candidate_load_failed: {exc}",
+                    previous_ready=self._registry.admissions_open(handle),
+                    error_code=exc.code if isinstance(exc, ModuleError) else ErrorCodes.GENERAL_INTERNAL_ERROR,
+                    error_phase="loading",
                 )
 
+            candidate_started = False
+            phase = "draining"
+            drain_timed_out = False
             # 2. Close new admissions and wait for active leases to drain.
+            clock = self._clock or SystemClock()
+            drain_context = DrainContext.for_reload(operation_id, module_id, CancelToken(), effective_timeout, clock=clock)
             try:
                 self._registry.close_admissions(handle)
-                await self._invoke_hook(old_module, "on_drain", handle)
-                drained = await self._registry.wait_for_drain(
+                admissions_closed = True
+                hook_timed_out = await self._run_drain_hook(old_module, drain_context, clock, policy)
+                drained = not hook_timed_out and await self._registry.wait_for_drain(
                     handle,
-                    timeout_ms=effective_timeout,
-                    clock=self._clock,
+                    timeout_ms=drain_context.remaining_ms(),
+                    clock=clock,
                 )
 
                 if not drained:
+                    drain_timed_out = True
+                    if policy == ReloadTimeoutPolicy.CONTINUE_WAITING:
+                        await self._registry.wait_for_drain(handle, clock=clock)
+                        drained = True
+
+                if not drained:
+                    drain_context.cancel_token.cancel(self._cancel_reason)
                     remaining = self._registry.active_leases(handle)
-                    if self._timeout_policy == ReloadTimeoutPolicy.ABORT:
-                        _abort_if_active()
-                        await self._invoke_hook(old_module, "on_drain_aborted", handle)
+                    if policy == ReloadTimeoutPolicy.ABORT:
+                        recovered = await _recover(old_module, timeout_context)
                         if self._on_drain_aborted is not None:
                             try:
                                 self._on_drain_aborted(handle, remaining)
@@ -183,6 +234,9 @@ class ManagedReloader:
                             previous_generation=handle.generation,
                             new_generation=handle.generation,
                             reason=f"drain_timeout_aborted ({remaining} active leases)",
+                            drain_timed_out=True,
+                            abort_reason="drain_timeout",
+                            previous_ready=recovered,
                         )
 
                     # ReloadTimeoutPolicy.CANCEL_AND_DRAIN
@@ -190,12 +244,11 @@ class ManagedReloader:
                     drained_after_cancel = await self._registry.wait_for_drain(
                         handle,
                         timeout_ms=self._post_cancel_timeout_ms,
-                        clock=self._clock,
+                        clock=clock,
                     )
                     if not drained_after_cancel:
                         remaining = self._registry.active_leases(handle)
-                        _abort_if_active()
-                        await self._invoke_hook(old_module, "on_drain_aborted", handle)
+                        recovered = await _recover(old_module, timeout_context)
                         if self._on_drain_aborted is not None:
                             try:
                                 self._on_drain_aborted(handle, remaining)
@@ -209,16 +262,28 @@ class ManagedReloader:
                             new_generation=handle.generation,
                             cancelled_leases=cancelled_count,
                             reason=f"post_cancel_drain_timeout ({remaining} active leases)",
+                            drain_timed_out=True,
+                            abort_reason="drain_timeout",
+                            previous_ready=recovered,
                         )
 
-                # 3. Prepare candidate (`on_load`), atomically publish new generation, and ONLY THEN
-                #    tear down the retired generation (`on_unload`) so failures never leave an
-                #    unloaded generation reopened for service.
-                await self._invoke_hook(candidate, "on_load", handle)
+                phase = "suspending"
+                snapshot = await self._call_hook(old_module, "on_suspend")
+                if snapshot is not None:
+                    if not isinstance(snapshot, dict):
+                        raise TypeError("on_suspend must return a JSON object or None")
+                    snapshot = json.loads(json.dumps(snapshot, allow_nan=False))
+
+                candidate_started = True
+                phase = "loading"
+                await self._call_hook(candidate, "on_load")
+                if snapshot is not None:
+                    phase = "resuming"
+                    await self._call_hook(candidate, "on_resume", snapshot)
+                phase = "committing"
                 new_handle = self._registry.commit_replace(reservation, candidate)
                 reservation_active = False
                 await self._invoke_hook(old_module, "on_unload", handle)
-                await self._invoke_hook(candidate, "on_resume", new_handle)
                 return ReloadResult(
                     module_id=new_handle.module_id,
                     version_slot=new_handle.version_slot,
@@ -226,10 +291,16 @@ class ManagedReloader:
                     previous_generation=handle.generation,
                     new_generation=new_handle.generation,
                     cancelled_leases=cancelled_count,
+                    drain_timed_out=drain_timed_out,
                 )
             except Exception as exc:
-                _abort_if_active()
-                await self._invoke_hook(old_module, "on_drain_aborted", handle)
+                if candidate_started and reservation_active:
+                    candidate_started = False
+                    await self._invoke_hook(candidate, "on_unload", handle)
+                recovered = (
+                    await _recover(old_module, failure_context)
+                    if admissions_closed else self._registry.admissions_open(handle)
+                )
                 return ReloadResult(
                     module_id=handle.module_id,
                     version_slot=handle.version_slot,
@@ -238,17 +309,63 @@ class ManagedReloader:
                     new_generation=handle.generation,
                     cancelled_leases=cancelled_count,
                     reason=f"commit_failed: {exc}",
+                    drain_timed_out=drain_timed_out,
+                    abort_reason="drain_error" if phase == "draining" else None,
+                    previous_ready=recovered,
+                    error_code=exc.code if isinstance(exc, ModuleError) else ErrorCodes.GENERAL_INTERNAL_ERROR,
+                    error_phase=phase,
                 )
+            finally:
+                if candidate_started and reservation_active:
+                    await self._invoke_hook(candidate, "on_unload", handle)
+                if admissions_closed and reservation_active:
+                    await _recover(old_module, failure_context)
         finally:
-            _abort_if_active()
+            _abort_if_active(reopen_admissions=admissions_were_open and not admissions_closed)
+
+    async def _run_drain_hook(
+        self, module: Any, context: DrainContext, clock: Clock, policy: ReloadTimeoutPolicy,
+    ) -> bool:
+        if not callable(getattr(module, "on_drain", None)):
+            return False
+        deadline_ms = clock.monotonic_ms() + context.remaining_ms()
+        hook = asyncio.create_task(self._invoke_hook(module, "on_drain", context))
+        timer = asyncio.create_task(clock.sleep_until_ms(deadline_ms))
+        try:
+            completed, _ = await asyncio.wait((hook, timer), return_when=asyncio.FIRST_COMPLETED)
+            if hook in completed:
+                await hook
+                return False
+            context.cancel_token.cancel(self._cancel_reason)
+            if policy == ReloadTimeoutPolicy.CONTINUE_WAITING:
+                await asyncio.shield(hook)
+            else:
+                # On timeout the hook must settle before recovering the retiring module.
+                await asyncio.gather(asyncio.shield(hook), return_exceptions=True)
+            return True
+        except asyncio.CancelledError:
+            context.cancel_token.cancel(self._cancel_reason)
+            await asyncio.gather(hook, return_exceptions=True)
+            raise
+        finally:
+            timer.cancel()
+            await asyncio.gather(timer, return_exceptions=True)
 
     @staticmethod
-    async def _invoke_hook(module: Any, hook_name: str, handle: GenerationHandle) -> None:
+    async def _call_hook(module: Any, name: str, *args: Any) -> Any:
+        hook = getattr(module, name, None)
+        if not callable(hook):
+            return None
+        result = hook(*args)
+        return await result if inspect.isawaitable(result) else result
+
+    @staticmethod
+    async def _invoke_hook(module: Any, hook_name: str, context: DrainContext | DrainAbortedContext | GenerationHandle) -> bool:
         if module is None:
-            return
+            return True
         hook = getattr(module, hook_name, None)
         if not callable(hook):
-            return
+            return True
         try:
             sig = inspect.signature(hook)
             params = [
@@ -256,10 +373,12 @@ class ManagedReloader:
                 for p in sig.parameters.values()
                 if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
             ]
-            result = hook(handle) if params else hook()
+            result = hook(context) if params else hook()
             if inspect.isawaitable(result):
                 await result
+            return True
         except Exception:
             if hook_name in ("on_load", "on_drain"):
                 raise
-            logger.warning("Lifecycle hook %s raised for %s", hook_name, handle, exc_info=True)
+            logger.warning("Lifecycle hook %s raised for %s", hook_name, context.module_id, exc_info=True)
+            return False

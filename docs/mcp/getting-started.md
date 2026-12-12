@@ -39,13 +39,16 @@ If you have an `extensions/` directory containing your apcore modules, you can l
     # stdio (default for desktop clients like Claude)
     apcore-mcp --extensions-dir ./extensions
 
-    # HTTP with Tool Explorer UI
-    apcore-mcp --extensions-dir ./extensions 
-               --transport streamable-http 
-               --port 8000 
-               --explorer 
-               --allow-execute
+    # HTTP with governed authorization, durable audit and the Tool Explorer UI
+    apcore-mcp --extensions-dir ./extensions \
+               --transport streamable-http \
+               --port 8000 \
+               --acl-file ./acl.yaml \
+               --audit-file ./audit.jsonl \
+               --explorer --allow-execute
     ```
+
+    Supply a JWT verification key through `APCORE_JWT_SECRET`, `--jwt-key-file`, or `--jwt-secret`. HTTP and SSE require authenticated requests with `sub` and `exp` claims.
 
 === "TypeScript"
 
@@ -53,13 +56,16 @@ If you have an `extensions/` directory containing your apcore modules, you can l
     # stdio (default)
     npx apcore-mcp --extensions-dir ./extensions
 
-    # HTTP with Tool Explorer UI
-    npx apcore-mcp --extensions-dir ./extensions 
-                   --transport streamable-http 
-                   --port 8000 
-                   --explorer 
-                   --allow-execute
+    # HTTP with governed authorization, durable audit and the Tool Explorer UI
+    npx apcore-mcp --extensions-dir ./extensions \
+                   --transport streamable-http \
+                   --port 8000 \
+                   --acl-file ./acl.yaml \
+                   --audit-file ./audit.jsonl \
+                   --explorer --allow-execute
     ```
+
+    Supply a JWT verification key through `APCORE_JWT_SECRET`, `--jwt-key-file`, or `--jwt-secret`. HTTP and SSE require authenticated requests with `sub` and `exp` claims.
 
 === "Rust"
 
@@ -67,14 +73,18 @@ If you have an `extensions/` directory containing your apcore modules, you can l
     For native Rust modules, use the compiled host in [Programmatic Usage](#3-programmatic-usage).
 
     ```bash
-    cargo install apcore-kit --locked --features mcp --bin apcore-mcp
+    cargo install apcore-kit --locked --features mcp-host --bin apcore-mcp
 
     # stdio (default)
     apcore-mcp --from-openapi ./openapi.yaml
 
-    # HTTP with Tool Explorer UI
-    apcore-mcp --from-openapi ./openapi.yaml --transport streamable-http --port 8000 --explorer --allow-execute
+    # HTTP with governed authorization and durable audit
+    # APCORE_JWT_SECRET must contain at least 32 bytes for HS256.
+    apcore-mcp --from-openapi ./openapi.yaml --transport streamable-http --port 8000 \
+      --acl-file ./acl.yaml --audit-file ./mcp-audit.jsonl
     ```
+
+    Send `Authorization: Bearer <token>` on MCP requests. If you enable the Rust Tool Explorer, its requests also require a signed token.
 
 Once running in HTTP mode with `--explorer`, visit `http://127.0.0.1:8000/explorer/` to browse and test your tools.
 
@@ -182,24 +192,23 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
 
     ```rust
     use std::sync::Arc;
-    use apcore::{config::Config, executor::Executor, registry::registry::Registry};
+    use apcore_kit::core::Registry;
     use apcore_kit::mcp::APCoreMCP;
 
-    // Construct Registry → Executor first, then hand the Arc<Executor> to APCoreMCP.
-    let registry = Registry::new();
+    let registry = Arc::new(Registry::new());
     // ... register modules ...
-    let executor = Arc::new(Executor::new(registry, Config::default()));
-
     let mcp = APCoreMCP::builder()
-        .backend(executor)
+        .backend(registry)
         .build()?;
 
-    // Launch as MCP Server (synchronous — spawns its own Tokio runtime).
+    // Local stdio.
     mcp.serve()?;
-
-    // Or convert to OpenAI tool definitions
-    let tools = mcp.to_openai_tools(false, true)?;
     ```
+
+    Enable `mcp-openai` to call `mcp.to_openai_tools(false, true)` without starting a server.
+    For HTTP serving, supply `GovernedConfig` with `.governance(...)` on a registry backend and
+    register an authenticator with `.authenticator(...)`. A prebuilt executor carries its own
+    governance configuration.
 
     With the Core `macros` feature, register a compiled pack in your `APCore`
     instance and pass its executor to MCP:

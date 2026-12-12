@@ -1,5 +1,13 @@
 # Python SDK changelog
 
+## [Unreleased]
+
+- Import the background task manager, task store APIs, and `TaskStoreError` from `apcore_kit.runtime`. Task execution retries require a retryable failure with a confirmed `not_executed` state.
+- Import `RetryConfig` and `RetryMiddleware` from `apcore_kit.runtime`. The middleware requests another attempt only for a retryable failure with a confirmed `not_executed` state.
+- Import `CircuitBreakerMiddleware`, `CircuitBreakerState`, and `CircuitBreakerOpenError` from `apcore_kit.runtime`. A half-open circuit admits one probe and releases its slot when the invocation exits or cancellation reaches the probe.
+- Import `EventEmitter` and `attach_event_emitter` from `apcore_kit.runtime` to deliver registry and executor observations to in-memory subscribers.
+- Use `MetricsCollector.attach_registry(registry)` to include callback failures in Prometheus output. Kit app assembly connects it when metrics are enabled and detaches it during shutdown.
+
 ## [0.2.1] - 2026-12-07
 
 - Fix the Prometheus listener on Windows so a second listener on the same address and port fails at bind time.

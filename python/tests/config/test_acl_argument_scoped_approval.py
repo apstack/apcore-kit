@@ -38,7 +38,8 @@ from typing import Any
 import pytest
 
 from apcore_kit.config import ACL, ACLRule, AuditEntry
-from apcore.context import Context, GovernanceProjection, Identity
+from apcore.context import Context, Identity
+from apcore_kit.config import GovernanceProjection
 
 from tests._kit_fixtures import has_fixture, load_fixture
 

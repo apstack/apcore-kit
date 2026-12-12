@@ -11,7 +11,9 @@ use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{ChunkStream, Module};
 use apcore::registry::registry::Registry;
+use apcore::{Executor, GovernedConfig, NoopAuditSink};
 use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
+use apcore_kit::config::{ACLAuthorizer, ACL};
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
@@ -492,13 +494,37 @@ async fn agent_card_version_tracks_crate_version() {
     assert_eq!(card["version"], json!(env!("CARGO_PKG_VERSION")));
 }
 
+fn governed_executor(registry: Arc<Registry>, acl: ACL) -> Executor {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(NoopAuditSink));
+    Executor::in_memory_governed(registry, governance)
+}
+
+fn governed_acl_executor(registry: Arc<Registry>, acl: ACL) -> Arc<Executor> {
+    Arc::new(governed_executor(registry, acl))
+}
+
+#[tokio::test]
+async fn building_a2a_preserves_the_supplied_executors_middleware() {
+    let executor = governed_acl_executor(echo_registry(), allow_all_acl("*", "allow"));
+    let configured = executor.middlewares();
+    for _ in 0..2 {
+        let (_router, _card) = build_app(
+            BackendSource::Executor(executor.clone()),
+            APCoreA2AConfig::default(),
+        )
+        .await
+        .expect("build a router around the supplied executor");
+        assert_eq!(executor.middlewares(), configured);
+    }
+}
+
 #[tokio::test]
 async fn agent_card_advertises_only_acl_allowed_skills() {
     // The ACL gated the call but not the advertisement, so a deny-all-but-one
     // ACL still listed every module.
-    use apcore::acl::{ACLRule, ACL};
-    use apcore::config::Config;
-    use apcore::executor::Executor;
+    use apcore_kit::config::ACLRule;
 
     let acl = ACL::new(
         vec![ACLRule::new(
@@ -509,11 +535,8 @@ async fn agent_card_advertises_only_acl_allowed_skills() {
         "deny",
         None,
     );
-    let mut executor = Executor::new(echo_registry(), Config::default());
-    executor.set_acl(acl);
-
     let (router, _card) = build_app(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(governed_acl_executor(echo_registry(), acl)),
         APCoreA2AConfig::default(),
     )
     .await
@@ -546,9 +569,6 @@ async fn agent_card_filters_through_a_governed_authorizer_only() {
     use apcore::authorizer::{
         AccessDecision, AuthorizationRequest, Authorizer, VisibilityDecision, VisibilityHint,
     };
-    use apcore::config::Config;
-    use apcore::executor::Executor;
-    use apcore::governed::GovernedConfig;
     use apcore::registry::ModuleDescriptor;
 
     #[derive(Debug)]
@@ -589,7 +609,7 @@ async fn agent_card_filters_through_a_governed_authorizer_only() {
 
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(CardAuthorizer));
-    let executor = Executor::new(echo_registry(), Config::default()).with_governed(governed);
+    let executor = Executor::in_memory_governed(echo_registry(), governed);
 
     let (router, _card) = build_app(
         BackendSource::Executor(Arc::new(executor)),
@@ -1227,6 +1247,561 @@ fn versioned_send(skill: &str, context: &str, immediate: bool) -> Value {
     })
 }
 
+#[cfg(feature = "openapi")]
+#[test]
+fn standalone_a2a_requires_host_governance_before_backend_loading() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        project.path().join("acl.yaml"),
+        "default_effect: deny\nrules: []\n",
+    )
+    .unwrap();
+    let settings = [
+        ("APCORE_JWT_SECRET", "local-test-signing-key-for-rust-a2a-cli"),
+        ("APCORE_A2A_ACL_FILE", "acl.yaml"),
+        ("APCORE_A2A_AUDIT_FILE", "."),
+    ];
+    for configured in 0..=settings.len() {
+        let (expected, _) = settings[configured.min(settings.len() - 1)];
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_apcore-a2a"));
+        command
+            .current_dir(project.path())
+            .env_remove("APCORE_A2A_JWT_ISSUER")
+            .env_remove("APCORE_A2A_JWT_AUDIENCE");
+        for (name, _) in settings {
+            command.env_remove(name);
+        }
+        command.envs(settings[..configured].iter().copied());
+        let output = command
+            .args(["--from-openapi", "absent.json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(!stderr.contains("absent.json"), "{stderr}");
+    }
+}
+
+#[cfg(feature = "openapi")]
+#[tokio::test]
+async fn standalone_a2a_authenticates_authorizes_and_persists_audit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncReadExt;
+
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream.local_addr().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let service = axum::Router::new().route(
+        "/status",
+        axum::routing::get(move || async move {
+            counter.fetch_add(1, Ordering::Relaxed);
+            axum::Json(json!({"ok": true, "value": "a2a-test-output-marker"}))
+        }),
+    );
+    let upstream_task = tokio::spawn(async move { axum::serve(upstream, service).await.unwrap() });
+    let reservation = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port().to_string();
+
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        project.path().join("openapi.json"),
+        json!({
+            "openapi": "3.0.3", "info": {"title": "Test", "version": "1"},
+            "servers": [{"url": format!("http://{upstream_addr}")}],
+            "paths": {
+                "/status": {"get": {"operationId": "readStatus", "responses": {"200": {"description": "OK"}}}},
+                "/blocked": {"get": {"operationId": "blockedStatus", "responses": {"200": {"description": "OK"}}}}
+            }
+        }).to_string(),
+    ).unwrap();
+    std::fs::write(
+        project.path().join("acl.yaml"),
+        "default_effect: deny\nrules:\n  - callers: ['*']\n    targets: [read_status]\n    effect: allow\n",
+    ).unwrap();
+
+    const SECRET: &str = "local-test-signing-key-for-rust-a2a-cli";
+    drop(reservation);
+    let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_apcore-a2a"))
+        .kill_on_drop(true)
+        .current_dir(project.path())
+        .env("APCORE_JWT_SECRET", SECRET)
+        .env("APCORE_A2A_JWT_ISSUER", "local-test-issuer")
+        .env("APCORE_A2A_JWT_AUDIENCE", "local-test-audience")
+        .env("APCORE_A2A_ACL_FILE", "acl.yaml")
+        .env("APCORE_A2A_AUDIT_FILE", "audit.jsonl")
+        .env_remove("RUST_LOG")
+        .stderr(std::process::Stdio::piped())
+        .args([
+            "--from-openapi",
+            "openapi.json",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port,
+        ])
+        .spawn()
+        .unwrap();
+    let endpoint = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            assert!(
+                process.try_wait().unwrap().is_none(),
+                "A2A exited before becoming ready"
+            );
+            if client
+                .get(format!("{endpoint}/health"))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("A2A startup timed out");
+
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &json!({"sub": "test-host", "exp": 4102444800_u64, "iss": "local-test-issuer", "aud": "local-test-audience"}),
+        &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+    ).unwrap();
+    let send = |skill: &str| {
+        let mut params = versioned_send(skill, "standalone", false);
+        params["message"]["parts"][0]["data"] = json!({});
+        client
+            .post(&endpoint)
+            .header("a2a-version", "1.0")
+            .json(&json!({"jsonrpc":"2.0", "id":"call", "method":"SendMessage", "params":params}))
+    };
+    let unauthorized = send("read_status").send().await.unwrap();
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    for (skill, expected) in [
+        ("blocked_status", "TASK_STATE_REJECTED"),
+        ("read_status", "TASK_STATE_COMPLETED"),
+    ] {
+        let reply: Value = send(skill)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            reply["result"]["task"]["status"]["state"], expected,
+            "{reply}"
+        );
+    }
+    let log = std::fs::read_to_string(project.path().join("audit.jsonl")).unwrap();
+    let records: Vec<apcore::audit::AuditRecord> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].outcome, apcore::audit::AuditOutcome::Denied);
+    assert_eq!(records[1].phase, apcore::audit::AuditPhase::Intent);
+    assert_eq!(records[2].outcome, apcore::audit::AuditOutcome::Ok);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    process.kill().await.unwrap();
+    let mut trace = String::new();
+    process
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut trace)
+        .await
+        .unwrap();
+    assert!(
+        trace.contains("a2a.invoke") && trace.contains("read_status"),
+        "{trace}"
+    );
+    assert!(trace.contains(&records[2].trace_id), "{trace}");
+    assert!(!trace.contains("a2a-test-output-marker"), "{trace}");
+    upstream_task.abort();
+}
+
+#[tokio::test]
+async fn registry_backend_uses_configured_authorization_approval_and_audit() {
+    use apcore::approval::InMemoryGovernedApprovalHandler;
+    use apcore::audit::{AuditApprovalStatus, AuditPhase, InMemoryAuditSink};
+    use apcore_kit::config::{ACLRule, ApprovalRequirement};
+
+    let mut allow = ACLRule::new(vec!["*".into()], vec!["test.echo".into()], "allow");
+    allow.conditions = Some(json!({"identity_types": ["test"]}));
+    allow.approval = Some(ApprovalRequirement::Required);
+    let audit = Arc::new(InMemoryAuditSink::default());
+    let mut governed = GovernedConfig::default();
+    governed.authorizer = Some(Arc::new(ACLAuthorizer::new(ACL::new(
+        vec![allow], "deny", None,
+    ))));
+    governed.audit_sink = Some(audit.clone());
+    governed.approval_handler = Some(Arc::new(InMemoryGovernedApprovalHandler::new("approved")));
+
+    let config = APCoreA2AConfig {
+        governance: Some(governed),
+        authenticator: Some(apcore_kit::a2a::HostAuthenticator::new(Arc::new(TestAuth))),
+        ..Default::default()
+    };
+    let (app, _) = build_app(BackendSource::Registry(echo_registry()), config)
+        .await
+        .expect("build governed registry backend");
+
+    assert!(public_skills(app.clone()).await.is_empty());
+    for (bearer, expected) in [
+        ("Bearer weak", "TASK_STATE_REJECTED"),
+        ("Bearer good", "TASK_STATE_COMPLETED"),
+    ] {
+        let reply = versioned_rpc(
+            &app,
+            bearer,
+            Some("1.0"),
+            "governed",
+            "SendMessage",
+            versioned_send("test.echo", "governed-registry", false),
+        )
+        .await;
+        assert_eq!(
+            reply["result"]["task"]["status"]["state"],
+            expected,
+            "{reply}"
+        );
+    }
+    let records = audit.records();
+    assert_eq!(
+        records.iter().filter(|r| r.phase == AuditPhase::Intent).count(),
+        1
+    );
+    assert!(records.iter().any(|r| {
+        r.phase == AuditPhase::Outcome
+            && r.module_id == "test.echo"
+            && r.approval_status == AuditApprovalStatus::Approved
+            && r.approval_correlation_id.is_some()
+    }));
+}
+
+#[tokio::test]
+async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
+    use apcore::approval::{
+        ApprovalBinding, ApprovalConsumeResult, ApprovalRequest, ApprovalResult,
+        ApprovalVerification, GovernedApprovalHandler, InMemoryGovernedApprovalHandler,
+    };
+    use apcore_kit::config::{ACLRule, ApprovalRequirement};
+
+    #[derive(Debug)]
+    struct HostReview {
+        grants: InMemoryGovernedApprovalHandler,
+        pending: std::sync::Mutex<Option<ApprovalBinding>>,
+    }
+
+    #[async_trait]
+    impl GovernedApprovalHandler for HostReview {
+        async fn request_approval(
+            &self,
+            request: &ApprovalRequest,
+        ) -> Result<ApprovalResult, ModuleError> {
+            self.pending.lock().unwrap().clone_from(&request.binding);
+            let mut result = self.grants.request_approval(request).await?;
+            result.reason = self.grants.last_issued_credential();
+            Ok(result)
+        }
+
+        async fn verify_approval(
+            &self,
+            credential: &str,
+            binding: &ApprovalBinding,
+            now_ms: i64,
+        ) -> Result<ApprovalVerification, ModuleError> {
+            self.grants
+                .verify_approval(credential, binding, now_ms)
+                .await
+        }
+
+        async fn consume_approval(
+            &self,
+            credential: &str,
+            binding: &ApprovalBinding,
+            now_ms: i64,
+        ) -> Result<ApprovalConsumeResult, ModuleError> {
+            self.grants
+                .consume_approval(credential, binding, now_ms)
+                .await
+        }
+    }
+
+    let mut reviewed = ACLRule::new(vec!["*".into()], vec!["test.echo".into()], "allow");
+    reviewed.conditions = Some(json!({"arguments":{"has_key":["echo"]}}));
+    reviewed.approval = Some(ApprovalRequirement::Required);
+    let ordinary = ACLRule::new(vec!["*".into()], vec!["test.echo".into()], "allow");
+    let audit = Arc::new(apcore::InMemoryAuditSink::default());
+    let approval = Arc::new(HostReview {
+        grants: InMemoryGovernedApprovalHandler::new("pending"),
+        pending: std::sync::Mutex::new(None),
+    });
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(ACL::new(
+        vec![reviewed, ordinary],
+        "deny",
+        None,
+    ))));
+    governance.audit_sink = Some(audit.clone());
+    governance.approval_handler = Some(approval.clone());
+    let config = APCoreA2AConfig {
+        governance: Some(governance),
+        authenticator: Some(apcore_kit::a2a::HostAuthenticator::new(Arc::new(TestAuth))),
+        ..Default::default()
+    };
+    let (app, _) = build_app(BackendSource::Registry(echo_registry()), config)
+        .await
+        .unwrap();
+    let send = |bearer, data: Value| {
+        let mut params = versioned_send("test.echo", "review-context", false);
+        params["message"]["parts"][0]["data"] = data;
+        versioned_rpc(&app, bearer, Some("1.0"), "review", "SendMessage", params)
+    };
+    let pending = send("Bearer good", json!({"echo":true})).await;
+    let task = &pending["result"]["task"];
+    assert_eq!(
+        task["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+        "{pending}"
+    );
+    let task_id = task["id"].as_str().unwrap();
+    let binding = approval.pending.lock().unwrap().take().unwrap();
+    let credential = approval.grants.last_issued_credential().unwrap();
+    assert!(!pending.to_string().contains(&credential));
+    let stored = versioned_rpc(
+        &app,
+        "Bearer good",
+        Some("1.0"),
+        "poll",
+        "GetTask",
+        json!({"id":task_id}),
+    )
+    .await;
+    assert_eq!(
+        stored["result"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+        "{stored}"
+    );
+    assert!(!stored.to_string().contains(&credential));
+    approval
+        .grants
+        .issue_grant(&credential, binding, "approved", None, None);
+
+    for (bearer, value) in [("Bearer other", true), ("Bearer good", false)] {
+        let response = send(bearer, json!({"echo":value,"_approval_token":credential})).await;
+        assert_eq!(
+            response["result"]["task"]["status"]["state"], "TASK_STATE_REJECTED",
+            "{response}"
+        );
+        assert!(!response.to_string().contains(&credential));
+    }
+    let data = json!({"echo":true,"_approval_token":credential});
+    let completed = send("Bearer good", data.clone()).await;
+    assert_eq!(
+        completed["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+        "{completed}"
+    );
+    assert_eq!(
+        completed["result"]["task"]["artifacts"][0]["parts"][0]["data"],
+        json!({"echo":true})
+    );
+    let replay = send("Bearer good", data).await;
+    assert_eq!(
+        replay["result"]["task"]["status"]["state"], "TASK_STATE_REJECTED",
+        "{replay}"
+    );
+    let records = audit.records();
+    assert_eq!(
+        records
+            .iter()
+            .filter(|record| record.execution_state == apcore::ExecutionState::Executed)
+            .count(),
+        1
+    );
+    assert!(!serde_json::to_string(&records)
+        .unwrap()
+        .contains(&credential));
+}
+
+#[tokio::test]
+async fn extensions_backend_uses_explicit_discovery_and_governance() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("echo.rs"), "// resolved by the test factory").unwrap();
+    let discoverer = apcore_kit::toolkit::DefaultDiscoverer::new()
+        .with_factory(Arc::new(|_| Ok(Some(Box::new(EchoModule)))));
+    let audit = Arc::new(apcore::InMemoryAuditSink::default());
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(allow_all_acl("*", "allow"))));
+    governance.audit_sink = Some(audit.clone());
+    let host = apcore_kit::a2a::APCoreA2A::builder()
+        .extension_discoverer(discoverer)
+        .governance(governance)
+        .build();
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
+        BackendSource::ExtensionsDir(directory.path().to_path_buf()),
+        host.config().clone(),
+        Some(Arc::new(TestAuth)),
+    )
+    .await
+    .expect("assemble a governed backend from the extensions directory");
+    assert_eq!(public_skills(app.clone()).await, vec!["echo"]);
+
+    let reply = versioned_rpc(
+        &app,
+        "Bearer good",
+        Some("1.0"),
+        "extension",
+        "SendMessage",
+        versioned_send("echo", "governed-extension", false),
+    )
+    .await;
+    assert_eq!(
+        reply["result"]["task"]["status"]["state"],
+        "TASK_STATE_COMPLETED",
+        "{reply}"
+    );
+    assert_eq!(audit.records().len(), 2);
+}
+
+#[tokio::test]
+async fn invalid_governance_fails_before_backend_loading() {
+    let config = APCoreA2AConfig {
+        governance: Some(GovernedConfig::default()),
+        ..Default::default()
+    };
+    for (source, expected) in [
+        (
+            BackendSource::ExtensionsDir("missing".into()),
+            "require an Authorizer and an AuditSink",
+        ),
+        (
+            BackendSource::Executor(Arc::new(Executor::new_default(echo_registry()))),
+            "configured on the supplied Executor",
+        ),
+    ] {
+        assert!(matches!(
+            build_app(source, config.clone()).await,
+            Err(apcore_kit::a2a::APCoreA2AError::Config(message)) if message.contains(expected)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn governed_network_serving_requires_an_authenticator() {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(allow_all_acl("*", "allow"))));
+    governance.audit_sink = Some(Arc::new(NoopAuditSink));
+    let sources = [
+        (
+            BackendSource::Registry(echo_registry()),
+            APCoreA2AConfig {
+                governance: Some(governance),
+                ..Default::default()
+            },
+        ),
+        (
+            BackendSource::Executor(governed_acl_executor(
+                echo_registry(),
+                allow_all_acl("*", "allow"),
+            )),
+            APCoreA2AConfig::default(),
+        ),
+    ];
+    for (source, mut config) in sources {
+        // An empty bind host errors immediately if this reaches the bind configuration path.
+        config.host.clear();
+        assert!(matches!(
+            apcore_kit::a2a::async_serve(source, config).await,
+            Err(apcore_kit::a2a::APCoreA2AError::Config(message)) if message.contains("requires an Authenticator")
+        ));
+    }
+}
+
+#[tokio::test]
+async fn network_serving_rejects_legacy_or_unconfigured_executors() {
+    let sources = [
+        BackendSource::Registry(echo_registry()),
+        BackendSource::Executor(Arc::new(Executor::new_default(echo_registry()))),
+        BackendSource::Executor(Arc::new(Executor::in_memory_governed(
+            echo_registry(),
+            GovernedConfig::default(),
+        ))),
+    ];
+    for source in sources {
+        let config = APCoreA2AConfig {
+            host: String::new(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            apcore_kit::a2a::async_serve_with_auth(source, config, Some(Arc::new(TestAuth))).await,
+            Err(apcore_kit::a2a::APCoreA2AError::Config(message)) if message.contains("governed")
+        ));
+    }
+}
+
+#[cfg(feature = "openapi")]
+#[tokio::test]
+async fn openapi_backend_governs_discovered_operations() {
+    let directory = tempfile::tempdir().unwrap();
+    let spec = directory.path().join("openapi.json");
+    std::fs::write(
+        &spec,
+        json!({
+            "openapi": "3.0.3",
+            "info": {"title": "Governed A2A test", "version": "1.0.0"},
+            "servers": [{"url": "http://127.0.0.1:1"}],
+            "paths": {"/items": {"get": {"operationId": "listItems", "responses": {
+                "200": {"description": "OK"}
+            }}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let audit = Arc::new(apcore::InMemoryAuditSink::default());
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(ACL::new(vec![], "deny", None))));
+    governance.audit_sink = Some(audit.clone());
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
+        BackendSource::OpenApi {
+            spec: spec.to_str().unwrap().to_owned(),
+            options: Box::default(),
+        },
+        APCoreA2AConfig {
+            governance: Some(governance),
+            ..Default::default()
+        },
+        Some(Arc::new(TestAuth)),
+    )
+    .await
+    .expect("assemble a governed OpenAPI backend");
+    assert!(public_skills(app.clone()).await.is_empty());
+    let reply = versioned_rpc(
+        &app,
+        "Bearer good",
+        Some("1.0"),
+        "openapi",
+        "SendMessage",
+        versioned_send("list_items", "governed-openapi", false),
+    )
+    .await;
+    assert_eq!(
+        reply["result"]["task"]["status"]["state"],
+        "TASK_STATE_REJECTED",
+        "{reply}"
+    );
+    let records = audit.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].module_id, "list_items");
+    assert_eq!(records[0].outcome, apcore::audit::AuditOutcome::Denied);
+}
+
 const ARTIFACT_SKILL: &str = "test.download";
 
 struct ArtifactModule {
@@ -1356,16 +1931,16 @@ async fn artifact_server(
     authenticated: bool,
     enable_links: bool,
     reinstate: bool,
-    acl: Option<apcore::ACL>,
+    acl: Option<apcore_kit::config::ACL>,
 ) -> (axum::Router, Arc<RecordingArtifactResolver>) {
     let registry = Arc::new(Registry::new());
     registry
         .register_module(ARTIFACT_SKILL, Box::new(module))
         .unwrap();
-    let mut backend = apcore::Executor::new(registry.clone(), apcore::Config::default());
-    if let Some(acl) = acl {
-        backend.set_acl(acl);
-    }
+    let backend = match acl {
+        Some(acl) => governed_executor(registry.clone(), acl),
+        None => Executor::new_default(registry.clone()),
+    };
     backend
         .use_middleware(Box::new(FinalizeArtifact(finalized)))
         .unwrap();
@@ -1536,7 +2111,7 @@ async fn hosted_artifact_links_do_not_resolve_a_call_refused_by_acl() {
         true,
         true,
         false,
-        Some(apcore::ACL::new(vec![], "deny", None)),
+        Some(apcore_kit::config::ACL::new(vec![], "deny", None)),
     )
     .await;
     let reply = artifact_reply(&app, "Bearer good").await;
@@ -1546,56 +2121,6 @@ async fn hosted_artifact_links_do_not_resolve_a_call_refused_by_acl() {
     );
     assert!(reply["result"]["task"]["artifacts"][0].is_null());
     assert!(resolver.calls.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn hosted_artifact_links_require_the_core_acl_and_approval_steps() {
-    for omitted in ["acl_check", "approval_gate"] {
-        let registry = Arc::new(Registry::new());
-        registry
-            .register_module(
-                ARTIFACT_SKILL,
-                Box::new(ArtifactModule {
-                    initial: "download_1",
-                    requires_approval: omitted == "approval_gate",
-                }),
-            )
-            .unwrap();
-        let mut strategy = apcore::build_standard_strategy();
-        strategy.remove(omitted).unwrap();
-        let mut backend =
-            apcore::Executor::with_strategy(registry, apcore::Config::default(), strategy);
-        if omitted == "acl_check" {
-            backend.set_acl(apcore::ACL::new(vec![], "deny", None));
-        }
-        let resolver = Arc::new(RecordingArtifactResolver::default());
-        let config = APCoreA2AConfig {
-            artifact_links: Some(
-                apcore_kit::a2a::ArtifactLinkPolicy::new(resolver.clone(), ["downloads.example"])
-                    .unwrap(),
-            ),
-            ..Default::default()
-        };
-        let (app, _) = apcore_kit::a2a::build_app_with_auth(
-            BackendSource::Executor(Arc::new(backend)),
-            config,
-            Some(Arc::new(TestAuth)),
-        )
-        .await
-        .unwrap();
-        let reply = artifact_reply(&app, "Bearer good").await;
-        assert_eq!(
-            reply["result"]["task"]["status"]["state"],
-            "TASK_STATE_COMPLETED"
-        );
-        assert_eq!(
-            reply["result"]["task"]["artifacts"][0]["parts"],
-            json!([
-                {"data": download_output("download_1")}
-            ])
-        );
-        assert!(resolver.calls.lock().unwrap().is_empty());
-    }
 }
 
 #[tokio::test]
@@ -2147,8 +2672,7 @@ async fn advertised_skills(router: axum::Router, bearer: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn delegated_jwt_rechecks_current_skill_access_for_cards_and_task_operations() {
-    use apcore::acl::{ACLRule, ACL};
-    use apcore::config::Config;
+    use apcore_kit::config::{ACLAuthorizer, ACLRule, ACL};
     use apcore::executor::Executor;
     use apcore_kit::a2a::{
         A2AServerFactory, ApCoreAgentExecutor, CreateOptions, DelegatedClaims,
@@ -2169,8 +2693,11 @@ async fn delegated_jwt_rechecks_current_skill_access_for_cards_and_task_operatio
     let push = Arc::new(InMemoryPushConfigStore::new());
     let make_app = || {
         let registry = echo_registry();
-        let mut executor = Executor::new(registry.clone(), Config::default());
-        executor.set_acl(ACL::new(vec![rule.clone()], "deny", None));
+        let acl = ACL::new(vec![rule.clone()], "deny", None);
+        let mut governed = apcore::GovernedConfig::default();
+        governed.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
+        governed.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        let executor = Executor::in_memory_governed(registry.clone(), governed);
         let agent = Arc::new(ApCoreAgentExecutor::new(
             Arc::new(executor),
             PartConverter::new(SchemaConverter::new()),
@@ -2318,9 +2845,7 @@ async fn agent_card_filter_and_acl_enforcement_agree_for_the_same_principal() {
     // condition could not be evaluated without a context.
     //
     // This test drives *both* surfaces with one ACL and asserts they agree.
-    use apcore::acl::{ACLRule, ACL};
-    use apcore::config::Config;
-    use apcore::executor::Executor;
+    use apcore_kit::config::ACLRule;
 
     let rule = |callers: &[&str], targets: &[&str], effect: &str, conditions: Option<Value>| {
         let mut rule = ACLRule::new(
@@ -2345,9 +2870,7 @@ async fn agent_card_filter_and_acl_enforcement_agree_for_the_same_principal() {
             //    calling module, and a top-level call has none, so this rule
             //    is inert by design — and the card must not pretend otherwise.
             rule(&["u1"], &["test.internal"], "allow", None),
-            // 3. The designed way to discriminate callers: a condition on the
-            //    identity, which `Context::child` clones through and
-            //    `BuiltinACLCheck` hands to `ACL::check`.
+            // 3. Match the identity carried by the governed invocation context.
             rule(
                 &["*"],
                 &["*"],
@@ -2358,11 +2881,8 @@ async fn agent_card_filter_and_acl_enforcement_agree_for_the_same_principal() {
         "deny",
         None,
     );
-    let mut executor = Executor::new(echo_registry(), Config::default());
-    executor.set_acl(acl);
-
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(governed_acl_executor(echo_registry(), acl)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -2419,9 +2939,7 @@ async fn an_acl_approval_gate_hides_a_skill_from_the_public_card_only() {
     // and returns false for allow-with-approval, so a filter written against the
     // boolean would delete the skill from BOTH cards, reporting a refusal the
     // ACL never issued.
-    use apcore::acl::{ACLRule, ApprovalRequirement, ACL};
-    use apcore::config::Config;
-    use apcore::executor::Executor;
+    use apcore_kit::config::{ACLRule, ApprovalRequirement};
 
     let mut guarded = ACLRule::new(vec!["*".into()], vec!["test.guard".into()], "allow");
     guarded.approval = Some(ApprovalRequirement::Required);
@@ -2433,11 +2951,8 @@ async fn an_acl_approval_gate_hides_a_skill_from_the_public_card_only() {
         "deny",
         None,
     );
-    let mut executor = Executor::new(echo_registry(), Config::default());
-    executor.set_acl(acl);
-
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(governed_acl_executor(echo_registry(), acl)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -2470,40 +2985,26 @@ async fn an_acl_approval_gate_hides_a_skill_from_the_public_card_only() {
     );
 }
 
-/// A registry carrying apcore's real management namespace beside a user module,
-/// with `sys_modules.events` on so the three `system.control.*` write modules are
-/// registered too.
-///
-/// The modules are registered by apcore itself rather than hand-rolled: this
-/// crate's `Registry::register_module` rejects the id outright
-/// (`InvalidModuleId: Module ID contains reserved word: 'system'`), so apcore's
-/// own registration is the only way the namespace can reach a registry — which
-/// is also why the visibility rule can key on the prefix without fear of a user
-/// module colliding with it.
-fn system_namespace_executor(
-    acl: Option<apcore::acl::ACL>,
-) -> (Arc<Registry>, apcore::executor::Executor) {
-    use apcore::config::Config;
-    use apcore::executor::Executor;
-
-    let registry = Registry::new();
+/// Use Kit's reserved system namespace, including the approval-gated controls.
+fn system_namespace_registry() -> Arc<Registry> {
+    let registry = Arc::new(Registry::new());
     registry
         .register_module("test.echo", Box::new(EchoModule))
         .expect("register echo module");
-    let registry = Arc::new(registry);
+    apcore_kit::ops::register_sys_modules(
+        &registry,
+        apcore_kit::ops::RegisterSysModulesOptions {
+            include_control: Some(true),
+            ..Default::default()
+        },
+    )
+    .expect("register Kit ops system modules");
 
-    let mut executor = Executor::new(registry.clone(), Config::default());
-    if let Some(acl) = acl {
-        executor.set_acl(acl);
-    }
+    registry
+}
 
-    let mut sys_config = Config::default();
-    sys_config.set("sys_modules.enabled", json!(true));
-    sys_config.set("sys_modules.events.enabled", json!(true));
-    apcore::register_sys_modules(registry.clone(), &executor, &sys_config, None)
-        .expect("register apcore system modules");
-
-    (registry, executor)
+fn system_namespace_executor(acl: ACL) -> Arc<Executor> {
+    governed_acl_executor(system_namespace_registry(), acl)
 }
 
 /// Every `tracing` message emitted while `f` runs, joined by newline.
@@ -2556,8 +3057,8 @@ fn system_ids(registry: &Registry) -> Vec<String> {
     ids
 }
 
-fn allow_all_acl(targets: &str, effect: &str) -> apcore::acl::ACL {
-    use apcore::acl::{ACLRule, ACL};
+fn allow_all_acl(targets: &str, effect: &str) -> apcore_kit::config::ACL {
+    use apcore_kit::config::{ACLRule, ACL};
     ACL::new(
         vec![ACLRule::new(vec!["*".into()], vec![targets.into()], effect)],
         "allow",
@@ -2574,11 +3075,11 @@ async fn public_card_excludes_the_system_namespace_with_no_acl() {
     // anonymous caller on the auth-exempt `/.well-known/` route. This crate
     // returned the card unfiltered in that state (`handlers.rs`: `let Some(acl)
     // = executor.acl() else { return card.clone() }`).
-    let (registry, executor) = system_namespace_executor(None);
+    let registry = system_namespace_registry();
     assert!(!system_ids(&registry).is_empty(), "precondition");
 
     let (app, _card) = apcore_kit::a2a::build_app(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Registry(registry),
         APCoreA2AConfig::default(),
     )
     .await
@@ -2591,10 +3092,11 @@ async fn public_card_excludes_the_system_namespace_with_no_acl() {
 async fn public_card_excludes_the_system_namespace_even_when_the_acl_allows_it() {
     // The subtraction is unconditional, not a consequence of the ACL denying
     // them: an ACL that explicitly allows everything must not put them back.
-    let (_registry, executor) = system_namespace_executor(Some(allow_all_acl("*", "allow")));
+    let executor = system_namespace_executor(allow_all_acl("*", "allow"));
+    assert!(executor.governance_state().governed_assembly);
 
     let (app, _card) = apcore_kit::a2a::build_app(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(executor),
         APCoreA2AConfig::default(),
     )
     .await
@@ -2611,11 +3113,12 @@ async fn extended_card_keeps_the_system_namespace() {
     // `system.control.*` modules are present because `requires_approval` keeps a
     // skill on the extended card (criterion 2), so this also shows the two rules
     // composing rather than one masking the other.
-    let (registry, executor) = system_namespace_executor(None);
+    let registry = system_namespace_registry();
     let registered = system_ids(&registry);
 
+    let executor = governed_acl_executor(registry, allow_all_acl("*", "allow"));
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(executor),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -2633,7 +3136,7 @@ async fn extended_card_keeps_the_system_namespace() {
         registered
             .iter()
             .any(|id| id.starts_with("system.control.")),
-        "precondition: sys_modules.events must have registered the write modules"
+        "precondition: the Kit registry must include the write modules"
     );
     assert!(extended.contains(&"test.echo".to_string()));
 }
@@ -2643,7 +3146,7 @@ async fn an_unprotected_control_surface_warns_without_refusing_to_start() {
     // srs FR-AGC-007 criteria 1, 2 and 4: the server warns and still starts.
     // The explicit non-strict policy leaves approval-required control modules
     // callable without a handler while the public card omits the namespace.
-    let (_registry, mut executor) = system_namespace_executor(None);
+    let mut executor = Executor::new_default(system_namespace_registry());
     executor.set_policy(Some(apcore::ExecutionPolicy::default().with_strict(false)));
     assert!(
         executor.governance_state().unprotected_control_surface,
@@ -2673,14 +3176,14 @@ async fn an_unprotected_control_surface_warns_without_refusing_to_start() {
 async fn a_gated_control_surface_does_not_warn() {
     // srs FR-AGC-007 criterion 3. A diagnostic that fires when the operator HAS
     // configured governance is one nobody reads.
-    let (_registry, executor) = system_namespace_executor(Some(allow_all_acl("*", "allow")));
+    let executor = system_namespace_executor(allow_all_acl("*", "allow"));
     assert!(
         !executor.governance_state().unprotected_control_surface,
         "precondition: an ACL is attached and the gate is wired"
     );
 
     let (built, logged) = captured_logs(apcore_kit::a2a::build_app(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(executor),
         APCoreA2AConfig::default(),
     ))
     .await;
@@ -2696,10 +3199,10 @@ async fn a_gated_control_surface_does_not_warn() {
 async fn the_system_namespace_is_still_subject_to_the_acl_on_the_extended_card() {
     // Keeping the namespace off the public card must not exempt it from the ACL
     // on the surface where the ACL does apply.
-    let (_registry, executor) = system_namespace_executor(Some(allow_all_acl("system.*", "deny")));
+    let executor = system_namespace_executor(allow_all_acl("system.*", "deny"));
 
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::Executor(executor),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -2773,15 +3276,13 @@ async fn sys_modules_false_registers_nothing() {
 
 #[tokio::test]
 async fn agent_card_filter_does_not_re_drive_the_acl_audit_sink() {
-    // `/.well-known/agent-card.json` is auth-exempt and the filter runs
-    // `ACL::check` per skill, each of which calls the consumer's audit sink —
-    // a synchronous `Fn(&AuditEntry)` that may write a file or a socket. Any
-    // anonymous client could therefore generate `skills.len()` governance
-    // entries per request at arbitrary rate, all recording `decision: "deny"`
-    // and indistinguishable from real enforcement decisions.
-    use apcore::acl::{ACLRule, AuditEntry, ACL};
-    use apcore::config::Config;
-    use apcore::executor::Executor;
+    // `/.well-known/agent-card.json` is auth-exempt and card filtering reads
+    // the governed authorizer's read-only visibility projection per skill. That
+    // projection must not call the ACL's enforcement audit sink — a synchronous
+    // `Fn(&AuditEntry)` that may write a file or a socket. Any anonymous client
+    // could otherwise generate `skills.len()` governance entries per request at
+    // arbitrary rate, all indistinguishable from real enforcement decisions.
+    use apcore_kit::config::{ACLRule, AuditEntry, ACL};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let entries = Arc::new(AtomicUsize::new(0));
@@ -2797,8 +3298,7 @@ async fn agent_card_filter_does_not_re_drive_the_acl_audit_sink() {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
     );
-    let mut executor = Executor::new(echo_registry(), Config::default());
-    executor.set_acl(acl);
+    let executor = governed_executor(echo_registry(), acl);
 
     let (app, _card) = build_app(
         BackendSource::Executor(Arc::new(executor)),
@@ -2816,8 +3316,15 @@ async fn agent_card_filter_does_not_re_drive_the_acl_audit_sink() {
     };
 
     let first = fetch(app.clone()).await;
-    let after_first = entries.load(Ordering::SeqCst);
-    assert!(after_first > 0, "the first fetch does evaluate the ACL");
+    // Card filtering uses Core's visibility contract, which is a read-only
+    // discovery projection. It must not create enforcement-audit entries, no
+    // matter how many anonymous clients request the auth-exempt card.
+    assert_eq!(
+        entries.load(Ordering::SeqCst),
+        0,
+        "card discovery must not drive the ACL enforcement audit sink"
+    );
+    assert_eq!(first["skills"].as_array().map(Vec::len), Some(1));
 
     for _ in 0..20 {
         let card = fetch(app.clone()).await;
@@ -2825,7 +3332,7 @@ async fn agent_card_filter_does_not_re_drive_the_acl_audit_sink() {
     }
     assert_eq!(
         entries.load(Ordering::SeqCst),
-        after_first,
+        0,
         "repeat discovery requests must not re-drive the audit sink"
     );
 }
@@ -2990,10 +3497,7 @@ async fn explorer_card_points_to_the_rpc_route_under_a_nested_mount() {
     };
 
     let registry = echo_registry();
-    let executor = Arc::new(apcore::executor::Executor::new(
-        registry.clone(),
-        apcore::config::Config::default(),
-    ));
+    let executor = governed_acl_executor(registry.clone(), allow_all_acl("*", "allow"));
     let agent = Arc::new(ApCoreAgentExecutor::new(
         executor,
         PartConverter::new(SchemaConverter::new()),
@@ -3599,10 +4103,7 @@ async fn build_with_stores(
     push_config_store: Arc<dyn apcore_kit::a2a::PushConfigStore>,
 ) -> axum::Router {
     let registry = echo_registry();
-    let executor = Arc::new(apcore::executor::Executor::new(
-        registry.clone(),
-        apcore::config::Config::default(),
-    ));
+    let executor = governed_acl_executor(registry.clone(), allow_all_acl("*", "allow"));
     let agent_executor = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
         executor,
         apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),

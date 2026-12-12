@@ -1,5 +1,13 @@
 # Rust SDK changelog
 
+## [Unreleased]
+
+- Use `apcore_kit::runtime::{RetryConfig, RetryMiddleware, RETRY_COUNT_BASE}` for retry middleware. A retry request requires a retryable failure confirmed to have stopped before dispatch.
+- Use `apcore_kit::runtime` for circuit breaker middleware and its error constructor. Half-open probes are matched to their invocation and released when that invocation exits.
+- Use `apcore_kit::runtime` for the background task manager, fallible async task stores, and task retention. MCP uses the same manager for admission, cancellation, and shutdown. Stored task records can still be read from the earlier Kit format with RFC 3339 timestamps.
+- Use `apcore_kit::runtime` for in-memory event delivery, retry, dead letters, and subscription removal. Connect Core with `attach_registry_observer` and `attach_executor_observer`. The optional `ops::platform_notify` adapter retains histogram-backed health events when both host layers are enabled.
+- MCP error-history middleware uses Core's bounded in-memory collector and preserves per-module and total retention limits. Ops metrics keep timings separate across concurrent calls in one trace.
+
 ## [0.2.1] - 2026-12-07
 
 - Move sandbox output buffers to the heap to prevent CLI stack overflows, even on dispatch paths that do not use the sandbox.

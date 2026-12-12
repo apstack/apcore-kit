@@ -19,7 +19,7 @@ export class ApprovalBridge {
     checkApprovalForPrincipal?(
       approvalId: string, principal: ApprovalPrincipal | null,
     ): Promise<{ status: string }>;
-  }) {}
+  }, readonly replyProvider?: object) {}
 
   get available(): boolean {
     return supportsScopedCore() && typeof this.handler.checkApprovalForPrincipal === "function";

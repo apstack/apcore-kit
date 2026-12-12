@@ -23,9 +23,11 @@
 //! they emitted three DIFFERENT codes, so a class-name assertion was green
 //! everywhere and proved nothing.
 
+use std::sync::Arc;
+
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::pipeline::{ExecutionStrategy, PipelineContext, Step, StepResult};
-use apcore::pipeline_config::{
+use apcore_kit::config::{
     build_strategy_from_config, register_step_type, unregister_step_type,
 };
 use async_trait::async_trait;
@@ -173,16 +175,16 @@ fn with_fixture_step_types<T>(tc: &Value, body: impl FnOnce() -> T) -> T {
         .unwrap_or_default();
     for name in &types {
         let owned = name.clone();
-        let _ = register_step_type(
+        register_step_type(
             name,
-            Box::new(move |_cfg: &Value| -> Result<Box<dyn Step>, ModuleError> {
+            Arc::new(move |_cfg: &Value| -> Result<Box<dyn Step>, ModuleError> {
                 Ok(Box::new(FixtureStep {
                     name: owned.clone(),
                     requires: Vec::new(),
                     provides: Vec::new(),
                 }))
             }),
-        );
+        ).unwrap();
     }
     let out = body();
     for name in &types {
@@ -216,7 +218,7 @@ fn run_case(tc: &Value) {
     let outcome: Result<ExecutionStrategy, ModuleError> =
         if let Some(yaml) = tc["input"].get("yaml") {
             let cfg = canonical_pipeline_config(&yaml["pipeline"]);
-            with_fixture_step_types(tc, || build_strategy_from_config(&cfg))
+            with_fixture_step_types(tc, || build_strategy_from_config(Some(&cfg), false))
         } else if let Some(strategy) = tc["input"].get("strategy") {
             strategy_from(strategy)
         } else {

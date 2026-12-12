@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { Registry } from "apcore-js";
+import { Context, Identity, Registry } from "apcore-js";
+import { MetricsCollector, PlatformNotifyMiddleware } from "apcore-kit/ops";
 import { EventEmitter, attachEventEmitter, type ApCoreEvent } from "apcore-kit/runtime";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +54,38 @@ async function drive(pattern: string, actions: Array<{ action: string; target_id
 }
 
 describe("event_naming.json registry cases", () => {
+  it("emits one wire event with the ephemeral registration identity", async () => {
+    const registry = new Registry();
+    const emitter = new EventEmitter();
+    const events: ApCoreEvent[] = [];
+    emitter.subscribe({
+      eventPattern: "apcore.registry.module_registered",
+      onEvent: (event: ApCoreEvent) => { events.push(event); },
+    });
+    const detach = attachEventEmitter(emitter, { registry });
+    try {
+      const context = new Context("trace-1", "agent-99", [], null, new Identity("agent-99", "agent", ["executor"]));
+      await registry.register(
+        "ephemeral.counter",
+        { ...module(), annotations: { requiresApproval: true } },
+        undefined,
+        undefined,
+        { context },
+      );
+      await emitter.flush();
+      expect(events).toHaveLength(1);
+      expect(events[0].data).toMatchObject({
+        module_id: "ephemeral.counter",
+        namespace_class: "ephemeral",
+        caller_id: "agent-99",
+        identity: { id: "agent-99", type: "agent", roles: ["executor"] },
+      });
+    } finally {
+      detach();
+      await emitter.shutdown();
+    }
+  });
+
   it.each(["canonical_module_registered", "canonical_module_unregistered", "legacy_names_are_not_emitted"])(
     "%s",
     async (id) => {
@@ -77,34 +110,69 @@ describe("event_naming.json registry cases", () => {
     },
   );
 
-  it.each(["glob_subscription_registry", "glob_does_not_match_other_subsystem"])("%s", async (id) => {
-    const testCase = CASES.get(id);
-    if (testCase.trigger_sequence) {
-      const events = await drive(testCase.subscription_pattern, testCase.trigger_sequence);
-      expect(events.map((event) => event.eventType)).toEqual(testCase.expected.received_event_types);
-      return;
-    }
-    const emitter = new EventEmitter();
-    const events: ApCoreEvent[] = [];
-    emitter.subscribe({
-      eventPattern: testCase.subscription_pattern,
-      onEvent: (event: ApCoreEvent) => {
-        events.push(event);
-      },
-    });
-    emitter.emit({
-      eventType: "apcore.health.error_threshold_exceeded",
-      moduleId: "email.send",
-      timestamp: new Date().toISOString(),
-      severity: "warning",
-      data: {},
-    });
-    await emitter.flush();
-    await emitter.shutdown();
+  it("glob_subscription_registry", async () => {
+    const testCase = CASES.get("glob_subscription_registry");
+    const events = await drive(testCase.subscription_pattern, testCase.trigger_sequence);
     expect(events.map((event) => event.eventType)).toEqual(testCase.expected.received_event_types);
   });
 
-  it.skip("health threshold naming is owned by Core perception", () => {
-    expect(CASES.has("health_threshold_canonical")).toBe(true);
-  });
+  it.each(["health_threshold_canonical", "glob_subscription_health", "glob_does_not_match_other_subsystem"])(
+    "%s",
+    async (id) => {
+      const testCase = CASES.get(id);
+      const emitter = new EventEmitter();
+      const events: ApCoreEvent[] = [];
+      emitter.subscribe({
+        eventPattern: testCase.subscription_pattern ?? "*",
+        onEvent: (event) => { events.push(event); },
+      });
+      const metrics = new MetricsCollector([6]);
+      const alerts = new PlatformNotifyMiddleware(emitter, metrics);
+      const context = Context.create();
+      try {
+        for (const trigger of testCase.trigger_sequence ?? [testCase.trigger]) {
+          const moduleId: string = trigger.target_id;
+          switch (trigger.action) {
+            case "platform_notify.error_threshold_crossed": {
+              const errors = Math.round((trigger.error_rate ?? 0.15) * 100);
+              for (let index = 0; index < 100; index += 1) {
+                metrics.recordCall(moduleId, index < errors ? { status: "error", errorCode: "TEST" } : {});
+              }
+              alerts.onError(moduleId, {}, new Error("probe"), context);
+              break;
+            }
+            case "platform_notify.latency_threshold_crossed":
+              metrics.observeDuration(moduleId, (trigger.p99_latency_ms ?? 6000) / 1000);
+              alerts.after(moduleId, {}, {}, context);
+              break;
+            case "platform_notify.recovered":
+              for (let index = 0; index < 500; index += 1) metrics.recordCall(moduleId);
+              alerts.after(moduleId, {}, {}, context);
+              break;
+            default:
+              throw new Error(`Unexpected health trigger ${trigger.action}`);
+          }
+          await emitter.flush();
+        }
+        const expected = testCase.expected;
+        if (expected.received_event_types) {
+          expect(events.map((event) => event.eventType)).toEqual(expected.received_event_types);
+        }
+        for (const wanted of expected.events ?? []) {
+          const matches = events.filter((event) => event.eventType === wanted.event_type);
+          expect(matches).toHaveLength(1);
+          const event = matches[0]!;
+          expect({ module_id: event.moduleId, ...event.data }).toMatchObject(wanted.data_contains ?? {});
+          for (const [key, floor] of Object.entries(wanted.data_at_least ?? {})) {
+            expect(event.data[key]).toBeGreaterThanOrEqual(floor as number);
+          }
+        }
+        for (const forbidden of expected.forbidden_event_types ?? []) {
+          expect(events.some((event) => event.eventType === forbidden)).toBe(false);
+        }
+      } finally {
+        await emitter.shutdown();
+      }
+    },
+  );
 });

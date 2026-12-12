@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -16,10 +16,87 @@ const imports = `
   import { asyncServe as mcpServe } from "apcore-kit/mcp";
   import { asyncServe as a2aServe } from "apcore-kit/a2a";
   import { createCli } from "apcore-kit/cli";
-  export const entries = [BindingParser, OpenAPIScanner, createScannedModule, mcpServe, a2aServe, createCli];
+  import { createCli as createEmbeddedCli } from "apcore-kit/cli/embedded";
+  export const entries = [BindingParser, OpenAPIScanner, createScannedModule, mcpServe, a2aServe, createCli, createEmbeddedCli];
 `;
 
 describe.skipIf(!consumer)("installed npm consumer", () => {
+  it("projects and dispatches embedded commands with host packages blocked", async () => {
+    const directory = mkdtempSync(join(consumer, "embedded-cli-"));
+    try {
+      writeFileSync(join(directory, "apcore.yaml"), "cli:\n  stdin_buffer_limit: 1\n");
+      const loader = `export async function resolve(specifier, context, next) {
+        if (specifier === "js-yaml") throw Error("Embedded CLI resolved js-yaml");
+        const resolved = await next(specifier, context);
+        const hostLayers = ["config", "toolkit", "ops"];
+        if (hostLayers.some(name => resolved.url.includes("/apcore-kit/dist/" + name + "/"))) {
+          throw Error("Embedded CLI resolved a host module: " + resolved.url);
+        }
+        return resolved;
+      }`;
+      const source = `
+        import { register } from "node:module";
+        register("data:text/javascript," + encodeURIComponent(${JSON.stringify(loader)}));
+        const { AllowAllAuthorizer, Executor, Registry } = await import("apcore-js");
+        const { createCli } = await import("apcore-kit/cli/embedded");
+        const registry = new Registry();
+        registry.register("fixture.echo", {
+          description: "Echo the input",
+          inputSchema: { type: "object", properties: { value: { type: "integer" } } },
+          outputSchema: { type: "object" },
+          execute: (input) => input,
+        });
+        const executor = new Executor({
+          registry,
+          governed: true,
+          authorizer: new AllowAllAuthorizer(),
+          auditFailurePolicy: "fail_open",
+          auditSink: { record: (entry) => ({ acknowledged: entry.phase === "intent" }) },
+        });
+        await createCli({ registry, executor, apcli: true }).parseAsync(process.argv.slice(1), { from: "user" });
+      `;
+      for (const path of [["fixture", "echo"], ["apcli", "exec", "fixture.echo"]]) {
+        const child = spawnSync(process.execPath, ["--input-type=module", "-e", source, "--", ...path, "--input", "-", "--format", "json"], {
+          cwd: directory,
+          env: { ...process.env, APCORE_CLI_STDIN_BUFFER_LIMIT: "1" },
+          input: '{"value":42}',
+          encoding: "utf8",
+        });
+        expect(child.status, child.stderr).toBe(0);
+        expect(JSON.parse(child.stdout)).toEqual({ value: 42 });
+        const diagnostic = child.stderr.split(/\r?\n/).find((line) => line.startsWith('{"audit_diagnostic"'));
+        expect(diagnostic, child.stderr).toBeDefined();
+        expect(JSON.parse(diagnostic!).audit_diagnostic).toMatchObject({
+          audit_status: "dropped_fail_open", executed: true, attempt_id: expect.any(String),
+        });
+      }
+      const { stdout } = await run(process.execPath, ["--input-type=module", "-e", source, "--", "apcli", "list", "--format", "markdown"], { cwd: directory });
+      expect(stdout).toContain("fixture.echo");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("names the missing peer and install command for the embedded CLI", async () => {
+    const script = `
+      import assert from "node:assert/strict";
+      import { register } from "node:module";
+      const loader = ${JSON.stringify(`export async function resolve(specifier, context, next) {
+        if (specifier === "commander") {
+          const error = new Error("Cannot find package 'commander' imported from the CLI");
+          error.code = "ERR_MODULE_NOT_FOUND";
+          throw error;
+        }
+        return next(specifier, context);
+      }`)};
+      register("data:text/javascript," + encodeURIComponent(loader));
+      await assert.rejects(import("apcore-kit/cli/embedded"), {
+        message: /apcore-kit\\/cli\\/embedded requires 'commander'.*npm install commander/,
+      });
+    `;
+    await run(process.execPath, ["--input-type=module", "-e", script], { cwd: consumer });
+  });
+
   it("exposes the public entries and all three command binaries", () => {
     execFileSync(process.execPath, ["--input-type=module", "-e", imports + `
       if (!entries.every(api => typeof api === "function")) process.exitCode = 1;

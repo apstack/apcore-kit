@@ -8,9 +8,10 @@ Then open http://127.0.0.1:8000/explorer/ in your browser.
 
 from pathlib import Path
 
-from apcore import BindingLoader, Registry
+from apcore import Registry
 
 from apcore_kit.mcp import serve
+from apcore_kit.toolkit import BindingLoader
 
 # 1. Load modules from binding.yaml files (myapp.py stays untouched)
 registry = Registry()

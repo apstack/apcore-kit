@@ -11,6 +11,7 @@ collide, so the namespace is observable rather than cosmetic.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import tempfile
@@ -21,8 +22,9 @@ from typing import Any
 import pytest
 import yaml
 
+from apcore import Registry
 from apcore_kit.config import Config
-from apcore.registry import Registry
+from apcore_kit.toolkit import DefaultDiscoverer, create_discovery_registry
 
 from tests._kit_fixtures import case_ids, load_fixture
 
@@ -77,13 +79,12 @@ def test_multi_root_discovery(case_id: str) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             config = Config.load(str(root / "apcore.yaml"))
-        registry = Registry(config=config)
         if expected.get("raises"):
             with pytest.raises(Exception) as excinfo:  # noqa: PT011 — the class is not the contract
-                registry.discover()
+                create_discovery_registry(config=config)
             assert expected["error_message_contains"] in str(excinfo.value)
             return
-        registry.discover()
+        registry = create_discovery_registry(config=config)
         assert sorted(registry.module_ids) == expected["module_ids"]
     finally:
         logging.disable(previous)
@@ -92,3 +93,46 @@ def test_multi_root_discovery(case_id: str) -> None:
 
 def test_every_fixture_case_is_driven() -> None:
     assert set(case_ids("multi_root_discovery.json")) == set(CASES)
+
+
+def test_create_registry_respects_the_discovery_path_filter(tmp_path: Path) -> None:
+    for name in ("selected", "skipped"):
+        (tmp_path / f"{name}.py").write_text(_MODULE, encoding="utf-8")
+
+    registry = create_discovery_registry([tmp_path], path_filter="selected.py")
+
+    assert registry.list() == ["selected"]
+
+
+def test_register_into_preserves_companion_metadata_and_independent_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("valid", "broken"):
+        (tmp_path / f"{name}.py").write_text(_MODULE, encoding="utf-8")
+    (tmp_path / "valid_meta.yaml").write_text(
+        'version: "2.1.0"\ndescription: Host description\nannotations:\n  requires_approval: true\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "broken_meta.yaml").write_text("[invalid", encoding="utf-8")
+
+    registry = Registry()
+    monkeypatch.setattr(registry, "discover", pytest.fail, raising=False)
+    monkeypatch.setattr(registry, "set_discoverer", pytest.fail, raising=False)
+    assert DefaultDiscoverer([tmp_path]).register_into(registry) == 1
+    assert registry.list() == ["valid"]
+    definition = registry.get_definition("valid")
+    assert definition is not None
+    assert definition.version == "2.1.0"
+    assert definition.description == "Host description"
+    assert definition.annotations.requires_approval is True
+
+
+@pytest.mark.asyncio
+async def test_async_discovery_runs_load_hook_on_the_callers_loop(tmp_path: Path) -> None:
+    (tmp_path / "async_probe.py").write_text(
+        "import asyncio\n" + _MODULE + "\n    async def on_load(self):\n        self.loop = asyncio.get_running_loop()\n",
+        encoding="utf-8",
+    )
+    registry = Registry()
+    assert await DefaultDiscoverer([tmp_path]).register_into_async(registry) == 1
+    assert registry.get("async_probe").loop is asyncio.get_running_loop()

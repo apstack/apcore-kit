@@ -6,11 +6,51 @@ import logging
 import os
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import click
 
+from apcore.approval import ApprovalBinding, ApprovalConsumeResult, ApprovalVerification
+
 logger = logging.getLogger("apcore_kit.cli.approval")
+
+
+@dataclass(frozen=True)
+class _InvocationApproval:
+    module_id: str
+    auto_approve: bool
+    timeout: int | None
+
+
+_invocation_approval: ContextVar[_InvocationApproval | None] = ContextVar("cli_invocation_approval", default=None)
+_sandbox_acl_by_executor: WeakKeyDictionary[Any, Any] = WeakKeyDictionary()
+
+
+def bind_sandbox_acl(executor: Any, acl: Any | None) -> None:
+    """Record the policy shared by the CLI-owned executor and sandbox gate."""
+    _sandbox_acl_by_executor[executor] = acl
+
+
+def has_matching_sandbox_acl(executor: Any, acl: Any | None) -> bool:
+    try:
+        return executor in _sandbox_acl_by_executor and _sandbox_acl_by_executor[executor] is acl
+    except TypeError:
+        return False
+
+
+@contextmanager
+def invocation_approval(module_id: str, *, auto_approve: bool, timeout: int | None) -> Iterator[None]:
+    """Make command approval options available to the top-level approval request."""
+    token = _invocation_approval.set(_InvocationApproval(module_id, auto_approve, timeout))
+    try:
+        yield
+    finally:
+        _invocation_approval.reset(token)
 
 
 class ApprovalTimeoutError(Exception):
@@ -109,14 +149,7 @@ def _approval_result(status: str, approved_by: str | None = None, reason: str | 
 
 
 class CliApprovalHandler:
-    """ApprovalHandler that prompts in TTY, auto-denies in non-TTY (unless bypassed).
-
-    Implements the apcore ApprovalHandler protocol:
-    - ``request_approval(request) -> ApprovalResult``
-    - ``check_approval(approval_id) -> ApprovalResult``
-
-    Pass to Executor via ``executor.set_approval_handler(handler)``.
-    """
+    """Accept or reject foreground approval requests without issuing resume grants."""
 
     def __init__(self, auto_approve: bool = False, timeout: int | None = None) -> None:
         self.auto_approve = auto_approve
@@ -135,15 +168,25 @@ class CliApprovalHandler:
         (duck-type compatible with ApprovalResult dataclass).
         """
         module_id = getattr(request, "module_id", "unknown")
+        bound_request = isinstance(getattr(request, "binding", None), ApprovalBinding)
+        command = _invocation_approval.get()
+        request_context = getattr(request, "context", None)
+        if command is not None and (
+            command.module_id != module_id
+            or getattr(request, "caller_id", None) is not None
+            or len(getattr(request_context, "call_chain", ())) > 1
+        ):
+            command = None
+        timeout = self.timeout if command is None or command.timeout is None else max(1, min(command.timeout, 3600))
 
         # D11-014: defense-in-depth — short-circuit when the request explicitly
         # declares it does not require approval. Matches Rust approval.rs:421
         # (`if !get_requires_approval(module_def) { return Approved::not_required }`).
         requires_attr = getattr(request, "requires_approval", None)
-        if requires_attr is False:
+        if not bound_request and requires_attr is False:
             return _approval_result("approved", approved_by="not_required")
         module_def = getattr(request, "module_def", None)
-        if module_def is not None:
+        if not bound_request and module_def is not None:
             annotations = getattr(module_def, "annotations", None)
             if annotations is not None:
                 requires = _get_annotation(annotations, "requires_approval", None)
@@ -151,7 +194,7 @@ class CliApprovalHandler:
                     return _approval_result("approved", approved_by="not_required")
 
         # Bypass: auto_approve flag
-        if self.auto_approve:
+        if self.auto_approve or (command is not None and command.auto_approve):
             logger.info("Approval bypassed via --yes flag for module '%s'.", module_id)
             return _approval_result("approved", approved_by="auto_approve")
 
@@ -180,9 +223,9 @@ class CliApprovalHandler:
 
         click.echo(message, err=True)
         try:
-            approved = _tty_prompt(module_id, self.timeout)
+            approved = _tty_prompt(module_id, timeout)
         except ApprovalTimeoutError:
-            return _approval_result("timeout", reason=f"Timed out after {self.timeout}s")
+            return _approval_result("timeout", reason=f"Timed out after {timeout}s")
 
         if approved:
             return _approval_result("approved", approved_by="tty_user")
@@ -194,6 +237,12 @@ class CliApprovalHandler:
         CLI does not support async approval polling; always returns rejected.
         """
         return _approval_result("rejected", reason="CLI does not support async approval polling")
+
+    async def verify_approval(self, credential: str, binding: ApprovalBinding, now_ms: int) -> ApprovalVerification:
+        return ApprovalVerification(False, "rejected", reason="CLI does not issue resumable approval grants")
+
+    async def consume_approval(self, credential: str, binding: ApprovalBinding, now_ms: int) -> ApprovalConsumeResult:
+        return ApprovalConsumeResult(False, "rejected", reason="CLI does not issue resumable approval grants")
 
 
 # ---------------------------------------------------------------------------

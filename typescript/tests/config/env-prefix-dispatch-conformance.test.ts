@@ -1,95 +1,69 @@
-/**
- * Kit-home driver for `env_prefix_dispatch.json` — namespace-mode environment
- * dispatch (PROTOCOL_SPEC §9.8.2 rules 3 and 4, decision D-146).
- *
- * Only the `apcore` namespace may use the exact prefix `APCORE`; a variable is
- * dispatched to exactly ONE namespace, the longest matching prefix; and an
- * `APCORE_` variable matching no registered prefix belongs to `apcore`.
- */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import yaml from 'js-yaml';
+import { describe, expect, it, vi } from 'vitest';
+import { findFixturesRoot } from './fixtures.js';
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import yaml from "js-yaml";
-import { describe, expect, it, vi } from "vitest";
-import { loadFixture } from "./fixtures.js";
+type JsonObject = Record<string, unknown>;
+interface Case<I> { id: string; input: I; expected: JsonObject }
+interface Fixture<I> { test_cases: Case<I>[]; module_contract: JsonObject }
 
-interface PrefixCase {
-  id: string;
-  input: {
-    namespaces: Array<{ name: string; env_prefix?: string }>;
-    config_file?: Record<string, unknown>;
-    env?: Record<string, string>;
-  };
-  expected: {
-    register_error_code?: string;
-    values?: Record<string, unknown>;
-    absent?: string[];
-  };
+function fixture<I>(name: string): Fixture<I> {
+  return JSON.parse(readFileSync(join(findFixturesRoot(), `${name}.json`), 'utf8')) as Fixture<I>;
 }
 
-const fixture = loadFixture<{ test_cases: PrefixCase[] }>("env_prefix_dispatch.json");
+function guardCases<I>(data: Fixture<I>, count: number, keys: string[]): void {
+  expect(data.test_cases).toHaveLength(count);
+  expect(new Set(data.test_cases.map((testCase) => testCase.id)).size).toBe(count);
+  for (const testCase of data.test_cases) {
+    for (const key of Object.keys(testCase.expected)) {
+      expect(keys, `Unhandled expected field ${testCase.id}.${key}`).toContain(key);
+    }
+  }
+}
 
-describe("conformance: env_prefix_dispatch.json", () => {
-  for (const tc of fixture.test_cases) {
-    it(tc.id, async () => {
-      const saved = new Map<string, string | undefined>();
-      const setEnv = (key: string, value: string | undefined): void => {
-        if (!saved.has(key)) saved.set(key, process.env[key]);
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      };
+function errorCode(error: unknown): string | undefined {
+  // Namespace isolation reloads the error constructors too. Read the wire code,
+  // not constructor identity, so a different module instance remains observable.
+  if (error == null || typeof error !== 'object' || !('code' in error)) return undefined;
+  return typeof error.code === 'string' ? error.code : undefined;
+}
 
-      vi.resetModules();
-      const { Config } = await import("apcore-js/full");
-
+// D-146, PROTOCOL_SPEC §9.8.2: isolate process-wide registrations via a fresh module.
+describe('env_prefix_dispatch.json', () => {
+  interface Input { namespaces: { name: string; env_prefix: string }[]; config_file?: JsonObject; env?: Record<string, string> }
+  const data = fixture<Input>('env_prefix_dispatch');
+  it('handles every canonical case and expected field', () => guardCases(data, 4, ['register_error_code', 'values', 'absent']));
+  for (const testCase of data.test_cases) {
+    it(testCase.id, async () => {
+      const saved = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('APCORE')));
+      const root = mkdtempSync(join(tmpdir(), 'apcore-env-prefix-'));
       try {
-        for (const key of Object.keys(process.env)) {
-          if (key.startsWith("APCORE")) setEnv(key, undefined);
-        }
-
-        const namespaces = tc.input.namespaces;
-        for (let index = 0; index < namespaces.length; index++) {
-          const ns = namespaces[index]!;
-          const last = index === namespaces.length - 1;
-          if (tc.expected.register_error_code && last) {
-            let thrown: { code?: string } | undefined;
-            try {
-              Config.registerNamespace({ name: ns.name, envPrefix: ns.env_prefix });
-            } catch (error) {
-              thrown = error as { code?: string };
-            }
-            expect(thrown).toBeDefined();
-            expect(thrown?.code, `${ns.name} registration`).toBe(
-              tc.expected.register_error_code,
-            );
-            return;
+        for (const key of Object.keys(process.env)) if (key.startsWith('APCORE')) delete process.env[key];
+        Object.assign(process.env, testCase.input.env ?? {});
+        vi.resetModules();
+        const { Config: FreshConfig } = await import('../../src/config/legacy-config.js');
+        let thrown: unknown;
+        try {
+          for (const registration of testCase.input.namespaces) {
+            FreshConfig.registerNamespace({ name: registration.name, envPrefix: registration.env_prefix });
           }
-          Config.registerNamespace({ name: ns.name, envPrefix: ns.env_prefix });
+        } catch (error) { thrown = error; }
+        if ('register_error_code' in testCase.expected) {
+          expect(errorCode(thrown)).toBe(testCase.expected['register_error_code']);
+          return;
         }
-
-        for (const [key, value] of Object.entries(tc.input.env ?? {})) {
-          setEnv(key, value);
-        }
-
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apcore-env-prefix-"));
-        const file = path.join(dir, "apcore.yaml");
-        fs.writeFileSync(file, yaml.dump(tc.input.config_file ?? {}), "utf8");
-
-        const config = Config.load(file);
-
-        for (const [key, value] of Object.entries(tc.expected.values ?? {})) {
-          expect(config.get(key), key).toEqual(value);
-        }
-        for (const key of tc.expected.absent ?? []) {
-          const actual = config.get(key);
-          expect(actual === undefined || actual === null, key).toBe(true);
-        }
+        expect(thrown).toBeUndefined();
+        const file = join(root, 'apcore.yaml');
+        writeFileSync(file, yaml.dump(testCase.input.config_file));
+        const config = FreshConfig.load(file);
+        for (const [key, value] of Object.entries((testCase.expected['values'] ?? {}) as JsonObject)) expect(config.get(key)).toEqual(value);
+        for (const key of (testCase.expected['absent'] ?? []) as string[]) expect(config.get(key) == null).toBe(true);
       } finally {
-        for (const [key, value] of saved) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
+        for (const key of Object.keys(process.env)) if (key.startsWith('APCORE')) delete process.env[key];
+        Object.assign(process.env, saved);
+        rmSync(root, { recursive: true, force: true });
       }
     });
   }

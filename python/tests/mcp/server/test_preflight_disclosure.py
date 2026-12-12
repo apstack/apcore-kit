@@ -33,13 +33,13 @@ import json
 from typing import Any
 
 import pytest
-from apcore import Change, Config, Context, Identity, PreviewResult, Registry
+from apcore import Change, Context, Identity, PreviewResult, Registry
 from apcore_kit.config import ACL
-from apcore_kit.config import ACLRule
+from apcore_kit.config import ACLRule, Config
 from apcore_kit.runtime import AsyncTaskManager
 from apcore.executor import Executor
 from apcore.module import Module, ModuleAnnotations
-from apcore.schema.loader import SchemaLoader
+from apcore_kit.toolkit import SchemaLoader
 
 from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
 

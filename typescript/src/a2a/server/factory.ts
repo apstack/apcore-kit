@@ -29,8 +29,9 @@ import {
 import { getAuthIdentity } from "../auth/storage.js";
 import { PartConverter } from "../adapters/parts.js";
 import { ErrorMapper } from "../adapters/errors.js";
-import { ApCoreAgentExecutor } from "./executor.js";
+import { ApCoreAgentExecutor, type ApCoreAgentExecutorOptions } from "./executor.js";
 import { A2ATaskRequestHandler } from "./task-persistence.js";
+import { rewriteAuditError, withRpcAudit, type RpcAuditScope } from "./audit-rpc.js";
 import { createAuthMiddleware } from "../auth/middleware.js";
 import { anonymousContext, identityOf, identityUserBuilder } from "./context.js";
 import { createExplorerRouter } from "../explorer/handler.js";
@@ -57,10 +58,13 @@ const ACTIVE_STATES = new Set(["submitted", "working", "input-required"]);
 
 /** Preserve standard JSON-RPC fields omitted by the SDK's response serializer. */
 function preserveJsonRpcFields(req: Request, res: Response, next: NextFunction): void {
+  const audit: RpcAuditScope = {};
   const requestId = req.body?.id;
   const method = req.body?.method;
   const send = res.json.bind(res);
   res.json = (body) => {
+    const recovered = rewriteAuditError(audit, body);
+    if (recovered) return send(recovered);
     // The SDK uses "id || null" when rejecting an unsupported version.
     if (body?.error?.code === -32009 && (typeof requestId === "string" || Number.isFinite(requestId))) {
       return send({ ...body, id: requestId });
@@ -71,7 +75,23 @@ function preserveJsonRpcFields(req: Request, res: Response, next: NextFunction):
     }
     return send(body);
   };
-  next();
+  // Once SSE headers are sent the SDK serializes transport errors with write().
+  const write = res.write;
+  const errorEvent = "event: error\ndata: ";
+  res.write = (...args: unknown[]): boolean => {
+    const chunk = args[0];
+    if (audit.failure && typeof chunk === "string" && chunk.startsWith(errorEvent)) {
+      try {
+        const body: unknown = JSON.parse(chunk.slice(errorEvent.length));
+        const recovered = rewriteAuditError(audit, body);
+        if (recovered) args[0] = `${errorEvent}${JSON.stringify(recovered)}\n\n`;
+      } catch {
+        // Leave frames owned by another middleware or an unsupported SDK format intact.
+      }
+    }
+    return Reflect.apply(write, res, args);
+  };
+  withRpcAudit(audit, next);
 }
 
 /**
@@ -211,13 +231,7 @@ export class A2AServerFactory {
 
   async create(
     registry: Registry,
-    executor: {
-      callAsync(
-        moduleId: string,
-        inputs?: Record<string, unknown> | null,
-        context?: unknown,
-      ): Promise<Record<string, unknown>>;
-    },
+    executor: ApCoreAgentExecutorOptions["executor"],
     opts: A2AServerCreateOptions,
   ): Promise<{ app: Express; agentCard: AgentCard }> {
     this.registry = registry;

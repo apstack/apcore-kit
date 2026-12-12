@@ -4,25 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
 
-from apcore.context import Context
-from apcore.errors import CircuitBreakerOpenError, ModuleError, TaskLimitExceededError
-from apcore.registry import Registry
+from apcore.errors import ModuleError
+from apcore_kit.runtime.errors import TaskLimitExceededError
 from apcore_kit.runtime import (
     ApCoreEvent,
     AsyncRetryConfig,
     AsyncTaskManager,
-    CTX_CIRCUIT_STATE,
-    CircuitBreakerMiddleware,
-    CircuitBreakerState,
     EventEmitter,
     EventRetryConfig,
     InMemoryTaskStore,
-    RetryConfig,
     TaskInfo,
     TaskStatus,
 )
@@ -31,7 +26,6 @@ from tests._kit_fixtures import load_fixture
 _CANCELLATION = {c["id"]: c for c in load_fixture("async_task_cancellation.json")["test_cases"]}
 _EVOLUTION = {c["id"]: c for c in load_fixture("async_task_evolution.json")["test_cases"]}
 _DELIVERY = {c["id"]: c for c in load_fixture("event_delivery_semantics.json")["test_cases"]}
-_HARDENING = {c["id"]: c for c in load_fixture("middleware_hardening.json")["test_cases"]}
 
 
 class _BlockingExecutor:
@@ -283,40 +277,3 @@ def test_event_delivery_retry_and_dlq_fixture() -> None:
         assert key in dlq[0].data
     assert dlq[0].data["subscriber_id"] == permanent["setup"]["subscriber"]["id"]
     assert dlq[0].data["attempt_count"] == permanent["expected"]["attempt_count"]
-
-
-def test_middleware_hardening_circuit_breaker_fixture() -> None:
-    now = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
-    opens = _HARDENING["circuit_breaker_opens_at_threshold"]["input"]
-    cb = CircuitBreakerMiddleware(
-        open_threshold=opens["open_threshold"],
-        window_size=opens["window_size"],
-        min_samples=opens["window_size"],
-        clock=lambda: now[0],
-    )
-    ctx = Context.create()
-    ctx.caller_id = opens["caller_id"]
-    for _ in range(opens["successes_in_window"]):
-        cb.before(opens["module_id"], {}, ctx)
-        cb.after(opens["module_id"], {}, {}, ctx)
-    for _ in range(opens["errors_in_window"]):
-        cb.before(opens["module_id"], {}, ctx)
-        cb.on_error(opens["module_id"], {}, RuntimeError("err"), ctx)
-    assert cb.get_state(opens["module_id"], opens["caller_id"]) == CircuitBreakerState.OPEN
-
-    short_case = _HARDENING["circuit_breaker_short_circuits_open"]
-    short = short_case["input"]
-    with pytest.raises(CircuitBreakerOpenError) as caught:
-        cb.before(short["module_id"], {}, ctx)
-    assert caught.value.code == short_case["expected"]["error_code"]
-    assert ctx.data[CTX_CIRCUIT_STATE] == "OPEN"
-
-    half = _HARDENING["circuit_breaker_half_open_probe"]["input"]
-    now[0] = now[0] + timedelta(milliseconds=half["ms_since_opened"])
-    assert cb.get_state(half["module_id"], half["caller_id"]) == CircuitBreakerState.HALF_OPEN
-    cb.before(half["module_id"], {}, ctx)
-
-    closed = _HARDENING["circuit_breaker_closes_on_success"]["input"]
-    assert closed["probe_result"] == "success"
-    cb.after(half["module_id"], {}, {}, ctx)
-    assert cb.get_state(half["module_id"], half["caller_id"]) == CircuitBreakerState.CLOSED

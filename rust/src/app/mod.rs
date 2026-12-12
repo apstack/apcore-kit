@@ -7,28 +7,38 @@
 
 #![allow(clippy::result_large_err)]
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::ops::usage::{UsageCollector, UsageMiddleware};
-use apcore::errors::{ErrorCodeRegistry, ModuleError};
+use apcore::approval::GovernedApprovalHandler;
+use apcore::errors::{ErrorCode, ErrorCodeRegistry, ModuleError};
 use apcore::executor::Executor;
 use apcore::registry::Registry;
 use async_trait::async_trait;
 
+use crate::config::executor_settings::EXECUTOR_SETTING_KEYS;
 use crate::config::{
-    compile_pipeline_config, Config, MiddlewareFactoryRegistry, PipelineCompileOptions,
+    compile_executor_settings, compile_host_pipeline_config, Config, MiddlewareChainConfig,
+    MiddlewareFactoryRegistry, PipelineCompileOptions,
 };
-use crate::ops::sys_modules::{register_sys_modules, OpsReloadHandler, RegisterSysModulesOptions};
+use crate::ops::sys_modules::{
+    register_sys_modules, OpsLifecycleReloadOptions, OpsLifecycleReloadResult, OpsReloadHandler,
+    RegisterSysModulesOptions,
+};
 use crate::ops::{MetricsCollector, MetricsMiddleware};
-use crate::runtime::{builtin_middleware_factories, ManagedReloader};
+use crate::runtime::{
+    builtin_middleware_factories, ManagedReloadOptions, ManagedReloader, ReloadOutcome,
+    ReloadTimeoutPolicy,
+};
 use crate::toolkit::register_toolkit_error_codes;
 
 /// Register `runtime`'s dependency-free middleware factory callbacks into a
 /// host-supplied `config::MiddlewareFactoryRegistry`.
 pub fn register_builtin_middleware_factories(registry: &mut MiddlewareFactoryRegistry) {
     for (name, factory) in builtin_middleware_factories() {
-        let _ = registry.register(name, factory);
+        if !registry.has(&name) {
+            let _ = registry.register(name, factory);
+        }
     }
 }
 
@@ -55,13 +65,58 @@ impl std::fmt::Debug for ManagedReloaderOpsAdapter {
 #[async_trait]
 impl OpsReloadHandler for ManagedReloaderOpsAdapter {
     async fn reload(&self, module_id: &str, timeout_ms: Option<i64>) -> Result<(), String> {
+        self.reload_with_version(module_id, timeout_ms).await.map(|_| ())
+    }
+
+    async fn reload_with_version(
+        &self,
+        module_id: &str,
+        timeout_ms: Option<i64>,
+    ) -> Result<Option<String>, String> {
         use crate::runtime::ModuleReloader;
 
-        self.reloader
+        let result = self
+            .reloader
             .reload(module_id, None, timeout_ms)
             .await
-            .map(|_| ())
-            .map_err(|error: ModuleError| error.to_string())
+            .map_err(|error: ModuleError| error.to_string())?;
+        if result.outcome == ReloadOutcome::Reloaded {
+            Ok(Some(result.version_slot))
+        } else {
+            Err(result.reason.unwrap_or_else(|| "Reload aborted".into()))
+        }
+    }
+
+    async fn reload_lifecycle(
+        &self,
+        module_id: &str,
+        options: &OpsLifecycleReloadOptions,
+    ) -> Result<OpsLifecycleReloadResult, ModuleError> {
+        let timeout_policy = if options.continue_waiting {
+            ReloadTimeoutPolicy::ContinueWaiting
+        } else {
+            ReloadTimeoutPolicy::Abort
+        };
+        let result = self
+            .reloader
+            .reload_with_options(
+                module_id,
+                ManagedReloadOptions {
+                    timeout_ms: Some(options.timeout_ms),
+                    timeout_policy: Some(timeout_policy),
+                    operation_id: Some(options.operation_id.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        Ok(OpsLifecycleReloadResult {
+            reloaded: result.outcome == ReloadOutcome::Reloaded,
+            version_slot: Some(result.version_slot),
+            drain_timed_out: result.drain_timed_out,
+            previous_ready: result.previous_ready,
+            abort_reason: result.abort_reason,
+            error: result.error.map(|(code, phase)| (code, phase.as_str())),
+        })
     }
 }
 
@@ -92,8 +147,9 @@ pub struct AppBuilder {
     registry: Option<Arc<Registry>>,
     config: Option<Arc<Config>>,
     governed: Option<apcore::governed::GovernedConfig>,
-    approval_handler: Option<Box<dyn apcore::approval::ApprovalHandler>>,
     candidate_loader: Option<crate::runtime::CandidateLoader>,
+    middleware_config: Option<MiddlewareChainConfig>,
+    middleware_factory_registry: Option<MiddlewareFactoryRegistry>,
     disable_metrics: bool,
     disable_usage: bool,
     register_sys_modules: bool,
@@ -159,17 +215,30 @@ impl AppBuilder {
     }
 
     #[must_use]
-    pub fn with_approval_handler(
-        mut self,
-        handler: Box<dyn apcore::approval::ApprovalHandler>,
-    ) -> Self {
-        self.approval_handler = Some(handler);
+    pub fn with_approval_handler(mut self, handler: Arc<dyn GovernedApprovalHandler>) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.approval_handler = Some(handler);
+        self.governed = Some(governed);
         self
     }
 
     #[must_use]
     pub fn with_candidate_loader(mut self, loader: crate::runtime::CandidateLoader) -> Self {
         self.candidate_loader = Some(loader);
+        self
+    }
+
+    /// Set the declarative middleware chain. This takes precedence over the config document.
+    #[must_use]
+    pub fn with_middleware_config(mut self, config: MiddlewareChainConfig) -> Self {
+        self.middleware_config = Some(config);
+        self
+    }
+
+    /// Supply host factories. Runtime defaults fill any remaining factory names.
+    #[must_use]
+    pub fn with_middleware_factory_registry(mut self, registry: MiddlewareFactoryRegistry) -> Self {
+        self.middleware_factory_registry = Some(registry);
         self
     }
 
@@ -195,11 +264,20 @@ impl AppBuilder {
     ///
     /// # Errors
     ///
-    /// Returns a [`ModuleError`] when error-code registration, pipeline
-    /// compilation, or system-module registration fails.
+    /// Returns a [`ModuleError`] when configuration, middleware assembly,
+    /// error-code registration, or system-module registration fails.
     pub fn build(self) -> Result<APCoreApp, ModuleError> {
         let registry = self.registry.unwrap_or_else(|| Arc::new(Registry::new()));
+        let configured_host = self.config.is_some();
         let config = self.config.unwrap_or_else(|| Arc::new(Config::default()));
+        let pipeline = config
+            .get("mcp.pipeline")
+            .filter(|value| !value.is_null())
+            .or_else(|| config.get("pipeline").filter(|value| !value.is_null()));
+        if pipeline.is_some() {
+            compile_host_pipeline_config(&config, pipeline, PipelineCompileOptions::default())?;
+            crate::config::pipeline::validate_fixed_governed_pipeline(pipeline)?;
+        }
 
         let (mut error_code_registry, authority) = ErrorCodeRegistry::with_authority();
         crate::config::errors::register_config_error_codes(
@@ -218,15 +296,36 @@ impl AppBuilder {
 
         // Middleware factory registry: runtime callbacks registered by `app`,
         // never by `config` or `runtime` themselves.
-        let mut middleware_registry = MiddlewareFactoryRegistry::new();
+        let mut middleware_registry = self.middleware_factory_registry.unwrap_or_default();
         register_builtin_middleware_factories(&mut middleware_registry);
+        let middleware = if let Some(chain) = self.middleware_config {
+            middleware_registry.build_configured_chain(chain)?
+        } else if let Some(entries) = config.get("middleware").and_then(serde_json::Value::as_array) {
+            middleware_registry.build_chain(entries)?
+        } else {
+            Vec::new()
+        };
 
-        let mut executor = Executor::new_default(Arc::clone(&registry));
-        if let Some(governed) = self.governed {
-            executor = executor.with_governed(governed);
+        let mut governed = self.governed.unwrap_or_default();
+        if configured_host && governed.authorizer.is_none() {
+            if let Some(acl) = crate::config::ACL::discover(&config)? {
+                governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+            } else if let Some(path) = config
+                .get_declared("acl.root")
+                .and_then(serde_json::Value::as_str)
+                .filter(|path| !path.is_empty())
+            {
+                return Err(ModuleError::new(
+                    ErrorCode::official("CONFIG_INVALID"),
+                    format!("Configured ACL path '{path}' has no policy file"),
+                ));
+            }
         }
-        if let Some(handler) = self.approval_handler {
-            executor.set_approval_handler(handler);
+        let authorizer = governed.authorizer.clone();
+        let settings = compile_executor_settings(&config)?;
+        let executor = Executor::in_memory_governed_with_settings(Arc::clone(&registry), governed, settings);
+        for middleware in middleware {
+            executor.use_middleware_shared(middleware)?;
         }
 
         let metrics = if self.disable_metrics {
@@ -255,7 +354,17 @@ impl AppBuilder {
         let executor = Arc::new(executor);
 
         let sys_modules = if self.register_sys_modules {
+            let initial_config = EXECUTOR_SETTING_KEYS
+                .iter()
+                .filter_map(|&key| config.get(key).map(|value| (key.to_owned(), value.clone())))
+                .collect();
             let mut options = RegisterSysModulesOptions {
+                initial_config,
+                project_name: config
+                    .get("project.name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+                authorizer,
                 metrics_collector: metrics.clone(),
                 usage_collector: usage.clone(),
                 include_control: Some(true),
@@ -274,20 +383,6 @@ impl AppBuilder {
         } else {
             Vec::new()
         };
-
-        // Pipeline compilation is intentional here: an invalid declarative
-        // pipeline must fail host assembly even when an Executor is prebuilt.
-        let pipeline = config.get("mcp.pipeline");
-        if pipeline.is_some() {
-            let options = PipelineCompileOptions {
-                governed: true,
-                ..PipelineCompileOptions::default()
-            };
-            let _ = compile_pipeline_config(pipeline, options)?;
-        }
-
-        let _ = middleware_registry;
-        let _: HashMap<String, String> = HashMap::new();
 
         Ok(APCoreApp {
             registry,

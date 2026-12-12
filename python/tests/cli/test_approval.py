@@ -382,7 +382,7 @@ class TestApprovalHandlerProtocolResult:
 class TestApprovalGateEndToEnd:
     """The handler must survive a real trip through apcore's approval gate."""
 
-    def _app_with_handler(self, auto_approve=True):
+    def _app_with_handler(self, auto_approve=True, *, acl=None, handler=None):
         """Build an app with the CLI handler wired to the executor.
 
         ``auto_approve`` selects the handler's disposition: True answers
@@ -391,11 +391,16 @@ class TestApprovalGateEndToEnd:
         makes these tests discriminating — a call that merely succeeds proves
         nothing, since a gate that never fired would also let it through.
         """
-        from apcore import APCore
+        from apcore import APCore, APCoreOptions, AllowAllAuthorizer, InMemoryAuditSink
 
         from apcore_kit.cli.approval import CliApprovalHandler
+        from apcore_kit.config import ACLAuthorizer
 
-        app = APCore()
+        app = APCore(options=APCoreOptions(
+            authorizer=ACLAuthorizer(acl) if acl is not None else AllowAllAuthorizer(),
+            approval_handler=handler if handler is not None else CliApprovalHandler(auto_approve=auto_approve),
+            audit_sink=InMemoryAuditSink(),
+        ))
 
         @app.module(id="danger.wipe", annotations={"requires_approval": True})
         def wipe() -> dict:
@@ -405,7 +410,6 @@ class TestApprovalGateEndToEnd:
         def git_push(remote: str = "origin", force: bool = False) -> dict:
             return {"pushed": True, "force": force}
 
-        app.executor.set_approval_handler(CliApprovalHandler(auto_approve=auto_approve))
         return app
 
     def test_annotation_sourced_approval_executes(self):
@@ -416,24 +420,7 @@ class TestApprovalGateEndToEnd:
         """apcore >= 0.28.0 (spec v1.28.0 §6.1.6-§6.1.8): an ACL rule may require
         a human for a call whose module annotation says ``requires_approval: false``.
         The gate then fires on a module the CLI's own pre-check skips."""
-        from apcore_kit.config import ACL, ACLRule
-
-        app = self._app_with_handler()
-        app.executor.set_acl(
-            ACL(
-                rules=[
-                    ACLRule(
-                        callers=["*"],
-                        targets=["git.push"],
-                        effect="allow",
-                        approval="required",
-                        conditions={"arguments": {"has_key": ["force"]}},
-                    ),
-                    ACLRule(callers=["*"], targets=["*"], effect="allow"),
-                ],
-                default_effect="deny",
-            )
-        )
+        app = self._app_with_handler(acl=self._acl_with_argument_scoped_rule())
 
         # Ungated call: the arguments condition is unsatisfied, no human needed.
         assert app.executor.call("git.push", {"remote": "origin"}) == {
@@ -449,24 +436,7 @@ class TestApprovalGateEndToEnd:
     def test_preflight_reports_the_acl_sourced_requirement(self):
         """§7.9.5: ``validate()`` reports the governance-effective requirement,
         which is what ``apcli validate`` forwards as ``requires_approval``."""
-        from apcore_kit.config import ACL, ACLRule
-
-        app = self._app_with_handler()
-        app.executor.set_acl(
-            ACL(
-                rules=[
-                    ACLRule(
-                        callers=["*"],
-                        targets=["git.push"],
-                        effect="allow",
-                        approval="required",
-                        conditions={"arguments": {"has_key": ["force"]}},
-                    ),
-                    ACLRule(callers=["*"], targets=["*"], effect="allow"),
-                ],
-                default_effect="deny",
-            )
-        )
+        app = self._app_with_handler(acl=self._acl_with_argument_scoped_rule())
 
         assert app.executor.validate("git.push", {"remote": "origin"}).requires_approval is False
         assert app.executor.validate("git.push", {"remote": "origin", "force": True}).requires_approval is True
@@ -498,22 +468,17 @@ class TestApprovalGateEndToEnd:
         the test assert the stronger property directly — that the gate
         *consulted a handler at all*, and for which call.
         """
-        from apcore.approval import ApprovalResult
+        from apcore.approval import ApprovalResult, InMemoryGovernedApprovalHandler
         from apcore.errors import ApprovalDeniedError
 
         seen = []
 
-        class RecordingRefusingHandler:
+        class RecordingRefusingHandler(InMemoryGovernedApprovalHandler):
             async def request_approval(self, request):
                 seen.append(f"{request.module_id}({','.join(sorted(request.arguments))})")
                 return ApprovalResult(status="rejected", reason="refused by the test handler")
 
-            async def check_approval(self, approval_id):
-                return ApprovalResult(status="rejected")
-
-        app = self._app_with_handler()
-        app.executor.set_acl(self._acl_with_argument_scoped_rule())
-        app.executor.set_approval_handler(RecordingRefusingHandler())
+        app = self._app_with_handler(acl=self._acl_with_argument_scoped_rule(), handler=RecordingRefusingHandler())
 
         # No `force` key: the rule does not match, the handler is never asked.
         assert app.executor.call("git.push", {"remote": "origin"}) == {
@@ -531,25 +496,118 @@ class TestApprovalGateEndToEnd:
 
     def test_a_refusing_handler_blocks_an_annotation_gated_module(self):
         """Same discrimination for the pre-0.28.0 source of the requirement."""
-        from apcore.approval import ApprovalResult
+        from apcore.approval import ApprovalResult, InMemoryGovernedApprovalHandler
         from apcore.errors import ApprovalDeniedError
 
         seen = []
 
-        class RecordingRefusingHandler:
+        class RecordingRefusingHandler(InMemoryGovernedApprovalHandler):
             async def request_approval(self, request):
                 seen.append(request.module_id)
                 return ApprovalResult(status="rejected", reason="refused by the test handler")
 
-            async def check_approval(self, approval_id):
-                return ApprovalResult(status="rejected")
-
-        app = self._app_with_handler()
-        app.executor.set_approval_handler(RecordingRefusingHandler())
+        app = self._app_with_handler(handler=RecordingRefusingHandler())
 
         with pytest.raises(ApprovalDeniedError):
             app.executor.call("danger.wipe", {})
         assert seen == ["danger.wipe"]
+
+
+@pytest.mark.parametrize("use_builtin_exec", [False, True])
+def test_cli_factory_uses_governed_approval_for_acl_argument_rules(monkeypatch, use_builtin_exec):
+    from apcore import Registry, module
+    from click.testing import CliRunner
+
+    from apcore_kit.cli import create_cli
+    from apcore_kit.config import ACL, ACLRule
+
+    calls = []
+    registry = Registry()
+
+    @module(id="review.change", registry=registry)
+    def change(require_review: bool = False) -> dict:
+        calls.append(require_review)
+        return {"applied": True}
+
+    acl = ACL([
+        ACLRule(["@external"], ["review.change"], "allow", approval="required", conditions={"arguments": {"has_key": ["require_review"]}}),
+        ACLRule(["@external"], ["review.change"], "allow"),
+    ])
+    cli = create_cli(registry=registry, acl=acl, apcli=True)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    prompt = []
+    monkeypatch.setattr("apcore_kit.cli.approval._tty_prompt", lambda *args: prompt.append(args))
+    request = '{"require_review": true}'
+    path = ["apcli", "exec", "review.change", "--input", request] if use_builtin_exec else [
+        "review", "change", "--require-review",
+    ]
+
+    runner = CliRunner()
+    denied = runner.invoke(cli, path)
+    assert denied.exit_code == 46, (denied.output, denied.exception)
+    assert calls == []
+
+    approved = runner.invoke(cli, [*path, "--yes"])
+    assert approved.exit_code == 0, (approved.output, approved.exception)
+    assert calls == [True]
+    assert prompt == []
+
+
+def test_cli_factory_requires_an_acknowledged_audit_write(tmp_path, monkeypatch):
+    import json
+
+    from apcore import Registry, module
+    from click.testing import CliRunner
+
+    from apcore_kit.cli import create_cli
+    from apcore_kit.cli.security.audit import AuditLogger
+
+    audit = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(AuditLogger, "DEFAULT_PATH", audit)
+    governed_log = tmp_path / "audit.governed.jsonl"
+    calls = []
+    registry = Registry()
+
+    @module(id="review.apply", registry=registry)
+    def apply() -> dict:
+        calls.append(True)
+        return {"applied": True}
+
+    cli = create_cli(registry=registry)
+    runner = CliRunner()
+    executed = runner.invoke(cli, ["review", "apply"])
+    assert executed.exit_code == 0, (executed.output, executed.exception)
+    records = [json.loads(row) for row in governed_log.read_text().splitlines()]
+    assert [record["phase"] for record in records] == ["intent", "outcome"]
+    assert records[1]["execution_state"] == "executed"
+
+    governed_log.unlink()
+    governed_log.mkdir()
+    refused = runner.invoke(cli, ["review", "apply"])
+    assert refused.exit_code != 0
+    assert "AUDIT_RESERVATION_FAILED" in refused.output
+    assert calls == [True]
+
+
+def test_injected_governed_executor_rejects_the_independent_sandbox_path():
+    from apcore import AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry, module
+    from click.testing import CliRunner
+
+    from apcore_kit.cli import create_cli
+
+    registry = Registry()
+
+    @module(id="review.apply", registry=registry)
+    def apply() -> dict:
+        raise AssertionError("Sandbox admission requires a matching CLI-owned policy")
+
+    executor = Executor(registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    cli = create_cli(registry=registry, executor=executor)
+
+    blocked = CliRunner().invoke(cli, ["review", "apply", "--sandbox"])
+
+    assert blocked.exit_code == 2
+    assert "--sandbox requires a CLI-owned governed Executor" in blocked.output
 
 
 @pytest.mark.parametrize("handler", ["command", "executor"])

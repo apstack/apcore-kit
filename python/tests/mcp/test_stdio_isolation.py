@@ -123,7 +123,7 @@ def test_convenience_serve_guards_constructor_callbacks_and_preparation(transpor
         async def run(): print('runtime')
         def build(self, **kwargs): print('preparation'); return run
         def construct(self, *args, **kwargs):
-            print('constructor'); self._registry = object(); self._output_format = None
+            print('constructor'); self._registry = object(); self._output_format = None; self._registry_governance = False
         with patch.object(APCoreMCP, '__init__', construct), patch.object(APCoreMCP, '_build_serve_coro', build):
             serve(object(), transport={transport!r},
                   on_startup=lambda: print('startup'), on_shutdown=lambda: print('shutdown'))
@@ -267,7 +267,8 @@ def test_configuration_bootstrap_diagnostics_are_guarded() -> None:
             print('config diagnostic')
             return original_load(*args, **kwargs)
         async def run(): pass
-        def construct(self, *args, **kwargs): self._registry = object(); self._output_format = None
+        def construct(self, *args, **kwargs):
+            self._registry = object(); self._output_format = None; self._registry_governance = False
         with patch.object(Config, 'load', noisy_load), patch.object(APCoreMCP, '__init__', construct):
             with patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run):
                 serve(object())
@@ -378,6 +379,7 @@ def test_config_bus_transport_override_selects_output_policy(configured: str) ->
         async def run(): print('selected runtime')
         def construct(self, *args, **kwargs):
             print('selected constructor'); self._registry = object(); self._output_format = None
+            self._registry_governance = False
         def build(self, **kwargs):
             assert kwargs['transport'] == {configured!r}
             return run
@@ -535,7 +537,8 @@ def test_http_serve_coexists_with_other_thread_stdio_owner(transport: str) -> No
         thread = threading.Thread(target=own_stdio); thread.start()
         assert entered.wait(5)
         async def run(): print('http runtime')
-        def construct(self, *args, **kwargs): self._registry = object(); self._output_format = None
+        def construct(self, *args, **kwargs):
+            self._registry = object(); self._output_format = None; self._registry_governance = False
         try:
             with (patch.object(APCoreMCP, '__init__', construct),
                   patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run)):

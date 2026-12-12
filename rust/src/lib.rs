@@ -2,9 +2,8 @@
 //! integrations for the [APCore runtime](https://crates.io/crates/apcore).
 //!
 //! [`core`] re-exports the `apcore` crate, so a crate that depends on this Kit
-//! alone can use Core without adding `apcore` to its own manifest. Enable the
-//! `core-*` features to switch on Core capabilities; enable `mcp`, `a2a`, or
-//! `cli` (or `all`) for the integrations.
+//! alone can use Core without adding `apcore` to its own manifest. Enable
+//! `mcp`, `a2a`, or `cli` (or `all`) for the integrations.
 //!
 //! Inside this crate, write `::core::...` for the standard library's `core`
 //! module: the re-export below shadows the bare `core` path at this level.
@@ -18,6 +17,7 @@ pub use apcore as core;
 
 // Share a tracing callsite per module and level for message-only diagnostics.
 // Events with structured fields keep their original callsites.
+#[cfg(any(feature = "toolkit", feature = "cli", feature = "mcp"))]
 macro_rules! surface_message_loggers {
     ($($writer:ident => $level:ident),+ $(,)?) => {
         $(
@@ -44,9 +44,19 @@ pub mod mcp;
 pub mod ops;
 #[cfg(feature = "runtime")]
 pub mod runtime;
+#[cfg(any(feature = "a2a", feature = "mcp", feature = "toolkit"))]
+mod schema_projection;
+#[cfg(any(feature = "toolkit", feature = "cli"))]
+#[cfg_attr(not(feature = "toolkit"), allow(dead_code))]
+mod surface_format;
+#[cfg(any(feature = "mcp", feature = "toolkit", feature = "cli"))]
+mod tabular;
+#[cfg(any(feature = "mcp", feature = "runtime"))]
+mod task_management;
 #[cfg(feature = "toolkit")]
 pub mod toolkit;
 
+#[cfg(feature = "packs")]
 pub mod packs;
 #[cfg(all(test, feature = "mcp", feature = "cli"))]
 #[path = "../tests/schema_retrieval.rs"]

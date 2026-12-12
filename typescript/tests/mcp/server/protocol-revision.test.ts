@@ -5,10 +5,11 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Client as LegacyClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport as LegacyTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Executor, Registry, createIdentity, type Context } from "apcore-js";
+import { CallbackAuthorizer, Executor, InMemoryAuditSink, Registry, createIdentity, type Context } from "apcore-js";
 import { expect, it } from "vitest";
 import { reportProgress } from "../../../src/mcp/helpers.js";
 import { asyncServe } from "../../../src/mcp/index.js";
+import { stdioCoreEnv, stdioNodeArgs } from "../fixtures/stdio-node-args.js";
 
 it("serves 2026-07-28 and 2025 clients at the same governed HTTP endpoint", async () => {
   const registry = new Registry();
@@ -24,7 +25,13 @@ it("serves 2026-07-28 and 2025 clients at the same governed HTTP endpoint", asyn
       return args;
     },
   }, "1.0.0");
-  const app = await asyncServe(new Executor({ registry }), {
+  const audit = new InMemoryAuditSink();
+  const authorizer = new CallbackAuthorizer(
+    ({ context }) => ({ verdict: context.identity?.id === caller.id ? "allow" : "deny" }),
+    (_id, _descriptor, context) => context.identity?.id === caller.id
+      ? { visible: true, accessHint: "allowed" } : { visible: false, accessHint: "denied" },
+  );
+  const app = await asyncServe(new Executor({ registry, governed: true, authorizer, auditSink: audit }), {
     name: "revision-test",
     async: false,
     authenticator: { authenticate: (requestHeaders) => requestHeaders.authorization === headers.Authorization ? caller : null },
@@ -64,6 +71,15 @@ it("serves 2026-07-28 and 2025 clients at the same governed HTTP endpoint", asyn
     expect((await legacy.listTools()).tools.map(({ name }) => name)).toEqual(["example.echo"]);
     expect((await legacy.callTool({ name: "example.echo", arguments: { text: "legacy" } })).structuredContent)
       .toEqual({ text: "legacy" });
+    audit.setAcknowledge(false);
+    const args = { name: "example.echo", arguments: { text: "unused" }, _meta: { apcore: { idempotency_key: "http-fixture" } } };
+    for (const result of [await modern.callTool(args), await legacy.callTool(args)]) {
+      expect(result.isError).toBe(true);
+      expect(result._meta).toMatchObject({ apcore: { recovery: {
+        error_code: "AUDIT_RESERVATION_FAILED", audit_status: "reservation_failed",
+        execution_state: "not_executed", executed: false, idempotency_key: "http-fixture", retryable: false,
+      } } });
+    }
   } finally {
     await Promise.all([modern.close(), legacy.close()]);
     await app.close();
@@ -75,7 +91,8 @@ it("negotiates 2026-07-28 and calls governed tools over stdio", async () => {
   const client = new Client({ name: "modern", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", "tsx", "tests/mcp/fixtures/stdio-noise.ts"],
+    args: stdioNodeArgs("tests/mcp/fixtures/stdio-noise.ts"),
+    env: stdioCoreEnv(),
     stderr: "ignore",
   });
   try {

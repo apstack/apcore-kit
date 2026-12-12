@@ -6,6 +6,7 @@ pub mod adapters;
 pub mod apcore_a2a;
 pub mod artifacts;
 pub mod auth;
+#[cfg(feature = "a2a-host")]
 pub mod cli;
 pub mod client;
 pub mod explorer;
@@ -27,7 +28,7 @@ pub use crate::a2a::apcore_a2a::{
     async_serve, async_serve_with_auth, bind_addr, build_app, build_app_with_auth, serve,
 };
 pub use crate::a2a::apcore_a2a::{
-    APCoreA2A, APCoreA2ABuilder, APCoreA2AConfig, APCoreA2AError, BackendSource,
+    APCoreA2A, APCoreA2ABuilder, APCoreA2AConfig, APCoreA2AError, BackendSource, HostAuthenticator,
 };
 pub use crate::a2a::artifacts::{
     ArtifactLinkPolicy, ArtifactLinkPolicyError, ArtifactResolver, HostedArtifact,

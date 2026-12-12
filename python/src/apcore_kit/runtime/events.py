@@ -173,6 +173,9 @@ class _DeliveryWorker:
         with self._condition:
             return self._completed == self._submitted
 
+    def is_delivery_thread(self) -> bool:
+        return threading.current_thread() is self._thread
+
     def submit(self, deliver: Callable[[], Awaitable[None]]) -> None:
         with self._condition:
             if self._deadline is not None:
@@ -398,6 +401,15 @@ class EventEmitter:
     def shutdown(self, timeout: float = 5.0) -> None:
         self._release_resources(timeout, terminal=True)
 
+    def _shutdown_lifecycle(self, timeout_ms: int) -> bool:
+        self.shutdown(timeout=timeout_ms / 1000)
+        with self._lock:
+            return self._worker.drained()
+
+    def _is_delivery_thread(self) -> bool:
+        with self._lock:
+            return self._worker.is_delivery_thread()
+
     def close(self, timeout: float = 5.0) -> None:
         self._release_resources(timeout, terminal=False)
 
@@ -415,7 +427,6 @@ _OBSERVATION_EVENT_MAP: dict[str, tuple[str, str]] = {
     "registry.registered": ("apcore.registry.module_registered", "info"),
     "registry.unregister": ("apcore.registry.module_unregistered", "info"),
     "registry.unregistered": ("apcore.registry.module_unregistered", "info"),
-    "registry.replaced": ("apcore.module.reloaded", "info"),
     "registry.disabled": ("apcore.module.disabled", "warn"),
     "registry.enabled": ("apcore.module.enabled", "info"),
     "executor.call_started": ("apcore.module.call.started", "info"),
@@ -425,6 +436,7 @@ _OBSERVATION_EVENT_MAP: dict[str, tuple[str, str]] = {
     "executor.stream_started": ("apcore.module.stream.started", "info"),
     "executor.stream_completed": ("apcore.module.stream.completed", "info"),
     "executor.stream_failed": ("apcore.module.stream.failed", "error"),
+    "executor.stream_post_validation_failed": ("apcore.stream.post_validation_failed", "error"),
 }
 
 
@@ -450,7 +462,7 @@ def attach_event_emitter(
                 event_type=event_type,
                 module_id=obs.module_id,
                 timestamp=_iso_now(),
-                severity=severity,
+                severity=obs.severity or severity,
                 data=payload,
             )
         )

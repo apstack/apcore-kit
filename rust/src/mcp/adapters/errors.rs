@@ -254,7 +254,7 @@ impl ErrorMapper {
         // Async-task capacity: map `TaskLimitExceeded` to a retryable
         // envelope with an explicit agent-facing message, mirroring the
         // MCP async-task-bridge spec (`ASYNC_CAPACITY_EXCEEDED`).
-        if code == ApcoreErrorCode::TaskLimitExceeded {
+        if code == ApcoreErrorCode::official("TASK_LIMIT_EXCEEDED") {
             let mut resp = build_detail_response(error, error_type, error.message.clone());
             if resp.retryable.is_none() {
                 resp.retryable = Some(true);
@@ -283,7 +283,7 @@ impl ErrorMapper {
         // error already carries a per-module `ai_guidance` populated by
         // `apcore::errors::ErrorBuilder::circuit_breaker_open` — we mirror
         // it onto the MCP envelope without overwriting.
-        if code == ApcoreErrorCode::CircuitBreakerOpen {
+        if code == ApcoreErrorCode::official("CIRCUIT_BREAKER_OPEN") {
             let mut resp = build_detail_response(error, error_type, error.message.clone());
             if resp.retryable.is_none() {
                 resp.retryable = Some(true);
@@ -974,7 +974,7 @@ mod tests {
     #[test]
     fn test_user_fixable_binding_schema_inference_failed_passes_through() {
         let err = ModuleError::new(
-            ApcoreErrorCode::BindingSchemaInferenceFailed,
+            ApcoreErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"),
             "could not infer schema",
         );
         let resp = ErrorMapper::to_mcp_error(&err);
@@ -985,7 +985,7 @@ mod tests {
     #[test]
     fn test_user_fixable_binding_schema_mode_conflict_passes_through() {
         let err = ModuleError::new(
-            ApcoreErrorCode::BindingSchemaModeConflict,
+            ApcoreErrorCode::official("BINDING_SCHEMA_MODE_CONFLICT"),
             "schema mode conflict",
         );
         let resp = ErrorMapper::to_mcp_error(&err);
@@ -996,7 +996,7 @@ mod tests {
     #[test]
     fn test_user_fixable_binding_strict_schema_incompatible_passes_through() {
         let err = ModuleError::new(
-            ApcoreErrorCode::BindingStrictSchemaIncompatible,
+            ApcoreErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE"),
             "strict schema incompatible",
         );
         let resp = ErrorMapper::to_mcp_error(&err);
@@ -1020,7 +1020,7 @@ mod tests {
         // surface as retryable=true with an AI-facing recovery hint so
         // downstream agents back off instead of hammering an open breaker.
         let err = ModuleError::new(
-            ApcoreErrorCode::CircuitBreakerOpen,
+            ApcoreErrorCode::official("CIRCUIT_BREAKER_OPEN"),
             "Circuit open for module 'demo.module' — call rejected",
         );
         let resp = ErrorMapper::to_mcp_error(&err);

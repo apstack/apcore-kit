@@ -14,19 +14,22 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import * as nodePath from 'node:path';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { TSchema } from '@sinclair/typebox';
-import yaml from 'js-yaml';
+import { loadYamlParser } from "../internal/optional-yaml.js";
 import {
   InMemoryRefResolver,
   SchemaNotFoundError,
   SchemaParseError,
   jsonSchemaToTypeBox,
+  negotiateDocumentVersion,
+  sortedKeysStringify,
   type ResolvedSchema,
   type SchemaDefinition,
 } from 'apcore-js';
 
 export interface SchemaConfigLike {
   get(key: string, defaultValue?: unknown): unknown;
-  resolvePath?(value: string): string;
+  resolvePath?(value: string): string | undefined;
+  resolvePathValue?(value: string): string;
 }
 
 const CANONICAL_ID_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
@@ -75,18 +78,6 @@ export function moduleSchemaPath(schemasDir: string, moduleId: string): string {
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function sortedKeysStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => sortedKeysStringify(item)).join(',')}]`;
-  }
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${sortedKeysStringify(obj[k])}`).join(',')}}`;
 }
 
 /**
@@ -139,11 +130,11 @@ export class FileRefResolver {
       const originCopy = deepClone(originRaw);
       collectedFiles.add(originFile);
       documents[originDocId] = originCopy;
-      this._collectAndRewriteRefs(originCopy, originFile, documents, collectedFiles);
+      this._collectAndRewriteRefs(originCopy, originFile, documents, collectedFiles, originCopy);
     }
 
     const rootCopy = deepClone(schema);
-    this._collectAndRewriteRefs(rootCopy, originFile, documents, collectedFiles, originDocId, rootCopy);
+    this._collectAndRewriteRefs(rootCopy, originFile, documents, collectedFiles, rootCopy, originDocId);
 
     const coreResolver = new InMemoryRefResolver(documents, { maxDepth: this._maxDepth });
     const resolved = coreResolver.resolve(rootCopy);
@@ -216,12 +207,12 @@ export class FileRefResolver {
     currentFile: string | null,
     documents: Record<string, Record<string, unknown>>,
     collectedFiles: Set<string>,
+    rootNode: Record<string, unknown>,
     originDocId?: string | null,
-    rootNode?: Record<string, unknown>,
   ): void {
     if (Array.isArray(node)) {
       for (const item of node) {
-        this._collectAndRewriteRefs(item, currentFile, documents, collectedFiles, originDocId, rootNode);
+        this._collectAndRewriteRefs(item, currentFile, documents, collectedFiles, rootNode, originDocId);
       }
       return;
     }
@@ -232,23 +223,25 @@ export class FileRefResolver {
     const rec = node as Record<string, unknown>;
     if (typeof rec['$ref'] === 'string') {
       const refStr = rec['$ref'];
+      const documentId = rootNode['$id'];
+      const selfReference = typeof documentId === 'string' && documentId.length > 0
+        && (refStr === documentId || refStr.startsWith(`${documentId}#`));
       if (refStr.startsWith('#')) {
-        // Local pointer: if we have an origin file doc and the pointer isn't in
-        // rootNode but IS in the origin file doc, rewrite to originDocId#pointer.
-        if (originDocId && rootNode && refStr.length > 1) {
+        // Resolve local pointers against the file root before the schema node.
+        if (originDocId && refStr.length > 1 && refStr !== '#/') {
           const pointer = refStr.slice(1);
-          if (!this._hasLocalPointer(rootNode, pointer) && this._hasLocalPointer(documents[originDocId]!, pointer)) {
+          if (this._hasLocalPointer(documents[originDocId]!, pointer)) {
             rec['$ref'] = `${originDocId}#${pointer}`;
           }
         }
-      } else if (!refStr.startsWith('file://')) {
+      } else if (!selfReference && !refStr.startsWith('file://')) {
         const [targetFile, pointer] = this._parseExternalRef(refStr, currentFile);
         const docId = this._docIdForFile(targetFile);
         if (!collectedFiles.has(targetFile)) {
           collectedFiles.add(targetFile);
           const loaded = deepClone(this._loadFile(targetFile));
           documents[docId] = loaded;
-          this._collectAndRewriteRefs(loaded, targetFile, documents, collectedFiles);
+          this._collectAndRewriteRefs(loaded, targetFile, documents, collectedFiles, loaded);
         }
         rec['$ref'] = pointer ? `${docId}#${pointer}` : docId;
       }
@@ -256,7 +249,7 @@ export class FileRefResolver {
 
     for (const [key, value] of Object.entries(rec)) {
       if (key === '$ref') continue;
-      this._collectAndRewriteRefs(value, currentFile, documents, collectedFiles, originDocId, rootNode);
+      this._collectAndRewriteRefs(value, currentFile, documents, collectedFiles, rootNode, originDocId);
     }
   }
 
@@ -277,7 +270,7 @@ export class FileRefResolver {
 
     let parsed: unknown;
     try {
-      parsed = yaml.load(content);
+      parsed = loadYamlParser("apcore-kit/toolkit").load(content);
     } catch (err) {
       throw new SchemaParseError(`Invalid YAML in ${resolved}: ${String(err)}`);
     }
@@ -325,7 +318,7 @@ export class SchemaLoader {
       this._schemasDir = existsSync(lexical) ? realpathSync.native(lexical) : lexical;
     } else {
       const schemaRoot = (config?.get('schema.root', './schemas') as string | undefined) || './schemas';
-      const configured = config?.resolvePath ? config.resolvePath(schemaRoot) : resolve(schemaRoot);
+      const configured = config?.resolvePathValue?.(schemaRoot) ?? config?.resolvePath?.(schemaRoot) ?? resolve(schemaRoot);
       this._schemasDir = existsSync(configured) ? realpathSync.native(configured) : configured;
     }
     const maxDepth = Number(config?.get('schema.max_ref_depth', 32) ?? 32);
@@ -359,7 +352,7 @@ export class SchemaLoader {
 
     let data: unknown;
     try {
-      data = yaml.load(readFileSync(filePath, 'utf-8'));
+      data = loadYamlParser("apcore-kit/toolkit").load(readFileSync(filePath, 'utf-8'));
     } catch (err) {
       throw new SchemaParseError(`Invalid YAML in schema for '${moduleId}': ${String(err)}`);
     }
@@ -373,6 +366,7 @@ export class SchemaLoader {
     if (version != null && typeof version !== 'string') {
       throw new SchemaParseError(`Schema version for '${moduleId}' must be a string`);
     }
+    if (typeof version === 'string') negotiateDocumentVersion(version);
     for (const fieldName of ['input_schema', 'output_schema', 'description']) {
       if (!(fieldName in dataObj)) {
         throw new SchemaParseError(

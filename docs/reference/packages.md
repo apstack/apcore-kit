@@ -44,7 +44,7 @@ resolve separate Core copies. Your lockfile records the exact version you build 
 | Toolkit (browser/worker) | — | `apcore-kit/toolkit/browser` | — |
 | MCP | `apcore_kit.mcp` | `apcore-kit/mcp` | `apcore_kit::mcp` |
 | A2A | `apcore_kit.a2a` | `apcore-kit/a2a` | `apcore_kit::a2a` |
-| CLI | `apcore_kit.cli` | `apcore-kit/cli` | `apcore_kit::cli` |
+| CLI | `apcore_kit.cli` | `apcore-kit/cli`, `apcore-kit/cli/embedded` | `apcore_kit::cli` |
 
 The TypeScript package root re-exports the Toolkit, so `import { OpenAPIScanner } from
 "apcore-kit"` works without the subpath. Server and command-line entry points are
@@ -122,20 +122,23 @@ the MCP, A2A, and CLI extras compose those layers rather than Core's retired ext
 
 ## Rust features
 
-The base crate contains the Toolkit and re-exports Core. Features enable adapters,
-binaries, optional Toolkit services, and Core capabilities.
+The base crate re-exports Core. Cargo features enable the Kit layers and their binaries.
 
 | Feature | Enables |
 | --- | --- |
 | `core-macros` | Core's `#[module]` attribute macro (`apcore/macros`) |
-| `mcp` | MCP adapter and the `apcore-mcp` binary |
-| `a2a` | A2A adapter, client, and the `apcore-a2a` binary |
-| `cli` | CLI adapter and the `apcore-cli` binary |
+| `mcp` | MCP transport for in-memory registries and executors |
+| `mcp-host` | Configuration discovery, OpenAPI proxy, observability, and the `apcore-mcp` binary |
+| `mcp-openai` | `OpenAIConverter` and `to_openai_tools` using Toolkit strict schemas |
+| `a2a` | A2A transport and client for in-memory registries and executors |
+| `a2a-host` | A2A host assembly, filesystem discovery, and the `apcore-a2a` binary |
+| `cli` | CLI adapter for in-memory registries and executors |
+| `cli-host` | Standalone `apcore-cli` binary with configuration and discovery |
 | `openapi` | OpenAPI proxy backend for MCP and A2A (implies `http-proxy`) |
 | `http-proxy` | `HTTPProxyRegistryWriter` and proxy plumbing |
 | `device-auth` | Toolkit device authorization client |
 | `prometheus-server` | Standalone Prometheus HTTP listener |
-| `all` | `mcp`, `a2a`, `cli`, `openapi`, `prometheus-server` |
+| `all` | All shipped Kit capabilities including `mcp-host`, `mcp-openai`, and `a2a-host` |
 
 The base crate leaves `http-proxy`, `device-auth`, and `prometheus-server` off. Enable
 them explicitly when porting code from the pre-unification Toolkit crates.
@@ -144,7 +147,7 @@ them explicitly when porting code from the pre-unification Toolkit crates.
 cargo add apcore-kit --features mcp
 cargo add apcore-kit --features mcp,a2a,cli,openapi
 cargo add apcore-kit --features core-macros
-cargo install apcore-kit --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 ```
 
 ## Command-line entry points
@@ -155,9 +158,9 @@ install or a binary target in your build.
 
 | Command | Purpose | Python | TypeScript | Rust |
 | --- | --- | --- | --- | --- |
-| `apcore-mcp` | MCP server | package script | package `bin` | `--features mcp --bin apcore-mcp` |
-| `apcore-a2a` | A2A agent server | package script | package `bin` | `--features a2a --bin apcore-a2a` |
-| `apcore-cli` | Module CLI | package script | package `bin` | `--features cli --bin apcore-cli` |
+| `apcore-mcp` | MCP server | package script | package `bin` | `--features mcp-host --bin apcore-mcp` |
+| `apcore-a2a` | A2A agent server | package script | package `bin` | `--features a2a-host,openapi --bin apcore-a2a` |
+| `apcore-cli` | Module CLI | package script | package `bin` | `--features cli-host --bin apcore-cli` |
 
 ```sh
 # Python — installed with the matching extra
@@ -168,7 +171,7 @@ apcore-mcp --help
 npm exec -- apcore-mcp --help
 
 # Rust — install all three binaries
-cargo install apcore-kit --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 ```
 
 !!! note "Rust `apcore-mcp` serves OpenAPI backends"

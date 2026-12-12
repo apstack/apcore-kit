@@ -6,7 +6,7 @@
 
 ```bash
 # From the Rust SDK directory (rust/ in the checkout)
-cargo build --release --features cli --bin apcore-cli
+cargo build --release --features cli-host --bin apcore-cli
 export PATH="$PWD/target/release:$PATH"
 export APCORE_EXTENSIONS_ROOT=examples/cli/extensions
 

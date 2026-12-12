@@ -5,19 +5,13 @@
  * `apcore-kit/runtime` ships. It asserts three things: the unified retry config
  * is honoured on the delivery path, permanent failure emits the normative
  * `apcore.event.delivery_failed` event, and the DLQ event itself is never
- * retried.
- *
- * KNOWN KIT GAP (reported, not papered over): `EventEmitter._deliverSingleNoRetry`
- * discards a failing DLQ subscriber without logging. The fixture's
- * `error_log_count: 1` therefore cannot be asserted here; an `it.todo` below
- * records the missing contract so it stays visible rather than being silently
- * dropped.
+ * retried and reports the final delivery failure once.
  */
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   EventEmitter,
@@ -137,29 +131,23 @@ describe('Conformance: event_delivery_semantics.json', () => {
     );
     emitter.subscribe(subscriber);
 
-    emitter.emit(makeEvent(testCase.trigger.event.name, testCase.trigger.event.payload));
-    await emitter.flush();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      emitter.emit(makeEvent(testCase.trigger.event.name, testCase.trigger.event.payload));
+      await vi.runAllTimersAsync();
+      await emitter.flush();
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(subscriber.callCount).toBe(expected['attempt_count']);
     expect(dlq.received.length > 0).toBe(expected['dlq_event_emitted']);
 
-    // Backoff is observable only on the wall clock. The lower bound is exact
-    // (a timer never fires early); the upper bound is loose enough for a busy
-    // CI machine. Removing the delay collapses both gaps to ~0.
     const declared = expected['backoff_delays_ms'] as number[];
     const gaps = subscriber.attemptTimes
       .slice(1)
       .map((time, index) => time - subscriber.attemptTimes[index]);
-    expect(gaps).toHaveLength(declared.length);
-    declared.forEach((delay, index) => {
-      expect(gaps[index]).toBeGreaterThanOrEqual(delay - 1);
-      expect(gaps[index]).toBeLessThan(delay + 500);
-    });
-    if (declared.length > 1) {
-      expect(gaps[1] / gaps[0]).toBeGreaterThan(
-        (setup['retry']['backoff_multiplier'] as number) * 0.6,
-      );
-    }
+    expect(gaps).toEqual(declared);
   });
 
   it('permanent_failure_emits_dlq_event', async () => {
@@ -228,8 +216,14 @@ describe('Conformance: event_delivery_semantics.json', () => {
       },
     });
 
-    emitter.emit(makeEvent(testCase.trigger.event.name, testCase.trigger.event.payload));
-    await emitter.flush();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      emitter.emit(makeEvent(testCase.trigger.event.name, testCase.trigger.event.payload));
+      await emitter.flush();
+      expect(errors).toHaveBeenCalledTimes(expected['error_log_count']);
+    } finally {
+      errors.mockRestore();
+    }
 
     expect(primary.callCount).toBe(expected['primary_attempt_count']);
     expect(recorder.received.length > 0).toBe(expected['dlq_event_emitted']);
@@ -242,9 +236,6 @@ describe('Conformance: event_delivery_semantics.json', () => {
     );
     expect(secondOrder.length > 0).toBe(expected['second_order_dlq_event_emitted']);
 
-    // `expected.error_log_count` is intentionally not asserted: Kit's
-    // EventEmitter swallows this error without logging it. See the `it.todo`
-    // below and the report accompanying this change.
   });
 
   it('subscriber_id_sdk_generated_when_omitted', async () => {
@@ -273,11 +264,6 @@ describe('Conformance: event_delivery_semantics.json', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(expected['subscriber_ids_distinct']).toBe(true);
   });
-
-  it.todo(
-    'dlq_event_subscriber_failure_is_not_retried :: logs the discarded DLQ error once ' +
-      '(fixture error_log_count=1); apcore-kit/runtime EventEmitter currently discards it silently',
-  );
 
   it('drives every case in the canonical fixture', () => {
     expect(fixture.test_cases.map((testCase) => testCase.id).sort()).toEqual([

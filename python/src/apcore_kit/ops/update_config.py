@@ -10,11 +10,12 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
-from apcore.errors import ConfigKeyRestrictedError, InvalidInputError
+from apcore.errors import InvalidInputError, ModuleError
+from apcore_kit.config.errors import ConfigKeyRestrictedError
 from apcore.module import ModuleAnnotations
 from apcore.utils.redaction import REDACTED_VALUE
 from apcore_kit.ops.audit import AuditEntry, AuditStore
-from apcore_kit.ops.identity import audit_payload_extras, extract_caller_id
+from apcore_kit.ops.identity import _actor_id, audit_payload_extras
 from apcore_kit.ops.toggle import _emit_event
 
 __all__ = [
@@ -104,7 +105,7 @@ class UpdateConfigModule:
         "additionalProperties": False,
         "properties": {
             "key": {"type": "string", "minLength": 1},
-            "value": {"type": ["string", "number", "boolean", "object", "array", "null"]},
+            "value": {"type": ["string", "number", "boolean", "object", "array", "null"], "x-sensitive": True},
             "reason": {"type": "string"},
         },
     }
@@ -124,6 +125,7 @@ class UpdateConfigModule:
         destructive=False,
         idempotent=True,
         requires_approval=True,
+        open_world=False,
     )
 
     def __init__(
@@ -185,6 +187,8 @@ class UpdateConfigModule:
         new_value = inputs["value"]
         reason = inputs.get("reason", "")
 
+        if key == "extensions.root" and (not isinstance(new_value, str) or not new_value.strip()):
+            raise ModuleError(code="CONFIG_INVALID", message="extensions.root must be a non-empty path", details={"key": key})
         if is_restricted_config_key(key):
             raise ConfigKeyRestrictedError(
                 f"Configuration key '{key}' is restricted from runtime mutation",
@@ -209,7 +213,7 @@ class UpdateConfigModule:
                     timestamp=_iso_now(),
                     action="update_config",
                     target_module_id=self.module_id,
-                    actor_id=extract_caller_id(context),
+                    actor_id=_actor_id(context),
                     actor_type=getattr(identity, "type", "unknown") if identity is not None else "unknown",
                     trace_id=getattr(context, "trace_id", "") or "",
                     change={"key": key, "old_value": shown_old, "new_value": shown_new, "reason": reason},

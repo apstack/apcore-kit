@@ -180,11 +180,19 @@ export class BindingNotCallableError extends ModuleError {
 export class BindingSchemaModeConflictError extends ModuleError {
   static override readonly DEFAULT_RETRYABLE: boolean | null = false;
 
-  constructor(moduleId: string, reason: string, options?: ToolkitBindingErrorOptions) {
+  constructor(moduleId: string, reason: string, options?: ToolkitBindingErrorOptions);
+  constructor(moduleId: string, modes: readonly string[], filePath?: string, options?: ToolkitBindingErrorOptions);
+  constructor(moduleId: string, reasonOrModes: string | readonly string[], source?: string | ToolkitBindingErrorOptions, fourth?: ToolkitBindingErrorOptions) {
+    const legacy = typeof reasonOrModes === 'string';
+    const filePath = typeof source === 'string' ? source : undefined;
+    const options = legacy && typeof source === 'object' ? source : fourth;
+    const message = legacy
+      ? `Binding '${moduleId}' has conflicting schema configuration: ${reasonOrModes}`
+      : `${filePath ? `${filePath}: ` : ''}binding '${moduleId}' specifies multiple schema modes (${reasonOrModes.join(', ')}). Choose one. See protocol-spec §5.12.2`;
     super(
       'BINDING_SCHEMA_MODE_CONFLICT',
-      `Binding '${moduleId}' has conflicting schema configuration: ${reason}`,
-      { moduleId, reason },
+      message,
+      legacy ? { moduleId, reason: reasonOrModes } : { moduleId, modesListed: reasonOrModes, filePath },
       options?.cause as Error | undefined,
       options?.traceId,
       options?.retryable ?? false,
@@ -193,5 +201,34 @@ export class BindingSchemaModeConflictError extends ModuleError {
       options?.suggestion,
     );
     this.name = 'BindingSchemaModeConflictError';
+  }
+}
+
+export class BindingSchemaInferenceFailedError extends ModuleError {
+  static override readonly DEFAULT_RETRYABLE: boolean | null = false;
+
+  constructor(target: string, moduleId: string, filePath: string) {
+    super(
+      'BINDING_SCHEMA_INFERENCE_FAILED',
+      `${filePath}: binding '${moduleId}' auto schema inference failed for target '${target}'. ` +
+        'no schema source detected. Provide one of: target input/output as TypeBox schemas, zod schemas, ' +
+        'class-validator-decorated DTO, or use the typia adapter. ' +
+        'Alternatively specify input_schema/output_schema explicitly. See protocol-spec §5.12.5',
+      { target, moduleId, filePath },
+    );
+    this.name = 'BindingSchemaInferenceFailedError';
+  }
+}
+
+export class BindingSchemaMissingError extends BindingSchemaInferenceFailedError {
+  constructor(
+    target: string,
+    moduleId = '',
+    filePath = '',
+    _remediation?: string,
+    _options?: ToolkitBindingErrorOptions,
+  ) {
+    super(target, moduleId, filePath);
+    this.name = 'BindingSchemaMissingError';
   }
 }

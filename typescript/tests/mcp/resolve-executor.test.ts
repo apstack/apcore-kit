@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 import {
   resolveRegistry,
   resolveExecutor,
@@ -132,6 +133,16 @@ describe("resolveExecutor()", () => {
 
     expect(result1).toBe(result2);
     expect(result1).toBe(executor);
+  });
+
+  it("uses the fixed governed pipeline for a registry with a host authorizer and audit sink", async () => {
+    const authorizer = new DenyAllAuthorizer();
+    const auditSink = new InMemoryAuditSink();
+    const executor = await resolveExecutor(new CoreRegistry(), { governance: { authorizer, auditSink } });
+    expect(executor).toBeInstanceOf(CoreExecutor);
+    expect((executor as CoreExecutor).governedConfig).toMatchObject({
+      authorizer, auditSink, auditFailurePolicy: "fail_closed",
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { stdioNodeArgs } from "./fixtures/stdio-node-args.js";
 
 function request(id: number, method: string, params?: unknown): string {
   return JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
@@ -9,7 +10,7 @@ function request(id: number, method: string, params?: unknown): string {
 
 describe("real stdio protocol output isolation", () => {
   it("keeps startup, execution, core/toolkit logs, errors and shutdown off protocol stdout", async () => {
-    const child = spawn(process.execPath, ["--import", "tsx", "tests/mcp/fixtures/stdio-noise.ts"], {
+    const child = spawn(process.execPath, stdioNodeArgs("tests/mcp/fixtures/stdio-noise.ts"), {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -28,8 +29,12 @@ describe("real stdio protocol output isolation", () => {
       // Wait for runtime calls before closing stdin; EOF must run shutdown cleanup.
       await new Promise<void>((done, reject) => {
         const timer = setTimeout(() => reject(new Error(`No tool response: ${stdout}\n${stderr}`)), 30_000);
+        closed.finally(() => {
+          clearTimeout(timer);
+          reject(new Error(`Server exited before both tool responses: ${stdout}\n${stderr}`));
+        }).catch(() => {});
         const poll = () => {
-          if (!stdout.includes('"id":4')) return;
+          if (!stdout.includes('"id":3') || !stdout.includes('"id":4')) return;
           clearTimeout(timer); child.stdout.off("data", poll); done();
         };
         child.stdout.on("data", poll); poll();
@@ -45,7 +50,7 @@ describe("real stdio protocol output isolation", () => {
       const failure = messages.find((message) => message.id === 4);
       expect(failure?.result.isError).toBe(true);
       expect(failure?.error).toBeUndefined();
-      for (const marker of ["Starting MCP server", "startup callback", "shutdown callback", "application console.log", "application stdout.write", "DisplayResolver", "core subscriber", "START stdio_noise", '"traceId"']) {
+      for (const marker of ["Starting MCP server", "startup callback", "shutdown callback", "application console.log", "application stdout.write", "DisplayResolver", "Core observation subscriber", "END stdio_noise", "ERROR stdio_noise", '"traceId"']) {
         expect(stderr, marker).toContain(marker);
       }
     } finally {
@@ -59,7 +64,7 @@ describe("stdio CLI bootstrap", () => {
     { fixture: "stdio-cli.ts", markers: ["config bootstrap diagnostic", "discovery bootstrap diagnostic", "extension import diagnostic", "Discovered 1", "Starting MCP server"] },
     { fixture: "stdio-class.ts", markers: ["extension import diagnostic", "Starting MCP server"] },
   ])("routes $fixture bootstrap/import diagnostics to stderr", async ({ fixture, markers }) => {
-    const child = spawn(process.execPath, ["--import", "tsx", `tests/mcp/fixtures/${fixture}`], {
+    const child = spawn(process.execPath, stdioNodeArgs(`tests/mcp/fixtures/${fixture}`), {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["pipe", "pipe", "pipe"],
     });
     let stderr = "";
@@ -83,7 +88,7 @@ describe("stdio CLI bootstrap", () => {
   }, 45_000);
 
   it("keeps help output on stdout outside an active server lifetime", async () => {
-    const child = spawn(process.execPath, ["--import", "tsx", "src/mcp/cli.ts", "--help"], {
+    const child = spawn(process.execPath, stdioNodeArgs("src/mcp/cli.ts", "--help"), {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -99,7 +104,7 @@ describe("stdio CLI bootstrap", () => {
 
 describe("stdio EOF while a managed tool is running", () => {
   it("holds stdout until the running handler settles after disconnect", async () => {
-    const child = spawn(process.execPath, ["--import", "tsx", "tests/mcp/fixtures/stdio-delayed.ts"], {
+    const child = spawn(process.execPath, stdioNodeArgs("tests/mcp/fixtures/stdio-delayed.ts"), {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -137,7 +142,7 @@ describe("cooperative handler cancellation", () => {
   it.each(["stdio-cancellation.ts", "stdio-core-cancellation.ts"].flatMap(
     (fixture) => shutdowns.map((shutdown) => ({ fixture, shutdown })),
   ))("aborts $fixture peer waits before draining on $shutdown", async ({ fixture, shutdown }) => {
-    const child = spawn(process.execPath, ["--import", "tsx", `tests/mcp/fixtures/${fixture}`], {
+    const child = spawn(process.execPath, stdioNodeArgs(`tests/mcp/fixtures/${fixture}`), {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -177,7 +182,7 @@ describe("cooperative handler cancellation", () => {
 
 describe("MCP deadline response and physical cleanup ownership", () => {
   it("responds before deferred finalization, then joins it before releasing stdout", async () => {
-    const child = spawn(process.execPath, ["--import", "tsx", "tests/mcp/fixtures/stdio-timeout.ts"], {
+    const child = spawn(process.execPath, stdioNodeArgs("tests/mcp/fixtures/stdio-timeout.ts"), {
       cwd: resolve(import.meta.dirname, "../.."), stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -198,7 +203,7 @@ describe("MCP deadline response and physical cleanup ownership", () => {
         closed.finally(() => { clearTimeout(timer); reject(new Error(`server exited: ${stderr}`)); }).catch(() => {});
         child.stdout.on("data", observe); observe();
       });
-      if (process.env.APCORE_TEST_EXECUTION_DRAIN === "1") expect(stderr).not.toContain("timeout module cleaned");
+      expect(stderr).not.toContain("timeout module cleaned");
       child.stdin.end('{"jsonrpc":"2.0","method":"test/releaseCleanup"}\n');
       const [code] = await closed;
       expect(code, stderr).toBe(0);

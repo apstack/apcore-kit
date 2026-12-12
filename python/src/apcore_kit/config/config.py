@@ -18,20 +18,11 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Type, TypeVar
 
-from apcore.errors import (
-    ConfigBindError,
-    ConfigEnvMapConflictError,
-    ConfigEnvPrefixConflictError,
-    ConfigError,
-    ConfigMountError,
-    ConfigNamespaceDuplicateError,
-    ConfigNamespaceReservedError,
-    ConfigNotFoundError,
-)
+from apcore_kit.config.errors import ConfigBindError, ConfigEnvMapConflictError, ConfigEnvPrefixConflictError, ConfigError, ConfigMountError, ConfigNamespaceDuplicateError, ConfigNamespaceReservedError, ConfigNotFoundError
 
 import re
 from apcore.version import VersionIncompatibleError, negotiate_version
-from apcore.utils.redaction import DEFAULT_MAX_REGEX_SCAN_LENGTH
+from apcore.utils.redaction import DEFAULT_MAX_REGEX_SCAN_LENGTH, DEFAULT_SENSITIVE_KEYS
 
 _CURRENT_DOCUMENT_VERSION = "2.1.0"
 _LEGACY_DOCUMENT_VERSION = "1.66.0"
@@ -49,7 +40,7 @@ def _negotiate_document_version(declared: str) -> None:
         raise VersionIncompatibleError(declared, supported, "Invalid semantic version") from exc
 
 
-def _validate_regex_scan_length(value: Any) -> None:
+def validate_regex_scan_length(value: Any) -> None:
     if type(value) is not int or not 0 <= value <= (1 << 53) - 1:
         raise ValueError("max_regex_scan_length must be a non-negative safe integer (UTF-8 bytes)")
 
@@ -140,6 +131,14 @@ _CONSTRAINTS: dict[str, tuple[Any, str]] = {
     "executor.max_module_repeat": (
         lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
         "must be a positive integer",
+    ),
+    "validation.pipeline.step_name_max_length": (
+        lambda v: type(v) is int and v >= 1,
+        "must be a positive integer or null",
+    ),
+    "validation.pipeline.timeout_ms_max": (
+        lambda v: type(v) is int and v >= 1,
+        "must be a positive integer or null",
     ),
     "sys_modules.error_history.max_entries_per_module": (
         lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
@@ -561,6 +560,7 @@ def _apply_env_overrides(
     data: dict[str, Any],
     *,
     namespace_prefixes: Sequence[str] | None = None,
+    written: set[str] | None = None,
 ) -> dict[str, Any]:
     """Apply APCORE_* environment variable overrides and global mappings.
 
@@ -581,7 +581,9 @@ def _apply_env_overrides(
         # 1. Global env_map (bare env var → top-level key).
         if env_key in _GLOBAL_ENV_MAP:
             if namespace_prefixes is None:
-                _set_env_override(result, _GLOBAL_ENV_MAP[env_key], env_key, env_value)
+                key = _GLOBAL_ENV_MAP[env_key]
+                if _set_env_override(result, key, env_key, env_value) and written is not None:
+                    written.add(key)
             continue
         if namespace_prefixes is not None and any(env_key.startswith(p) for p in namespace_prefixes):
             continue
@@ -599,7 +601,8 @@ def _apply_env_overrides(
             continue
         # Convert: single _ → . (separator), double __ → literal _
         dot_path = suffix.lower().replace("__", "\x00").replace("_", ".").replace("\x00", "_")
-        _set_env_override(result, dot_path, env_key, env_value)
+        if _set_env_override(result, dot_path, env_key, env_value) and written is not None:
+            written.add(dot_path)
     return result
 
 
@@ -611,7 +614,7 @@ def _set_env_override(
     *,
     namespace: str | None = None,
     nested: bool = True,
-) -> None:
+) -> bool:
     path_key = f"{namespace}.{key}" if namespace and namespace != "apcore" else key.removeprefix("apcore.")
     if path_key in _SCALAR_PATH_TYPED_CONFIG_KEYS:
         if _is_empty_path_value(raw_value):
@@ -621,7 +624,7 @@ def _set_env_override(
                 env_key,
                 path_key,
             )
-            return
+            return False
         value: Any = raw_value
     else:
         value = _coerce_env_value(raw_value)
@@ -629,6 +632,7 @@ def _set_env_override(
         _set_nested(data, key, value)
     else:
         data[key] = value
+    return True
 
 
 def _coerce_env_value(value: str) -> Any:
@@ -1264,6 +1268,7 @@ class Config:
         # the caller-supplied dict *is* the declared document; the loaders
         # overwrite this with the parsed file data.
         self._declared: dict[str, Any] = copy.deepcopy(self._data)
+        self._runtime_configured: set[str] = set()
         self._yaml_path: str | None = None
         # PROTOCOL_SPEC §9.2.2: one project root per Config, determined once.
         # A Config built from an in-memory mapping has no backing file, so the
@@ -1609,11 +1614,13 @@ class Config:
     @classmethod
     def from_defaults(cls) -> Config:
         """Create a Config from default values with env overrides applied."""
-        data = _apply_env_overrides(dict(_DEFAULTS))
+        written: set[str] = set()
+        data = _apply_env_overrides(dict(_DEFAULTS), written=written)
         config = cls(data=data)
         # Nothing was declared: every value here comes from the default table
         # or the environment.
         config._declared = {}
+        config._runtime_configured.update(written)
         return config
 
     # ------------------------------------------------------------------
@@ -1714,6 +1721,19 @@ class Config:
         with self._lock:
             if not self._ignores_empty_path(key, value):
                 self._write_value(key, value)
+                self._runtime_configured.add(key)
+
+    def _get_configured(self, key: str, default: Any = None) -> Any:
+        """Read a declared or explicitly set value, excluding merged defaults."""
+        missing = object()
+        with self._lock:
+            paths = (key, f"apcore.{key}") if self._mode == "namespace" else (key,)
+            for path in paths:
+                if _get_nested(self._declared, path, missing) is not missing or any(
+                    path == changed or path.startswith(f"{changed}.") for changed in self._runtime_configured
+                ):
+                    return self._read_value(key, default)
+            return default
 
     def _ignores_empty_path(self, key: str, value: Any) -> bool:
         path_key = key.removeprefix("apcore.") if self._mode == "namespace" else key
@@ -1971,7 +1991,7 @@ class Config:
             errors.extend(_collect_unknown_framework_keys(data, prefix=prefix))
         errors.extend(_collect_uncompilable_regex_patterns(data))
         try:
-            _validate_regex_scan_length(self.get("obs.redaction.max_regex_scan_length", DEFAULT_MAX_REGEX_SCAN_LENGTH))
+            validate_regex_scan_length(self.get("obs.redaction.max_regex_scan_length", DEFAULT_MAX_REGEX_SCAN_LENGTH))
         except ValueError as exc:
             errors.append(f"Invalid value for 'obs.redaction.max_regex_scan_length': {exc}")
         if errors:
@@ -2041,6 +2061,7 @@ class Config:
         with self._lock:
             self._data = reloaded._data
             self._declared = reloaded._declared
+            self._runtime_configured.clear()
             self._mode = reloaded._mode
             # Re-apply mounts
             for namespace, mount_data in stored_mounts.items():
@@ -2111,24 +2132,7 @@ Config.register_namespace(
 #: redacted at log emission and at module input/output capture.  The
 #: ``_secret_*`` glob is preserved for backward compatibility with the
 #: legacy prefix convention.
-_DEFAULT_OBS_REDACTION_SENSITIVE_KEYS: list[str] = [
-    "_secret_*",
-    "password",
-    "passwd",
-    "secret",
-    "token",
-    "api_key",
-    "apikey",
-    "apiKey",
-    "access_key",
-    "private_key",
-    "authorization",
-    "auth",
-    "credential",
-    "cookie",
-    "session",
-    "bearer",
-]
+_DEFAULT_OBS_REDACTION_SENSITIVE_KEYS = list(DEFAULT_SENSITIVE_KEYS)
 
 
 Config.register_namespace(

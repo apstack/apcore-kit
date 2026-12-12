@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from apcore_kit.config import Config
-from apcore.registry import Registry
+from apcore_kit.toolkit import create_discovery_registry
 
 from tests._kit_fixtures import case_ids, load_fixture
 
@@ -89,8 +89,7 @@ def test_id_map_from_config(case_id: str, monkeypatch: pytest.MonkeyPatch) -> No
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             config = Config.load(str(root / "apcore.yaml"))
-        registry = Registry(config=config, id_map_path=explicit)
-        registry.discover()
+        registry = create_discovery_registry(config=config, id_map_path=explicit)
         assert sorted(registry.module_ids) == case["expected"]["module_ids"]
     finally:
         logging.disable(previous)
@@ -109,8 +108,7 @@ def test_the_override_path_uses_the_same_project_root_as_extensions_root() -> No
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             config = Config.load(str(root / "apcore.yaml"))
-        registry = Registry(config=config)
-        registry.discover()
+        registry = create_discovery_registry(config=config)
         assert registry.module_ids == ["executor.renamed.mod"]
     finally:
         logging.disable(previous)
@@ -133,8 +131,7 @@ def test_extensions_root_list_uses_the_project_root(tmp_path: Path, monkeypatch:
     config = Config.load(str(config_file), validate=False)
     monkeypatch.chdir(elsewhere)
 
-    registry = Registry(config=config)
-    registry.discover()
+    registry = create_discovery_registry(config=config)
 
     assert sorted(registry.module_ids) == ["extras.executor.sample", "modules.executor.sample"]
 

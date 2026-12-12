@@ -36,7 +36,7 @@ npm install apcore-kit
 npm exec -- apcore-cli --help
 
 # Rust
-cargo install apcore-kit --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 apcore-cli --help
 ```
 

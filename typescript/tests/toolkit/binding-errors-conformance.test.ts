@@ -2,13 +2,7 @@
  * Cross-language conformance driver for `binding_errors.json`
  * (protocol-spec §5.12.8 — byte-identical binding error messages).
  *
- * Kit's toolkit owns `BINDING_FILE_INVALID`, `BINDING_INVALID_TARGET` and
- * `BINDING_MODULE_NOT_FOUND`, so those are constructed from `apcore-kit/toolkit`
- * itself. Two codes are not expressible through the toolkit classes shipped
- * today: `BindingSchemaModeConflictError` accepts only `(moduleId, reason)` and
- * `BindingSchemaInferenceFailedError` is not exported. Those are driven through
- * the Core re-export `apcore-js/full`, and the toolkit gap is recorded in
- * an `it.todo` below rather than hidden by a test-local message string.
+ * Construct every supported binding error through the Kit toolkit.
  */
 
 import { readFileSync } from 'node:fs';
@@ -20,11 +14,9 @@ import {
   BindingFileInvalidError,
   BindingInvalidTargetError,
   BindingModuleNotFoundError,
-} from '../../src/toolkit/errors.js';
-import {
   BindingSchemaInferenceFailedError,
   BindingSchemaModeConflictError,
-} from 'apcore-js/full';
+} from 'apcore-kit/toolkit';
 
 const FIXTURE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -94,12 +86,6 @@ describe('Conformance: binding_errors.json', () => {
       expect(message).toContain(substring);
     }
   });
-
-  it.todo(
-    'apcore-kit/toolkit owns protocol-identical BINDING_SCHEMA_MODE_CONFLICT ' +
-      '(moduleId + modesListed + filePath) and BINDING_SCHEMA_INFERENCE_FAILED classes; ' +
-      'today the former has a reduced constructor and the latter is absent',
-  );
 
   it('drives every case the canonical fixture defines', () => {
     expect(fixture.test_cases.map((testCase) => testCase.id).sort()).toEqual([

@@ -11,6 +11,7 @@
 // the three SDKs.
 #![allow(clippy::upper_case_acronyms)]
 
+#[cfg(feature = "mcp-host")]
 pub mod acl_builder;
 pub mod adapters;
 pub mod apcore_mcp;
@@ -19,7 +20,9 @@ pub mod approval_store;
 mod artifact_wire_tests;
 mod artifacts;
 pub mod auth;
+#[cfg(feature = "mcp-host")]
 pub mod cli;
+#[cfg(feature = "mcp-host")]
 pub mod config;
 #[cfg(test)]
 #[path = "../../tests/mcp/common/mod.rs"]
@@ -32,9 +35,12 @@ pub mod helpers;
 /// `format_module(style = Markdown)`. LLMs select tools primarily from
 /// the `description` string; richer Markdown packs more decision
 /// signal per token than a one-line summary. apcore-toolkit 0.6+.
+#[cfg(feature = "toolkit")]
 pub mod markdown;
+#[cfg(feature = "mcp-host")]
 pub mod middleware_builder;
 pub mod multi_round;
+#[cfg(feature = "mcp-host")]
 pub mod openapi_backend;
 pub mod server;
 mod stdio;
@@ -43,14 +49,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // ---- Re-exports: core bridge ------------------------------------------------
 pub use crate::mcp::apcore_mcp::{
-    APCoreMCP, APCoreMCPBuilder, APCoreMCPConfig, APCoreMCPError, BackendSource,
+    mcp_defaults, APCoreMCP, APCoreMCPBuilder, APCoreMCPConfig, APCoreMCPError, AsyncServeConfig,
+    BackendSource, ServeConfig,
 };
-pub use crate::mcp::apcore_mcp::{AsyncServeConfig, OpenAIToolsConfig, ServeConfig};
+#[cfg(feature = "mcp-openai")]
+pub use crate::mcp::apcore_mcp::{to_openai_tools, OpenAIToolsConfig};
 pub use crate::mcp::apcore_mcp::{AsyncServeOptions, ExplorerOptions, ServeOptions};
 pub use crate::mcp::artifacts::{ArtifactStoreError, MCPArtifactStore, ARTIFACT_URI_PREFIX};
 
 // ---- Re-exports: top-level convenience functions ----------------------------
-pub use crate::mcp::apcore_mcp::{async_serve, serve, to_openai_tools};
+pub use crate::mcp::apcore_mcp::{async_serve, serve};
 
 // ---- Re-exports: auth -------------------------------------------------------
 pub use crate::mcp::auth::jwt::{ClaimMapping, DelegatedClaims, JWTAuthenticator};
@@ -83,9 +91,11 @@ pub use crate::mcp::adapters::ModuleIDNormalizer;
 pub use crate::mcp::adapters::SchemaConverter;
 
 // ---- Re-exports: config bus -------------------------------------------------
-pub use crate::mcp::config::{mcp_defaults, register_mcp_namespace, MCP_ENV_PREFIX, MCP_NAMESPACE};
+#[cfg(feature = "mcp-host")]
+pub use crate::mcp::config::{register_mcp_namespace, MCP_ENV_PREFIX, MCP_NAMESPACE};
 
 // ---- Re-exports: converters -------------------------------------------------
+#[cfg(feature = "mcp-openai")]
 pub use crate::mcp::converters::openai::{ConvertOptions, ConverterError, OpenAIConverter};
 pub use crate::mcp::converters::AnthropicConverter;
 

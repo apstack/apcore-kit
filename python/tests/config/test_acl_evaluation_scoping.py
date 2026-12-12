@@ -77,6 +77,19 @@ def test_acl_agent_scoping(case: dict[str, Any]) -> None:
     )
 
 
+_DELEGATION = load_fixture("identity_delegation_acl.json")
+
+
+@pytest.mark.parametrize("case", _DELEGATION["test_cases"], ids=lambda case: case["id"])
+def test_identity_delegation_acl(case: dict[str, Any]) -> None:
+    inputs = case["input"]
+    context = Context.deserialize({"identity": inputs["identity"]})
+    rules = [ACLRule(**rule) for rule in inputs["rules"]]
+    acl = ACL(rules=rules, default_effect=inputs.get("default_effect", "deny"))
+    decision = acl.check("@external", "delegation.target", context)
+    assert ("allow" if decision else "deny") == case["expected"]["effect"]
+
+
 _SPECIFICITY = load_fixture("specificity.json")
 
 

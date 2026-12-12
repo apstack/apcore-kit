@@ -5,9 +5,7 @@ use serde_json::Value;
 
 #[test]
 fn lifecycle_fixture() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("root")
+    let root = std::path::PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
         .join("conformance/packs/fixtures");
     let res: Value = serde_json::from_str(
         &std::fs::read_to_string(root.join("anti_rollback_and_window.json")).unwrap(),

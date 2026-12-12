@@ -6,7 +6,6 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -66,6 +65,6 @@ impl Module for ProbeModule {
 }
 
 #[must_use]
-pub fn probe_module() -> Arc<dyn Module> {
-    Arc::new(ProbeModule)
+pub fn probe_module() -> Box<dyn Module> {
+    Box::new(ProbeModule)
 }

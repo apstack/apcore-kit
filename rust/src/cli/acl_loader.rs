@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::{AuditEntry, ACL};
+use crate::config::{AuditEntry, ACL};
 
 use crate::cli::config::ConfigResolver;
 use crate::cli::security::AuditLogger;
@@ -161,9 +161,9 @@ pub fn resolve_acl_file(root: &str) -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// * `ErrorCode::ConfigNotFound` -- the path vanished between resolution and
+/// * `ErrorCode::official("CONFIG_NOT_FOUND")` -- the path vanished between resolution and
 ///   load. Exit 47.
-/// * `ErrorCode::ACLRuleError` -- the file is structurally invalid (bad
+/// * `ACL_RULE_ERROR` -- the file is structurally invalid (bad
 ///   `default_effect`, unknown rule key, malformed pattern array, non-mapping
 ///   `conditions`). Exit 47.
 ///
@@ -420,7 +420,7 @@ pub fn describe_load_error(root: &str, err: &ModuleError) -> String {
     let path = resolve_acl_file(root)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| root.to_string());
-    if err.code == ErrorCode::ConfigNotFound {
+    if err.code == ErrorCode::official("CONFIG_NOT_FOUND") {
         format!("ACL file not found: {path}")
     } else {
         format!("Invalid ACL configuration in {path}: {}", err.message)
@@ -629,7 +629,7 @@ mod tests {
         )
         .expect("write");
         let err = load_cli_acl(file.to_str().unwrap()).expect_err("effect enum is closed");
-        assert_eq!(err.code, ErrorCode::ACLRuleError);
+        assert_eq!(err.wire_code(), "ACL_RULE_ERROR");
         let msg = describe_load_error(file.to_str().unwrap(), &err);
         assert!(
             msg.starts_with("Invalid ACL configuration in "),
@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn describe_load_error_names_a_missing_file() {
-        let err = ModuleError::new(ErrorCode::ConfigNotFound, "gone".to_string());
+        let err = ModuleError::new(ErrorCode::official("CONFIG_NOT_FOUND"), "gone".to_string());
         assert_eq!(
             describe_load_error("/nope/acl.yaml", &err),
             "ACL file not found: /nope/acl.yaml"

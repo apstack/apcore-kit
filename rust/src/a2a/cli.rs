@@ -1,8 +1,14 @@
 //! CLI entrypoint for apcore-a2a.
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use apcore::GovernedConfig;
 use clap::Parser;
 #[cfg(feature = "openapi")]
 use serde_json::Value;
+
+use crate::a2a::JWTAuthenticator;
 
 #[derive(Parser, Debug)]
 #[command(name = "apcore-a2a", version = crate::a2a::VERSION, about = "A2A protocol adapter for apcore")]
@@ -27,6 +33,10 @@ pub struct Cli {
 
     #[arg(short, long, default_value_t = 8000)]
     pub port: u16,
+
+    /// Address the A2A server listens on.
+    #[arg(long, env = "APCORE_A2A_HOST", default_value = "0.0.0.0")]
+    pub host: String,
 
     /// Enable A2A 1.0 webhook delivery to this exact trusted origin. Repeatable.
     #[arg(long, value_name = "ORIGIN")]
@@ -140,15 +150,12 @@ fn names_a_spec(merged: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// The `apcore-a2a.openapi` Config Bus section, or `None` when it is unset.
-///
-/// The namespace is registered first: `A2AServerFactory::new` does it too, but
-/// that runs long after this read, and without the registration the
-/// `APCORE_A2A_OPENAPI_*` environment overrides and the namespace's own defaults
-/// are not in play.
+/// Its instance registration supplies defaults and dispatches `APCORE_A2A_OPENAPI_*`.
 #[cfg(feature = "openapi")]
 fn openapi_config_section() -> Option<Value> {
-    crate::a2a::server::factory::register_a2a_namespace();
-    let config = match crate::config::Config::discover() {
+    let config = match crate::a2a::server::factory::a2a_config()
+        .and_then(crate::config::Config::discover_registered)
+    {
         Ok(config) => config,
         Err(error) => {
             // Not fatal: with no readable config there is simply no Config Bus
@@ -268,6 +275,53 @@ impl std::fmt::Display for UsageError {
 
 impl std::error::Error for UsageError {}
 
+fn governance_path(variable: &str) -> Result<PathBuf, UsageError> {
+    std::env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| UsageError(format!("set {variable} for governed A2A serving")))
+}
+
+fn optional_auth_setting(variable: &str) -> Result<Option<String>, UsageError> {
+    match std::env::var(variable) {
+        Ok(value) if !value.trim().is_empty() => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        _ => Err(UsageError(format!(
+            "{variable} must be non-empty UTF-8 when set"
+        ))),
+    }
+}
+
+fn configured_governance() -> Result<(GovernedConfig, JWTAuthenticator), UsageError> {
+    let secret = std::env::var("APCORE_JWT_SECRET")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| UsageError("set APCORE_JWT_SECRET for governed A2A serving".to_owned()))?;
+    if secret.len() < 32 {
+        return Err(UsageError(
+            "APCORE_JWT_SECRET must contain at least 32 bytes for HS256".to_owned(),
+        ));
+    }
+    let mut auth = JWTAuthenticator::new(secret)
+        .with_require_claims(vec!["sub".to_owned(), "exp".to_owned()]);
+    if let Some(issuer) = optional_auth_setting("APCORE_A2A_JWT_ISSUER")? {
+        auth = auth.with_issuer(issuer);
+    }
+    if let Some(audience) = optional_auth_setting("APCORE_A2A_JWT_AUDIENCE")? {
+        auth = auth.with_audience(audience);
+    }
+    let acl_path = governance_path("APCORE_A2A_ACL_FILE")?;
+    let audit_path = governance_path("APCORE_A2A_AUDIT_FILE")?;
+    let acl = crate::config::ACL::load(acl_path)
+        .map_err(|error| UsageError(format!("could not load APCORE_A2A_ACL_FILE: {error}")))?;
+    let audit = crate::ops::JsonlAuditSink::open(audit_path)
+        .map_err(|error| UsageError(format!("could not open APCORE_A2A_AUDIT_FILE: {error}")))?;
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(audit));
+    Ok((governance, auth))
+}
+
 /// At least one backend source is required, and a mixed deployment needs a
 /// prefix (FR-OAS-006): the scanner deduplicates within one scan only and knows
 /// nothing about modules already in the registry.
@@ -334,6 +388,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let selected = select_source(&cli, merge_openapi_settings(&cli)?).map_err(UsageError)?;
     #[cfg(not(feature = "openapi"))]
     let selected = select_source(&cli).map_err(UsageError)?;
+    let (governance, auth) = configured_governance()?;
 
     let push_notifications = if cli.push_notification_origin.is_empty() {
         None
@@ -345,6 +400,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let config = crate::a2a::APCoreA2AConfig {
         name: cli.name.clone(),
+        host: cli.host.clone(),
         // `--port` was parsed and then dropped by `..Default::default()`, so it
         // was inert and the server always bound 8000 whatever the operator
         // typed. The published URL follows it, so the two cannot disagree.
@@ -354,6 +410,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .clone()
             .unwrap_or_else(|| format!("http://localhost:{}", cli.port)),
         push_notifications,
+        governance: Some(governance),
         ..Default::default()
     };
 
@@ -419,7 +476,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 crate::a2a::BackendSource::Registry(registry)
             }
         };
-        crate::a2a::async_serve(source, config).await?;
+        crate::a2a::async_serve_with_auth(source, config, Some(Arc::new(auth))).await?;
         Ok::<(), Box<dyn std::error::Error>>(())
     })?;
     Ok(())
@@ -660,6 +717,21 @@ mod tests {
             selected(Some(section), &["apcore-a2a"]),
             Ok(Selected::OpenApi(_))
         ));
+    }
+
+    #[cfg(feature = "openapi")]
+    #[test]
+    fn registered_environment_supplies_the_openapi_backend() {
+        let env = std::collections::HashMap::from([
+            ("APCORE_A2A_OPENAPI_SPEC".into(), "./from-env.json".into()),
+            ("APCORE_A2A_OPENAPI_TIMEOUT".into(), "8".into()),
+        ]);
+        let config = crate::a2a::server::factory::a2a_config().unwrap()
+            .load(None, Some(&env)).unwrap();
+        let section = config.get("apcore-a2a.openapi").cloned();
+        let merged = merge(section, &["apcore-a2a"]).expect("the env supplies the backend");
+        assert_eq!(merged["spec"], json!("./from-env.json"));
+        assert_eq!(merged["timeout"], json!(8));
     }
 
     /// Per key, not per source.

@@ -6,6 +6,7 @@ on:
     paths: &paths
       - 'rust/**'
       - 'conformance/**'
+      - 'schemas/**'
       - 'assets/**'
       - 'scripts/stage-rust-release.py'
       - 'scripts/release.py'
@@ -36,9 +37,35 @@ jobs:
       - name: Check individually enabled components and the combined schema behavior
         shell: bash
         run: |
-          for features in mcp a2a cli a2a,openapi mcp,cli; do
+          for features in mcp mcp-host mcp-openai a2a a2a-host cli cli-host a2a,openapi a2a-host,openapi mcp,cli; do
             cargo check --locked --no-default-features --features "$features"
           done
+      - name: Verify transport-only MCP and separately enabled OpenAI conversion
+        shell: bash
+        run: |
+          cargo tree --locked --no-default-features --features mcp -e normal --prefix none > mcp-dependencies.txt
+          if grep -E '^(serde_yaml_ng|walkdir|ureq|clap|reqwest) ' mcp-dependencies.txt; then
+            exit 1
+          fi
+          cargo test --locked --no-default-features --features mcp --lib mcp::apcore_mcp::tests
+          cargo test --locked --no-default-features --features mcp-openai --test it mcp_openai_tool_mapping_conformance
+      - name: Verify the transport-only A2A dependency graph and runtime
+        shell: bash
+        run: |
+          cargo tree --locked --no-default-features --features a2a -e normal --prefix none > a2a-dependencies.txt
+          if grep -E '^(serde_yaml_ng|walkdir|ureq|clap) ' a2a-dependencies.txt; then
+            exit 1
+          fi
+          cargo test --locked --no-default-features --features a2a --test it a2a_client_integration
+      - name: Verify the embedded CLI dependency graph and dispatch
+        shell: bash
+        run: |
+          cargo tree --locked --no-default-features --features cli -e normal --prefix none > cli-dependencies.txt
+          if grep -E '^(serde_yaml_ng|walkdir|ureq|reqwest|keyring) ' cli-dependencies.txt; then
+            exit 1
+          fi
+          cargo test --locked --no-default-features --features cli --test it cli_conformance_structured_flags
+          cargo test --locked --no-default-features --features cli --test cli_test_cli embedded_governed_cli_reports_terminal_audit
       - run: cargo test --locked --all-features
   windows:
     runs-on: windows-latest
@@ -86,10 +113,27 @@ jobs:
           tar -xf "$temporary/package-target/package/apcore-kit-$version.crate" -C "$temporary"
           package="$temporary/apcore-kit-$version"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/kit-minimum-check"
-          for variant in base mcp a2a cli all core-discovery core-full core-macros; do
+          for variant in base config runtime ops toolkit packs mcp mcp-host mcp-openai a2a a2a-host cli cli-host all core-macros; do
             consumer="$temporary/$variant"
             mkdir -p "$consumer/src"
-            printf 'pub use apcore_kit::{core, toolkit};\n' > "$consumer/src/lib.rs"
+            printf 'pub use apcore_kit::core;\n' > "$consumer/src/lib.rs"
+            case "$variant" in
+              config|runtime|ops|toolkit|packs|mcp|a2a|cli)
+                printf 'pub use apcore_kit::%s;\n' "$variant" >> "$consumer/src/lib.rs"
+                ;;
+              a2a-host)
+                printf 'pub use apcore_kit::a2a::cli;\n' >> "$consumer/src/lib.rs"
+                ;;
+              mcp-host)
+                printf 'pub use apcore_kit::mcp::cli;\n' >> "$consumer/src/lib.rs"
+                ;;
+              mcp-openai)
+                printf 'pub use apcore_kit::mcp::OpenAIConverter;\n' >> "$consumer/src/lib.rs"
+                ;;
+              cli-host)
+                printf 'pub use apcore_kit::cli::FsDiscoverer;\n' >> "$consumer/src/lib.rs"
+                ;;
+            esac
             features='[]'
             if [[ "$variant" != base ]]; then features="[\"$variant\"]"; fi
             cat > "$consumer/Cargo.toml" <<TOML
@@ -107,4 +151,5 @@ jobs:
             fi
             cargo check --manifest-path "$consumer/Cargo.toml" --all-targets
           done
-          cargo test --locked --manifest-path "$package/Cargo.toml" --test it toolkit_tabular_conformance
+          cargo test --locked --manifest-path "$package/Cargo.toml" --features toolkit --test it toolkit_tabular_conformance
+          cargo test --locked --manifest-path "$package/Cargo.toml" --features cli-host,test-support --test it cli_parity_conformance

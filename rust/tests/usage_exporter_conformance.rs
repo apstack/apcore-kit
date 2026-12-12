@@ -16,9 +16,7 @@ use std::sync::Mutex;
 use tokio::sync::mpsc;
 
 fn find_fixtures_root() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
+    std::path::PathBuf::from(env!("APCORE_KIT_FIXTURE_ROOT"))
         .join("conformance")
         .join("ops")
 }

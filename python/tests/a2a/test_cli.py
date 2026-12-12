@@ -36,6 +36,7 @@ def _ns(**overrides: object) -> Namespace:
         "auth_key": None,
         "auth_issuer": None,
         "auth_audience": None,
+        "audit_fail_open": False,
         "push_notifications": False,
         "explorer": False,
         "cors_origins": None,
@@ -230,6 +231,31 @@ def test_serve_auth_bearer_with_key(tmp_path, monkeypatch):
         _run_serve(args)
 
     mock_serve.assert_called_once()
+
+
+@pytest.mark.parametrize("opt_in", [False, True])
+def test_serve_resolves_acl_and_optional_audit_policy(tmp_path, monkeypatch, opt_in):
+    from apcore_kit.config import ACLAuthorizer
+
+    project = tmp_path / "project"
+    extensions = project / "extensions"
+    policy_dir = project / "acl"
+    extensions.mkdir(parents=True)
+    policy_dir.mkdir()
+    (project / "apcore.yaml").write_text('version: "1.0"\nproject: {name: Example}\nacl: {root: ./acl}\n')
+    (policy_dir / "global_acl.yaml").write_text("default_effect: deny\nrules: []\n")
+    monkeypatch.chdir(project)
+    argv = ["apcore-a2a", "serve", "--extensions-dir", str(extensions)]
+    if opt_in:
+        argv.append("--audit-fail-open")
+    monkeypatch.setattr("sys.argv", argv)
+
+    with patch("apcore_kit.toolkit.create_discovery_registry") as discovery, patch("apcore_kit.a2a.serve") as serve:
+        discovery.return_value.list.return_value = ["example.echo"]
+        main()
+
+    assert isinstance(serve.call_args.kwargs["authorizer"], ACLAuthorizer)
+    assert serve.call_args.kwargs["audit_failure_policy"] == ("fail_open" if opt_in else "fail_closed")
 
 
 def test_serve_auth_bearer_with_jwt_secret_env(tmp_path, monkeypatch, capsys):

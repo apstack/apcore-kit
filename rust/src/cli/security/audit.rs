@@ -1,7 +1,7 @@
 // apcore-cli — Audit logger.
 // Protocol spec: SEC-01 (AuditLogger)
 
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -52,7 +52,7 @@ fn sorted_json(v: &Value) -> String {
 
 /// Append-only audit logger that records each module execution to a JSONL file.
 ///
-/// When constructed with `path = None`, logging is a no-op (disabled).
+/// Without an explicit path, the logger uses the host's default audit location.
 ///
 /// `write_failure_warned` is shared across clones so a single logger instance
 /// (and any of its clones) emits the "Could not write audit log" warning at
@@ -292,31 +292,11 @@ impl AuditLogger {
     /// one-shot write-failure warning behaviour. A no-op when logging is
     /// disabled (`path == None`).
     fn append<T: serde::Serialize>(&self, entry: &T) {
-        let Some(ref path) = self.path else {
+        if self.path.is_none() {
             return; // logging disabled
-        };
+        }
 
-        let result = (|| -> std::io::Result<()> {
-            let file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)?;
-            // Restrict to owner read/write on Unix so audit entries are not
-            // readable by other local UIDs on shared systems. set_permissions
-            // is idempotent across appends; a no-op on subsequent writes.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            }
-            let mut writer = BufWriter::new(file);
-            serde_json::to_writer(&mut writer, entry).map_err(std::io::Error::other)?;
-            writeln!(writer)?;
-            writer.flush()?;
-            Ok(())
-        })();
-
-        if let Err(e) = result {
+        if let Err(e) = self.append_line(entry, false) {
             // Dedup write-failure warnings: emit at most once per logger
             // instance (and any of its clones, since the flag is held in an
             // Arc). Subsequent failures fall through to trace level so log
@@ -328,6 +308,53 @@ impl AuditLogger {
                 tracing::trace!("Could not write audit log (suppressed): {e}");
             }
         }
+    }
+
+    fn append_line<T: serde::Serialize>(&self, entry: &T, durable: bool) -> std::io::Result<()> {
+        let path = self
+            .path
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("Audit log path is unavailable"))?;
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        let mut line = serde_json::to_vec(entry).map_err(std::io::Error::other)?;
+        line.push(b'\n');
+        file.write_all(&line)?;
+        if durable {
+            file.sync_data()?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl apcore::AuditSink for AuditLogger {
+    async fn record(
+        &self,
+        entry: apcore::AuditRecord,
+    ) -> Result<apcore::AuditAck, apcore::ModuleError> {
+        let audit_id = entry.audit_id.clone();
+        let logger = self.clone();
+        let write = tokio::task::spawn_blocking(move || logger.append_line(&entry, true)).await;
+        Ok(match write {
+            Ok(Ok(())) => apcore::AuditAck::ok(audit_id),
+            _ => {
+                // Core reports the refusal through the invocation's error envelope.
+                self.write_failure_warned.store(true, Ordering::Relaxed);
+                apcore::AuditAck::rejected(audit_id, "Unable to durably append audit record")
+            }
+        })
     }
 }
 
@@ -419,6 +446,40 @@ mod tests {
         let content = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn governed_audit_ack_requires_a_persisted_record() {
+        use apcore::AuditSink;
+        let dir = tempfile::tempdir().unwrap();
+        let record: apcore::AuditRecord = serde_json::from_value(json!({
+            "audit_id": "audit-test",
+            "attempt_id": "attempt-test",
+            "trace_id": "trace-test",
+            "module_id": "test.audit",
+            "phase": "intent",
+            "approval_status": "not_required",
+            "execution_state": "not_executed",
+            "outcome": "pending",
+            "duration_ms": 0,
+            "monotonic_ms": 0,
+        }))
+        .unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let logger = AuditLogger::new(Some(path.clone()));
+        let ack = logger.record(record.clone()).await.unwrap();
+        assert!(ack.acknowledged);
+        let line = std::fs::read_to_string(path).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(line.trim()).unwrap()["audit_id"],
+            "audit-test"
+        );
+
+        let invalid = dir.path().join("not-an-audit-file");
+        std::fs::create_dir(&invalid).unwrap();
+        let logger = AuditLogger::new(Some(invalid));
+        assert!(!logger.record(record).await.unwrap().acknowledged);
+        assert!(logger.write_failure_warned.load(Ordering::Relaxed));
     }
 
     #[test]

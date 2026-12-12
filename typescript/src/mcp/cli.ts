@@ -14,8 +14,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Registry } from "apcore-js";
+import { openGovernedAuditLog } from "../internal/governed-audit.js";
 import { createDiscoveryRegistry } from "../toolkit/index.js";
-import { serve, VERSION, JWTAuthenticator, ElicitationApprovalHandler } from "./index.js";
+import { serve, VERSION, JWTAuthenticator, ElicitationApprovalHandler, type ServeOptions } from "./index.js";
 import { withStdioOutput } from "./server/stdio-output.js";
 import type { Algorithm } from "jsonwebtoken";
 
@@ -55,6 +56,8 @@ Options:
   --jwt-issuer <string>      Expected JWT issuer claim
   --jwt-require-auth         Require auth (default: true)
   --jwt-permissive           Permissive mode: allow unauthenticated requests (overrides --jwt-require-auth)
+  --acl-file <path>          Kit ACL YAML file (required for HTTP/SSE)
+  --audit-file <path>        Durable JSONL audit destination (required for HTTP/SSE)
   --strategy <name>          Execution strategy: standard, internal, testing, performance, minimal
   --approval <mode>          Approval mode: elicit, auto-approve, always-deny, off (default: off)
   --output-format <type>     Built-in output format: json, csv, jsonl (default: json)
@@ -100,6 +103,8 @@ export async function main(): Promise<void> {
         "jwt-issuer": { type: "string" },
         "jwt-require-auth": { type: "boolean", default: true },
         "jwt-permissive": { type: "boolean", default: false },
+        "acl-file": { type: "string" },
+        "audit-file": { type: "string" },
         approval: { type: "string", default: "off" },
         strategy: { type: "string" },
         "output-format": { type: "string", default: "json" },
@@ -322,15 +327,19 @@ export async function main(): Promise<void> {
       jwtKey = (values["jwt-secret"] as string) || process.env.APCORE_JWT_SECRET;
     }
     const jwtRequireAuth = values["jwt-permissive"] ? false : (values["jwt-require-auth"] as boolean);
+    const networkTransport = transport !== "stdio";
+    const jwtAlgorithm = values["jwt-algorithm"] as Algorithm | undefined;
+    if (networkTransport && (!jwtKey?.trim() || !jwtRequireAuth || jwtAlgorithm === "none")) {
+      fail("MCP HTTP serving requires JWT authentication with a signed verification key.", 2);
+    }
     const authenticator = jwtKey
       ? new JWTAuthenticator({
           secret: jwtKey,
-          algorithms: values["jwt-algorithm"]
-            ? [values["jwt-algorithm"] as Algorithm]
-            : undefined,
+          algorithms: jwtAlgorithm ? [jwtAlgorithm] : undefined,
           audience: values["jwt-audience"],
           issuer: values["jwt-issuer"],
           requireAuth: jwtRequireAuth,
+          requireClaims: networkTransport ? ["sub", "exp"] : undefined,
         })
       : undefined;
 
@@ -339,6 +348,30 @@ export async function main(): Promise<void> {
     const exemptPaths = exemptPathsRaw
       ? exemptPathsRaw.split(",").map((p) => p.trim())
       : undefined;
+
+    let governance: ServeOptions["governance"];
+    if (networkTransport) {
+      if (approvalMode !== "off" || strategy !== undefined) {
+        fail("MCP HTTP serving uses the fixed governed pipeline. Configure approval on an embedded executor.", 2);
+      }
+      if (exemptPaths?.some((path) => path !== "/health" && path !== "/metrics")) {
+        fail("MCP HTTP serving allows authentication exemptions only for /health and /metrics.", 2);
+      }
+      const aclFile = values["acl-file"];
+      const auditFile = values["audit-file"];
+      if (!aclFile || !auditFile) {
+        fail("MCP HTTP serving requires --acl-file and --audit-file.", 2);
+      }
+      try {
+        const { ACL, ACLAuthorizer } = await import("../config/acl.js");
+        governance = {
+          authorizer: new ACLAuthorizer(ACL.load(aclFile)),
+          auditSink: openGovernedAuditLog(auditFile),
+        };
+      } catch (error) {
+        fail(`Could not load MCP HTTP governance: ${error instanceof Error ? error.message : String(error)}`, 2);
+      }
+    }
 
     const observabilityEnabled = values.observability as boolean;
     const asyncDisabled = values["no-async"] as boolean;
@@ -357,6 +390,8 @@ export async function main(): Promise<void> {
         explorerPrefix: values["explorer-prefix"] as string,
         allowExecute: values["allow-execute"] as boolean,
         authenticator,
+        requireAuth: networkTransport ? true : undefined,
+        governance,
         exemptPaths,
         approvalHandler,
         strategy,

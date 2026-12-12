@@ -53,6 +53,7 @@ export {
   BindingCallableNotFoundError,
   BindingNotCallableError,
   BindingSchemaModeConflictError,
+  BindingSchemaInferenceFailedError,
 } from '../errors.js';
 export type { ToolkitBindingErrorOptions } from '../errors.js';
 

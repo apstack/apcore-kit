@@ -18,6 +18,14 @@ fn make_executor_with_async(module_id: &str) -> Arc<Executor> {
     make_executor_with_async_approval(module_id, false)
 }
 
+fn governed_with_acl(executor: Arc<Executor>, acl: crate::config::ACL) -> Arc<Executor> {
+    let inner = Arc::try_unwrap(executor).expect("unique executor");
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    Arc::new(inner.with_governed(governance))
+}
+
 fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -> Arc<Executor> {
     #[derive(Debug)]
     struct AsyncDummyModule;
@@ -212,6 +220,7 @@ async fn handle_meta_tool_submit_then_status() {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn delegated_tasks_require_both_current_grant_and_owner() {
     fn identity(subject: &str, scopes: Vec<String>) -> Identity {
         let root = Identity::new(subject.into(), "user".into(), vec![], HashMap::new())
@@ -223,10 +232,9 @@ async fn delegated_tasks_require_both_current_grant_and_owner() {
         let actor = Identity::new("worker".into(), "agent".into(), vec![], HashMap::new());
         root.delegate(actor, scopes).unwrap()
     }
-    let mut executor = make_executor_with_async("sample.run");
-    Arc::get_mut(&mut executor)
-        .unwrap()
-        .set_acl(apcore::ACL::new(
+    let executor = governed_with_acl(
+        make_executor_with_async("sample.run"),
+        crate::config::ACL::new(
             serde_json::from_value(json!([{
                 "callers": ["@external"], "targets": ["sample.run"], "effect": "allow",
                 "conditions": {"scopes": ["run"]}
@@ -234,7 +242,8 @@ async fn delegated_tasks_require_both_current_grant_and_owner() {
             .unwrap(),
             "deny",
             None,
-        ));
+        ),
+    );
     let bridge = AsyncTaskBridge::new(executor);
     let owner = identity("alice", vec!["run".into(), "read".into()]);
     let submitted = bridge
@@ -433,18 +442,45 @@ async fn handle_meta_tool_list_filters_by_status() {
 
 #[tokio::test]
 async fn cancel_session_tasks_cancels_tracked_ids() {
-    let bridge = AsyncTaskBridge::with_limits(make_executor(), 0, 100);
+    struct PendingModule;
+
+    #[async_trait::async_trait]
+    impl apcore::module::Module for PendingModule {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn description(&self) -> &str {
+            "Hold the task until the session cancels it"
+        }
+        async fn execute(
+            &self,
+            _: Value,
+            _: &Context<Value>,
+        ) -> Result<Value, apcore::errors::ModuleError> {
+            std::future::pending().await
+        }
+    }
+
+    let executor = make_executor();
+    executor
+        .registry()
+        .register_module("test.pending", Box::new(PendingModule))
+        .unwrap();
+    let bridge = AsyncTaskBridge::with_limits(executor, 1, 100);
     let t1 = bridge
-        .submit("m1", json!({}), None, None, None, Some("sess-a"))
+        .submit("test.pending", json!({}), None, None, None, Some("sess-a"))
         .await
         .unwrap();
     let t2 = bridge
-        .submit("m2", json!({}), None, None, None, Some("sess-a"))
+        .submit("test.pending", json!({}), None, None, None, Some("sess-a"))
         .await
         .unwrap();
     // Task from another session should not be affected.
     let t3 = bridge
-        .submit("m3", json!({}), None, None, None, Some("sess-b"))
+        .submit("test.pending", json!({}), None, None, None, Some("sess-b"))
         .await
         .unwrap();
 
@@ -460,8 +496,9 @@ async fn cancel_session_tasks_cancels_tracked_ids() {
     );
     assert!(matches!(
         bridge.get_status(&t3.task_id).unwrap().map(|i| i.status),
-        Some(TaskStatus::Pending) | Some(TaskStatus::Running) | Some(TaskStatus::Failed)
+        Some(TaskStatus::Pending) | Some(TaskStatus::Running)
     ));
+    bridge.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -678,8 +715,10 @@ async fn preview_meta_tool_returns_predicted_changes() {
 /// Stands in for a CLI-wrapping module: both its preflight warning
 /// and its predicted change name the resolved binary and the argv.
 #[derive(Debug)]
+#[cfg(feature = "mcp-host")]
 struct DestructiveModule;
 
+#[cfg(feature = "mcp-host")]
 #[async_trait::async_trait]
 impl apcore::module::Module for DestructiveModule {
     fn input_schema(&self) -> Value {
@@ -718,6 +757,7 @@ impl apcore::module::Module for DestructiveModule {
 
 /// An executor holding `demo.destructive`, with an ACL that denies every
 /// caller.
+#[cfg(feature = "mcp-host")]
 fn destructive_module_executor_denying_all() -> apcore::executor::Executor {
     destructive_module_executor("deny")
 }
@@ -725,6 +765,7 @@ fn destructive_module_executor_denying_all() -> apcore::executor::Executor {
 /// An executor holding `demo.destructive` behind a single ACL rule that
 /// applies `effect` to every caller. Shared by the denial tests and their
 /// allow-control so all of them observe the same real `PreflightResult`.
+#[cfg(feature = "mcp-host")]
 fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
     let registry = Arc::new(Registry::default());
     let descriptor = apcore::registry::ModuleDescriptor {
@@ -751,14 +792,14 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
         .register("demo.destructive", Box::new(DestructiveModule), descriptor)
         .expect("register destructive module");
 
-    let acl = apcore::ACL::new(
+    let acl = crate::config::ACL::new(
         vec![{
             // apcore 0.29.0 made `ACLRule` `#[non_exhaustive]`, so a struct
             // literal no longer compiles from outside that crate —
             // `ACLRule::new` takes the three required fields and the rest
             // are assigned on the returned value. (The comment this
             // replaces said the opposite, and was true until 0.29.0.)
-            let mut rule = apcore::ACLRule::new(
+            let mut rule = crate::config::ACLRule::new(
                 vec!["*".to_string()],
                 vec!["demo.destructive".to_string()],
                 effect.to_string(),
@@ -769,12 +810,14 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
         "allow",
         None,
     );
-    let mut executor = apcore::executor::Executor::new_default(registry);
-    executor.set_acl(acl);
-    executor
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    apcore::executor::Executor::new_default(registry).with_governed(governance)
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn upstream_withholds_module_introspection_from_a_denied_caller() {
     // PROTOCOL_SPEC §12.8.5.1, implemented in apcore 0.27. This bridge no
     // longer filters its own envelope, so the security property is
@@ -827,6 +870,7 @@ async fn upstream_withholds_module_introspection_from_a_denied_caller() {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn upstream_still_introspects_for_an_allowed_caller() {
     // Control for the test above. Without it, an apcore that stopped
     // running preflight()/preview() altogether would satisfy every denial
@@ -858,6 +902,7 @@ async fn upstream_still_introspects_for_an_allowed_caller() {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn preview_meta_tool_withholds_predicted_changes_when_acl_denies() {
     let executor = destructive_module_executor_denying_all();
     let bridge = AsyncTaskBridge::new(Arc::new(executor));

@@ -7,13 +7,14 @@
 //! (bounds both the single-shot and streaming paths).
 
 use std::any::TypeId;
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use apcore::acl_provider::AclProvider;
 use apcore::builtin_steps::BuiltinPostValidationPolicy;
 use apcore::cancel::CancelToken;
+use apcore::capability::{AccessHint, CapabilityQuery};
 use apcore::context::{Context, Identity};
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::{validate_against_schema, Executor as ApcoreExecutor};
@@ -27,14 +28,24 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
+use tracing::{info_span, Instrument, Span};
 
 use crate::a2a::adapters::parts::PartConverter;
 use crate::a2a::artifacts::{link_fields, ArtifactLinkPolicy};
 use crate::a2a::types::Artifact;
 
-/// apcore's sentinel for an unauthenticated caller. Mirrors
-/// `apcore::sys_modules::DEFAULT_EXTERNAL_CALLER`, which is crate-private there.
+/// The protocol sentinel for an unauthenticated caller.
 const EXTERNAL_CALLER: &str = "@external";
+
+fn invocation_span(module_id: &str, ctx: &Context<Value>, operation: &'static str) -> Span {
+    info_span!(
+        target: "apcore_kit::a2a::invocation",
+        "a2a.invoke",
+        module_id,
+        trace_id = %ctx.trace_id,
+        operation,
+    )
+}
 
 /// Executes A2A tasks by delegating to an apcore [`ApcoreExecutor`].
 pub struct ApCoreAgentExecutor {
@@ -154,31 +165,34 @@ impl ApCoreAgentExecutor {
         Duration::from_secs(self.execution_timeout_secs)
     }
 
-    /// The ACL provider backing this executor, if one is configured.
+    /// List the skills this executor exposes for a card.
     ///
-    /// Returns the provider-only assembly installed on the executor.
-    pub fn acl(&self) -> Option<Arc<dyn AclProvider>> {
-        self.executor.acl_provider.as_ref().map(Arc::clone)
-    }
-
-    /// Whether this executor runs in Governed Assembly Mode.
-    pub(crate) fn is_governed(&self) -> bool {
-        self.executor.governed_config().is_some()
-    }
-
-    /// Whether a governed `Authorizer` assembly exposes this skill.
-    pub(crate) fn authorizer_skill_visible(
+    /// Uses Core's visibility contract for both governed and compatibility
+    /// assembly, so the card follows the same Authorizer or built-in gate that
+    /// protects the call path.
+    pub(crate) fn card_skills(
         &self,
-        skill_id: &str,
         identity: Option<&Identity>,
-        hide_approval_gated: bool,
-    ) -> bool {
+        public_card: bool,
+    ) -> HashSet<String> {
         let context = self.acl_context(identity.cloned());
-        let child = context.child(skill_id);
-        let Some(hint) = self.executor.callable_access_hint(skill_id, Some(&child)) else {
-            return false;
+        let mut query = CapabilityQuery {
+            limit: 100,
+            ..Default::default()
         };
-        !(hide_approval_gated && hint == apcore::capability::AccessHint::RequiresApproval)
+        let mut visible = HashSet::new();
+        loop {
+            let Ok(page) = self.executor.list_callable(Some(&context), query.clone()) else {
+                return HashSet::new();
+            };
+            visible.extend(page.items.into_iter().filter_map(|skill| {
+                (!public_card || skill.access_hint == AccessHint::Allowed).then_some(skill.module_id)
+            }));
+            let Some(cursor) = page.next_cursor else {
+                return visible;
+            };
+            query.cursor = Some(cursor);
+        }
     }
 
     /// Check current scoped access using the Core pipeline's silent discovery gate.
@@ -304,7 +318,9 @@ impl ApCoreAgentExecutor {
     ) -> Result<Value, ModuleError> {
         let ctx = self.build_context(identity, cancel_token.clone());
         let fut = self.executor.call(module_id, inputs, Some(&ctx), None);
-        self.bounded_call(&cancel_token, fut).await
+        self.bounded_call(&cancel_token, fut)
+            .instrument(invocation_span(module_id, &ctx, "call"))
+            .await
     }
 
     #[allow(clippy::result_large_err)] // preserves the Core error from the call
@@ -359,7 +375,10 @@ impl ApCoreAgentExecutor {
         let call = self
             .executor
             .call_with_trace(module_id, inputs, Some(&ctx), None, None);
-        let (output, trace) = self.bounded_call(&cancel_token, call).await?;
+        let (output, trace) = self
+            .bounded_call(&cancel_token, call)
+            .instrument(invocation_span(module_id, &ctx, "artifact"))
+            .await?;
         let mut artifact = self.part_converter.output_to_parts(&output, task_id);
         if let Some(data) = output.as_object() {
             if validated_output(&trace)
@@ -400,6 +419,7 @@ impl ApCoreAgentExecutor {
         let (tx, rx) = mpsc::channel::<Result<Value, ModuleError>>(17);
         let timeout_slot = tx.clone().try_reserve_owned().ok();
         let timeout = self.execution_timeout();
+        let span = invocation_span(&module_id, &ctx, "stream");
 
         tokio::spawn(async move {
             // A hard host-side timeout bounds the *entire* stream lifetime, in
@@ -429,7 +449,7 @@ impl ApCoreAgentExecutor {
                     }
                 }
             }
-        });
+        }.instrument(span));
 
         ReceiverStream::new(rx)
     }

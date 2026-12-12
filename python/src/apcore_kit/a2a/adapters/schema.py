@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from apcore_kit.toolkit import deep_resolve_refs
+from apcore_kit._schema_refs import deep_resolve_refs
 
 
 class SchemaConverter:
@@ -77,7 +77,7 @@ class SchemaConverter:
             return {"type": "object", "properties": {}}
 
         # Inline $refs if present. Delegate JSON $ref resolution to the shared
-        # apcore-toolkit resolver (RFC 6901 pointer walk, handles $defs /
+        # in-memory resolver (RFC 6901 pointer walk, handles $defs /
         # definitions / components, nested allOf/anyOf/oneOf/items, and is
         # depth-capped against circular refs) — same helper used by apcore-mcp
         # and apcore-cli. The schema itself is the resolution document because

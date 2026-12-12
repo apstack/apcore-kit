@@ -10,6 +10,7 @@ use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
+use apcore::{GovernedConfig, NoopAuditSink};
 use apcore_kit::a2a::{build_app, A2AClient, A2AClientError, APCoreA2AConfig, BackendSource};
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -44,9 +45,15 @@ fn echo_registry() -> Arc<Registry> {
 
 /// Spawn the A2A server on an ephemeral port and return its base URL.
 async fn spawn_server() -> String {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::authorizer::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(NoopAuditSink));
     let (router, _card) = build_app(
         BackendSource::Registry(echo_registry()),
-        APCoreA2AConfig::default(),
+        APCoreA2AConfig {
+            governance: Some(governance),
+            ..Default::default()
+        },
     )
     .await
     .expect("build app");

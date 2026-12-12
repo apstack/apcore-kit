@@ -1,16 +1,4 @@
-/**
- * Drive `id_map_from_config.json` — §9.1.1 `id_map.overrides` (#118 D-71).
- *
- * Every case discovers from a real directory with a real `apcore.yaml` and
- * reads the registered module IDs. Calling `loadIdMap` directly would prove the
- * loader works, which was never the question: the mechanism was implemented in
- * all three SDKs and the CONFIG KEY reached none of them.
- *
- * The driver uses `apcore-js/full`'s `Config`/`Registry`. Kit's own
- * `apcore-kit/config` `Config.resolvePath` takes a key, while Core discovery
- * passes a configured value, so the two are not interchangeable for this path;
- * the Kit-owned Core re-export is the public surface that honours §9.2 here.
- */
+/** Run configured and explicit ID-map overrides through Kit filesystem discovery. */
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,7 +8,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import yaml from 'js-yaml';
 
 import { fileURLToPath } from 'node:url';
-import { Config, Registry } from 'apcore-js/full';
+import { Config } from 'apcore-kit/config';
+import { createDiscoveryRegistry } from 'apcore-kit/toolkit';
 
 interface IdMapCase {
   readonly id: string;
@@ -65,7 +54,7 @@ function tree(
   fs.writeFileSync(
     path.join(leaf, 'mod.ts'),
     [
-      'export const Mod = {',
+      'export default {',
       "  inputSchema: { type: 'object' },",
       "  outputSchema: { type: 'object' },",
       "  description: 'Discoverable probe module.',",
@@ -121,13 +110,12 @@ describe('id_map_from_config.json', () => {
         process.env[name] = value;
       }
       const config = Config.load(path.join(root, 'apcore.yaml'));
-      const registry = new Registry({
+      const registry = await createDiscoveryRegistry(undefined, {
         config,
         idMapPath: testCase.input.explicit_argument
           ? path.join(root, 'explicit.yaml')
-          : null,
+          : undefined,
       });
-      await registry.discover();
       expect([...registry.moduleIds].sort()).toEqual([...testCase.expected.module_ids]);
     });
   }
@@ -150,8 +138,7 @@ describe('id_map_from_config.json', () => {
       const elsewhere = fs.mkdtempSync(path.join(root, 'other-'));
       process.chdir(elsewhere);
       const config = Config.load(path.join(root, 'apcore.yaml'));
-      const registry = new Registry({ config });
-      await registry.discover();
+      const registry = await createDiscoveryRegistry(undefined, { config });
       expect([...registry.moduleIds]).toEqual(['executor.renamed.mod']);
     } finally {
       process.chdir(cwd);

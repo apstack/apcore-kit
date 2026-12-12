@@ -2156,7 +2156,7 @@ resolve_acl_root() ──── path absent ──▶ attach nothing, return Non
               acl.audit.enabled ? acl.set_audit_logger(AuditLogger)
                               │
                               ▼
-                     executor.set_acl(acl)
+                     executor = Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), ...)
 ```
 
 The missing-path branch is a hard invariant, not a convenience: synthesizing an empty `default_effect: deny` ACL would deny every call in every project that lacks an `acl/` directory. Attachment is also skipped when the caller supplied its own executor without an explicit `acl=`, because an embedded host that built its own `Executor` owns its own governance.

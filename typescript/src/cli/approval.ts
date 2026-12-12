@@ -5,6 +5,8 @@
  */
 
 import * as readline from "node:readline";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createApprovalResult, type ApprovalRequest, type GovernedApprovalHandler } from "apcore-js";
 import type { ModuleDescriptor } from "./cli.js";
 import { getAnnotation } from "./annotations.js";
 import { ApprovalDeniedError, ApprovalTimeoutError } from "./errors.js";
@@ -23,6 +25,53 @@ function readTimeoutFromEnv(): number | undefined {
   const parsed = parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
   return parsed;
+}
+
+const invocationApproval = new AsyncLocalStorage<{
+  moduleId: string;
+  autoApprove: boolean;
+  timeout?: number;
+}>();
+
+export function withCliApproval<T>(
+  moduleId: string,
+  autoApprove: boolean,
+  timeout: number | undefined,
+  invoke: () => T,
+): T {
+  return invocationApproval.run({ moduleId, autoApprove, timeout }, invoke);
+}
+
+/** Immediate terminal decisions never issue resumable approval credentials. */
+export class GovernedCliApprovalHandler implements GovernedApprovalHandler {
+  async requestApproval(request: ApprovalRequest) {
+    const current = invocationApproval.getStore();
+    const chain = request.context.callChain;
+    const options = current?.moduleId === request.moduleId && request.callerId === null &&
+      chain.length === 1 && chain[0] === request.moduleId ? current : undefined;
+    try {
+      await checkApproval(
+        { moduleId: request.moduleId, annotations: request.annotations } as ModuleDescriptor,
+        options?.autoApprove ?? false,
+        options?.timeout,
+        true,
+      );
+      return createApprovalResult({ status: "approved" });
+    } catch (error) {
+      const status = error instanceof ApprovalTimeoutError ? "timeout" : "rejected";
+      const reason = error instanceof ApprovalDeniedError || error instanceof ApprovalTimeoutError
+        ? error.message : "CLI approval prompt failed";
+      return createApprovalResult({ status, reason });
+    }
+  }
+
+  async verifyApproval() {
+    return { valid: false, status: "rejected" as const };
+  }
+
+  async consumeApproval() {
+    return { consumed: false, status: "rejected" as const };
+  }
 }
 
 // ---------------------------------------------------------------------------

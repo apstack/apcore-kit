@@ -146,6 +146,11 @@ impl JWTAuthenticator {
         self.require_auth
     }
 
+    #[cfg(feature = "mcp-host")]
+    pub(crate) fn has_verification_key(&self) -> bool {
+        self.key.is_some()
+    }
+
     /// Require verified issuer, audience and scope claims and project delegated authority.
     pub fn with_delegated_claims(mut self, claims: DelegatedClaims) -> Self {
         self.delegated_claims = Some(claims);

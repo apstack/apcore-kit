@@ -77,20 +77,6 @@ def is_system_skill(skill_id: str) -> bool:
     return skill_id.startswith(SYSTEM_NAMESPACE)
 
 
-def executor_acl(executor: Any) -> Any | None:
-    """The apcore ACL backing ``executor``, if one is configured.
-
-    apcore-python exposes ``set_acl`` but no getter, so this reads the private
-    provider field. Returning ``None`` means "no ACL configured", which is the
-    common case and leaves every card unfiltered.
-    """
-    for attribute in ("_acl_provider",):
-        acl = getattr(executor, attribute, None)
-        if acl is not None and (hasattr(acl, "check") or hasattr(acl, "check_access")):
-            return acl
-    return None
-
-
 def _acl_context(identity: Any | None) -> Any | None:
     """An apcore ``Context`` carrying ``identity``, for conditional ACL rules.
 
@@ -109,23 +95,6 @@ def _acl_context(identity: Any | None) -> Any | None:
         return None
 
 
-def _decide(acl: Any, caller_id: str | None, skill_id: str, ctx: Any | None) -> tuple[bool, bool]:
-    """``(authorized, approval_required)`` for one skill, from apcore's ACL.
-
-    Reads ``check_access`` (apcore >= 0.28.0, PROTOCOL_SPEC §6.8.1), which
-    reports the two axes separately. The ``check`` fallback exists for an ACL
-    that predates the accessor: there ``approval`` did not exist as a rule
-    field, so ``False`` is not a guess but the only value such an ACL can mean —
-    and a boolean that already fails closed degrades this surface toward showing
-    less, never more.
-    """
-    check_access = getattr(acl, "check_access", None)
-    if check_access is None:
-        return bool(acl.check(caller_id, skill_id, ctx)), False
-    decision = check_access(caller_id, skill_id, ctx)
-    return decision.access == "allow", bool(decision.approval_required)
-
-
 def scoped_skill_callable(executor: Any, skill_id: str, identity: Any) -> bool:
     descriptor = getattr(executor, "get_callable_descriptor", None)
     if not callable(descriptor):
@@ -138,7 +107,9 @@ def scoped_skill_callable(executor: Any, skill_id: str, identity: Any) -> bool:
         return False
 
 
-def skill_access(executor: Any, skill_ids: list[str], identity: Any | None) -> dict[str, bool]:
+def skill_access(
+    executor: Any, skill_ids: list[str], identity: Any | None, *, public: bool = False
+) -> dict[str, bool]:
     """The skills the ACL permits ``identity`` to invoke, each mapped to whether
     invoking it needs a human first.
 
@@ -165,21 +136,31 @@ def skill_access(executor: Any, skill_ids: list[str], identity: Any | None) -> d
     """
     if getattr(identity, "scopes", None) is not None:
         return {skill_id: False for skill_id in skill_ids if scoped_skill_callable(executor, skill_id, identity)}
-    acl = executor_acl(executor)
-    if acl is None:
+    if not callable(getattr(executor, "list_callable", None)):
         return {skill_id: False for skill_id in skill_ids}
-    base = _acl_context(identity)
+    context = _acl_context(identity)
+    if context is None:
+        return {}
+    remaining = set(skill_ids)
     access: dict[str, bool] = {}
-    for skill_id in skill_ids:
-        ctx = base.child(skill_id) if base is not None else None
-        caller_id = getattr(ctx, "caller_id", None) if ctx is not None else None
-        try:
-            authorized, approval_required = _decide(acl, caller_id, skill_id, ctx)
-        except Exception:  # pragma: no cover - a broken ACL must not serve MORE
-            logger.warning("ACL check raised for skill %s; withholding it", skill_id)
-            continue
-        if authorized:
-            access[skill_id] = approval_required
+    seen: set[object] = set()
+    cursor = None
+    try:
+        while remaining:
+            page = executor.list_callable(context, limit=100, cursor=cursor)
+            for skill in page.items:
+                if skill.module_id in remaining:
+                    if not public or skill.access_hint == "allowed":
+                        access[skill.module_id] = skill.access_hint == "requires_approval"
+                    remaining.remove(skill.module_id)
+            if not page.items:
+                break
+            cursor = page.next_cursor
+            if cursor is None or cursor in seen:
+                break
+            seen.add(cursor)
+    except Exception:
+        return {}
     return access
 
 
@@ -215,7 +196,7 @@ def build_public_card(card: AgentCard, executor: Any, registry: Any) -> AgentCar
     # for these ids also keeps `system.*` out of the audit trail of a decision
     # whose answer cannot change the outcome.
     ids = [skill.id for skill in card.skills if not is_system_skill(skill.id)]
-    access = skill_access(executor, ids, identity=None)
+    access = skill_access(executor, ids, identity=None, public=True)
     # Both sources of an approval gate, unioned as PROTOCOL_SPEC §6.9 composes
     # them: the module's own annotation, and an ACL rule carrying
     # ``approval: required`` for this principal. Since apcore 0.28.0 the

@@ -13,27 +13,34 @@ export {
   StrategyNotFoundError,
   registerConfigErrorCodes,
 } from "./errors.js";
+export { ACLRuleError } from "./errors.js";
 
 export { Config } from "./config.js";
+export { Config as LegacyConfig } from "./legacy-config.js";
 export type { ConfigLoadOptions } from "./config.js";
 
 export { ACL, ACLAuthorizer } from "./acl.js";
 export type { ACLDecision, ACLEffect, ACLOptions, ACLRule, ACLVisibilityResult } from "./acl.js";
+export { AUDIT_EVENT_NAME } from "./acl-audit.js";
+export type { AuditEntry, AuditLogger } from "./acl-audit.js";
+export type { ACLConditionHandler, GovernanceProjection } from "./acl-handlers.js";
 
 export {
   PROTECTED_PEP_STEPS,
   buildStrategyFromConfig,
   compilePipelineConfig,
-  registerStepType,
-  registeredStepTypes,
-  unregisterStepType,
 } from "./pipeline.js";
 export type {
   PipelineCompileOptions,
   PipelineCompileResult,
   PipelineConfigInput,
-  StepFactory,
 } from "./pipeline.js";
+
+export { buildStrategyFromConfigAsync } from "./pipeline-steps.js";
+export { registerStepType, registeredStepTypes, unregisterStepType } from "./step-type-registry.js";
+export type { StepFactory } from "./step-type-registry.js";
 
 export { MiddlewareFactoryRegistry } from "./middleware-registry.js";
 export type { MiddlewareConfigEntry, MiddlewareFactory } from "./middleware-registry.js";
+
+export { compileExecutorSettings } from "./executor-settings.js";

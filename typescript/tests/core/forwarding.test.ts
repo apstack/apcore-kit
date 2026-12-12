@@ -4,12 +4,15 @@ import { describe, expect, it } from 'vitest';
 
 import * as kitCore from 'apcore-kit/core';
 import * as kitContextKeys from 'apcore-kit/core/context-keys';
+import * as kitPerception from 'apcore-kit/core/perception';
 import * as upstreamCore from 'apcore-js/core';
 import * as upstreamContextKeys from 'apcore-js/context-keys';
+import * as upstreamPerception from 'apcore-js/perception';
 
 const entries = [
   ['core', kitCore, upstreamCore],
   ['core/context-keys', kitContextKeys, upstreamContextKeys],
+  ['core/perception', kitPerception, upstreamPerception],
 ] as const;
 
 describe('core re-export', () => {

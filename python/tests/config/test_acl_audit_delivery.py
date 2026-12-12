@@ -55,7 +55,9 @@ def test_acl_audit_delivery(case_id: str, caplog: pytest.LogCaptureFixture) -> N
     path = _write(dict(inp["acl_file"]))
     caplog.clear()
 
-    with caplog.at_level(logging.DEBUG):
+    # Capture the ACL loader and audit channels even if a CLI test in this
+    # process changed the level of their parent ``apcore`` logger.
+    with caplog.at_level(logging.DEBUG), caplog.at_level(logging.DEBUG, logger="apcore"):
         if expected.get("loads") is False:
             with pytest.raises(ConfigError) as excinfo:
                 ACL.load(path, audit_logger=callback)

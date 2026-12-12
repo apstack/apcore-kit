@@ -13,7 +13,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { CircuitBreakerOpenError, Context } from 'apcore-js';
+import {
+  Context,
+} from 'apcore-js';
+import { CircuitBreakerOpenError } from '../../src/runtime/errors.js';
 import {
   CTX_CIRCUIT_STATE,
   CircuitBreakerMiddleware,

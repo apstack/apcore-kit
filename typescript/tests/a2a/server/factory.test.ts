@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Executor, Registry as CoreRegistry } from "apcore-js";
+import { AllowAllAuthorizer, Executor, ModuleError, Registry as CoreRegistry } from "apcore-js";
 import { Type } from "@sinclair/typebox";
 import request from "supertest";
 import { once } from "node:events";
@@ -39,6 +39,204 @@ const baseOpts = {
 };
 
 describe("A2AServerFactory", () => {
+  it.each([
+    ["fail_closed", "intent", "TASK_STATE_FAILED", "reservation_failed"],
+    ["fail_closed", "outcome", "TASK_STATE_FAILED", "post_commit_failed"],
+    ["fail_open", "outcome", "TASK_STATE_COMPLETED", "dropped_fail_open"],
+    ["fail_open", "intent", "TASK_STATE_COMPLETED", "dropped_fail_open"],
+    ["fail_closed", "outcome", "TASK_STATE_CANCELED", "post_commit_failed"],
+  ] as const)("persists audit data under %s when %s fails and the task ends %s", async (policy, phase, state, status) => {
+    const registry = new CoreRegistry();
+    registry.register("test.audit", {
+      description: "Audited task",
+      inputSchema: Type.Object({}),
+      outputSchema: Type.Object({ value: Type.String() }),
+      execute(_input, context) {
+        if (state === "TASK_STATE_CANCELED") context.cancelToken?.cancel();
+        return { value: "kept" };
+      },
+    });
+    const core = new Executor({
+      registry, governed: true, authorizer: new AllowAllAuthorizer(), auditFailurePolicy: policy,
+      auditSink: { record: (record) => ({ acknowledged: record.phase !== phase, recordId: record.auditId }) },
+    });
+    // Exercise both the ordinary call and the Core-backed stream fallback.
+    const executor = phase === "intent" ? { isGoverned: true, callAsync: core.callAsync.bind(core) } : core;
+    const { app } = await new A2AServerFactory().create(registry as unknown as Registry, executor, baseOpts);
+    const sent = await request(app).post("/").set("A2A-Version", "1.0").send({
+      jsonrpc: "2.0", id: 1, method: "SendMessage",
+      params: { message: {
+        messageId: "audit-send", role: "ROLE_USER", parts: [{ data: {} }],
+        metadata: { skillId: "test.audit", idempotency_key: "test-key" },
+      } },
+    });
+    const task = sent.body.result?.task;
+    expect(task?.status.state, JSON.stringify(sent.body)).toBe(state);
+    const loaded = await request(app).post("/").set("A2A-Version", "1.0").send({
+      jsonrpc: "2.0", id: 2, method: "GetTask", params: { id: task.id },
+    });
+    const done = state === "TASK_STATE_COMPLETED";
+    const metadataKey = done ? "audit_diagnostic" : "recovery";
+    const audit = loaded.body.result.metadata.apcore[metadataKey];
+    expect(task.metadata.apcore[metadataKey]).toEqual(audit);
+    expect(audit).toMatchObject({
+      audit_id: expect.any(String), attempt_id: expect.any(String), trace_id: expect.any(String),
+      audit_status: status, idempotency_key: "test-key", retryable: false,
+    });
+    if (done) {
+      expect(audit).toMatchObject({ execution_state: "executed", executed: true, module_outcome: "ok" });
+      expect(JSON.stringify(loaded.body.result.artifacts)).toContain("kept");
+    } else {
+      expect(audit.error_code).toBe(phase === "intent" ? "AUDIT_RESERVATION_FAILED" : "AUDIT_POST_COMMIT_FAILED");
+    }
+    if (state === "TASK_STATE_CANCELED") {
+      expect(audit).toMatchObject({ execution_state: "unknown", executed: null, module_outcome: "cancelled" });
+    }
+  });
+
+  it("carries structured audit data through an actual JSON-RPC error response", async () => {
+    const data = {
+      audit_id: "audit-1", attempt_id: "att-1", trace_id: "trace-1", idempotency_key: null,
+      execution_state: "executed", executed: true, audit_status: "post_commit_failed",
+      module_outcome: "ok", module_error_code: null, retryable: false,
+    };
+    class FailingStore extends InMemoryTaskStore {
+      override async load(): Promise<Task | undefined> {
+        throw new ModuleError("AUDIT_POST_COMMIT_FAILED", "private message", { ...data, credential: "private" });
+      }
+    }
+    const { app } = await new A2AServerFactory().create(makeRegistry(), makeExecutor(), {
+      ...baseOpts, taskStore: new FailingStore(),
+    });
+    const response = await request(app).post("/").set("A2A-Version", "1.0").send({
+      jsonrpc: "2.0", id: 3, method: "GetTask", params: { id: "test" },
+    });
+    expect(response.body.error).toEqual({
+      code: -32603, message: "Invocation audit failed", data: { ...data, error_code: "AUDIT_POST_COMMIT_FAILED" },
+    });
+
+    class FailingArtifactStore extends InMemoryTaskStore {
+      override async save(task: Task, context: ServerCallContext): Promise<void> {
+        if (task.artifacts?.length) {
+          throw new ModuleError("AUDIT_POST_COMMIT_FAILED", "private message", { ...data, credential: "private" });
+        }
+        return super.save(task, context);
+      }
+    }
+    const streaming = await new A2AServerFactory().create(makeRegistry(), makeExecutor(), {
+      ...baseOpts, taskStore: new FailingArtifactStore(),
+    });
+    const stream = await request(streaming.app).post("/").set("A2A-Version", "1.0").send({
+      jsonrpc: "2.0", id: 4, method: "SendStreamingMessage",
+      params: { message: {
+        messageId: "stream-rpc-error", role: "ROLE_USER", parts: [{ data: {} }], metadata: { skillId: "echo" },
+      } },
+    });
+    const errorLine = stream.text.match(/event: error\ndata: (.+)/)?.[1];
+    expect(errorLine, stream.text).toBeDefined();
+    const envelope = JSON.parse(errorLine!);
+    expect(envelope.id).toBe(4);
+    expect(envelope.error).toEqual(response.body.error);
+  });
+
+  it("waits for a client cancellation's audit outcome before returning the canceled task", async () => {
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => { notifyStarted = resolve; });
+    let notifyAudit!: () => void;
+    const auditStarted = new Promise<void>((resolve) => { notifyAudit = resolve; });
+    let releaseAudit!: () => void;
+    const auditReleased = new Promise<void>((resolve) => { releaseAudit = resolve; });
+    const registry = new CoreRegistry();
+    registry.register("test.cancel.audit", {
+      description: "Cancellable audited task",
+      inputSchema: Type.Object({}),
+      outputSchema: Type.Object({}),
+      async execute(_input, context) {
+        notifyStarted();
+        await new Promise<void>((resolve) => context.cancelToken?.signal.addEventListener("abort", () => resolve(), { once: true }));
+        context.cancelToken?.check();
+        return {};
+      },
+    });
+    const core = new Executor({
+      registry, governed: true, authorizer: new AllowAllAuthorizer(), auditSink: {
+        async record(record) {
+          if (record.phase === "intent") return { acknowledged: true, recordId: record.auditId };
+          notifyAudit();
+          await auditReleased;
+          return { acknowledged: false, recordId: record.auditId };
+        },
+      },
+    });
+    const { app } = await new A2AServerFactory().create(registry as unknown as Registry, {
+      isGoverned: true, callAsync: core.callAsync.bind(core),
+    }, { ...baseOpts, executionTimeout: 2 });
+    const rpc = (method: string, params: object) => request(app).post("/").set("A2A-Version", "1.0")
+      .send({ jsonrpc: "2.0", id: 10, method, params });
+    const sent = await rpc("SendMessage", {
+      configuration: { returnImmediately: true },
+      message: {
+        messageId: "audit-cancel", role: "ROLE_USER", parts: [{ data: {} }],
+        metadata: { skillId: "test.cancel.audit" },
+      },
+    });
+    const id = sent.body.result.task.id;
+    await started;
+    let returned = false;
+    const cancellation = rpc("CancelTask", { id }).then((response) => { returned = true; return response; });
+    try {
+      await auditStarted;
+      expect(returned).toBe(false);
+    } finally {
+      releaseAudit();
+    }
+    const canceled = (await cancellation).body.result;
+    const recovery = canceled.metadata.apcore.recovery;
+    expect(canceled.status.state).toBe("TASK_STATE_CANCELED");
+    expect(recovery).toMatchObject({
+      error_code: "AUDIT_POST_COMMIT_FAILED", audit_status: "post_commit_failed",
+      execution_state: "unknown", executed: null, module_outcome: "cancelled", retryable: false,
+    });
+    const loaded = (await rpc("GetTask", { id })).body.result;
+    expect(loaded.metadata.apcore.recovery).toEqual(recovery);
+  });
+
+  it.each(["unary", "stream"] as const)("retains audit recovery after a governed %s deadline", async (mode) => {
+    const registry = new CoreRegistry();
+    registry.register("test.timeout.audit", {
+      description: "Audited task that exceeds its deadline",
+      inputSchema: Type.Object({}),
+      outputSchema: Type.Object({}),
+      execute: () => new Promise(() => {}),
+    });
+    const core = new Executor({
+      registry, governed: true, authorizer: new AllowAllAuthorizer(), auditSink: {
+        async record(record) {
+          if (record.phase === "intent") return { acknowledged: true, recordId: record.auditId };
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          return { acknowledged: false, recordId: record.auditId };
+        },
+      },
+    });
+    const backend = mode === "stream" ? core : { isGoverned: true, callAsync: core.callAsync.bind(core) };
+    const { app } = await new A2AServerFactory().create(registry as unknown as Registry, backend, {
+      ...baseOpts, executionTimeout: 0.15,
+    });
+    const response = await request(app).post("/").set("A2A-Version", "1.0").send({
+      jsonrpc: "2.0", id: 1, method: "SendMessage",
+      params: { message: {
+        messageId: "audit-timeout", role: "ROLE_USER", parts: [{ data: {} }],
+        metadata: { skillId: "test.timeout.audit" },
+      } },
+    });
+    const task = response.body.result.task;
+    expect(task.status.state).toBe("TASK_STATE_FAILED");
+    expect(task.metadata.apcore.recovery).toMatchObject({
+      error_code: "AUDIT_POST_COMMIT_FAILED", module_error_code: "MODULE_TIMEOUT",
+      audit_status: "post_commit_failed", execution_state: "unknown", executed: null, retryable: false,
+    });
+  });
+
   describe("create", () => {
     it("returns Express app and AgentCard", async () => {
       const factory = new A2AServerFactory();

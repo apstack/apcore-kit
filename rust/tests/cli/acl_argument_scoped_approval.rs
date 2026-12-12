@@ -16,10 +16,13 @@
 // requirement — this test measures that rather than inferring it from the code
 // path. (apcore-cli-python shipped a handler that failed the equivalent check.)
 
-use apcore::acl::{ACLRule, ApprovalRequirement, ACL};
+use apcore_kit::config::{ACLAuthorizer, ACLRule, ApprovalRequirement, ACL};
 use apcore::module::Module;
-use apcore::{Config, Executor, ModuleAnnotations, Registry};
-use apcore_kit::cli::CliApprovalHandler;
+use apcore::{Executor, ModuleAnnotations, Registry};
+use apcore::approval::{
+    ApprovalBinding, ApprovalConsumeResult, ApprovalVerification, GovernedApprovalHandler,
+};
+use apcore::InMemoryGovernedApprovalHandler;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -68,20 +71,29 @@ impl Module for GitPush {
 }
 
 /// Executor holding `git.push`, an argument-scoped approval rule ahead of a
-/// broad allow, and the CLI's own approval handler.
+/// broad allow, and a governed approval handler.
 ///
-/// `auto_approve` selects the handler's disposition: `true` answers "approved",
-/// `false` falls through to the TTY prompt, which under `cargo test` has no
-/// terminal and therefore rejects. The rejecting variant is what makes these
-/// tests discriminating — a passing call proves nothing on its own, since a
-/// gate that never fired would also let the call through.
+/// `auto_approve` selects the in-memory handler's disposition. The rejecting
+/// variant is what makes these tests discriminating — a passing call proves
+/// nothing on its own, since a gate that never fired would also let the call
+/// through. The CLI binds `GovernedCliApprovalHandler` in production; these
+/// tests isolate the ACL-to-handler wiring from the interactive prompt.
 fn executor_with_argument_scoped_rule(auto_approve: bool) -> Executor {
+    let handler: Arc<dyn GovernedApprovalHandler> = if auto_approve {
+        Arc::new(InMemoryGovernedApprovalHandler::new("approved"))
+    } else {
+        Arc::new(InMemoryGovernedApprovalHandler::new("rejected"))
+    };
+    executor_with_argument_scoped_rule_and_handler(handler)
+}
+
+fn executor_with_argument_scoped_rule_and_handler(
+    handler: Arc<dyn GovernedApprovalHandler>,
+) -> Executor {
     let registry = Registry::new();
     registry
         .register_module("git.push", Box::new(GitPush))
         .expect("git.push registers");
-
-    let mut executor = Executor::new(Arc::new(registry), Config::default());
 
     // ACLRule deliberately implements no `Default` (apcore#108) and is
     // `#[non_exhaustive]` as of apcore 0.29.0 (api-surface-conventions.md
@@ -95,9 +107,11 @@ fn executor_with_argument_scoped_rule(auto_approve: bool) -> Executor {
     let broad = ACLRule::new(vec!["*".to_string()], vec!["*".to_string()], "allow");
 
     let acl = ACL::try_new(vec![narrow, broad], "deny", None).expect("ACL is well-formed");
-    executor.set_acl(acl);
-    executor.set_approval_handler(Box::new(CliApprovalHandler::new(auto_approve, 60)));
-    executor
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.approval_handler = Some(handler);
+    Executor::new_default(Arc::new(registry)).with_governed(governance)
 }
 
 #[tokio::test]
@@ -178,7 +192,7 @@ struct RecordingRefusingHandler {
 }
 
 #[async_trait::async_trait]
-impl apcore::ApprovalHandler for RecordingRefusingHandler {
+impl GovernedApprovalHandler for RecordingRefusingHandler {
     async fn request_approval(
         &self,
         request: &apcore::ApprovalRequest,
@@ -200,13 +214,32 @@ impl apcore::ApprovalHandler for RecordingRefusingHandler {
         Ok(result)
     }
 
-    async fn check_approval(
+    async fn verify_approval(
         &self,
-        _approval_id: &str,
-    ) -> Result<apcore::ApprovalResult, apcore::errors::ModuleError> {
-        let mut result = apcore::ApprovalResult::default();
-        result.status = "rejected".to_string();
-        Ok(result)
+        _credential: &str,
+        _binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalVerification, apcore::errors::ModuleError> {
+        Ok(ApprovalVerification {
+            valid: false,
+            status: "rejected".to_string(),
+            reason: None,
+            approval_correlation_id: None,
+        })
+    }
+
+    async fn consume_approval(
+        &self,
+        _credential: &str,
+        _binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalConsumeResult, apcore::errors::ModuleError> {
+        Ok(ApprovalConsumeResult {
+            consumed: false,
+            status: "rejected".to_string(),
+            reason: None,
+            approval_correlation_id: None,
+        })
     }
 }
 
@@ -216,10 +249,11 @@ async fn a_refusing_handler_is_consulted_only_for_the_acl_matched_call() {
     // reached the registered handler — both calls would succeed and `seen`
     // would stay empty, which no other assertion in this file would catch.
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut executor = executor_with_argument_scoped_rule(/*auto_approve*/ true);
-    executor.set_approval_handler(Box::new(RecordingRefusingHandler {
-        seen: Arc::clone(&seen),
-    }));
+    let executor = executor_with_argument_scoped_rule_and_handler(Arc::new(
+        RecordingRefusingHandler {
+            seen: Arc::clone(&seen),
+        },
+    ));
 
     let plain = executor
         .call("git.push", json!({"remote": "origin"}), None, None)

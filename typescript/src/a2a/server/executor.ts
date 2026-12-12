@@ -1,5 +1,6 @@
-import { v4 as uuidv4 } from "uuid";
-import { CancelToken, Context } from "apcore-js";
+import { randomUUID } from "node:crypto";
+import { CancelToken, Context, auditRecoveryToDetails } from "apcore-js";
+import type { AuditRecoveryPayload, PipelineTrace } from "apcore-js";
 import { Artifact, Part, Role, TaskState } from "@a2a-js/sdk";
 import type { Message, TaskStatus } from "@a2a-js/sdk";
 import { TaskNotCancelableError } from "@a2a-js/sdk/errors";
@@ -12,6 +13,7 @@ import {
 import { getAuthIdentity } from "../auth/storage.js";
 import {
   ErrorMapper,
+  auditErrorData,
   carriesCallerDetail,
   isGovernanceRefusal,
   sanitizeMessage,
@@ -79,7 +81,7 @@ function utcNow(): string {
 
 function textMessage(text: string): Message {
   return {
-    messageId: uuidv4(),
+    messageId: randomUUID(),
     contextId: "",
     taskId: "",
     role: Role.ROLE_AGENT,
@@ -97,6 +99,7 @@ function makeStatus(state: TaskState, message?: Message): TaskStatus {
 
 export interface ApCoreAgentExecutorOptions {
   executor: {
+    readonly isGoverned?: boolean;
     callAsync(
       moduleId: string,
       inputs?: Record<string, unknown> | null,
@@ -131,7 +134,20 @@ interface TaskExecution {
   readonly contextId: string;
   readonly token: CancelToken;
   readonly clientCancellation: AbortController;
+  settlement?: Promise<void>;
   terminal?: TerminalOutcome;
+}
+
+type ReadAuditDiagnostic = () => AuditRecoveryPayload | null;
+
+function terminalAudit(diagnostic: AuditRecoveryPayload | null, error?: unknown): Record<string, unknown> | undefined {
+  if (error !== undefined) {
+    const recovery = auditErrorData(error, diagnostic);
+    return recovery ? { apcore: { recovery } } : undefined;
+  }
+  return diagnostic?.auditStatus === "dropped_fail_open"
+    ? { apcore: { audit_diagnostic: auditRecoveryToDetails(diagnostic) } }
+    : undefined;
 }
 
 export class ApCoreAgentExecutor implements AgentExecutor {
@@ -257,6 +273,12 @@ export class ApCoreAgentExecutor implements AgentExecutor {
     // Only a client cancellation can preempt the host wait. Core may
     // signal its own token before reporting a typed timeout or cancellation.
     const clientSignal = task.clientCancellation.signal;
+    const governed = this.executor.isGoverned === true;
+    let diagnostic: ReadAuditDiagnostic = () => null;
+    let finishSettlement: (() => void) | undefined;
+    if (governed) {
+      task.settlement = new Promise<void>((resolve) => { finishSettlement = resolve; });
+    }
 
     try {
       const identity = getAuthIdentity();
@@ -264,16 +286,26 @@ export class ApCoreAgentExecutor implements AgentExecutor {
       const declaration = policy && identity === identityOf(context.context)
         ? captureArtifactDeclaration(this.registry, this.executor, skillId, identity)
         : null;
-      const apcoreCtx = Context.create<null>(identity, null, task.token, undefined, undefined, globalDeadline);
+      let apcoreCtx = Context.create<null>(identity, null, task.token, undefined, undefined, globalDeadline);
+      const key = context.userMessage?.metadata?.idempotency_key;
+      if (typeof key === "string") apcoreCtx = apcoreCtx.withIdempotencyKey(key);
+      if (governed) {
+        const capture = apcoreCtx.withAuditDiagnosticCapture();
+        apcoreCtx = capture.context;
+        diagnostic = capture.diagnostic;
+      }
       if (canStream && declaration === null) {
-        await this.executeStreaming(eventBus, task, skillId, inputObj, apcoreCtx);
+        await this.executeStreaming(eventBus, task, skillId, inputObj, apcoreCtx, diagnostic);
       } else {
-        const [output, trace] = declaration
-          ? await withTimeout(declaration.executor.callWithTrace(skillId, inputObj, apcoreCtx, {
+        const execution: Promise<readonly [Record<string, unknown>, PipelineTrace | undefined]> = declaration
+          ? declaration.executor.callWithTrace(skillId, inputObj, apcoreCtx, {
             strategy: declaration.strategy,
-          }), Math.max(0, deadline - performance.now()), clientSignal)
-          : await withTimeout(this.executor.callAsync(skillId, inputObj, apcoreCtx), this.executionTimeoutMs, clientSignal)
-            .then((result) => [result, undefined] as const);
+          })
+          : this.executor.callAsync(skillId, inputObj, apcoreCtx).then((result) => [result, undefined] as const);
+        // Core owns the governed deadline and audit settlement. A parallel host
+        // timeout would discard its recovery data while the outcome is recorded.
+        const [output, trace] = governed ? await execution
+          : await withTimeout(execution, Math.max(0, deadline - performance.now()), clientSignal);
 
         const isActive = () => !clientSignal.aborted && !task.token.signal.aborted && performance.now() < deadline;
         let links: Part[] = [];
@@ -288,7 +320,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
         }
         if (clientSignal.aborted) return;
         if (task.token.signal.aborted) {
-          this.publishOutcome(task, eventBus, "working", "canceled", "Execution cancelled");
+          this.publishOutcome(task, eventBus, "working", "canceled", "Execution cancelled", terminalAudit(diagnostic()));
           return;
         }
 
@@ -302,18 +334,20 @@ export class ApCoreAgentExecutor implements AgentExecutor {
           lastChunk: true,
           metadata: undefined,
         }));
-        this.publishOutcome(task, eventBus, "working", "completed");
+        this.publishOutcome(task, eventBus, "working", "completed", undefined, terminalAudit(diagnostic()));
       }
     } catch (e: unknown) {
       if (task.terminal !== undefined) return;
       const code = (e as { code?: string } | null)?.code;
+      const captured = diagnostic();
+      const audit = terminalAudit(captured, e);
       if (e instanceof TimeoutError || code === "MODULE_TIMEOUT") {
-        this.publishOutcome(task, eventBus, "working", "failed", "Execution timed out");
+        this.publishOutcome(task, eventBus, "working", "failed", "Execution timed out", audit);
         task.token.cancel();
         return;
       }
-      if (code === "EXECUTION_CANCELLED" || task.token.signal.aborted) {
-        this.publishOutcome(task, eventBus, "working", "canceled", "Execution cancelled");
+      if (code === "EXECUTION_CANCELLED" || task.token.signal.aborted || captured?.moduleOutcome === "cancelled") {
+        this.publishOutcome(task, eventBus, "working", "canceled", "Execution cancelled", audit);
         return;
       }
       if (code === "APPROVAL_PENDING") {
@@ -321,13 +355,16 @@ export class ApCoreAgentExecutor implements AgentExecutor {
         return;
       }
       if (isGovernanceRefusal(code)) {
-        this.publishOutcome(task, eventBus, "working", "rejected", failureText(e, this.errorMapper));
+        this.publishOutcome(task, eventBus, "working", "rejected", failureText(e, this.errorMapper), audit);
         return;
       }
-      if (code !== "POLICY_EVALUATION_ERROR") {
+      if (audit === undefined && code !== "POLICY_EVALUATION_ERROR") {
         console.error(`Execution failed for task ${taskId} skill ${skillId}:`, e);
       }
-      this.publishOutcome(task, eventBus, "working", "failed", failureText(e, this.errorMapper));
+      this.publishOutcome(task, eventBus, "working", "failed", failureText(e, this.errorMapper), audit);
+    } finally {
+      task.settlement = undefined;
+      finishSettlement?.();
     }
   }
 
@@ -341,6 +378,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
     moduleId: string,
     inputs: Record<string, unknown>,
     apcoreCtx: Context<unknown>,
+    diagnostic: ReadAuditDiagnostic,
   ): Promise<void> {
     const { taskId, contextId } = task;
     const clientSignal = task.clientCancellation.signal;
@@ -354,18 +392,18 @@ export class ApCoreAgentExecutor implements AgentExecutor {
     ).stream;
     const iterator = streamFn.call(this.executor, moduleId, inputs, apcoreCtx)[Symbol.asyncIterator]();
 
-    // The host uses a monotonic total budget even if the producer ignores
-    // apcore's cooperative deadline.
+    // Legacy streams use the host budget. Governed streams settle through Core.
     const deadline = performance.now() + this.executionTimeoutMs;
     let exhausted = false;
     try {
       for (;;) {
         if (clientSignal.aborted) return;
         const remaining = deadline - performance.now();
-        if (remaining <= 0) throw new TimeoutError();
-        const next = await withTimeout(iterator.next(), remaining, clientSignal);
+        const governed = task.settlement !== undefined;
+        if (!governed && remaining <= 0) throw new TimeoutError();
+        const next = governed ? await iterator.next() : await withTimeout(iterator.next(), remaining, clientSignal);
         if (clientSignal.aborted) return;
-        if (task.token.signal.aborted) {
+        if (task.token.signal.aborted && task.settlement === undefined) {
           this.publishOutcome(task, eventBus, "working", "canceled", "Execution cancelled");
           return;
         }
@@ -373,6 +411,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
           exhausted = true;
           break;
         }
+        if (task.token.signal.aborted) continue;
         const artifact = this.partConverter.outputToParts(next.value, taskId);
         eventBus.publish(AgentEvent.artifactUpdate({
           taskId,
@@ -393,6 +432,10 @@ export class ApCoreAgentExecutor implements AgentExecutor {
       }
     }
 
+    if (task.token.signal.aborted) {
+      this.publishOutcome(task, eventBus, "working", "canceled", "Execution cancelled", terminalAudit(diagnostic()));
+      return;
+    }
     eventBus.publish(AgentEvent.artifactUpdate({
       taskId,
       contextId,
@@ -401,7 +444,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
       lastChunk: true,
       metadata: undefined,
     }));
-    this.publishOutcome(task, eventBus, "working", "completed");
+    this.publishOutcome(task, eventBus, "working", "completed", undefined, terminalAudit(diagnostic()));
   }
 
   async cancelTask(taskId: string, eventBus: ExecutionEventBus): Promise<void> {
@@ -413,6 +456,11 @@ export class ApCoreAgentExecutor implements AgentExecutor {
         return;
       }
       if (task.terminal !== undefined) throw new TaskNotCancelableError(`Task not cancelable: ${taskId}`);
+      if (task.settlement) {
+        task.token.cancel();
+        await task.settlement;
+        return;
+      }
       this.publishOutcome(task, eventBus, "working", "canceled", "Canceled by client");
       task.clientCancellation.abort();
       task.token.cancel();
@@ -428,6 +476,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
     previous: "submitted" | "working",
     outcome: TaskOutcome,
     message?: string,
+    metadata?: Record<string, unknown>,
   ): void {
     if (task.terminal !== undefined) return;
     if (outcome !== "input-required") task.terminal = outcome;
@@ -435,7 +484,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
       taskId: task.taskId,
       contextId: task.contextId,
       status: makeStatus(OUTCOME_STATES[outcome], message === undefined ? undefined : textMessage(message)),
-      metadata: undefined,
+      metadata,
     }));
     this.notify(previous, outcome);
   }

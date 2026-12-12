@@ -14,12 +14,12 @@
 //! - The Kit config env decoder is out of scope (see `conformance/config`), so
 //!   the fixture's `env` block is applied at the merged-config tier.
 
+use apcore_kit::toolkit::Discoverer;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use apcore::registry::Discoverer;
 use apcore_kit::config::Config;
 use apcore_kit::toolkit::{DefaultDiscoverer, DiscoveredFile};
 

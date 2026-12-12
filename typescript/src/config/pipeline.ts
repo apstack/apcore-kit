@@ -12,12 +12,18 @@ import {
   buildStandardStrategy,
   buildTestingStrategy,
   ExecutionStrategy,
+  gateWeakeningError,
+  gateWeakeningFields,
+  governanceGateOf,
   MiddlewareManager,
   Registry,
   type StandardStrategyDeps,
   type Step,
 } from "apcore-js";
 import { PipelineConfigurationError, StrategyNotFoundError } from "./errors.js";
+import { compileExecutorSettings } from "./executor-settings.js";
+import { ConfiguredStep, normalizeStepDefinition, resolveConfigurableStepField, validatePipelineLimits, type PipelineStrategyDeps } from "./pipeline-steps.js";
+import { findStepType, type StepFactory } from "./step-type-registry.js";
 
 export const PROTECTED_PEP_STEPS: ReadonlySet<string> = new Set([
   "context_creation",
@@ -30,8 +36,6 @@ export const PROTECTED_PEP_STEPS: ReadonlySet<string> = new Set([
   "output_validation",
 ]);
 
-export type StepFactory = (config: Record<string, unknown>) => Step;
-
 const BUILTIN_STRATEGIES: Record<string, (deps: StandardStrategyDeps) => ExecutionStrategy> = {
   standard: (deps) => buildStandardStrategy(deps),
   internal: (deps) => buildInternalStrategy(deps),
@@ -39,23 +43,6 @@ const BUILTIN_STRATEGIES: Record<string, (deps: StandardStrategyDeps) => Executi
   performance: (deps) => buildPerformanceStrategy(deps),
   minimal: (deps) => buildMinimalStrategy(deps),
 };
-
-const stepTypeRegistry = new Map<string, StepFactory>();
-
-export function registerStepType(name: string, factory: StepFactory): void {
-  if (!name || typeof name !== "string") {
-    throw new PipelineConfigurationError("Step type name must be a non-empty string");
-  }
-  stepTypeRegistry.set(name, factory);
-}
-
-export function unregisterStepType(name: string): boolean {
-  return stepTypeRegistry.delete(name);
-}
-
-export function registeredStepTypes(): readonly string[] {
-  return Object.freeze([...stepTypeRegistry.keys()].sort());
-}
 
 export interface PipelineConfigInput {
   strategy?: string;
@@ -75,7 +62,7 @@ export interface PipelineCompileOptions {
   governed?: boolean;
   prebuiltExecutorPresent?: boolean;
   stepFactories?: Readonly<Record<string, StepFactory>>;
-  strategyDeps?: Partial<StandardStrategyDeps>;
+  strategyDeps?: Partial<PipelineStrategyDeps>;
 }
 
 export interface PipelineCompileResult {
@@ -87,12 +74,14 @@ export interface PipelineCompileResult {
 function instantiateCustomStep(
   entry: Record<string, unknown>,
   extraFactories?: Readonly<Record<string, StepFactory>>,
+  index = 0,
 ): Step {
-  const stepType = entry.type;
+  const definition = normalizeStepDefinition(entry, index);
+  const stepType = definition.type;
   if (typeof stepType !== "string" || !stepType) {
     throw new PipelineConfigurationError("Custom pipeline step entry requires a non-empty string 'type'");
   }
-  const factory = extraFactories?.[stepType] ?? stepTypeRegistry.get(stepType);
+  const factory = (extraFactories && Object.hasOwn(extraFactories, stepType) ? extraFactories[stepType] : undefined) ?? findStepType(stepType);
   if (!factory) {
     throw new PipelineConfigurationError(`Unknown custom pipeline step type: '${stepType}'`);
   }
@@ -100,7 +89,7 @@ function instantiateCustomStep(
     entry.config && typeof entry.config === "object" && !Array.isArray(entry.config)
       ? (entry.config as Record<string, unknown>)
       : {};
-  return factory({ ...cfg });
+  return new ConfiguredStep(factory({ ...cfg }), definition);
 }
 
 export function compilePipelineConfig(
@@ -109,22 +98,15 @@ export function compilePipelineConfig(
 ): PipelineCompileResult {
   const governed = options.governed ?? true;
   const prebuiltPrecedence = options.prebuiltExecutorPresent ?? false;
+  const config = options.strategyDeps?.config ?? null;
   const deps: StandardStrategyDeps = {
     registry: options.strategyDeps?.registry ?? new Registry(),
-    config:
-      options.strategyDeps?.config ??
-      ({ get: () => undefined } as unknown as StandardStrategyDeps["config"]),
+    settings: options.strategyDeps?.settings ?? (config === null ? null : compileExecutorSettings(config)),
     acl: options.strategyDeps?.acl ?? null,
     approvalHandler: options.strategyDeps?.approvalHandler ?? null,
     middlewareManager: options.strategyDeps?.middlewareManager ?? new MiddlewareManager(),
-    ...(options.strategyDeps?.toggleState !== undefined
-      ? { toggleState: options.strategyDeps.toggleState }
-      : {}),
     ...(options.strategyDeps?.policy !== undefined
       ? { policy: options.strategyDeps.policy }
-      : {}),
-    ...(options.strategyDeps?.eventEmitter !== undefined
-      ? { eventEmitter: options.strategyDeps.eventEmitter }
       : {}),
   };
 
@@ -143,7 +125,7 @@ export function compilePipelineConfig(
   if (typeof strategyName !== "string" || !strategyName) {
     throw new PipelineConfigurationError("pipeline.strategy must be a non-empty string");
   }
-  const builder = BUILTIN_STRATEGIES[strategyName];
+  const builder = Object.hasOwn(BUILTIN_STRATEGIES, strategyName) ? BUILTIN_STRATEGIES[strategyName] : undefined;
   if (!builder) {
     throw new StrategyNotFoundError(strategyName, Object.keys(BUILTIN_STRATEGIES).sort());
   }
@@ -187,44 +169,29 @@ export function compilePipelineConfig(
           `Cannot replace protected PEP step '${entry.target}' in Governed Assembly Mode`,
         );
       }
-      const stepObj = instantiateCustomStep(entry as unknown as Record<string, unknown>, options.stepFactories);
-      strategy.replace(entry.target, stepObj);
+      const { target, ...definition } = entry;
+      const stepObj = instantiateCustomStep(definition, options.stepFactories);
+      strategy.replace(target, stepObj);
     }
   }
 
-  const PIPELINE_STEP_ALLOWED_KEYS = new Set([
-    "name",
-    "type",
-    "handler",
-    "before",
-    "after",
-    "match_modules",
-    "ignore_errors",
-    "pure",
-    "timeout_ms",
-    "config",
-  ]);
   const rawRecord = pipelineConfig as unknown as Record<string, unknown>;
+  const entries = [...(Array.isArray(pipelineConfig.steps) ? pipelineConfig.steps : []),
+    ...(Array.isArray(pipelineConfig.insert) ? pipelineConfig.insert : [])];
+  const validEntries = entries.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry));
+  validatePipelineLimits(pipelineConfig, validEntries.map(normalizeStepDefinition), config);
   for (const sectionKey of ["insert", "steps"] as const) {
     const rawList = rawRecord[sectionKey];
     if (rawList === undefined) continue;
     if (!Array.isArray(rawList)) {
       throw new PipelineConfigurationError(`pipeline.${sectionKey} must be an array of step definitions`);
     }
-    for (const entry of rawList) {
+    for (const [index, entry] of rawList.entries()) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
         throw new PipelineConfigurationError(`Each pipeline.${sectionKey} entry must be an object`);
       }
       const entryObj = entry as Record<string, unknown>;
       if (sectionKey === "steps") {
-        const unknownKeys = Object.keys(entryObj)
-          .filter((k) => !PIPELINE_STEP_ALLOWED_KEYS.has(k))
-          .sort();
-        if (unknownKeys.length > 0) {
-          throw new PipelineConfigurationError(
-            `Unknown key(s) in pipeline.steps entry: ${unknownKeys.join(", ")}`,
-          );
-        }
         const hasBefore = entryObj.before !== undefined;
         const hasAfter = entryObj.after !== undefined;
         if (hasBefore === hasAfter) {
@@ -235,7 +202,7 @@ export function compilePipelineConfig(
       } else if (entryObj.before !== undefined && entryObj.after !== undefined) {
         throw new PipelineConfigurationError("pipeline.insert entry cannot specify both 'before' and 'after'");
       }
-      const stepObj = instantiateCustomStep(entryObj, options.stepFactories);
+      const stepObj = instantiateCustomStep(entryObj, options.stepFactories, index);
       if (entryObj.before !== undefined) {
         strategy.insertBefore(String(entryObj.before), stepObj);
       } else if (entryObj.after !== undefined) {
@@ -248,13 +215,6 @@ export function compilePipelineConfig(
     }
   }
 
-  const CONFIGURABLE_STEP_FIELDS = new Set(["match_modules", "ignore_errors", "pure", "timeout_ms"]);
-  const FIELD_TO_PROP: Record<string, string> = {
-    match_modules: "matchModules",
-    ignore_errors: "ignoreErrors",
-    pure: "pure",
-    timeout_ms: "timeoutMs",
-  };
   if (rawRecord.configure !== undefined) {
     const cfgMap = rawRecord.configure;
     if (!cfgMap || typeof cfgMap !== "object" || Array.isArray(cfgMap)) {
@@ -273,26 +233,28 @@ export function compilePipelineConfig(
       }
       const fieldObj = fields as Record<string, unknown>;
       const unknownFields = Object.keys(fieldObj)
-        .filter((k) => !CONFIGURABLE_STEP_FIELDS.has(k))
+        .filter((k) => resolveConfigurableStepField(k) === undefined)
         .sort();
       if (unknownFields.length > 0) {
         throw new PipelineConfigurationError(
           `Unknown configurable field(s) for step '${stepName}': ${unknownFields.join(", ")}`,
         );
       }
-      if (governed && PROTECTED_PEP_STEPS.has(stepName)) {
-        if (fieldObj.ignore_errors === true || "match_modules" in fieldObj) {
-          throw new PipelineConfigurationError(
-            `Cannot weaken protected PEP step '${stepName}' in Governed Assembly Mode`,
-          );
-        }
+      const requested = Object.fromEntries(
+        Object.entries(fieldObj).map(([key, value]) => [resolveConfigurableStepField(key)!, value]),
+      );
+      const gate = governanceGateOf(stepObj);
+      if (gate !== null) {
+        const weakening = gateWeakeningFields(requested, gate);
+        if (weakening.length > 0) throw gateWeakeningError(stepName, weakening);
       }
-      const mutableStep = stepObj as unknown as Record<string, unknown>;
-      for (const [fieldKey, fieldVal] of Object.entries(fieldObj)) {
-        const prop = FIELD_TO_PROP[fieldKey]!;
-        mutableStep[prop] = fieldVal;
-        mutableStep[fieldKey] = fieldVal;
+      if (governed && PROTECTED_PEP_STEPS.has(stepName)
+        && (requested.ignoreErrors === true || requested.matchModules != null)) {
+        throw new PipelineConfigurationError(
+          `Cannot weaken protected PEP step '${stepName}' in Governed Assembly Mode`,
+        );
       }
+      Object.assign(stepObj, requested);
     }
   }
 

@@ -13,12 +13,9 @@ import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import yaml from 'js-yaml';
 
-import { ACL } from "apcore-js/full";
-import { ConfigError, type AuditEntry } from "apcore-js";
+import { ACL, AUDIT_EVENT_NAME, type AuditEntry } from "apcore-kit/config";
+import { ConfigError } from '../../src/config/errors.js';
 import { fixturePath } from "./fixtures.js";
-
-/** §6.3.2's default sink logs under this wire event name (PROTOCOL_SPEC §6.3.2). */
-const AUDIT_EVENT_NAME = "apcore.acl.audit";
 
 interface AuditCase {
   readonly id: string;

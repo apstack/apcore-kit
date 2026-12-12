@@ -19,7 +19,8 @@ from apcore_kit.config.acl import (
     _validate_pattern_array,
 )
 from apcore_kit.config.config import Config
-from apcore.errors import ACLRuleError, ConfigError, ConfigNotFoundError
+from apcore_kit.config.errors import ConfigError, ConfigNotFoundError
+from apcore_kit.config.errors import ACLRuleError
 
 # Keep the ACL diagnostics on the same logger for file-backed and in-memory use.
 _logger = logging.getLogger("apcore.acl")

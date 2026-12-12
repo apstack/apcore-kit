@@ -9,15 +9,15 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use apcore::acl::ACL;
-use apcore::config::Config;
+use apcore_kit::config::{ACLAuthorizer, Config, ACL};
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::Executor;
+use apcore::governed::GovernedConfig;
 use apcore::module::Module;
 use apcore::registry::{ModuleDescriptor, Registry};
-use apcore::APCore;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -129,9 +129,9 @@ fn materialise_fs(dir: &Path, fs: &Value, acl_policy: &Value, id: &str) {
 
 /// Register both a policy-allowed and a policy-denied module, then report
 /// whether enforcement is actually active on this client.
-async fn observe_enforcement(client: &APCore) -> bool {
-    register_echo(client.registry(), "greet");
-    register_echo(client.registry(), "db.write");
+async fn observe_enforcement(client: &Executor) -> bool {
+    register_echo(&client.registry, "greet");
+    register_echo(&client.registry, "db.write");
 
     // `greet` is allowed to @external by the fixture policy; `db.write` is not.
     let allowed = client.call("greet", json!({}), None, None).await;
@@ -147,6 +147,13 @@ async fn observe_enforcement(client: &APCore) -> bool {
              Neither 'ACL enforced' nor 'no ACL' matches this outcome."
         ),
     }
+}
+
+fn governed_executor(registry: Arc<Registry>, acl: ACL) -> Executor {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
+    Executor::new_default(registry).with_governed(governance)
 }
 
 #[tokio::test]
@@ -177,7 +184,9 @@ async fn conformance_acl_root_discovery() {
         );
         materialise_fs(tmp.path(), &tc["fs"], &acl_policy, id);
 
-        let config = Config::load(&config_path).expect("config loads");
+        let loaded = Config::load_from_path(Some(&config_path), Some(&HashMap::new()));
+        let config_valid = loaded.is_ok();
+        let config = loaded.expect("config loads");
         let caller_supplied_executor = tc["caller_supplied_executor"].as_bool().unwrap_or(false);
 
         let expected = tc["expected"]
@@ -190,7 +199,7 @@ async fn conformance_acl_root_discovery() {
                     let resolved = config
                         .get("acl.root")
                         .unwrap_or_else(|| panic!("[{id}] acl.root resolved to None"));
-                    assert_eq!(&resolved, want, "[{id}] resolved_acl_root");
+                    assert_eq!(resolved, want, "[{id}] resolved_acl_root");
                     assert_eq!(
                         want.as_str(),
                         Some(default_acl_root),
@@ -199,10 +208,9 @@ async fn conformance_acl_root_discovery() {
                 }
                 "config_valid" => {
                     assert_eq!(
-                        config.validate().is_ok(),
+                        config_valid,
                         want.as_bool().expect("config_valid is a bool"),
-                        "[{id}] config_valid: {:?}",
-                        config.validate()
+                        "[{id}] config_valid"
                     );
                 }
                 "acl_attached" => {
@@ -213,9 +221,7 @@ async fn conformance_acl_root_discovery() {
                         // `ACL::discover` alone would still find the file — that
                         // is exactly what must NOT be attached.
                         let registry = std::sync::Arc::new(Registry::new());
-                        let executor = Executor::new(registry, std::sync::Arc::new(config.clone()));
-                        let client =
-                            APCore::with_options(None, Some(executor), Some(config.clone()), None);
+                        let client = Executor::new_default(registry);
                         assert_eq!(
                             observe_enforcement(&client).await,
                             want_attached,
@@ -234,12 +240,15 @@ async fn conformance_acl_root_discovery() {
                 }
                 "enforcement" => {
                     let want_enforced = want.as_bool().expect("enforcement is a bool");
-                    let client = if caller_supplied_executor {
-                        let registry = std::sync::Arc::new(Registry::new());
-                        let executor = Executor::new(registry, std::sync::Arc::new(config.clone()));
-                        APCore::with_options(None, Some(executor), Some(config.clone()), None)
+                    let discovered = if caller_supplied_executor {
+                        None
                     } else {
-                        APCore::from_path(&config_path).expect("client from config")
+                        ACL::discover(&config).expect("discover ACL")
+                    };
+                    let registry = Arc::new(Registry::new());
+                    let client = match discovered {
+                        Some(acl) => governed_executor(registry, acl),
+                        None => Executor::new_default(registry),
                     };
                     assert_eq!(
                         observe_enforcement(&client).await,

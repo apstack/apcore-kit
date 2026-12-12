@@ -77,12 +77,12 @@ def _extract_output(result: dict) -> dict:
 @pytest.fixture(scope="module")
 def app():
     """Build a full A2A Starlette app with all 5 example modules + explorer."""
-    from apcore import BindingLoader, Executor, Registry
+    from apcore import Executor
+    from apcore_kit.toolkit import BindingLoader, create_discovery_registry
 
     from apcore_kit.a2a._serve import async_serve
 
-    registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
-    registry.discover()
+    registry = create_discovery_registry([EXTENSIONS_DIR])
     loader = BindingLoader()
     loader.load_binding_dir(str(BINDING_DIR), registry)
 
@@ -388,12 +388,12 @@ class TestHealthEndpoint:
 class TestExplorerCustomPrefix:
     @pytest.fixture()
     def custom_app(self):
-        from apcore import Executor, Registry
+        from apcore import Executor
 
         from apcore_kit.a2a._serve import async_serve
+        from apcore_kit.toolkit import create_discovery_registry
 
-        registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
-        registry.discover()
+        registry = create_discovery_registry([EXTENSIONS_DIR])
         executor = Executor(registry)
         return asyncio.run(async_serve(executor, explorer=True, explorer_prefix="/dev"))
 
@@ -419,12 +419,12 @@ class TestExplorerCustomPrefix:
 class TestExplorerDisabledByDefault:
     @pytest.fixture()
     def no_explorer_app(self):
-        from apcore import Executor, Registry
+        from apcore import Executor
 
         from apcore_kit.a2a._serve import async_serve
+        from apcore_kit.toolkit import create_discovery_registry
 
-        registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
-        registry.discover()
+        registry = create_discovery_registry([EXTENSIONS_DIR])
         executor = Executor(registry)
         return asyncio.run(async_serve(executor, explorer=False))
 

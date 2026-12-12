@@ -23,12 +23,14 @@ from typing import Any
 import click
 
 import apcore_kit.cli.cli as _cli_module
-from apcore_kit.cli.acl_loader import cli_context, enforce_acl_for_unguarded_path
+from apcore_kit.cli.acl_loader import cli_context, enforce_acl_for_unguarded_path, get_cli_acl
 from apcore_kit.cli.cli import (
     _assert_valid_module_id,
     _check_sandbox_options,
     _first_failed_exit_code,
+    _invocation_context,
     _read_module_input,
+    _run_stream,
     _run_strict_stream,
     _strict_stream_opener,
     collect_input,
@@ -306,6 +308,7 @@ def register_exec_command(
     registry: Any,
     executor: Any,
     *,
+    host_config: bool = True,
     print_result: bool = True,
     on_result: Callable[[Any, str], None] | None = None,
     on_error: Callable[[Any], None] | None = None,
@@ -321,8 +324,10 @@ def register_exec_command(
     command does not derive options from the module's input schema — inputs
     are passed as a JSON object via ``--input``.
     """
-    from apcore_kit.cli.approval import check_approval
-    from apcore_kit.cli.module_errors import InvalidCliInputError, handle_module_error, resolve_exit_code
+    from apcore_kit.cli.approval import check_approval, has_matching_sandbox_acl, invocation_approval
+    from apcore_kit.cli.module_errors import (
+        InvalidCliInputError, emit_audit_diagnostic, handle_module_error, resolve_exit_code,
+    )
 
     @apcli_group.command("exec")
     @click.argument("module_id")
@@ -388,6 +393,7 @@ def register_exec_command(
         from apcore_kit.cli.security.sandbox import ModuleNotFoundError, Sandbox
 
         merged: dict[str, Any] = {}
+        context = None
         audit_start = time.monotonic()
         try:
             strict_opener = _strict_stream_opener(
@@ -401,7 +407,7 @@ def register_exec_command(
                 raise ModuleNotFoundError(f"Module '{module_id}' not found.")
 
             if stdin_input == "-":
-                merged = _read_module_input("-", {}, large_input, max_input_bytes)
+                merged = _read_module_input("-", {}, large_input, max_input_bytes, host_config=host_config)
             elif stdin_input is not None:
                 try:
                     parsed = json.loads(stdin_input)
@@ -422,17 +428,20 @@ def register_exec_command(
             # parent, before the spawn — and its `approval: required` is
             # unioned with the annotation below.
             acl_approval = False
+            governed = getattr(executor, "is_governed", None) is True
             if sandbox:
+                if not host_config:
+                    raise InvalidCliInputError("--sandbox requires CLI host assembly")
+                if governed and not has_matching_sandbox_acl(executor, get_cli_acl()):
+                    raise InvalidCliInputError("--sandbox requires a CLI-owned governed Executor")
                 acl_approval = enforce_acl_for_unguarded_path(module_id, cli_context(), arguments=merged)
-
-            # D11-012: pass approval_timeout through unchanged; check_approval
-            # internally resolves explicit arg > APCORE_CLI_APPROVAL_TIMEOUT env > 60s.
-            check_approval(
-                module_def,
-                auto_approve=auto_approve,
-                timeout=approval_timeout,
-                acl_requires_approval=acl_approval,
-            )
+            if sandbox or not governed:
+                check_approval(
+                    module_def,
+                    auto_approve=auto_approve,
+                    timeout=approval_timeout,
+                    acl_requires_approval=acl_approval,
+                )
 
             if dry_run:
                 # D11-013: defensive guard mirroring TS discovery.ts:334. Some
@@ -448,42 +457,56 @@ def register_exec_command(
                 format_preflight_result(preflight, output_format)
                 return
 
-            if strict_opener is not None:
-                result = _run_strict_stream(strict_opener, module_id, merged, print_result=print_result)
-            elif (trace or strategy) and hasattr(executor, "call_with_trace"):
-                warn_if_acl_bypassed(strategy)
-                acl_context = cli_context()
-                if acl_context is not None:
-                    result, _trace_data = executor.call_with_trace(
-                        module_id,
-                        merged,
-                        acl_context,
-                        strategy=strategy,
-                    )
+            context = _invocation_context(executor, sandbox=sandbox)
+            use_stream = (
+                stream and getattr(getattr(module_def, "annotations", None), "streaming", False)
+                and callable(getattr(executor, "stream", None))
+            )
+            with invocation_approval(module_id, auto_approve=auto_approve, timeout=approval_timeout):
+                if strict_opener is not None:
+                    result = _run_strict_stream(strict_opener, module_id, merged, context, print_result=print_result)
+                elif use_stream:
+                    result = _run_stream(executor, module_id, merged, context, print_result=print_result)
+                elif (trace or strategy) and hasattr(executor, "call_with_trace"):
+                    warn_if_acl_bypassed(strategy)
+                    acl_context = context
+                    if acl_context is not None:
+                        result, _trace_data = executor.call_with_trace(
+                            module_id,
+                            merged,
+                            acl_context,
+                            strategy=strategy,
+                        )
+                    else:
+                        result, _trace_data = executor.call_with_trace(
+                            module_id,
+                            merged,
+                            strategy=strategy,
+                        )
                 else:
-                    result, _trace_data = executor.call_with_trace(
-                        module_id,
-                        merged,
-                        strategy=strategy,
-                    )
-            else:
-                result = Sandbox(enabled=sandbox).execute(module_id, merged, executor, cli_context())
+                    result = Sandbox(enabled=sandbox).execute(module_id, merged, executor, context)
 
             # Format output FIRST (canonical order: format → audit on success)
-            if print_result and strict_opener is None:
+            if print_result and strict_opener is None and not use_stream:
                 format_exec_result(result, resolve_format(output_format), fields)
-            if on_result is not None:
+            if on_result is not None and not use_stream:
                 on_result(result, module_id)
             duration_ms = int((time.monotonic() - audit_start) * 1000)
-            _al = _cli_module.get_audit_logger()
+            _al = _cli_module.get_audit_logger() if host_config else None
             if _al is not None:
                 _al.log_execution(module_id, merged, "success", 0, duration_ms)
-        except Exception as e:
+            emit_audit_diagnostic(context.audit_diagnostic if context is not None else None)
+        except (Exception, KeyboardInterrupt) as e:
+            audit = context.audit_diagnostic if context is not None else None
+            if isinstance(e, KeyboardInterrupt) and audit is None:
+                click.echo("Execution cancelled.", err=True)
+                (exit or exit_with)(130)
+                raise SystemExit(130) from e
             duration_ms = int((time.monotonic() - audit_start) * 1000)
-            _al = _cli_module.get_audit_logger()
+            _al = _cli_module.get_audit_logger() if host_config else None
             if _al is not None:
                 try:
-                    _al.log_execution(module_id, merged, "error", resolve_exit_code(e, exit_codes), duration_ms)
+                    _al.log_execution(module_id, merged, "error", resolve_exit_code(e, exit_codes, audit=audit), duration_ms)
                 except Exception:
                     logger.debug("Failed to audit dispatch error for '%s'", module_id, exc_info=True)
             handle_module_error(
@@ -494,12 +517,15 @@ def register_exec_command(
                 exit_codes=exit_codes,
                 exit=exit,
                 error_stream="stderr" if strict_stream else error_stream,
+                audit=audit,
             )
 
     _ = exec_cmd
 
 
-def register_validate_command(apcli_group: click.Group, registry: Any, executor: Any) -> None:
+def register_validate_command(
+    apcli_group: click.Group, registry: Any, executor: Any, *, host_config: bool = True
+) -> None:
     """Register the ``validate`` subcommand on the given group."""
     from apcore_kit.cli.cli import _emit_error_tty
     from apcore_kit.cli.exit_codes import exit_code_for_error
@@ -534,7 +560,7 @@ def register_validate_command(apcli_group: click.Group, registry: Any, executor:
             # / ConfigDecryptionError / ApprovalDeniedError etc. resolve to
             # their canonical exit code instead of falling through to 1.
             exit_code = exit_code_for_error(e)
-            _al = _cli_module.get_audit_logger()
+            _al = _cli_module.get_audit_logger() if host_config else None
             if _al is not None:
                 _al.log_execution(module_id, merged, "error", exit_code, 0)
             _emit_error_tty(e, exit_code)

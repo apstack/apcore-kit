@@ -128,8 +128,13 @@ jobs:
       - name: Build Python distributions
         if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).python != null
         shell: bash
+        env:
+          SDK_VERSION: ${{ fromJSON(steps.plan.outputs.versions).python }}
         run: |
           python -m pip install uv
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            python scripts/release.py check-bridge-python-lock python/uv.lock
+          fi
           uv lock --project python --check
           uv build --project python --out-dir "$PWD/dist"
       - name: Build the Rust distribution
@@ -147,8 +152,16 @@ jobs:
       - name: Build the TypeScript distribution
         if: inputs.artifact_run_id == '' && fromJSON(steps.plan.outputs.versions).typescript != null
         shell: bash
+        env:
+          SDK_VERSION: ${{ fromJSON(steps.plan.outputs.versions).typescript }}
         run: |
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            export npm_config_registry=https://registry.npmjs.org
+          fi
           pnpm --dir typescript install --frozen-lockfile
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            node typescript/scripts/check-bridge-core-lock.mjs typescript/pnpm-lock.yaml 0.35.0-rc.0
+          fi
           mkdir -p dist
           pnpm --dir typescript pack --pack-destination "$PWD/dist"
       - name: Record selected distributions
@@ -177,7 +190,11 @@ jobs:
           cd "$(mktemp -d)"
           mkdir extensions
           uv venv python
-          uv pip install --python python/bin/python "${wheel}[all]"
+          core_pin=()
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            core_pin+=(apcore==0.35.0rc0)
+          fi
+          uv pip install --python python/bin/python "${wheel}[all]" "${core_pin[@]}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "python/bin/$command" --help
           done
@@ -205,7 +222,11 @@ jobs:
           archive="$PWD/dist/apcore-kit-$SDK_VERSION.tgz"
           cd "$(mktemp -d)"
           mkdir extensions
-          npm install --prefix npm --no-audit --no-fund "$archive"
+          core_pin=()
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            core_pin+=(apcore-js@0.35.0-rc.0)
+          fi
+          npm install --prefix npm --no-audit --no-fund "$archive" "${core_pin[@]}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "npm/node_modules/.bin/$command" --help
           done
@@ -453,7 +474,11 @@ jobs:
           cd "$(mktemp -d)"
           mkdir extensions
           uv venv python
-          uv pip install --python python/bin/python "apcore-kit[all]==${SDK_VERSION/-rc./rc}"
+          core_pin=()
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            core_pin+=(apcore==0.35.0rc0)
+          fi
+          uv pip install --python python/bin/python "apcore-kit[all]==${SDK_VERSION/-rc./rc}" "${core_pin[@]}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "python/bin/$command" --help
           done
@@ -464,7 +489,7 @@ jobs:
           SDK_VERSION: ${{ fromJSON(needs.artifacts.outputs.versions).rust }}
         run: |
           cd "$(mktemp -d)"
-          cargo install apcore-kit --locked --version "=$SDK_VERSION" --root "$PWD/cargo" --features mcp,a2a,cli --bins
+          cargo install apcore-kit --locked --version "=$SDK_VERSION" --root "$PWD/cargo" --features mcp-host,a2a-host,cli-host,openapi --bins
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "cargo/bin/$command" --help
           done
@@ -476,7 +501,11 @@ jobs:
         run: |
           cd "$(mktemp -d)"
           mkdir extensions
-          npm install --prefix npm --no-audit --no-fund "apcore-kit@$SDK_VERSION"
+          core_pin=()
+          if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
+            core_pin+=(apcore-js@0.35.0-rc.0)
+          fi
+          npm install --prefix npm --no-audit --no-fund "apcore-kit@$SDK_VERSION" "${core_pin[@]}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "npm/node_modules/.bin/$command" --help
           done

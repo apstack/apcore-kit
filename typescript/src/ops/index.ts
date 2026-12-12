@@ -10,6 +10,8 @@ export {
   ConfigKeyRestrictedError,
   OPS_ERROR_CODES,
   OPS_ERROR_RECOVERY_METADATA,
+  SysModuleRegistrationError,
+  SysModulesDisabledError,
   registerOpsErrorCodes,
 } from "./errors.js";
 
@@ -33,6 +35,7 @@ export {
 } from "./update-config.js";
 export type { ConfigStoreLike, UpdateConfigModuleOptions } from "./update-config.js";
 
+export { PlatformNotifyMiddleware } from "./platform-notify.js";
 export { MetricsCollector, MetricsMiddleware, renderPrometheusMetrics } from "./metrics.js";
 export type { UsagePrometheusSource } from "./metrics.js";
 
@@ -43,7 +46,7 @@ export {
   PROTECTED_LOG_FIELDS,
   RedactionConfig,
 } from "./logging.js";
-export type { ContextLoggerOptions, LogSink, RedactionConfigOptions } from "./logging.js";
+export type { ContextLoggerOptions, LogLevel, LogSink, ObsLoggingMiddlewareOptions, RedactionConfigOptions } from "./logging.js";
 
 export { UsageCollector, UsageMiddleware } from "./usage.js";
 export type {

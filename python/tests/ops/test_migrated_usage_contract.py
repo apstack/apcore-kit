@@ -155,6 +155,8 @@ def test_usage_contract(case: dict[str, Any]) -> None:
         # The rejection happens at input validation (§6.7.1.1), which is the
         # pipeline's job rather than `execute`'s, so the assertion has to go
         # through a real client.
+        from apcore.authorizer import AllowAllAuthorizer
+
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             client = create_app(
@@ -165,6 +167,7 @@ def test_usage_contract(case: dict[str, Any]) -> None:
                         "sys_modules": {"enabled": True, "usage": {"enabled": True}},
                     }
                 ),
+                authorizer=AllowAllAuthorizer(),
                 enable_runtime=False,
                 enable_toolkit=False,
                 enable_metrics=False,

@@ -646,6 +646,16 @@ impl UsageMiddleware {
     }
 }
 
+fn usage_duration_ms(module_id: &str, ctx: &Context<serde_json::Value>) -> Option<f64> {
+    ctx.execution_duration_ms().or_else(|| {
+        ctx.data
+            .write()
+            .remove(&format!("_apcore.mw.usage.start:{module_id}"))
+            .and_then(|value| value.as_i64())
+            .map(|start| (Utc::now().timestamp_millis() - start) as f64)
+    })
+}
+
 #[async_trait]
 impl Middleware for UsageMiddleware {
     fn name(&self) -> &'static str {
@@ -672,15 +682,9 @@ impl Middleware for UsageMiddleware {
         _output: serde_json::Value,
         ctx: &Context<serde_json::Value>,
     ) -> Result<Option<serde_json::Value>, ModuleError> {
-        let Some(start) = ctx
-            .data
-            .write()
-            .remove(&format!("_apcore.mw.usage.start:{module_id}"))
-            .and_then(|value| value.as_i64())
-        else {
+        let Some(latency_ms) = usage_duration_ms(module_id, ctx) else {
             return Ok(None);
         };
-        let latency_ms = (Utc::now().timestamp_millis() - start) as f64;
 
         self.collector
             .record(module_id, ctx.caller_id.as_deref(), latency_ms, true);
@@ -695,15 +699,9 @@ impl Middleware for UsageMiddleware {
         _error: &ModuleError,
         ctx: &Context<serde_json::Value>,
     ) -> Result<Option<serde_json::Value>, ModuleError> {
-        let Some(start) = ctx
-            .data
-            .write()
-            .remove(&format!("_apcore.mw.usage.start:{module_id}"))
-            .and_then(|value| value.as_i64())
-        else {
+        let Some(latency_ms) = usage_duration_ms(module_id, ctx) else {
             return Ok(None);
         };
-        let latency_ms = (Utc::now().timestamp_millis() - start) as f64;
 
         self.collector
             .record(module_id, ctx.caller_id.as_deref(), latency_ms, false);

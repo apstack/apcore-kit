@@ -1,31 +1,17 @@
-/**
- * Drive `pipeline_section_wiring.json` — §5.16 requirements 6 and 7 (#118 D-72).
- *
- * Every case goes through `new APCore({ config: new Config(document) })`. That
- * is the whole point of the fixture, and it is why the three fixtures that
- * already cover the pipeline builder could not have caught this: they hand the
- * section straight to `buildStrategyFromConfig(section, …)`, whose first
- * parameter is an object the CALLER supplies. Nothing extracted that object
- * from a `Config`, so `pipeline: remove: [acl_check]` left all eleven steps in
- * place while every builder fixture stayed green.
- *
- * A driver here that called the builder directly would reproduce the defect and
- * pass.
- */
+/** Drive governed pipeline compilation from a loaded Kit Config. */
 
 import fs from 'node:fs';
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
+import type { PipelineContext, Step, StepResult } from 'apcore-js';
 import {
-  APCore,
   Config,
+  compilePipelineConfig,
   registerStepType,
   unregisterStepType,
-  type Step,
-  type StepResult,
-  type PipelineContext,
-} from "apcore-js/full";
+  type PipelineConfigInput,
+} from 'apcore-kit/config';
 import { fixturePath } from "./fixtures.js";
 
 interface WiringCase {
@@ -35,12 +21,8 @@ interface WiringCase {
     readonly register_step_type?: string;
     readonly config: Record<string, unknown>;
   };
-  readonly expected: {
-    readonly steps: readonly string[];
-    readonly security_step_warning: boolean;
-    readonly warning_names_step?: string;
-    readonly configured_step?: { name: string; field: string; value: unknown };
-  };
+  readonly expected: { readonly steps: readonly string[] } |
+    { readonly error_code: string; readonly step: string };
 }
 
 interface Fixture {
@@ -69,40 +51,22 @@ describe('pipeline_section_wiring.json', () => {
       if (typeName !== undefined) {
         registerStepType(typeName, () => probeStep(typeName));
       }
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      let steps: Step[];
-      let hits: string[];
       try {
-        const client = new APCore({
-          config: new Config({ ...testCase.input.config }),
-        });
-        steps = [...client.executor.currentStrategy.steps];
-        // Read the calls BEFORE restoring: `mockRestore` clears them, and doing
-        // it the other way round reported zero warnings for a case that warned.
-        hits = warn.mock.calls
-          .map((c) => String(c[0]))
-          .filter((line) => line.includes('pipeline.remove'));
+        const config = new Config({ ...testCase.input.config });
+        const build = () => compilePipelineConfig(config.get('pipeline', null) as PipelineConfigInput | null, {
+          governed: true,
+        }).strategy;
+        const expected = testCase.expected;
+        if ('error_code' in expected) {
+          expect(build).toThrow(expect.objectContaining({
+            code: expected.error_code,
+            message: expect.stringContaining(expected.step),
+          }));
+        } else {
+          expect(build().steps.map((step) => step.name)).toEqual(expected.steps);
+        }
       } finally {
-        warn.mockRestore();
         if (typeName !== undefined) unregisterStepType(typeName);
-      }
-
-      expect(steps.map((s) => s.name)).toEqual([...testCase.expected.steps]);
-
-      const configured = testCase.expected.configured_step;
-      if (configured !== undefined) {
-        const target = steps.find((s) => s.name === configured.name)!;
-        // The fixture's field names are snake_case; this SDK spells them camel.
-        const camel = configured.field.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
-        expect((target as unknown as Record<string, unknown>)[camel]).toEqual(configured.value);
-      }
-
-      if (testCase.expected.security_step_warning) {
-        // Once per configuration load, per §9.2.2's cadence — not once per step.
-        expect(hits.length).toBe(1);
-        expect(hits[0]).toContain(testCase.expected.warning_names_step);
-      } else {
-        expect(hits).toEqual([]);
       }
     });
   }

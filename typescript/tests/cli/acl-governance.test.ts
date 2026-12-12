@@ -1004,10 +1004,9 @@ rules:
       new Sandbox(true).execute("db.read", { limit: 1 }, executor),
     ).rejects.toThrow("__SPAWN_REACHED__");
     expect(spawnMock.calls).toHaveLength(1);
-    // Isolation is unaffected: the gate is a decision, not a change of path.
     const argv = spawnMock.calls[0][1] as string[];
-    expect(argv).toContain("--internal-sandbox-runner");
-    expect(argv).toContain("db.read");
+    expect(path.basename(argv[0])).toBe("sandbox-worker.js");
+    expect(argv.slice(1)).toEqual(["db.read"]);
   });
 
   it("the gate reads the arguments projection, so argument-scoped rules apply", async () => {
@@ -1161,21 +1160,32 @@ describe("attachment policy (FE-14 §4.2)", () => {
     expect(attached).toHaveLength(0);
   });
 
-  it("T-ACL-29: a host-supplied executor WITH acl= gets the explicitly-passed ACL", () => {
+  it("T-ACL-29: a host-supplied legacy executor WITH acl= is rejected", () => {
     const dir = scratch();
     const source = writeFile(dir, "explicit.yaml", CLEAN_ACL);
     const { executor, attached } = makeSpyExecutor();
-    createCli({ progName: "t", registry: makeRegistry(), executor, acl: source });
-    expect(attached).toHaveLength(1);
-    expect((attached[0] as ACL).rules).toHaveLength(1);
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    expect(() =>
+      createCli({ progName: "t", registry: makeRegistry(), executor, acl: source }),
+    ).toThrow(/exit 47/);
+    expect(attached).toHaveLength(0);
+    exit.mockRestore();
   });
 
-  it("T-ACL-29: a pre-built ACL instance is attached as given", () => {
+  it("T-ACL-29: a pre-built ACL instance cannot attach to a legacy executor", () => {
     const { acl, dir } = aclFrom(CLEAN_ACL);
     tempDirs.push(dir);
     const { executor, attached } = makeSpyExecutor();
-    createCli({ progName: "t", registry: makeRegistry(), executor, acl });
-    expect(attached[0]).toBe(acl);
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    expect(() =>
+      createCli({ progName: "t", registry: makeRegistry(), executor, acl }),
+    ).toThrow(/exit 47/);
+    expect(attached).toHaveLength(0);
+    exit.mockRestore();
   });
 
   it("T-ACL-01: with no ACL anywhere, nothing is attached and behaviour is unchanged", () => {
@@ -1796,13 +1806,12 @@ rules:
           : null,
     } as unknown as Registry;
 
-    createCli({ progName: "t", registry, executor, acl });
-
-    expect(attached).toHaveLength(1);
-    // Identity, not equivalence: a rebuild would produce an ACL that is deeply
-    // equal and is NOT the host's object.
-    expect(attached[0]).toBe(acl);
-    // Which is what keeps `reload()` available to the embedder that needs it.
-    expect(() => (attached[0] as ACL).reload()).not.toThrow();
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    expect(() => createCli({ progName: "t", registry, executor, acl })).toThrow(/exit 47/);
+    expect(attached).toHaveLength(0);
+    exit.mockRestore();
+    expect(() => acl.reload()).not.toThrow();
   });
 });

@@ -191,17 +191,18 @@ def output_scope(transport: str) -> contextlib.AbstractContextManager[object]:
 
 
 @contextlib.contextmanager
-def configured_output(transport: str) -> Iterator[None]:
+def configured_output(transport: str) -> Iterator[str]:
     """Protect configuration loading, then release stdout for HTTP transports.
 
     Nested delegators reuse the selection rather than loading configuration
     again solely to choose an output scope. Existing serve-time overrides
     retain their normal precedence over the explicit transport argument.
+    The selected transport is yielded so the standalone CLI can validate it.
     """
     selected = _selected_transport.get()
     if selected is not None:
         with output_scope(selected):
-            yield
+            yield selected
         return
     with contextlib.ExitStack() as scope:
         with _diagnostic_scope():
@@ -211,6 +212,6 @@ def configured_output(transport: str) -> Iterator[None]:
             scope.enter_context(output_scope(selected))
         token = _selected_transport.set(selected)
         try:
-            yield
+            yield selected
         finally:
             _selected_transport.reset(token)

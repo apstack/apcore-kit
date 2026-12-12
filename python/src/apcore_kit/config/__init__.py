@@ -33,6 +33,7 @@ from apcore_kit.config.errors import (
     ConfigNotFoundError,
     register_config_error_codes,
 )
+from apcore_kit.config.governance_projection import GovernanceProjection
 from apcore_kit.config.middleware_registry import MiddlewareFactory, MiddlewareFactoryRegistry
 from apcore_kit.config.pipeline import (
     PROTECTED_PEP_STEPS,
@@ -46,6 +47,8 @@ from apcore_kit.config.pipeline import (
     registered_step_types,
     unregister_step_type,
 )
+
+from apcore_kit.config.executor_settings import compile_executor_settings
 
 __all__ = [
     "ACL",
@@ -69,6 +72,7 @@ __all__ = [
     "ConfigNamespaceDuplicateError",
     "ConfigNamespaceReservedError",
     "ConfigNotFoundError",
+    "GovernanceProjection",
     "MiddlewareFactory",
     "MiddlewareFactoryRegistry",
     "PROTECTED_PEP_STEPS",
@@ -79,6 +83,7 @@ __all__ = [
     "StrategyNotFoundError",
     "VisibilityDecision",
     "build_strategy_from_config",
+    "compile_executor_settings",
     "compile_pipeline_config",
     "discover_config_file",
     "register_config_error_codes",

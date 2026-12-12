@@ -233,7 +233,7 @@ class TestLoadCliAcl:
 
     def test_unknown_rule_key_raises_acl_rule_error(self, workdir):
         """T-ACL-06: an unknown rule key is refused, naming the rule index."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         path = workdir / "bad.yaml"
         path.write_text(
@@ -247,7 +247,7 @@ class TestLoadCliAcl:
 
     def test_invalid_effect_raises(self, workdir):
         """T-ACL-07: `effect: permit` is outside the closed enum."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         path = workdir / "bad.yaml"
         path.write_text(
@@ -259,7 +259,7 @@ class TestLoadCliAcl:
 
     def test_empty_callers_raises(self, workdir):
         """T-ACL-08: pattern-array arity is closed."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         path = workdir / "bad.yaml"
         path.write_text(
@@ -366,25 +366,26 @@ class TestFactoryWiring:
         executor.set_acl.assert_not_called()
         assert is_acl_attached() is False
 
-    def test_injected_executor_with_explicit_acl_is_honoured(self, workdir):
-        """T-ACL-29: an explicit acl= is an instruction and always wins."""
+    def test_injected_executor_with_explicit_acl_is_rejected(self, workdir):
+        """T-ACL-29: governance must be configured on the supplied executor."""
         _write_acl_dir(workdir)
         registry = MagicMock()
         registry.list.return_value = []
         executor = MagicMock()
-        create_cli(registry=registry, executor=executor, acl="./acl")
-        executor.set_acl.assert_called_once()
-        assert is_acl_attached() is True
+        with pytest.raises(ValueError, match="Authorizer"):
+            create_cli(registry=registry, executor=executor, acl="./acl")
+        executor.set_acl.assert_not_called()
 
-    def test_prebuilt_acl_instance_is_attached_verbatim(self, workdir):
+    def test_prebuilt_acl_instance_cannot_attach_to_legacy_executor(self, workdir):
         from apcore_kit.config import ACL, ACLRule
 
         acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
         registry = MagicMock()
         registry.list.return_value = []
         executor = MagicMock()
-        create_cli(registry=registry, executor=executor, acl=acl)
-        assert executor.set_acl.call_args.args[0] is acl
+        with pytest.raises(ValueError, match="Authorizer"):
+            create_cli(registry=registry, executor=executor, acl=acl)
+        executor.set_acl.assert_not_called()
 
     def test_acl_and_openapi_are_registered_under_apcli(self, workdir):
         """FE-14 §4.10 / FE-15a §4.7 — four edit sites, third one."""
@@ -737,17 +738,11 @@ class TestAuditWiring:
         registry = MagicMock()
         registry.list.return_value = []
         executor = MagicMock()
-        create_cli(registry=registry, executor=executor, acl=supplied)
+        with pytest.raises(ValueError, match="Authorizer"):
+            create_cli(registry=registry, executor=executor, acl=supplied)
 
-        assert executor.set_acl.call_args.args[0] is supplied
-        assert get_cli_acl() is supplied
-        # Never rebuilt, whatever `acl.audit.enabled` says, so `reload()` works.
+        executor.set_acl.assert_not_called()
         supplied.reload()
-
-        # And no CLI callback was grafted onto it: the embedder owns its own
-        # audit sink, or deliberately has none.
-        set_audit_logger(AuditLogger(path=audit_path))
-        supplied.check_access("@external", "system.control.disable", None)
         assert _audit_records(audit_path) == []
 
     def test_callback_is_inert_when_no_audit_logger_is_installed(self, workdir):
@@ -778,7 +773,7 @@ class TestAuditWiring:
 
     def test_make_acl_audit_logger_filters_only_denials(self, audit_path):
         """The filter is the callback's, not the writer's."""
-        from apcore import AuditEntry
+        from apcore_kit.config import AuditEntry
 
         def _entry(decision: str) -> AuditEntry:
             return AuditEntry(
@@ -797,7 +792,7 @@ class TestAuditWiring:
 
     def test_writer_records_what_it_is_given(self, audit_path):
         """`log_acl_decision` applies no policy of its own — §4.8's split."""
-        from apcore import AuditEntry
+        from apcore_kit.config import AuditEntry
 
         from apcore_kit.cli.cli import get_audit_logger
 

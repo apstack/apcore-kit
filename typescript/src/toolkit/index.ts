@@ -74,6 +74,7 @@ export {
   parseBindingDocument,
 } from './binding-loader.js';
 export type {
+  BindingConfigLike,
   BindingLoadOptions,
   LoadAndRegisterOptions,
   RegisterBindingsOptions,
@@ -89,6 +90,8 @@ export {
   BindingCallableNotFoundError,
   BindingNotCallableError,
   BindingSchemaModeConflictError,
+  BindingSchemaInferenceFailedError,
+  BindingSchemaMissingError,
 } from './errors.js';
 export type { ToolkitBindingErrorOptions } from './errors.js';
 export {
@@ -118,6 +121,8 @@ export {
 } from './discovery.js';
 export type {
   DiscoveredExtension,
+  DiscoveryRegistryOptions,
+  ExtensionRoot,
   FilesystemDiscovererOptions,
   ScanExtensionsOptions,
 } from './discovery.js';

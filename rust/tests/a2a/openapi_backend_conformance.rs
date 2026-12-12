@@ -24,13 +24,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use apcore::acl::{ACLRule, ApprovalRequirement, ACL};
-use apcore::config::Config;
 use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
+use apcore::{GovernedConfig, NoopAuditSink};
 use apcore_kit::a2a::adapters::agent_card::AgentCapabilities;
 use apcore_kit::a2a::openapi_backend::{
     openapi_backend, resolve_spec_location, OpenAPIBackendOptions,
@@ -38,6 +37,7 @@ use apcore_kit::a2a::openapi_backend::{
 use apcore_kit::a2a::{
     build_app, build_app_with_auth, APCoreA2AConfig, AgentCardBuilder, BackendSource, SkillMapper,
 };
+use apcore_kit::config::{ACLAuthorizer, ACLRule, ApprovalRequirement, ACL};
 use apcore_kit::toolkit::openapi_scanner::TransformModuleHook;
 use apcore_kit::toolkit::types::ScannedModule;
 use async_trait::async_trait;
@@ -469,6 +469,13 @@ fn card_skill_ids(registry: &Registry) -> Vec<String> {
 // warning_cases — FR-OAS-005
 // ---------------------------------------------------------------------------
 
+fn governed_executor(registry: Arc<Registry>, acl: ACL) -> Executor {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(NoopAuditSink));
+    Executor::in_memory_governed(registry, governance)
+}
+
 #[tokio::test]
 async fn conformance_openapi_unapproved_write_warning() {
     let Some(fixture) = fixture() else { return };
@@ -484,13 +491,13 @@ async fn conformance_openapi_unapproved_write_warning() {
         // `acl_configured` sees a wired, fully permissive ACL and must warn anyway.
         let mut options = options_for(&case);
         if let Some(acl) = case.get("acl").filter(|v| !v.is_null()) {
-            let mut executor = Executor::new(Arc::new(Registry::new()), Config::default());
-            executor.set_acl(build_acl(acl));
+            let executor = governed_executor(Arc::new(Registry::new()), build_acl(acl));
+            let state = executor.governance_state();
             assert!(
-                executor.governance_state().acl_configured,
+                state.acl_configured && state.governed_assembly,
                 "{id}: precondition — the ACL must actually be attached"
             );
-            options.governance_state = Some(executor.governance_state());
+            options.governance_state = Some(state);
         }
 
         let (result, logs) = captured_logs(openapi_backend(
@@ -660,10 +667,10 @@ async fn conformance_openapi_card_exposure() {
             .await
             .unwrap_or_else(|e| panic!("{id}: backend failed: {e}"));
 
-        let mut executor = Executor::new(registry.clone(), Config::default());
-        if let Some(acl) = case.get("acl").filter(|v| !v.is_null()) {
-            executor.set_acl(build_acl(acl));
-        }
+        let executor = match case.get("acl").filter(|v| !v.is_null()) {
+            Some(acl) => governed_executor(registry, build_acl(acl)),
+            None => Executor::new_default(registry),
+        };
         let executor = Arc::new(executor);
 
         let (public_app, _) = build_app(

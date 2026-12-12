@@ -1,28 +1,25 @@
-"""Drive `pipeline_section_wiring.json` — §5.16 requirements 6 and 7 (#118 D-72).
-
-Every case goes through ``APCore(config=Config(document))``. That is the whole
-point of the fixture, and it is why the three fixtures that already cover the
-pipeline builder could not have caught this: they hand the section straight to
-``build_strategy_from_config(section, …)``, whose first parameter is a dict the
-CALLER supplies. Nothing extracted that dict from a ``Config``, so
-``pipeline: remove: [acl_check]`` left all eleven steps in place while every
-builder fixture stayed green.
-
-A driver here that called the builder directly would reproduce the defect and
-pass.
-"""
+"""Drive the Kit compiler and actual governed App from the paired Config cases."""
 
 from __future__ import annotations
 
-import logging
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from apcore_kit.app import create_app
-from apcore_kit.config import Config
+from apcore.audit import InMemoryAuditSink
+from apcore.authorizer import AllowAllAuthorizer
 from apcore.pipeline import BaseStep, PipelineContext, StepResult
-from apcore_kit.config import register_step_type, unregister_step_type
+from apcore_kit.app import create_app
+from apcore_kit.config import (
+    Config,
+    PipelineCompileOptions,
+    PipelineConfigurationError,
+    compile_pipeline_config,
+    register_step_type,
+    unregister_step_type,
+)
 
 from tests._kit_fixtures import load_fixture
 
@@ -37,50 +34,75 @@ class _ProbeStep(BaseStep):
         return StepResult(action="continue")
 
 
-def _build(case: dict[str, Any], caplog: pytest.LogCaptureFixture) -> Any:
+class _EchoModule:
+    description = "Echo one validated value"
+    input_schema = {"type": "object", "properties": {"message": {"type": "string"}}, "required": ["message"]}
+    output_schema = input_schema
+
+    def execute(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        return inputs
+
+
+@pytest.fixture(params=list(CASES))
+def pipeline_case(request: pytest.FixtureRequest, tmp_path: Path):
+    case = CASES[request.param]
+    config_path = tmp_path / "apcore.yaml"
+    config_path.write_text(json.dumps(case["input"]["config"]), encoding="utf-8")
     type_name = case["input"].get("register_step_type")
     if type_name:
-        # `(config_dict) -> BaseStep`, per `register_step_type`'s contract; the
-        # builder overwrites `.name` from the YAML entry straight after.
         register_step_type(type_name, lambda _config: _ProbeStep(type_name))
     try:
-        with caplog.at_level(logging.WARNING, logger="apcore"):
-            client = create_app(
-                config=Config(dict(case["input"]["config"])),
-                governed=False,
-                enable_runtime=False,
-                enable_toolkit=False,
-                enable_metrics=False,
-                enable_task_manager=False,
-                enable_context_logger=False,
-            )
+        yield case, config_path
     finally:
         if type_name:
             unregister_step_type(type_name)
-    return client.executor._strategy
 
 
-@pytest.mark.parametrize("case_id", list(CASES))
-def test_pipeline_section_wiring(case_id: str, caplog: pytest.LogCaptureFixture) -> None:
-    case = CASES[case_id]
+def test_loaded_pipeline_compilation(pipeline_case: tuple[dict[str, Any], Path]) -> None:
+    case, config_path = pipeline_case
     expected = case["expected"]
-    caplog.clear()
-    strategy = _build(case, caplog)
+    config = Config.load(str(config_path))
+    options = PipelineCompileOptions(governed=True)
+    if "error_code" in expected:
+        with pytest.raises(PipelineConfigurationError, match=expected["step"]) as caught:
+            compile_pipeline_config(config.get("pipeline"), options)
+        assert caught.value.code == expected["error_code"]
+        return
+    result = compile_pipeline_config(config.get("pipeline"), options)
+    assert [step.name for step in result.strategy.steps] == expected["steps"]
 
-    assert [step.name for step in strategy.steps] == expected["steps"]
 
-    configured = expected.get("configured_step")
-    if configured is not None:
-        step = next(s for s in strategy.steps if s.name == configured["name"])
-        assert getattr(step, configured["field"]) == configured["value"]
+def test_loaded_pipeline_gates_app_startup(pipeline_case: tuple[dict[str, Any], Path]) -> None:
+    case, config_path = pipeline_case
+    expected = case["expected"]
+    audit = InMemoryAuditSink()
+    options = dict(
+        config_path=config_path,
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=audit,
+        enable_runtime=False,
+        enable_ops=False,
+        enable_toolkit=False,
+    )
+    if "error_code" in expected:
+        with pytest.raises(PipelineConfigurationError, match=expected["step"]) as caught:
+            create_app(**options)
+        assert caught.value.code == expected["error_code"]
+        return
+    if "register_step_type" in case["input"]:
+        with pytest.raises(PipelineConfigurationError, match="fixed governed pipeline"):
+            create_app(**options)
+        return
 
-    warned = [r for r in caplog.records if "pipeline.remove" in r.getMessage()]
-    if expected.get("security_step_warning"):
-        # Once per configuration load, per §9.2.2's cadence — not once per step.
-        assert len(warned) == 1, [r.getMessage() for r in warned]
-        assert expected["warning_names_step"] in warned[0].getMessage()
-    else:
-        assert warned == []
+    app = create_app(**options)
+    try:
+        assert app.executor.is_governed
+        app.registry.register("fixture.echo", _EchoModule())
+        payload = {"message": "ready"}
+        assert app.call("fixture.echo", payload) == payload
+        assert [record.phase for record in audit.records] == ["intent", "outcome"]
+    finally:
+        app.close()
 
 
 def test_every_fixture_case_is_driven() -> None:

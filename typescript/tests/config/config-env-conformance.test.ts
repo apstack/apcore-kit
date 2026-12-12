@@ -2,16 +2,8 @@
  * Kit-home driver for `config_env.json` — environment-variable to Config path
  * mapping (Algorithm A12-NS, PROTOCOL_SPEC §9.8).
  *
- * The mapping belongs to Core's Config, which `apcore-kit` re-exports and loads
- * through. Each case starts from a fresh module instance so the process-wide
- * namespace registry holds only the framework's own registrations, then
- * registers the fixture's namespaces and applies exactly the case's variable.
- *
- * Two path adaptations are spelled out rather than hidden:
- *  - `sys.*` is the built-in `sys_modules` namespace in Core (`APCORE_SYS`).
- *  - an unmatched `APCORE_` variable belongs to the `apcore` namespace
- *    (§9.8.2 rule 4), so a fixture path that names a framework key without a
- *    namespace prefix is read back as `apcore.<path>`.
+ * The Kit Config loader dispatches each supplied variable in namespace mode.
+ * The fixture uses the wire namespace name `sys` for Kit's `sys_modules`.
  */
 
 import fs from "node:fs";
@@ -59,31 +51,12 @@ function writeNamespaceDocument(): string {
 describe("conformance: config_env.json", () => {
   for (const tc of fixture.test_cases) {
     it(tc.id, async () => {
-      const saved = new Map<string, string | undefined>();
-      const setEnv = (key: string, value: string | undefined): void => {
-        if (!saved.has(key)) saved.set(key, process.env[key]);
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      };
-
       vi.resetModules();
-      const { Config } = await import("apcore-js/full");
-
-      try {
-        for (const key of Object.keys(process.env)) {
-          if (key.startsWith("APCORE_")) setEnv(key, undefined);
-        }
-        for (const key of ["PORT", "DEBUG", "DATABASE_URL"]) setEnv(key, undefined);
-
-        for (const ns of fixture.namespaces) {
-          if (ns.name === "global") {
-            Config.envMap(ns.env_map ?? {});
-            continue;
-          }
-          // `observability` and `sys_modules` are pre-registered by Core; the
-          // fixture's `sys` is that same built-in namespace under its wire
-          // prefix. Only `mcp` needs registering, with this case's env style.
-          if (ns.name === "observability" || ns.name === "sys") continue;
+      const { Config } = await import("apcore-kit/config");
+      for (const ns of fixture.namespaces) {
+        if (ns.name === "global") {
+          Config.envMap(ns.env_map ?? {});
+        } else if (ns.name !== "observability" && ns.name !== "sys") {
           Config.registerNamespace({
             name: ns.name,
             envPrefix: ns.env_prefix,
@@ -91,28 +64,23 @@ describe("conformance: config_env.json", () => {
             envStyle: tc.env_style ?? "auto",
           });
         }
+      }
 
-        setEnv(tc.env_var, tc.env_value);
-        const config = Config.load(writeNamespaceDocument());
-
+      const file = writeNamespaceDocument();
+      try {
+        const config = Config.load({ filePath: file, env: { [tc.env_var]: tc.env_value } });
         if (tc.expected_path === null) {
-          expect(
-            config.get(tc.env_var) === undefined || config.get(tc.env_var) === null,
-          ).toBe(true);
+          expect(config.get(tc.env_var)).toBeUndefined();
           return;
         }
-
         const actual = config.get(expectedPath(tc.expected_path));
-        expect(actual, `${tc.expected_path} -> ${expectedPath(tc.expected_path)}`).not.toBeUndefined();
+        expect(actual, tc.expected_path).toBeDefined();
         expect(actual).not.toBeNull();
         if (tc.expected_value !== null) {
           expect(String(actual).toLowerCase()).toBe(String(tc.expected_value).toLowerCase());
         }
       } finally {
-        for (const [key, value] of saved) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
+        fs.rmSync(path.dirname(file), { recursive: true, force: true });
       }
     });
   }

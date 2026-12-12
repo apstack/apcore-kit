@@ -17,10 +17,10 @@ import json
 from typing import Any
 
 import click
-from apcore_kit.toolkit import format_csv, format_jsonl
 from rich.console import Console
 from rich.table import Table
 
+from apcore_kit._surface_format.tabular import format_csv, format_jsonl
 from apcore_kit.cli.acl_loader import build_context, get_cli_identity, merge_identity
 from apcore_kit.cli.exit import exit_with
 

@@ -6,14 +6,18 @@
  * retired reflection magic.
  */
 
-import ts from 'typescript';
+import { createRequire } from 'node:module';
+import { ConfigError } from '../config/errors.js';
+import type ts from 'typescript';
 
 type Schema = boolean | { [key: string]: Json };
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 const MODULE_FACTORY_SPECIFIERS = new Set(['apcore-js', 'apcore-kit/core']);
+const requireFromToolkit = createRequire(import.meta.url);
 
 function schemaFromType(
+  api: typeof ts,
   type: ts.Type,
   checker: ts.TypeChecker,
   location: ts.Node,
@@ -26,21 +30,21 @@ function schemaFromType(
 
   function convert(value: ts.Type): Schema {
     const flags = value.flags;
-    if (flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return {};
-    if (flags & ts.TypeFlags.Never) return { not: {} };
-    if (flags & ts.TypeFlags.Null) return { type: 'null' };
-    if (flags & ts.TypeFlags.StringLiteral) return { const: (value as ts.StringLiteralType).value };
-    if (flags & ts.TypeFlags.NumberLiteral) return { const: (value as ts.NumberLiteralType).value };
-    if (flags & ts.TypeFlags.BooleanLike) {
+    if (flags & (api.TypeFlags.Any | api.TypeFlags.Unknown)) return {};
+    if (flags & api.TypeFlags.Never) return { not: {} };
+    if (flags & api.TypeFlags.Null) return { type: 'null' };
+    if (flags & api.TypeFlags.StringLiteral) return { const: (value as ts.StringLiteralType).value };
+    if (flags & api.TypeFlags.NumberLiteral) return { const: (value as ts.NumberLiteralType).value };
+    if (flags & api.TypeFlags.BooleanLike) {
       const name = checker.typeToString(value);
       return name === 'true' || name === 'false' ? { const: name === 'true' } : { type: 'boolean' };
     }
-    if (flags & ts.TypeFlags.String) return { type: 'string' };
-    if (flags & ts.TypeFlags.Number) return { type: 'number' };
+    if (flags & api.TypeFlags.String) return { type: 'string' };
+    if (flags & api.TypeFlags.Number) return { type: 'number' };
     if (value.isUnion()) {
       return {
         anyOf: value.types
-          .filter((member) => !(member.flags & ts.TypeFlags.Undefined))
+          .filter((member) => !(member.flags & api.TypeFlags.Undefined))
           .map(convert),
       };
     }
@@ -48,7 +52,7 @@ function schemaFromType(
     if (checker.isTupleType(value)) {
       const target = (value as ts.TupleTypeReference).target;
       const members = checker.getTypeArguments(value as ts.TypeReference);
-      const rest = target.elementFlags.findIndex((flag) => (flag & ts.ElementFlags.Variable) !== 0);
+      const rest = target.elementFlags.findIndex((flag) => (flag & api.ElementFlags.Variable) !== 0);
       if (rest >= 0 && rest !== members.length - 1) {
         throw new Error('A variadic tuple with trailing members requires an explicit schema');
       }
@@ -69,7 +73,7 @@ function schemaFromType(
         items: convert(checker.getTypeArguments(value as ts.TypeReference)[0]),
       };
     }
-    if (!(flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)) || value.getCallSignatures().length !== 0) {
+    if (!(flags & (api.TypeFlags.Object | api.TypeFlags.NonPrimitive)) || value.getCallSignatures().length !== 0) {
       throw new Error(`Unsupported schema type ${checker.typeToString(value)}`);
     }
     const previousId = active.get(value);
@@ -83,7 +87,7 @@ function schemaFromType(
       value.getProperties().map((symbol) => {
         const propertyType = checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration ?? location);
         const property = convert(propertyType);
-        const description = ts.displayPartsToString(symbol.getDocumentationComment(checker)).trim();
+        const description = api.displayPartsToString(symbol.getDocumentationComment(checker)).trim();
         return [
           symbol.name,
           description && typeof property === 'object' ? { ...property, description } : property,
@@ -92,9 +96,9 @@ function schemaFromType(
     );
     const required = value
       .getProperties()
-      .filter((symbol) => !(symbol.flags & ts.SymbolFlags.Optional))
+      .filter((symbol) => !(symbol.flags & api.SymbolFlags.Optional))
       .map((symbol) => symbol.name);
-    const index = checker.getIndexTypeOfType(value, ts.IndexKind.String);
+    const index = checker.getIndexTypeOfType(value, api.IndexKind.String);
     const schema: Schema = {
       type: 'object',
       properties,
@@ -108,7 +112,7 @@ function schemaFromType(
 
   function normalizeOutput(value: ts.Type): Schema {
     if (value.isUnion()) return { anyOf: value.types.map(normalizeOutput) };
-    if (value.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) {
+    if (value.flags & (api.TypeFlags.Null | api.TypeFlags.Undefined | api.TypeFlags.Void)) {
       return { type: 'object', properties: {}, additionalProperties: false };
     }
     const schema = convert(value);
@@ -130,52 +134,52 @@ function schemaFromType(
   return schema;
 }
 
-function propertyName(property: ts.ObjectLiteralElementLike): string | undefined {
+function propertyName(api: typeof ts, property: ts.ObjectLiteralElementLike): string | undefined {
   const name = property.name;
-  return name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
+  return name && (api.isIdentifier(name) || api.isStringLiteral(name)) ? name.text : undefined;
 }
 
-function jsonExpression(factory: ts.NodeFactory, value: Json): ts.Expression {
+function jsonExpression(api: typeof ts, factory: ts.NodeFactory, value: Json): ts.Expression {
   if (value === null) return factory.createNull();
   if (typeof value === 'boolean') return value ? factory.createTrue() : factory.createFalse();
   if (typeof value === 'string') return factory.createStringLiteral(value);
   if (typeof value === 'number') {
     return value < 0
-      ? factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, factory.createNumericLiteral(-value))
+      ? factory.createPrefixUnaryExpression(api.SyntaxKind.MinusToken, factory.createNumericLiteral(-value))
       : factory.createNumericLiteral(value);
   }
   if (Array.isArray(value)) {
-    return factory.createArrayLiteralExpression(value.map((item) => jsonExpression(factory, item)));
+    return factory.createArrayLiteralExpression(value.map((item) => jsonExpression(api, factory, item)));
   }
   return factory.createObjectLiteralExpression(
     Object.entries(value).map(([name, item]) =>
       factory.createPropertyAssignment(
         factory.createComputedPropertyName(factory.createStringLiteral(name)),
-        jsonExpression(factory, item),
+        jsonExpression(api, factory, item),
       ),
     ),
   );
 }
 
-function isModuleFactory(checker: ts.TypeChecker, expression: ts.Expression): boolean {
-  if (ts.isPropertyAccessExpression(expression)) {
+function isModuleFactory(api: typeof ts, checker: ts.TypeChecker, expression: ts.Expression): boolean {
+  if (api.isPropertyAccessExpression(expression)) {
     return (
       expression.name.text === 'module' &&
       checker.getSymbolAtLocation(expression.expression)?.declarations?.some(
         (decl) =>
-          ts.isNamespaceImport(decl) &&
-          ts.isStringLiteral(decl.parent.parent.moduleSpecifier) &&
+          api.isNamespaceImport(decl) &&
+          api.isStringLiteral(decl.parent.parent.moduleSpecifier) &&
           MODULE_FACTORY_SPECIFIERS.has(decl.parent.parent.moduleSpecifier.text),
       ) === true
     );
   }
   return (
     checker.getSymbolAtLocation(expression)?.declarations?.some((decl) => {
-      if (!ts.isImportSpecifier(decl) || (decl.propertyName ?? decl.name).text !== 'module') {
+      if (!api.isImportSpecifier(decl) || (decl.propertyName ?? decl.name).text !== 'module') {
         return false;
       }
       const source = decl.parent.parent.parent.moduleSpecifier;
-      return ts.isStringLiteral(source) && MODULE_FACTORY_SPECIFIERS.has(source.text);
+      return api.isStringLiteral(source) && MODULE_FACTORY_SPECIFIERS.has(source.text);
     }) === true
   );
 }
@@ -185,56 +189,65 @@ function isModuleFactory(checker: ts.TypeChecker, expression: ts.Expression): bo
  * erases parameter and return types. Pass this transformer to `Program.emit`.
  */
 export function inferModuleSchemas(program: ts.Program): ts.TransformerFactory<ts.SourceFile> {
+  let api: typeof ts;
+  try {
+    api = requireFromToolkit('typescript') as typeof ts;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw cause;
+    throw new ConfigError('apcore-kit/toolkit schema inference requires the optional peer dependency typescript. Run npm install typescript or pnpm add typescript in the host project.', {
+      cause: cause instanceof Error ? cause : undefined,
+    });
+  }
   const checker = program.getTypeChecker();
   return (context) => {
     const { factory } = context;
     const visit: ts.Visitor = (node) => {
-      if (!ts.isCallExpression(node) || !isModuleFactory(checker, node.expression)) {
-        return ts.visitEachChild(node, visit, context);
+      if (!api.isCallExpression(node) || !isModuleFactory(api, checker, node.expression)) {
+        return api.visitEachChild(node, visit, context);
       }
       const options = node.arguments[0];
-      if (!options || !ts.isObjectLiteralExpression(options)) {
-        return ts.visitEachChild(node, visit, context);
+      if (!options || !api.isObjectLiteralExpression(options)) {
+        return api.visitEachChild(node, visit, context);
       }
       const optionsType = checker.getTypeAtLocation(options);
       const hasSchema = (name: string) => {
         const property = optionsType.getProperty(name);
-        return property !== undefined && !(property.flags & ts.SymbolFlags.Optional);
+        return property !== undefined && !(property.flags & api.SymbolFlags.Optional);
       };
       const hasInput = hasSchema('inputSchema');
       const hasOutput = hasSchema('outputSchema');
-      if (hasInput && hasOutput) return ts.visitEachChild(node, visit, context);
-      const execute = options.properties.find((property) => propertyName(property) === 'execute');
-      const callable = execute && ts.isPropertyAssignment(execute) ? execute.initializer : execute;
+      if (hasInput && hasOutput) return api.visitEachChild(node, visit, context);
+      const execute = options.properties.find((property) => propertyName(api, property) === 'execute');
+      const callable = execute && api.isPropertyAssignment(execute) ? execute.initializer : execute;
       if (callable === undefined) return node;
-      const type = ts.isShorthandPropertyAssignment(callable)
+      const type = api.isShorthandPropertyAssignment(callable)
         ? checker.getTypeOfSymbolAtLocation(checker.getShorthandAssignmentValueSymbol(callable)!, callable)
         : checker.getTypeAtLocation(callable);
       const signature = type.getCallSignatures()[0];
       const input = signature?.parameters[0];
       const added: ts.PropertyAssignment[] = [];
       const emit = (name: string, schema: Json) => {
-        added.push(factory.createPropertyAssignment(name, jsonExpression(factory, schema)));
+        added.push(factory.createPropertyAssignment(name, jsonExpression(api, factory, schema)));
       };
 
       if (!hasInput) {
         const inputType = input && checker.getTypeOfSymbolAtLocation(input, callable);
-        if (inputType && inputType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+        if (inputType && inputType.flags & (api.TypeFlags.Any | api.TypeFlags.Unknown)) {
           throw new Error(`FUNC_MISSING_TYPE_HINT: ${input?.name}`);
         }
-        emit('inputSchema', inputType ? schemaFromType(inputType, checker, callable) : { type: 'object' });
+        emit('inputSchema', inputType ? schemaFromType(api, inputType, checker, callable) : { type: 'object' });
       }
       if (!hasOutput) {
         const outputType = signature && checker.getAwaitedType(checker.getReturnTypeOfSignature(signature));
-        if (!outputType || outputType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+        if (!outputType || outputType.flags & (api.TypeFlags.Any | api.TypeFlags.Unknown)) {
           throw new Error('FUNC_MISSING_RETURN_TYPE: module execute');
         }
-        emit('outputSchema', schemaFromType(outputType, checker, callable, true));
+        emit('outputSchema', schemaFromType(api, outputType, checker, callable, true));
       }
       return factory.updateCallExpression(node, node.expression, node.typeArguments, [
         factory.updateObjectLiteralExpression(options, [...added, ...options.properties]),
       ]);
     };
-    return (source) => ts.visitEachChild(source, visit, context);
+    return (source) => api.visitEachChild(source, visit, context);
   };
 }

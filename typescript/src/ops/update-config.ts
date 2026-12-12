@@ -4,10 +4,11 @@
  * `conformance/ops/in_memory_update_config.json`.
  */
 
-import { InvalidInputError, REDACTED_VALUE, createAnnotations, type Context } from "apcore-js";
+import { InvalidInputError, ModuleError, REDACTED_VALUE, createAnnotations, type Context } from "apcore-js";
 import type { AuditStore } from "./audit.js";
 import { ConfigKeyRestrictedError } from "./errors.js";
-import { auditPayloadExtras, extractCallerId } from "./identity.js";
+import { auditPayloadExtras, extractActorId } from "./identity.js";
+import { globMatch } from "./logging.js";
 import type { OpsEventEmitterLike } from "./toggle.js";
 
 export const RESTRICTED_CONFIG_PREFIXES: readonly string[] = Object.freeze([
@@ -24,7 +25,7 @@ export const RESTRICTED_CONFIG_PREFIXES: readonly string[] = Object.freeze([
 
 const FORBIDDEN_KEY_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
-const SENSITIVE_KEY_SUBSTRINGS: readonly string[] = Object.freeze([
+const SENSITIVE_KEY_SEGMENTS: readonly string[] = Object.freeze([
   "secret",
   "password",
   "passwd",
@@ -37,10 +38,15 @@ const SENSITIVE_KEY_SUBSTRINGS: readonly string[] = Object.freeze([
   "bearer",
   "cookie",
   "session",
+  "key",
 ]);
 
+function effectiveConfigKey(key: string): string {
+  return key.startsWith("apcore.executor.") ? key.slice("apcore.".length) : key;
+}
+
 export function isRestrictedConfigKey(key: string): boolean {
-  const normalized = key.trim().toLowerCase();
+  const normalized = effectiveConfigKey(key.trim().toLowerCase());
   if (!normalized) return true;
   const parts = normalized.split(".");
   if (parts.some((p) => !p || FORBIDDEN_KEY_SEGMENTS.has(p))) {
@@ -52,27 +58,27 @@ export function isRestrictedConfigKey(key: string): boolean {
 }
 
 function isSensitiveKey(key: string): boolean {
-  const lower = key.toLowerCase();
-  return SENSITIVE_KEY_SUBSTRINGS.some((sub) => lower.includes(sub));
+  return key.split(".").some((segment) => SENSITIVE_KEY_SEGMENTS.some((sensitive) =>
+    segment === sensitive || segment.startsWith(`${sensitive}_`) ||
+    segment.endsWith(`_${sensitive}`) || segment.includes(`_${sensitive}_`),
+  ));
 }
 
 function redactConfigValue(value: unknown, path: string, sensitiveKeys: ReadonlySet<string>): unknown {
   const lowerPath = path.toLowerCase();
   const lastDot = lowerPath.lastIndexOf(".");
   const leaf = lastDot >= 0 ? lowerPath.slice(lastDot + 1) : lowerPath;
-  if (sensitiveKeys.has(lowerPath) || isSensitiveKey(lowerPath) || isSensitiveKey(leaf)) {
+  const configured = [...sensitiveKeys].some((pattern) => globMatch(pattern, lowerPath) || globMatch(pattern, leaf));
+  if (configured || isSensitiveKey(lowerPath)) {
     return value !== null && value !== undefined ? REDACTED_VALUE : value;
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactConfigValue(item, path, sensitiveKeys));
   }
   if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value)) {
-      const childPath = path ? `${path}.${k}` : k;
-      out[k] = redactConfigValue(value[k], childPath, sensitiveKeys);
-    }
-    return out;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key, redactConfigValue(item, path ? `${path}.${key}` : key, sensitiveKeys),
+    ]));
   }
   return value;
 }
@@ -139,7 +145,7 @@ export class UpdateConfigModule {
     additionalProperties: false,
     properties: {
       key: { type: "string", minLength: 1 },
-      value: { type: ["string", "number", "boolean", "object", "array", "null"] },
+      value: { type: ["string", "number", "boolean", "object", "array", "null"], "x-sensitive": true },
       reason: { type: "string" },
     },
   };
@@ -186,6 +192,7 @@ export class UpdateConfigModule {
   }
 
   getValue(key: string): unknown {
+    key = effectiveConfigKey(key);
     if (this._overrides.has(key)) return this._overrides.get(key);
     if (!this._backing) return null;
     if (typeof (this._backing as ConfigStoreLike).get === "function") {
@@ -202,32 +209,40 @@ export class UpdateConfigModule {
     if (!("value" in inputs)) {
       throw new InvalidInputError("value is required");
     }
+    const newValue = inputs.value;
+    if (key === "extensions.root" && (typeof newValue !== "string" || !newValue.trim())) {
+      throw new ModuleError("CONFIG_INVALID", "extensions.root must be a non-empty path", { key });
+    }
     if (isRestrictedConfigKey(key)) {
       throw new ConfigKeyRestrictedError(key);
     }
+    const writeKey = effectiveConfigKey(key);
+    if ((writeKey === "executor.default_timeout" || writeKey === "executor.global_timeout") &&
+        (typeof newValue !== "number" || !Number.isSafeInteger(newValue) || newValue < 0)) {
+      throw new ModuleError("CONFIG_INVALID", `${key} must be a non-negative integer`, { key });
+    }
 
-    const newValue = inputs.value;
     const reason = typeof inputs.reason === "string" ? inputs.reason : "";
     const oldValue = this.getValue(key);
 
-    this._overrides.set(key, newValue);
     if (this._backing) {
       if (typeof (this._backing as ConfigStoreLike).set === "function") {
-        (this._backing as ConfigStoreLike).set(key, newValue);
+        (this._backing as ConfigStoreLike).set(writeKey, newValue);
       } else {
-        writeNested(this._backing as Record<string, unknown>, key, newValue);
+        writeNested(this._backing as Record<string, unknown>, writeKey, newValue);
       }
     }
+    this._overrides.set(writeKey, newValue);
 
-    const shownOld = redactConfigValue(oldValue, key, this._sensitiveKeys);
-    const shownNew = redactConfigValue(newValue, key, this._sensitiveKeys);
+    const shownOld = redactConfigValue(oldValue, writeKey, this._sensitiveKeys);
+    const shownNew = redactConfigValue(newValue, writeKey, this._sensitiveKeys);
 
     if (this._auditStore) {
       this._auditStore.append({
         timestamp: new Date().toISOString(),
         action: "update_config",
         targetModuleId: this.moduleId,
-        actorId: extractCallerId(context),
+        actorId: extractActorId(context),
         actorType: context?.identity?.type ?? "unknown",
         traceId: context?.traceId ?? "",
         change: { key, old_value: shownOld, new_value: shownNew, reason },

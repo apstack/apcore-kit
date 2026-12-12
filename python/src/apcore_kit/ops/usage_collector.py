@@ -137,7 +137,7 @@ class UsageCollector:
         self.retention_hours = retention_hours
         self._max_records_per_bucket = max_records_per_bucket
         self._lock = threading.Lock()
-        self._data: dict[str, dict[str, list[_StoredUsageRecord]]] = {}
+        self._data: dict[str, dict[str, list[UsageRecord]]] = {}
 
     def record(
         self,
@@ -429,6 +429,9 @@ class UsageMiddleware(Middleware):
     @staticmethod
     def _pop_elapsed_ms(context: Any) -> float:
         """Pop start time and return elapsed milliseconds."""
+        duration_ms = getattr(context, "execution_duration_ms", None)
+        if duration_ms is not None:
+            return float(duration_ms)
         starts = _usage_data(context).get(USAGE_STARTS.name, [])
         if not starts:
             return 0.0
