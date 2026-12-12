@@ -40,12 +40,24 @@ class GovernedAuditLog:
 
     def _write(self, entry: AuditRecord) -> bool:
         try:
-            record = (json.dumps(asdict(entry), allow_nan=False) + "\n").encode()
+            payload = asdict(entry)
+            # The governed trail records intent and outcome, not caller
+            # payloads. Redacted inputs/outputs can still carry host objects
+            # that are not JSON scalars (FlowVane returns datetimes), and the
+            # CLI never persisted argument values in the first place.
+            payload.pop("redacted_inputs", None)
+            payload.pop("redacted_output", None)
+            record = (json.dumps(payload, allow_nan=False) + "\n").encode()
             with self._open_file() as fd:
                 if os.write(fd, record) != len(record):
                     return False
                 os.fsync(fd)
-        except (OSError, TypeError, ValueError):
+        except (OSError, TypeError, ValueError) as error:
+            import logging
+
+            logging.getLogger("apcore_kit.audit").warning(
+                "Governed audit write failed: %s", error
+            )
             return False
         return True
 
