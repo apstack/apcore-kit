@@ -10,7 +10,7 @@ import {
   ModuleError,
   type CancelToken,
 } from 'apcore-js';
-import { TaskLimitExceededError } from './errors.js';
+import { RUNTIME_ERROR_CODE, TaskLimitExceededError } from './errors.js';
 import { invocationAuditMetadata, type InvocationAuditMetadata } from '../internal/audit-metadata.js';
 import { waitForBackoff } from './backoff.js';
 
@@ -513,7 +513,7 @@ export class AsyncTaskManager {
         await this._store.save(pending);
       } catch (error) {
         if (pending.status === TaskStatus.COMPLETED && error instanceof ModuleError &&
-            error.code === ErrorCodes.TASK_STORE_UNAVAILABLE && error.retryable === false) {
+            error.code === RUNTIME_ERROR_CODE.TASK_STORE_UNAVAILABLE && error.retryable === false) {
           // Recheck the stored record on the next flush before publishing the
           // fallback. A store may have committed despite reporting an error.
           this._pendingTerminals.set(taskId, {
@@ -579,7 +579,7 @@ export class AsyncTaskManager {
     if (this._closed) throw new InvalidInputError("Task manager is shut down");
     if (this._reaper !== null) {
       throw new ModuleError(
-        ErrorCodes.REAPER_ALREADY_RUNNING,
+        RUNTIME_ERROR_CODE.REAPER_ALREADY_RUNNING,
         '[apcore:async-task] Reaper already running; call stop() before starting again',
       );
     }

@@ -7,6 +7,7 @@
  */
 
 export {
+  RUNTIME_ERROR_CODE,
   RUNTIME_ERROR_CODES,
   RUNTIME_ERROR_RECOVERY_METADATA,
   registerRuntimeErrorCodes,

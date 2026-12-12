@@ -1,4 +1,5 @@
 import { ErrorCodes, StandardValidationError, auditRecoveryToDetails } from "apcore-js";
+import { RUNTIME_ERROR_CODE } from "../../runtime/errors.js";
 import type { AuditRecoveryPayload } from "apcore-js";
 
 const CODE_METHOD_NOT_FOUND = -32601;
@@ -186,7 +187,7 @@ export class ErrorMapper {
       return { code: CODE_INTERNAL_ERROR, message: "Safety limit exceeded" };
     }
 
-    if (errorCode === ErrorCodes.CIRCUIT_BREAKER_OPEN || errorCode === ErrorCodes.TASK_LIMIT_EXCEEDED) {
+    if (errorCode === RUNTIME_ERROR_CODE.CIRCUIT_BREAKER_OPEN || errorCode === RUNTIME_ERROR_CODE.TASK_LIMIT_EXCEEDED) {
       return { code: CODE_INTERNAL_ERROR, message: "Service temporarily unavailable" };
     }
 

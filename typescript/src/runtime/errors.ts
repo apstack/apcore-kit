@@ -4,6 +4,15 @@
 
 import { ErrorCodeRegistry, ModuleError, type ErrorOptions, type OfficialLayerToken } from "apcore-js";
 
+/** Typed constants for Kit-owned runtime error codes. Core's `ErrorCodes` does not contain these. */
+export const RUNTIME_ERROR_CODE = Object.freeze({
+  CIRCUIT_OPEN: "CIRCUIT_OPEN",
+  CIRCUIT_BREAKER_OPEN: "CIRCUIT_BREAKER_OPEN",
+  TASK_LIMIT_EXCEEDED: "TASK_LIMIT_EXCEEDED",
+  TASK_STORE_UNAVAILABLE: "TASK_STORE_UNAVAILABLE",
+  REAPER_ALREADY_RUNNING: "REAPER_ALREADY_RUNNING",
+} as const);
+
 export const RUNTIME_ERROR_CODES: readonly string[] = Object.freeze([
   "CIRCUIT_OPEN",
   "CIRCUIT_BREAKER_OPEN",
