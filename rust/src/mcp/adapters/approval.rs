@@ -7,7 +7,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
+use apcore::approval::{
+    ApprovalBinding, ApprovalConsumeResult, ApprovalHandler, ApprovalRequest, ApprovalResult,
+    ApprovalVerification, GovernedApprovalHandler,
+};
 use apcore::errors::ModuleError;
 use apcore::{Context, ElicitationResult, ErrorCode};
 use async_trait::async_trait;
@@ -466,6 +469,246 @@ impl ApprovalHandler for StorageBackedApprovalHandler {
             Ok(None) => rejected("Approval credential unavailable for this call"),
             Err(_) => store_error(),
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Governed store-backed approval
+// ---------------------------------------------------------------------------
+
+/// Phase B approval handler implementing Core's governed approval contract.
+///
+/// Core's governed pipeline separates a read-only `verify_approval` from the
+/// atomic `consume_approval`, and binds both to the final invocation snapshot.
+/// This adapter keeps the same public audit id and resume credential as
+/// [`StorageBackedApprovalHandler`], but answers those two calls from the
+/// scoped store instead of resolving a fixed decision up front.
+pub struct GovernedStorageBackedApprovalHandler {
+    store: Arc<dyn ApprovalStore>,
+    notify_callback: Option<ApprovalNotifyCallback>,
+    last_issued: std::sync::Mutex<Option<String>>,
+}
+
+impl GovernedStorageBackedApprovalHandler {
+    /// Create a governed handler backed by `store`.
+    pub fn new(store: Arc<dyn ApprovalStore>) -> Self {
+        Self {
+            store,
+            notify_callback: None,
+            last_issued: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Return the most recently issued pending resume credential.
+    ///
+    /// This is the host-side channel for delivering the opaque credential to
+    /// the reviewer. The credential is never part of the public audit record.
+    #[must_use]
+    pub fn last_issued_credential(&self) -> Option<String> {
+        self.last_issued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Attach an optional notification callback.
+    ///
+    /// The callback receives `(audit_id, module_id, arguments)` and can drive
+    /// an out-of-band review channel (Slack, email, an admin console).
+    pub fn with_notify<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(String, String, serde_json::Value) + Send + Sync + 'static,
+    {
+        self.notify_callback = Some(Arc::new(callback));
+        self
+    }
+}
+
+impl fmt::Debug for GovernedStorageBackedApprovalHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GovernedStorageBackedApprovalHandler")
+            .field("has_notify", &self.notify_callback.is_some())
+            .finish()
+    }
+}
+
+/// Rebuild the approval scope Core bound to the final invocation snapshot.
+fn scope_from_binding(binding: &ApprovalBinding) -> ApprovalScope {
+    let mut hasher = Sha256::new();
+    hasher.update(b"apcore-final-scope-v1\0");
+    hasher.update(
+        serde_json::json!([binding.module_version, binding.canonical_args_digest]).to_string(),
+    );
+    let principal = binding
+        .identity_projection
+        .as_deref()
+        .and_then(|projection| serde_json::from_str::<Vec<String>>(projection).ok())
+        .and_then(|parts| {
+            (parts.len() >= 2).then(|| ApprovalPrincipal {
+                identity_type: parts[0].clone(),
+                id: parts[1].clone(),
+            })
+        });
+    ApprovalScope {
+        module_id: binding.resolved_module_id.clone(),
+        caller_id: binding.caller_id.clone(),
+        principal,
+        arguments_sha256: hasher.finalize().into(),
+    }
+}
+
+fn invalid_verification(status: &str, reason: &str) -> ApprovalVerification {
+    ApprovalVerification {
+        valid: false,
+        status: status.to_string(),
+        reason: Some(reason.to_string()),
+        approval_correlation_id: None,
+    }
+}
+
+#[async_trait]
+impl GovernedApprovalHandler for GovernedStorageBackedApprovalHandler {
+    async fn request_approval(
+        &self,
+        request: &ApprovalRequest,
+    ) -> Result<ApprovalResult, ModuleError> {
+        if is_background_call(request) {
+            return Ok(rejected("Background tasks do not support Phase B approval"));
+        }
+        if !self.store.supports_scoped_approval() {
+            return Ok(rejected(
+                "Scoped approval storage is required for governed approval",
+            ));
+        }
+        let audit_id = Uuid::new_v4().to_string();
+        let credential = format!("{audit_id}.{}", Uuid::new_v4().simple());
+        *self
+            .last_issued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(credential.clone());
+        let verifier = credential_verifier(&credential);
+        let scope = ApprovalScope::from(request);
+        let saved = match request.authority_key() {
+            Some(authority_key) => {
+                self.store
+                    .save_authority_pending(&audit_id, &verifier, &scope, &authority_key)
+                    .await
+            }
+            None => {
+                self.store
+                    .save_scoped_pending(&audit_id, &verifier, &scope)
+                    .await
+            }
+        };
+        if saved.is_err() {
+            return Ok(store_error());
+        }
+
+        if let Some(cb) = &self.notify_callback {
+            cb(
+                audit_id.clone(),
+                request.module_id.clone(),
+                request.arguments.clone(),
+            );
+        }
+
+        crate::mcp::server::approval_bridge::record_pending_approval(
+            request,
+            &audit_id,
+            &credential,
+        );
+        let mut result = ApprovalResult::default();
+        result.status = "pending".to_string();
+        result.approval_id = Some(credential);
+        result.audit_id = Some(audit_id);
+        Ok(result)
+    }
+
+    async fn verify_approval(
+        &self,
+        credential: &str,
+        binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalVerification, ModuleError> {
+        let Some(audit_id) = resume_audit_id(credential) else {
+            return Ok(invalid_verification(
+                "rejected",
+                "Approval credential unavailable for this call",
+            ));
+        };
+        let scope = scope_from_binding(binding);
+        match self
+            .store
+            .get_scoped_result(audit_id, scope.principal.as_ref())
+            .await
+        {
+            Ok(Some(record)) => Ok(match record.status {
+                ApprovalStatus::Approved => ApprovalVerification {
+                    valid: true,
+                    status: "approved".to_string(),
+                    reason: None,
+                    approval_correlation_id: Some(audit_id.to_string()),
+                },
+                ApprovalStatus::Pending => {
+                    invalid_verification("pending", "Approval is still pending")
+                }
+                ApprovalStatus::Rejected => invalid_verification(
+                    "rejected",
+                    record.reason.as_deref().unwrap_or("Approval rejected"),
+                ),
+            }),
+            Ok(None) => Ok(invalid_verification(
+                "rejected",
+                "Approval record not found",
+            )),
+            Err(_) => Ok(invalid_verification("rejected", "internal store error")),
+        }
+    }
+
+    async fn consume_approval(
+        &self,
+        credential: &str,
+        binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalConsumeResult, ModuleError> {
+        let Some(audit_id) = resume_audit_id(credential) else {
+            return Ok(ApprovalConsumeResult {
+                consumed: false,
+                status: "rejected".to_string(),
+                reason: Some("Approval credential unavailable for this call".to_string()),
+                approval_correlation_id: None,
+            });
+        };
+        let verifier = credential_verifier(credential);
+        let scope = scope_from_binding(binding);
+        match self.store.consume_scoped(audit_id, &verifier, &scope).await {
+            Ok(Some(record)) if record.status == ApprovalStatus::Approved => {
+                Ok(ApprovalConsumeResult {
+                    consumed: true,
+                    status: "approved".to_string(),
+                    reason: None,
+                    approval_correlation_id: Some(audit_id.to_string()),
+                })
+            }
+            Ok(Some(record)) => Ok(ApprovalConsumeResult {
+                consumed: false,
+                status: record.status.to_string(),
+                reason: record.reason,
+                approval_correlation_id: Some(audit_id.to_string()),
+            }),
+            Ok(None) => Ok(ApprovalConsumeResult {
+                consumed: false,
+                status: "rejected".to_string(),
+                reason: Some("Approval credential unavailable for this call".to_string()),
+                approval_correlation_id: Some(audit_id.to_string()),
+            }),
+            Err(_) => Ok(ApprovalConsumeResult {
+                consumed: false,
+                status: "rejected".to_string(),
+                reason: Some("internal store error".to_string()),
+                approval_correlation_id: Some(audit_id.to_string()),
+            }),
+        }
     }
 }
 
