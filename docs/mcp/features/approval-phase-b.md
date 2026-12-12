@@ -89,6 +89,8 @@ For a governed Rust MCP server, supply a host `GovernedApprovalHandler` in the C
 
 `GovernedStorageBackedApprovalHandler` implements that contract over a scoped `ApprovalStore`: it persists a verifier-bound pending record, answers the read-only status check, and consumes the approved grant atomically. Its `last_issued_credential()` accessor is the host-side channel for delivering the resume credential. Use `APCoreMCPBuilder::governance(...)` or supply the handler on the executor directly; the builder-side `approval_store(...)` path remains the legacy non-governed path.
 
+Python's `StorageBackedApprovalHandler` implements the same verify/consume contract when the supplied store implements `GovernedApprovalStore`; `InMemoryApprovalStore` does. TypeScript exposes the equivalent store-backed governed handler. A host migrating from legacy approval can therefore keep the same public audit id and resume credential while moving the executor to governed assembly.
+
 ## `__apcore_approval_check` Meta-Tool Spec
 
 Pass the public `approval_id` as a tool argument. The tool uses the trusted identity from the active MCP connection. A successful poll returns a JSON object in its text content.

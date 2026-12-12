@@ -331,3 +331,55 @@ async def test_stop_cancels_sweep_task() -> None:
     store.start()
     store.stop()
     assert store._sweep_task is None
+
+
+# ---------------------------------------------------------------------------
+# Governed store-backed approval (verify / consume)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_store_backed_handler_verifies_and_consumes_a_governed_grant_once() -> None:
+    from apcore import Context
+    from apcore.approval import ApprovalBinding, ApprovalRequest
+    from apcore.module import ModuleAnnotations
+
+    from apcore_kit.mcp import StorageBackedApprovalHandler
+
+    store = InMemoryApprovalStore()
+    handler = StorageBackedApprovalHandler(store)
+    digest = "a" * 64
+    binding = ApprovalBinding(
+        registry_namespace="flowvane",
+        resolved_module_id="flowvane.test",
+        module_version="1.0.0",
+        version_slot="default",
+        registration_generation=1,
+        caller_id=None,
+        identity_projection=None,
+        canonical_args_digest=digest,
+    )
+    request = ApprovalRequest(
+        module_id="flowvane.test",
+        arguments={"k": "v"},
+        context=Context.create(data={}),
+        annotations=ModuleAnnotations(requires_approval=True),
+        module_version="1.0.0",
+        canonical_args_digest=digest,
+        binding=binding,
+    )
+
+    pending = await handler.request_approval(request)
+    assert pending.status == "pending"
+    assert pending.audit_id is not None and pending.approval_id is not None
+    credential = pending.approval_id
+    public_id = pending.audit_id
+
+    assert await store.resolve(public_id, approved=True)
+    verification = await handler.verify_approval(credential, binding, 0)
+    assert verification.valid is True
+
+    consumed = await handler.consume_approval(credential, binding, 0)
+    assert consumed.consumed is True
+    replay = await handler.consume_approval(credential, binding, 0)
+    assert replay.consumed is False
