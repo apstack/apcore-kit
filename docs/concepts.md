@@ -38,10 +38,10 @@ The Toolkit sits beside the adapters rather than between them: it is the shared
 **metadata** pipeline (scan, normalize, enrich, format) that adapters and framework
 integrations use to produce the descriptions the layers above exchange.
 
-!!! info "0.2.x (Current) vs 0.3.0 (Target) Layered Architecture"
-    The diagram above describes shipped **`apcore-kit 0.2.1`** paired with `apcore>=0.34.1,<0.35`, where configuration, ACL rule loading, discovery, system modules, and metrics still live inside `apcore`.
+!!! info "0.2.x Stable vs 0.3.0-rc Candidate Layered Architecture"
+    The diagram above describes the stable **`apcore-kit 0.2.1`** paired with `apcore>=0.34.1,<0.35`, where configuration, ACL rule loading, discovery, system modules, and metrics still live inside `apcore`.
 
-    In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**), `apcore` refocuses as a pure in-memory, zero-I/O standard library + reference runtime (retaining module contracts, in-memory schema validation/redaction, `Registry`, PEP `Executor`, unified two-phase `Authorizer`, single-use final-snapshot approval binding, `AuditSink` side-effect recovery, and the opt-in pure-memory `perception/` trio), while `apcore-kit` introduces independently installable host layers — **`config`**, **`runtime`**, **`ops`**, **`toolkit`**, **`packs`**, and top-level **`app`** composition — beneath transport-only and host-assembled **`mcp`**, **`a2a`**, and **`cli`** surfaces.
+    In the **`apcore-kit 0.3.0-rc.0`** candidate (paired with **`apcore 0.35.0-rc.0`**), `apcore` refocuses as a pure in-memory, zero-I/O standard library + reference runtime (retaining module contracts, in-memory schema validation/redaction, `Registry`, PEP `Executor`, unified two-phase `Authorizer`, single-use final-snapshot approval binding, `AuditSink` side-effect recovery, and the opt-in pure-memory `perception/` trio), while `apcore-kit` introduces independently installable host layers — **`config`**, **`runtime`**, **`ops`**, **`toolkit`**, **`packs`**, and top-level **`app`** composition — beneath transport-only and host-assembled **`mcp`**, **`a2a`**, and **`cli`** surfaces.
 
     See the [APCore Kit 0.3 Layered Architecture Specification](spec/0.3-layer-architecture.md) and the [Core 0.35 & Kit 0.3 Migration Guide](migration/core-0.35-kit-0.3.md).
 
