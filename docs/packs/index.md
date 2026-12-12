@@ -6,7 +6,7 @@ description: "Overview of APCore Kit Packs: signed pure-data pack distribution, 
 
 **Signed pure-data asset distribution for APCore applications: verify, quarantine, safely extract, store by SHA-256 digest, and atomically activate declarative packs across Windows, macOS, and Linux.**
 
-`packs` is an optional capability sub-package inside `apcore-kit` (Track C under the [sub-package governance model](scope.md#apcore-kit-sub-package-governance)). It solves asset hot-updates for local-first microkernel applications — distributing prompts, skills, rulesets, schemas, and `.binding.yaml` bundles without bundling application self-updaters or untrusted executable code.
+`packs` is an optional capability sub-package inside `apcore-kit` (Track C under the [sub-package governance model](scope.md#apcore-kit-sub-package-governance)). It solves asset hot-updates for local-first APCore-based applications — distributing prompts, skills, rulesets, schemas, and `.binding.yaml` bundles without bundling application self-updaters or untrusted executable code.
 
 !!! note "Development Status (Phase 0 Frozen)"
     The **v1.0 specification and Phase 0 fixture corpus** were frozen on 2026-12-07 after review against the [acceptance criteria](srs.md#83-acceptance-criteria). The baseline contains 216 cases in seven files. The SDK entry points below are planned. Delivery follows a conformance-first rollout:

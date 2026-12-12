@@ -10,7 +10,7 @@ This document records the responsibilities and deployment boundaries for `apcore
 
 ## What `packs` Is
 
-`packs` is a **cross-language, signed pure-data asset distribution engine** for local-first and microkernel applications built on `apcore`. It handles the cryptographic envelope, bounded transport, safe extraction, content-addressed storage, and atomic lifecycle transitions for declarative assets such as prompts, agent skills, rulesets, metadata bundles, and `.binding.yaml` definitions.
+`packs` is a **cross-language, signed pure-data asset distribution engine** for local-first applications built on the APCore standard library. It handles the cryptographic envelope, bounded transport, safe extraction, content-addressed storage, and atomic lifecycle transitions for declarative assets such as prompts, agent skills, rulesets, metadata bundles, and `.binding.yaml` definitions.
 
 **Core responsibilities:**
 

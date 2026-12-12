@@ -41,7 +41,7 @@ Maintain strict separation between **shipped code** and **target 0.3.0 specifica
 
 ### Owned by `apcore` (Re-exported via `apcore-kit/core`)
 
-`apcore` is a pure in-memory, zero-I/O, zero-heavy-dependency application-layer microkernel:
+`apcore` is a pure in-memory, zero-I/O, zero-heavy-dependency application-layer standard library with a reference runtime:
 
 - Module standard (`Module`, `ModuleAnnotations`, `ModuleDescriptor`), in-memory JSON Schema validation, protocol-neutral `strict`, in-memory `$ref` resolution (including cycle and depth enforcement: `SCHEMA_CIRCULAR_REF` and `SCHEMA_MAX_DEPTH_EXCEEDED`), and `x-sensitive` redaction.
 - `Context`, `Identity`, delegation, `CallBudget`, `CancelToken` (with `CancelReason`), `Clock`, and opaque `idempotency_key`.

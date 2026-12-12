@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "apcore-kit"
 version = "0.3.0rc0"
-description = "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI adapters"
+description = "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI"
 requires-python = ">=3.11"
 readme = "README.md"
 license = "Apache-2.0"

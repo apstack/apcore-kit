@@ -1,7 +1,7 @@
 {
   "name": "apcore-kit",
   "version": "0.3.0-rc.0",
-  "description": "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI for TypeScript and JavaScript",
+  "description": "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI",
   "type": "module",
   "packageManager": "pnpm@10.30.1",
   "main": "./dist/toolkit/index.js",
