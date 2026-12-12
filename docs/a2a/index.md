@@ -26,7 +26,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
     pip install 'apcore-kit[a2a]'
     ```
 
-    Requires Python 3.11+ and Core 0.34.1.
+    Requires Python 3.11+ and Core 0.35.0-rc.0.
 
 === "TypeScript"
 
@@ -34,7 +34,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
     npm install apcore-kit
     ```
 
-    Requires Node.js 20.10+ and Core 0.34.1.
+    Requires Node.js 20.10+ and Core 0.35.0-rc.0.
 
 === "Rust"
 
@@ -43,7 +43,7 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
     cargo install apcore-kit --locked --features a2a-host,openapi --bin apcore-a2a
     ```
 
-    Requires Rust 1.88+ and Core 0.34.1.
+    Requires Rust 1.88+ and Core 0.35.0-rc.0.
 
 ## Serve an agent
 

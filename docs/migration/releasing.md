@@ -41,6 +41,42 @@ npm package carries a deprecation notice that points at `apcore-kit`.
 
 Run stable releases and release candidates in separate batches. Release candidate tags, npm versions, and Cargo versions use `X.Y.Z-rc.N`. Python uses `X.Y.ZrcN` in its manifest and distributions.
 
+## Coordinated 0.35 / 0.3 release order
+
+The Core and Kit candidates are published in this order:
+
+1. `apcore-macros 0.35.0-rc.0` (required by the Rust Core crate).
+2. `apcore 0.35.0-rc.0` in Python, TypeScript, and Rust.
+3. `apcore-kit 0.3.0-rc.0` in Python, TypeScript, and Rust.
+
+Do not publish Kit from a lockfile that still resolves Core by local path. After
+Core is public, refresh the Kit locks from the registry before the Kit release:
+
+```bash
+# Kit Python
+cd python && uv lock --upgrade-package apcore
+
+# Kit Rust
+cd rust && cargo update -p apcore
+```
+
+The Kit release workflow verifies that `python/uv.lock` pins the published Core
+distribution with hashes and that `rust/Cargo.lock` pins the published crate with
+the public registry source and checksum. A path-patched lock fails those checks.
+
+After Kit is public, refresh the host locks:
+
+```bash
+# FlowVane
+uv lock --upgrade-package apcore --upgrade-package apcore-kit
+
+# CallPact
+cargo update -p apcore -p apcore-kit
+```
+
+Then rerun the host suites and the clean-install candidate gates. Host lockfiles
+must point at the registry artifacts, not the local worktrees.
+
 ## Publish the selected SDKs
 
 1. Merge the version and changelog changes after CI passes. Merging does not publish packages.

@@ -21,7 +21,7 @@ To serve native modules, start with an existing APCore project and at least one 
     pip install 'apcore-kit[a2a]'
     ```
 
-    Requires Python 3.11+ and `apcore` 0.34.1.
+    Requires Python 3.11+ and `apcore` 0.35.0-rc.0.
 
 === "TypeScript"
 
@@ -31,7 +31,7 @@ To serve native modules, start with an existing APCore project and at least one 
     pnpm add apcore-kit
     ```
 
-    Requires Node.js 20.10+ and `apcore-js` 0.34.1.
+    Requires Node.js 20.10+ and `apcore-js` 0.35.0-rc.0.
 
 === "Rust"
 
@@ -47,7 +47,7 @@ To serve native modules, start with an existing APCore project and at least one 
     tokio = { version = "1", features = ["full"] }
     ```
 
-    Requires Rust 1.88+ (edition 2021) and `apcore` 0.34.1.
+    Requires Rust 1.88+ (edition 2021) and `apcore` 0.35.0-rc.0.
 
 ---
 
@@ -223,7 +223,7 @@ If you don't have existing modules, here's the fastest way to create one:
 === "TypeScript"
 
     Install the packages this example imports directly:
-    `npm install apcore-js@^0.34.1 @sinclair/typebox@^0.34`.
+    `npm install apcore-js@0.35.0-rc.0 @sinclair/typebox@^0.34`.
 
     ```typescript
     import { Type } from "@sinclair/typebox";

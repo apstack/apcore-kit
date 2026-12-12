@@ -1,7 +1,10 @@
 # Python SDK changelog
 
-## [Unreleased]
+## [0.3.0-rc.0] - 2026-12-12
 
+- Import host layers from `apcore_kit.config`, `apcore_kit.runtime`, and `apcore_kit.ops`; Core keeps the pure-memory contract and governed executor.
+- Governed CLI audit records omit `redacted_inputs` / `redacted_output` and report write failures instead of silently dropping the acknowledgement.
+- Cover governed store-backed approval (`verify_approval` / `consume_approval`) for stores that implement `GovernedApprovalStore`.
 - Import the background task manager, task store APIs, and `TaskStoreError` from `apcore_kit.runtime`. Task execution retries require a retryable failure with a confirmed `not_executed` state.
 - Import `RetryConfig` and `RetryMiddleware` from `apcore_kit.runtime`. The middleware requests another attempt only for a retryable failure with a confirmed `not_executed` state.
 - Import `CircuitBreakerMiddleware`, `CircuitBreakerState`, and `CircuitBreakerOpenError` from `apcore_kit.runtime`. A half-open circuit admits one probe and releases its slot when the invocation exits or cancellation reaches the probe.

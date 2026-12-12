@@ -27,7 +27,7 @@ several languages. **Use an adapter instead** when you need a transport. See
     pip install apcore-kit
     ```
 
-    Requires Python 3.11+ and Core 0.34.1. The base install is the Toolkit; add
+    Requires Python 3.11+ and Core 0.35.0-rc.0. The base install is the Toolkit; add
     `[mcp]`, `[a2a]`, or `[cli]` for the adapters.
 
 === "TypeScript"
@@ -36,7 +36,7 @@ several languages. **Use an adapter instead** when you need a transport. See
     npm install apcore-kit
     ```
 
-    Requires Node.js 20.10+ and Core 0.34.1. Browser and worker code should import from
+    Requires Node.js 20.10+ and Core 0.35.0-rc.0. Browser and worker code should import from
     `apcore-kit/toolkit/browser`.
 
 === "Rust"
@@ -46,7 +46,7 @@ several languages. **Use an adapter instead** when you need a transport. See
     apcore-kit = "0.1"
     ```
 
-    Requires Rust 1.88+ and Core 0.34.1. Enable `http-proxy` for
+    Requires Rust 1.88+ and Core 0.35.0-rc.0. Enable `http-proxy` for
     `HTTPProxyRegistryWriter`, `device-auth` for the device authorization client, and
     `prometheus-server` for the metrics listener.
 
@@ -275,8 +275,7 @@ program. The same table appears in
 
 ## Version compatibility
 
-APCore Kit `0.2.0` accepts Core `0.34.1` or any later `0.34.x` in Python, TypeScript, and
-Rust. Each language package is versioned independently, and the Toolkit in each language
+APCore Kit `0.3.0-rc.0` accepts Core `0.35.0-rc.0` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
 ships inside that package. See [Packages and imports](../reference/packages.md) and
 [Upgrade to the unified SDK](../migration/unified-sdk.md).
 

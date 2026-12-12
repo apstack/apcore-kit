@@ -1,7 +1,10 @@
 # Rust SDK changelog
 
-## [Unreleased]
+## [0.3.0-rc.0] - 2026-12-12
 
+- Import host layers from `apcore_kit::config`, `apcore_kit::runtime`, and `apcore_kit::ops`; Core keeps the pure-memory contract and governed executor.
+- Add `GovernedStorageBackedApprovalHandler` for Core's governed verify/consume contract over a scoped `ApprovalStore`.
+- MCP network serving requires a governed executor, a non-permissive authorizer, a fail-closed audit sink, and mandatory authentication.
 - Use `apcore_kit::runtime::{RetryConfig, RetryMiddleware, RETRY_COUNT_BASE}` for retry middleware. A retry request requires a retryable failure confirmed to have stopped before dispatch.
 - Use `apcore_kit::runtime` for circuit breaker middleware and its error constructor. Half-open probes are matched to their invocation and released when that invocation exits.
 - Use `apcore_kit::runtime` for the background task manager, fallible async task stores, and task retention. MCP uses the same manager for admission, cancellation, and shutdown. Stored task records can still be read from the earlier Kit format with RFC 3339 timestamps.

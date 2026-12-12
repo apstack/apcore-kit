@@ -36,7 +36,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
     pip install 'apcore-kit[cli,config,toolkit]'
     ```
 
-    Requires Python 3.11+ and Core 0.34.1. The `apcore-cli` command is installed with the
+    Requires Python 3.11+ and Core 0.35.0-rc.0. The `apcore-cli` command is installed with the
     extra.
 
 === "TypeScript"
@@ -45,7 +45,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
     npm install apcore-kit
     ```
 
-    Requires Node.js 20.10+ and Core 0.34.1. Run it with `npm exec -- apcore-cli …` or
+    Requires Node.js 20.10+ and Core 0.35.0-rc.0. Run it with `npm exec -- apcore-cli …` or
     from your package scripts.
 
 === "Rust"

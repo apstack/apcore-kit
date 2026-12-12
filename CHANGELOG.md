@@ -6,7 +6,7 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
-## [0.3.0] - 2026-12-09
+## [0.3.0-rc.0] - 2026-12-12
 
 - Target the paired **APCore 0.35 / APCore Kit 0.3** generation across Python,
   TypeScript, and Rust.
@@ -35,6 +35,11 @@
 - Route MCP, CLI, and A2A ACL inputs through the official `ACLAuthorizer`
   and Core Governed Assembly Mode in Python, TypeScript, and Rust. Supplied
   ACLs are no longer attached through the legacy `set_acl` bridge.
+- Add Rust `GovernedStorageBackedApprovalHandler` and document the matching
+  Python/TypeScript governed store-backed verify/consume path.
+- Drop `redacted_inputs` / `redacted_output` from the governed CLI audit sink
+  and report write failures, so host payload objects such as datetimes no
+  longer turn a successful call into `AUDIT_POST_COMMIT_FAILED`.
 - Own the 16 host configuration, ACL, binding, metadata, and system-module
   schemas, plus the migrated conformance fixtures and the canonical binding
   YAML document. Added cross-language schema-structure tests for the moved

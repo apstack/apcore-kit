@@ -6,6 +6,45 @@
 - [Rust](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md)
 - [TypeScript](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md)
 
+## [0.3.0-rc.0] - 2026-12-12
+
+- Target the paired **APCore 0.35 / APCore Kit 0.3** generation across Python,
+  TypeScript, and Rust.
+- Add the `config`, `runtime`, and `ops` host layers: YAML/ENV configuration,
+  the official ACL two-phase `Authorizer`, the typed `mcp.pipeline` compiler,
+  host middleware factory registration, async tasks, resilience middleware,
+  in-memory events, managed reload, system modules, metrics, logging, and
+  usage export.
+- Add the `app` composition layer (`create_app` / `createApp` / `AppBuilder`)
+  that wires opted-in host layers without creating `config <-> runtime` or
+  `ops <-> toolkit` dependency edges.
+- Refocus `toolkit` on authoring and file loading: shared `openai_strict`,
+  file `SchemaLoader` / `FileRefResolver` delegating cycle and depth checks to
+  Core, bounded directory discovery, and a deduplicated `BindingLoader` with
+  metadata-only and direct-registration entry points.
+- Converge `mcp.pipeline` startup on one cross-SDK rule: invalid configuration
+  fails fast, a prebuilt `Executor` takes precedence with a structured warning,
+  and remote surfaces use Governed Assembly Mode.
+- Gate the MCP OpenAI converter behind an independent `mcp/openai` /
+  `mcp-openai` entry point so transport-only startup does not pull `toolkit`.
+- Retire `core-*` passthrough extras and features, the Rust `notify-types` pin,
+  the Python Core forwarding shims for migrated subsystems, and external A2A
+  webhook subscribers.
+- Adopt Python layer extras, TypeScript Option B optional peer dependencies,
+  and Rust feature-gated authoring dependencies for strict install isolation.
+- Route MCP, CLI, and A2A ACL inputs through the official `ACLAuthorizer`
+  and Core Governed Assembly Mode in Python, TypeScript, and Rust. Supplied
+  ACLs are no longer attached through the legacy `set_acl` bridge.
+- Add Rust `GovernedStorageBackedApprovalHandler` and document the matching
+  Python/TypeScript governed store-backed verify/consume path.
+- Drop `redacted_inputs` / `redacted_output` from the governed CLI audit sink
+  and report write failures, so host payload objects such as datetimes no
+  longer turn a successful call into `AUDIT_POST_COMMIT_FAILED`.
+- Own the 16 host configuration, ACL, binding, metadata, and system-module
+  schemas, plus the migrated conformance fixtures and the canonical binding
+  YAML document. Added cross-language schema-structure tests for the moved
+  contracts.
+
 ## 0.2.1
 
 - Fix Windows address reuse in the Python Prometheus listener and reduce Rust CLI stack usage.

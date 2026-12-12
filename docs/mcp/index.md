@@ -44,7 +44,7 @@ your own agent loop — that manages its own conversation and approval UX. Compa
     pip install 'apcore-kit[mcp]'
     ```
 
-    Requires Python 3.11+ and Core 0.34.1.
+    Requires Python 3.11+ and Core 0.35.0-rc.0.
 
 === "TypeScript"
 
@@ -52,7 +52,7 @@ your own agent loop — that manages its own conversation and approval UX. Compa
     npm install apcore-kit
     ```
 
-    Requires Node.js 20.10+ and Core 0.34.1.
+    Requires Node.js 20.10+ and Core 0.35.0-rc.0.
 
 === "Rust"
 
@@ -62,7 +62,7 @@ your own agent loop — that manages its own conversation and approval UX. Compa
     cargo install apcore-kit --locked --features mcp-host --bin apcore-mcp
     ```
 
-    Requires Rust 1.88+ and Core 0.34.1.
+    Requires Rust 1.88+ and Core 0.35.0-rc.0.
 
 ## Startup
 
