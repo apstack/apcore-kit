@@ -220,13 +220,15 @@ jobs:
           SDK_VERSION: ${{ fromJSON(steps.plan.outputs.versions).typescript }}
         run: |
           archive="$PWD/dist/apcore-kit-$SDK_VERSION.tgz"
+          peer_specs=$(tar -xOf "$archive" package/package.json | node typescript/scripts/packaged-peer-specs.mjs -)
+          mapfile -t peers <<< "$peer_specs"
           cd "$(mktemp -d)"
           mkdir extensions
           core_pin=()
           if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
             core_pin+=(apcore-js@0.35.0-rc.0)
           fi
-          npm install --prefix npm --no-audit --no-fund "$archive" "${core_pin[@]}"
+          npm install --prefix npm --no-audit --no-fund "$archive" "${core_pin[@]}" "${peers[@]}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "npm/node_modules/.bin/$command" --help
           done
@@ -499,13 +501,16 @@ jobs:
         env:
           SDK_VERSION: ${{ fromJSON(needs.artifacts.outputs.versions).typescript }}
         run: |
+          archive="$PWD/dist/apcore-kit-$SDK_VERSION.tgz"
+          peer_specs=$(tar -xOf "$archive" package/package.json | node typescript/scripts/packaged-peer-specs.mjs -)
+          mapfile -t peers <<< "$peer_specs"
           cd "$(mktemp -d)"
           mkdir extensions
           core_pin=()
           if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
             core_pin+=(apcore-js@0.35.0-rc.0)
           fi
-          npm install --prefix npm --no-audit --no-fund "apcore-kit@$SDK_VERSION" "${core_pin[@]}"
+          npm install --prefix npm --no-audit --no-fund "apcore-kit@$SDK_VERSION" "${core_pin[@]}" "${peers[@]}"
           for command in apcore-mcp apcore-a2a apcore-cli; do
             "npm/node_modules/.bin/$command" --help
           done

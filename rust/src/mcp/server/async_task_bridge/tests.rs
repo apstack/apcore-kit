@@ -7,7 +7,14 @@ use std::sync::Arc;
 
 fn make_executor() -> Arc<Executor> {
     let registry = Arc::new(Registry::default());
-    Arc::new(Executor::new_default(registry))
+    Arc::new(Executor::in_memory_governed(registry, trusted_governance()))
+}
+
+fn trusted_governance() -> apcore::GovernedConfig {
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance
 }
 
 /// Build an executor with an async-hinted module pre-registered under
@@ -18,6 +25,7 @@ fn make_executor_with_async(module_id: &str) -> Arc<Executor> {
     make_executor_with_async_approval(module_id, false)
 }
 
+#[cfg(feature = "mcp-host")]
 fn governed_with_acl(executor: Arc<Executor>, acl: crate::config::ACL) -> Arc<Executor> {
     let inner = Arc::try_unwrap(executor).expect("unique executor");
     let mut governance = apcore::GovernedConfig::default();
@@ -79,7 +87,7 @@ fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -
         .register(module_id, Box::new(AsyncDummyModule), descriptor)
         .expect("register async module");
 
-    Arc::new(Executor::new_default(registry))
+    Arc::new(Executor::in_memory_governed(registry, trusted_governance()))
 }
 
 #[test]
@@ -291,19 +299,24 @@ async fn delegated_tasks_require_both_current_grant_and_owner() {
 
 #[tokio::test]
 async fn background_execution_rejects_only_calls_that_require_phase_b_approval() {
-    use crate::mcp::adapters::approval::StorageBackedApprovalHandler;
+    use crate::mcp::adapters::approval::GovernedStorageBackedApprovalHandler;
     use crate::mcp::approval_store::InMemoryApprovalStore;
 
     for (requires_approval, expected) in
         [(false, TaskStatus::Completed), (true, TaskStatus::Failed)]
     {
-        let mut executor = make_executor_with_async_approval("sample.render", requires_approval);
-        Arc::get_mut(&mut executor)
-            .unwrap()
-            .set_approval_handler(Box::new(
-                StorageBackedApprovalHandler::new(Arc::new(InMemoryApprovalStore::new()))
-                    .with_notify(|_, _, _| panic!("background task must not create approval")),
-            ));
+        let executor = Arc::try_unwrap(make_executor_with_async_approval(
+            "sample.render",
+            requires_approval,
+        ))
+        .expect("unique executor");
+        let mut governance = trusted_governance();
+        governance.approval_handler = Some(Arc::new(
+            GovernedStorageBackedApprovalHandler::new(Arc::new(InMemoryApprovalStore::new()))
+                .for_tool_responses()
+                .with_notify(|_, _, _| panic!("background task must not create approval")),
+        ));
+        let executor = Arc::new(executor.with_governed(governance));
         let bridge = AsyncTaskBridge::new(executor);
         let task_id = bridge
             .submit("sample.render", json!({}), None, None, None, None)
@@ -686,7 +699,7 @@ async fn preview_meta_tool_returns_predicted_changes() {
         .register("demo.preview", Box::new(PreviewableModule), descriptor)
         .expect("register previewable module");
 
-    let executor = Arc::new(apcore::executor::Executor::new_default(registry));
+    let executor = Arc::new(Executor::in_memory_governed(registry, trusted_governance()));
     let bridge = AsyncTaskBridge::new(executor);
     let result = bridge
         .handle_meta_tool(

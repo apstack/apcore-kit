@@ -117,7 +117,7 @@ fn make_executor() -> Arc<Executor> {
         .expect("register slow");
     reg.register_module("test.failing", Box::new(FailingModule))
         .expect("register failing");
-    Arc::new(Executor::with_settings(reg, ExecutorSettings::default()))
+    Arc::new(crate::trusted_executor(reg, ExecutorSettings::default()))
 }
 
 fn make_manager() -> AsyncTaskManager {

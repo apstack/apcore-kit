@@ -2,7 +2,6 @@
 
 import pytest
 
-from apcore.errors import ErrorCodes
 from apcore_kit.config.errors import ConfigNamespaceDuplicateError, ConfigNamespaceReservedError
 from apcore_kit.config.config import Config, _GLOBAL_NS_REGISTRY, _GLOBAL_NS_REGISTRY_LOCK
 

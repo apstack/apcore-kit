@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from apcore import APCore, Executor as CoreExecutor
-from apcore.audit import AuditSink
-from apcore.authorizer import Authorizer
+from apcore import APCore
+from apcore import Executor as CoreExecutor
+from apcore.approval import GovernedApprovalHandler
+from apcore.audit import AuditSink, NoopAuditSink
+from apcore.authorizer import AllowAllAuthorizer, Authorizer
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ def governance_from_acl(acl: Any, audit_sink: Any = None) -> RegistryGovernance:
     while the rule engine itself stays in ``apcore-kit/config``.
     """
     from apcore.audit import NoopAuditSink
+
     from apcore_kit.config import ACLAuthorizer
 
     return RegistryGovernance(
@@ -49,14 +52,10 @@ def resolve_registry(registry_or_executor: Any) -> Any:
     return registry_or_executor
 
 
-_VALID_STRATEGIES = {"standard", "internal", "testing", "performance", "minimal"}
-
-
 def resolve_executor(
     registry_or_executor: Any,
     *,
     approval_handler: Any = None,
-    strategy: Any = None,
     middleware: list[Any] | None = None,
     acl: Any = None,
     governance: RegistryGovernance | None = None,
@@ -66,8 +65,6 @@ def resolve_executor(
     Args:
         registry_or_executor: An apcore Registry or Executor instance.
         approval_handler: Optional approval handler to pass to new Executor instances.
-        strategy: Pipeline execution strategy. Valid values: "standard",
-            "internal", "testing", "performance", "minimal".
         middleware: Optional list of apcore Middleware instances to register via
             ``executor.use()``. Applied to both newly created and pre-existing
             Executor instances in the order given.
@@ -75,6 +72,8 @@ def resolve_executor(
             ``ACLAuthorizer`` and executed through Governed Assembly Mode.
         governance: Authorizer and audit sink for a governed registry backend.
     """
+    if approval_handler is not None and not isinstance(approval_handler, GovernedApprovalHandler):
+        raise TypeError("approval_handler must implement GovernedApprovalHandler")
     if acl is not None and has_governed_executor(registry_or_executor):
         raise ValueError("Configure the authorizer on the prebuilt governed executor")
     if acl is not None and governance is None:
@@ -85,28 +84,19 @@ def resolve_executor(
         if governance is not None:
             raise ValueError("Configure governance on the supplied executor")
         executor = registry_or_executor
+        if approval_handler is not None:
+            core_executor = executor.executor if isinstance(executor, APCore) else executor
+            if not isinstance(core_executor, CoreExecutor):
+                raise ValueError("Configure approval on the supplied executor")
+            core_executor.bind_governed_approval_handler(approval_handler)
     else:
-        from apcore.executor import Executor
-
-        if isinstance(strategy, str) and strategy not in _VALID_STRATEGIES:
-            raise ValueError(f"Unknown strategy: {strategy!r}. Valid: {sorted(_VALID_STRATEGIES)}")
-
-        kwargs: dict[str, Any]
-        if governance is not None:
-            if any(value is not None for value in (strategy, acl)):
-                raise ValueError("Registry governance requires the fixed pipeline and its configured authorizer")
-            kwargs = {
-                "governed": True,
-                "authorizer": governance.authorizer,
-                "audit_sink": governance.audit_sink,
-            }
-            if approval_handler is not None:
-                kwargs["governed_approval_handler"] = approval_handler
-        else:
-            kwargs = {"approval_handler": approval_handler}
-            if strategy is not None:
-                kwargs["strategy"] = strategy
-        executor = Executor(registry_or_executor, **kwargs)
+        config = governance or RegistryGovernance(AllowAllAuthorizer(), NoopAuditSink())
+        executor = CoreExecutor(
+            registry_or_executor,
+            authorizer=config.authorizer,
+            audit_sink=config.audit_sink,
+            governed_approval_handler=approval_handler,
+        )
 
     if middleware:
         if not hasattr(executor, "use"):

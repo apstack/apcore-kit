@@ -46,7 +46,6 @@ from apcore_kit.cli.output import (
     format_module_list,
     resolve_format,
 )
-from apcore_kit.cli.strategy import warn_if_acl_bypassed
 
 logger = logging.getLogger("apcore_kit.cli.discovery")
 
@@ -326,7 +325,10 @@ def register_exec_command(
     """
     from apcore_kit.cli.approval import check_approval, has_matching_sandbox_acl, invocation_approval
     from apcore_kit.cli.module_errors import (
-        InvalidCliInputError, emit_audit_diagnostic, handle_module_error, resolve_exit_code,
+        InvalidCliInputError,
+        emit_audit_diagnostic,
+        handle_module_error,
+        resolve_exit_code,
     )
 
     @apcli_group.command("exec")
@@ -364,7 +366,6 @@ def register_exec_command(
         default=False,
         help="Run module in an isolated subprocess with restricted filesystem and env access.",
     )
-    @click.option("--strategy", default=None, help="Execution strategy (standard, parallel, sequential, etc.).")
     @click.option("--trace", is_flag=True, default=False, help="Enable pipeline trace output.")
     @click.option("--dry-run", "dry_run", is_flag=True, default=False, help="Validate inputs without executing.")
     @click.option("--stream", is_flag=True, default=False, help="Stream output as JSONL.")
@@ -381,7 +382,6 @@ def register_exec_command(
         auto_approve: bool,
         approval_timeout: int | None,
         sandbox: bool,
-        strategy: str | None,
         trace: bool,
         dry_run: bool,
         stream: bool,
@@ -397,9 +397,9 @@ def register_exec_command(
         audit_start = time.monotonic()
         try:
             strict_opener = _strict_stream_opener(
-                executor, strict_stream=strict_stream, sandbox=sandbox, trace=trace, strategy=strategy, dry_run=dry_run
+                executor, strict_stream=strict_stream, sandbox=sandbox, trace=trace, dry_run=dry_run
             )
-            _check_sandbox_options(sandbox=sandbox, trace=trace, strategy=strategy, stream=stream, dry_run=dry_run)
+            _check_sandbox_options(sandbox=sandbox, trace=trace, stream=stream, dry_run=dry_run)
             _assert_valid_module_id(module_id)
 
             module_def = registry.get_definition(module_id)
@@ -467,21 +467,18 @@ def register_exec_command(
                     result = _run_strict_stream(strict_opener, module_id, merged, context, print_result=print_result)
                 elif use_stream:
                     result = _run_stream(executor, module_id, merged, context, print_result=print_result)
-                elif (trace or strategy) and hasattr(executor, "call_with_trace"):
-                    warn_if_acl_bypassed(strategy)
+                elif trace and hasattr(executor, "call_with_trace"):
                     acl_context = context
                     if acl_context is not None:
                         result, _trace_data = executor.call_with_trace(
                             module_id,
                             merged,
                             acl_context,
-                            strategy=strategy,
                         )
                     else:
                         result, _trace_data = executor.call_with_trace(
                             module_id,
                             merged,
-                            strategy=strategy,
                         )
                 else:
                     result = Sandbox(enabled=sandbox).execute(module_id, merged, executor, context)

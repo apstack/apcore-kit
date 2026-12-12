@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
-from apcore import Executor, Registry
+from apcore import AllowAllAuthorizer, Executor, NoopAuditSink, Registry
 from apcore.errors import ModuleError
 from jsonschema import Draft202012Validator
 
@@ -35,7 +35,7 @@ async def test_mcp_input_contract(case, validate_inputs):
     schema = deepcopy(case["input_schema"])
     registry = Registry()
     registry.register("demo.echo", Echo(schema))
-    executor = Executor.from_registry(registry)
+    executor = Executor.from_registry(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     factory = MCPServerFactory()
     tool = factory.build_tools(registry)[0]
     expected = deepcopy(schema) or {"properties": {}}
@@ -95,7 +95,7 @@ def test_mcp_root_schema_contract(case: dict[str, Any]) -> None:
         assert len(factory.build_tools(registry)) == 1
         assert Draft202012Validator(schema).is_valid({})
         assert Draft202012Validator(tool.input_schema).is_valid({})
-        assert Executor.from_registry(registry).validate("demo.echo", {}).valid
+        assert Executor.from_registry(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink()).validate("demo.echo", {}).valid
     else:
         with pytest.raises(ValueError, match="MCP input schema must allow an object root"):
             factory.build_tool(descriptor)

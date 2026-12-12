@@ -3,8 +3,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createAnnotations, createIdentity, Executor, Registry } from "apcore-js";
-import { ACL } from "apcore-kit/config";
+import { createAnnotations, createIdentity, Executor, InMemoryAuditSink, Registry } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { expect, it, vi } from "vitest";
 
 import { asyncServe } from "../../../src/mcp/index.js";
@@ -80,7 +80,8 @@ it("lists the authorized caller's tools and documentation from the live Core reg
       conditions: { roles: ["reader"] },
     },
   ], "deny", audit);
-  const executor = new Executor({ registry, acl });
+  const coreAudit = new InMemoryAuditSink();
+  const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: coreAudit });
   const reader = createIdentity("reader", "user", ["reader"]);
   const observer = createIdentity("observer", "user", ["observer"]);
   const app = await asyncServe(executor as never, {
@@ -155,7 +156,12 @@ it("lists the authorized caller's tools and documentation from the live Core reg
     expect(allowed.structuredContent).toEqual(redacted);
     expect(allowed.content).toMatchObject([{ type: "text", text: JSON.stringify(redacted) }]);
     expect(JSON.stringify(allowed)).not.toContain("fixture-private-");
-    expect(audit).toHaveBeenCalledTimes(2);
+    expect(coreAudit.records).toContainEqual(expect.objectContaining({
+      moduleId, phase: "outcome", errorCode: "ACL_DENIED", executionState: "not_executed",
+    }));
+    expect(coreAudit.records).toContainEqual(expect.objectContaining({
+      moduleId, phase: "outcome", executionState: "executed", outcome: "ok",
+    }));
     expect(execute).toHaveBeenCalledTimes(1);
 
     const needsApproval = await client.callTool({ name: approvalId, arguments: { message: "hello" } });

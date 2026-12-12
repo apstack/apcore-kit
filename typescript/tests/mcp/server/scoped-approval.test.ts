@@ -6,9 +6,10 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as core from "apcore-js";
-import { AsyncTaskManager, EventEmitter, attachEventEmitter } from "apcore-kit/runtime";
+import { AsyncTaskManager } from "apcore-kit/runtime";
 import { describe, expect, it, vi } from "vitest";
-import { StorageBackedApprovalHandler, supportsScopedCore } from "../../../src/mcp/adapters/approval.js";
+import { ACL, ACLAuthorizer } from "../../../src/config/acl.js";
+import { StorageBackedApprovalHandler } from "../../../src/mcp/adapters/approval.js";
 import { InMemoryApprovalStore } from "../../../src/mcp/approval-store.js";
 import { identityStorage } from "../../../src/mcp/auth/storage.js";
 import { APCoreMCP, asyncServe } from "../../../src/mcp/index.js";
@@ -22,6 +23,10 @@ const regularId = "sample.regular";
 const approvalCheck = "__apcore_approval_check";
 const reviewer = core.createIdentity("sample-user", "user");
 const otherReviewer = core.createIdentity("other-user", "user");
+const authenticator = {
+  authenticate: async (headers: Record<string, string>) =>
+    headers.authorization === "Bearer fixture-identity" ? reviewer : null,
+};
 const inputSchema = {
   type: "object",
   properties: { subject: { type: "string" }, copies: { type: "integer" } },
@@ -42,13 +47,9 @@ function approvalMetadata(result: CallToolResult): PendingMetadata | undefined {
 async function connect(options: { streaming?: boolean; background?: boolean; trace?: boolean; finalScope?: boolean } = {}) {
   const store = new InMemoryApprovalStore();
   const notify = vi.fn().mockResolvedValue(undefined);
-  const handler = new StorageBackedApprovalHandler(store, { notifyCallback: notify }).forMcpServer();
-  const events = new EventEmitter();
-  const audit: Record<string, unknown>[] = [];
-  events.subscribe({
-    eventPattern: "apcore.approval.decision",
-    onEvent: (event) => { audit.push(event.data); },
-  });
+  const provider = new StorageBackedApprovalHandler(store, { notifyCallback: notify });
+  const handler = provider.forMcpServer();
+  const audit = new core.InMemoryAuditSink();
   const registry = new core.Registry();
   const execute = vi.fn((inputs) => ({ reviewed: inputs.subject }));
   const stream = vi.fn(async function* (inputs) { yield { reviewed: inputs.subject }; });
@@ -71,17 +72,13 @@ async function connect(options: { streaming?: boolean; background?: boolean; tra
     outputSchema: { type: "object" },
     execute: () => ({ job: "ordinary" }),
   } as never);
-  const executor = new core.Executor({ registry, approvalHandler: handler as never });
-  attachEventEmitter(events, { executor });
-  if (options.finalScope) {
-    executor.setPolicyEvaluator({ async evaluate() { return { decision: "require_approval" }; } });
-    class Normalize extends core.Middleware {
-      override before(_moduleId: string, inputs: Record<string, unknown>) {
-        return { ...inputs, copies: Number(inputs.copies) + 10 };
-      }
-    }
-    executor.use(new Normalize());
-  }
+  const executor = new core.Executor({
+    registry,
+    authorizer: new core.AllowAllAuthorizer(),
+    auditSink: audit,
+    governedApprovalHandler: handler,
+    normalizers: options.finalScope ? [(_moduleId, inputs) => ({ ...inputs, copies: Number(inputs.copies) + 10 })] : [],
+  });
   const manager = options.background ? new AsyncTaskManager(executor) : undefined;
   const asyncTaskBridge = manager ? new AsyncTaskBridge(manager as never, {
     descriptorLookup: id => registry.getDefinition(id) as never,
@@ -94,7 +91,7 @@ async function connect(options: { streaming?: boolean; background?: boolean; tra
     asyncTaskBridge,
   });
   factory.registerHandlers(server, factory.buildTools(registry as never), router, {
-    approvalBridge: new ApprovalBridge(handler),
+    approvalBridge: new ApprovalBridge(handler, provider),
     asyncTaskBridge,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -102,18 +99,17 @@ async function connect(options: { streaming?: boolean; background?: boolean; tra
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   return {
-    store, notify, events, audit, client, manager, execute, stream,
+    store, notify, audit, client, manager, execute, stream,
     async close() {
       await client.close();
       await server.close();
       await manager?.shutdown();
-      await events.shutdown();
       store.stop();
     },
   };
 }
 
-describe.skipIf(!supportsScopedCore())("scoped approval through the MCP wire", () => {
+describe("scoped approval through the MCP wire", () => {
   it.each(["unary", "traced", "streamed", "final-unary", "final-streamed"])(
     "completes the %s approval lifecycle with private credential delivery", async kind => {
     const finalScope = kind.startsWith("final-");
@@ -143,7 +139,9 @@ describe.skipIf(!supportsScopedCore())("scoped approval through the MCP wire", (
       expect(await poll(reviewer, approvalId)).toEqual({ approval_id: approvalId, status: "pending" });
       expect(await poll(otherReviewer, approvalId)).toEqual({ approval_id: approvalId, status: "rejected" });
       expect(await poll(null, approvalId)).toEqual({ approval_id: approvalId, status: "rejected" });
-      expect(approvalMetadata(await run(args, resumeToken))).toEqual(approval);
+      const earlyResume = await run(args, resumeToken);
+      expect(earlyResume.isError).toBe(true);
+      expect(approvalMetadata(earlyResume)).toBeUndefined();
       expect(await target.store.resolve(approvalId, { approved: true })).toBe(true);
       expect(await poll(reviewer, approvalId)).toEqual({ approval_id: approvalId, status: "approved" });
       const completions = await Promise.all([
@@ -156,10 +154,11 @@ describe.skipIf(!supportsScopedCore())("scoped approval through the MCP wire", (
       expect(runner.mock.calls[0][0]).toEqual(effective);
       expect(JSON.stringify(completions)).not.toContain(resumeToken);
 
-      await target.events.flush();
-      expect(target.audit).toContainEqual(expect.objectContaining({ approval_id: approvalId, status: "pending" }));
-      expect(target.audit).toContainEqual(expect.objectContaining({ approval_id: approvalId, status: "approved" }));
-      expect(JSON.stringify(target.audit)).not.toContain(resumeToken);
+      expect(target.audit.records).toContainEqual(expect.objectContaining({ approvalCorrelationId: approvalId, approvalStatus: "pending" }));
+      expect(target.audit.records).toContainEqual(expect.objectContaining({
+        approvalCorrelationId: approvalId, approvalStatus: "approved", phase: "outcome", executionState: "executed",
+      }));
+      expect(JSON.stringify(target.audit.records)).not.toContain(resumeToken);
     } finally {
       await target.close();
     }
@@ -208,42 +207,33 @@ describe.skipIf(!supportsScopedCore())("scoped approval through the MCP wire", (
   });
 });
 
-it.skipIf(supportsScopedCore()).each([false, true])(
-  "explicit Phase B declines unscoped Core before starting the store (facade: %s)", async throughFacade => {
+it.each([false, true])(
+  "registry assembly rejects a retired strategy before starting the store (facade: %s)", async throughFacade => {
     const info = console.info;
     const registry = new core.Registry();
     const approvalStore = new InMemoryApprovalStore();
     const start = vi.spyOn(approvalStore, "start");
-    const options = { approvalStore, logLevel: "ERROR" as const };
-    const startup = throughFacade
-      ? new APCoreMCP(registry as never, options).asyncServe()
-      : asyncServe(registry as never, options);
-    await expect(startup).rejects.toThrow("Phase B requires Core with scoped approval support");
-    expect(start).not.toHaveBeenCalled();
-    expect(console.info).toBe(info);
-  },
-);
-
-it.skipIf(!supportsScopedCore()).each([false, true])(
-  "Phase B requires a wired Core approval gate (facade: %s)", async throughFacade => {
-    const info = console.info;
-    const registry = new core.Registry();
-    const approvalStore = new InMemoryApprovalStore();
-    const start = vi.spyOn(approvalStore, "start");
-    const options = { approvalStore, strategy: "internal", logLevel: "ERROR" as const };
+    const options = { approvalStore, authenticator, strategy: "internal", logLevel: "ERROR" as const };
     const startup = throughFacade
       ? new APCoreMCP(registry as never, options).asyncServe()
       : asyncServe(registry as never, options);
     await expect(startup.then(async app => {
       await app.close();
       return app;
-    })).rejects.toThrow("Phase B requires a wired Core approval gate");
+    })).rejects.toThrow(/fixed governed pipeline/);
     expect(start).not.toHaveBeenCalled();
     expect(console.info).toBe(info);
   },
 );
 
-it.skipIf(!supportsScopedCore()).each([false, true])(
+it("requires both mandatory authentication and a non-permissive authorizer for embedded HTTP", async () => {
+  const registry = new core.Registry();
+  const executor = new core.Executor({ registry, authorizer: new core.AllowAllAuthorizer() });
+  await expect(asyncServe(registry as never)).rejects.toThrow("mandatory authentication");
+  await expect(asyncServe(executor as never, { authenticator })).rejects.toThrow("non-permissive Authorizer");
+});
+
+it.each([false, true])(
   "asyncServe wires scoped approval for Streamable HTTP (facade: %s)", async throughFacade => {
     const registry = new core.Registry();
     await registry.register(moduleId, {
@@ -257,10 +247,11 @@ it.skipIf(!supportsScopedCore()).each([false, true])(
     const options = {
       approvalStore,
       async: false as const,
-      authenticator: {
-        authenticate: async (headers: Record<string, string>) =>
-          headers.authorization === "Bearer fixture-identity" ? reviewer : null,
+      governance: {
+        authorizer: new ACLAuthorizer(new ACL([{ callers: ["*"], targets: [moduleId], effect: "allow" }], "deny")),
+        auditSink: new core.InMemoryAuditSink(),
       },
+      authenticator,
     };
     const app = throughFacade
       ? await new APCoreMCP(registry as never, options).asyncServe()

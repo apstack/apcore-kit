@@ -63,7 +63,6 @@ class ConfigResolver:
         "cli.help_text_max_length": 1000,
         # FE-11 (v0.6.0)
         "cli.approval_timeout": 60,
-        "cli.strategy": "standard",
         "cli.group_depth": 1,
         # ACL governance (FE-14). `acl.root` is an apcore-owned key, so its
         # env var follows the apcore convention (APCORE_ACL_ROOT) rather than

@@ -8,7 +8,10 @@
  */
 
 import { createNodeHandler, type Tool as UITool } from "mcp-embedded-ui";
-import { APCore as CoreClient, Executor as CoreExecutor, type AuditSink, type Authorizer } from "apcore-js";
+import {
+  AllowAllAuthorizer, APCore as CoreClient, Executor as CoreExecutor, NoopAuditSink,
+  type AuditSink, type Authorizer, type GovernedApprovalHandler, type Registry as CoreRegistry,
+} from "apcore-js";
 import type { MCPArtifactStore } from "./artifacts.js";
 import type { MultiRoundOptions } from "./server/multi-round.js";
 import { OpenAIConverter } from "./converters/openai.js";
@@ -117,7 +120,7 @@ export { ModuleIDNormalizer } from "./adapters/id-normalizer.js";
 export { ElicitationApprovalHandler, StorageBackedApprovalHandler } from "./adapters/approval.js";
 export type { ApprovalRequest, ApprovalResult } from "./adapters/approval.js";
 export { InMemoryApprovalStore } from "./approval-store.js";
-export type { ApprovalStore, ApprovalRecord, ApprovalPrincipal, ApprovalScope, ScopedApprovalStore, GovernedApprovalStore } from "./approval-store.js";
+export type { ApprovalStore, ApprovalRecord, ApprovalPrincipal, ApprovalScope, GovernedApprovalStore } from "./approval-store.js";
 export { ApprovalBridge, APPROVAL_META_TOOL_NAMES } from "./server/approval-bridge.js";
 export type { ApprovalMetaToolName } from "./server/approval-bridge.js";
 export { McpErrorFormatter, registerMcpFormatter } from "./adapters/mcp-error-formatter.js";
@@ -154,9 +157,6 @@ function configuredScopedApproval(
         executor.registry !== backend.registry) {
       throw new Error("Phase B requires a Registry or a governed Core executor");
     }
-    if (!approvalHandler.supportsGovernedScope) {
-      throw new Error("Phase B requires a governed approval store for a governed Core executor");
-    }
     executor.bindGovernedApprovalHandler(handler);
   }
   return { handler, bridge: new ApprovalBridge(handler, approvalHandler) };
@@ -165,6 +165,26 @@ function configuredScopedApproval(
 function hasGovernedExecutor(backend: RegistryOrExecutor | undefined): boolean {
   const executor = backend instanceof CoreClient ? backend.executor : backend;
   return executor instanceof CoreExecutor && executor.isGoverned;
+}
+
+function requireNetworkAuthentication(
+  authenticator: Authenticator | undefined,
+  requireAuth: boolean | undefined,
+  exemptPaths: string[] | undefined,
+): void {
+  if (!authenticator || !(requireAuth ?? authenticator.requireAuth ?? true)) {
+    throw new Error("Governed network serving requires an authenticator and mandatory authentication");
+  }
+  if (exemptPaths?.some((path) => path !== "/health" && path !== "/metrics")) {
+    throw new Error("Governed network serving allows authentication exemptions only for /health and /metrics");
+  }
+}
+
+function requireNetworkExecutor(executor: Executor): void {
+  const core: unknown = executor instanceof CoreClient ? executor.executor : executor;
+  if (!(core instanceof CoreExecutor) || !core.remoteGovernanceReady) {
+    throw new Error("Governed network serving requires an executor with a non-permissive Authorizer");
+  }
 }
 
 interface RegistryGovernance {
@@ -185,12 +205,10 @@ export async function resolveExecutor(
   registryOrExecutor: RegistryOrExecutor,
   options?: {
     approvalHandler?: unknown;
-    strategy?: string;
-    compiledPipeline?: unknown;
     middleware?: unknown[];
     acl?: unknown;
     governance?: RegistryGovernance;
-    warn?: typeof console.warn;
+    local?: boolean;
   },
 ): Promise<Executor> {
   let governance = options?.governance;
@@ -198,77 +216,27 @@ export async function resolveExecutor(
     throw new Error("Configure the authorizer on the prebuilt governed executor");
   }
   if (options?.acl != null && !governance) {
-    const [{ ACLAuthorizer }, apcore] = await Promise.all([
-      import("../config/acl.js"),
-      import("apcore-js") as Promise<Record<string, unknown>>,
-    ]);
-    const NoopAuditSink = apcore.NoopAuditSink as (new () => AuditSink) | undefined;
-    if (!NoopAuditSink) {
-      throw new Error("Governed MCP requires an apcore-js build that exports NoopAuditSink");
-    }
+    const { ACLAuthorizer } = await import("../config/acl.js");
     governance = {
       authorizer: new ACLAuthorizer(options.acl as never),
       auditSink: new NoopAuditSink(),
     };
   }
-  if (governance) {
-    if ("call" in registryOrExecutor || "callAsync" in registryOrExecutor) {
-      throw new Error("Configure governance on the supplied executor");
-    }
-    if (options?.strategy || options?.compiledPipeline) {
-      throw new Error("Registry governance requires the fixed pipeline and its configured authorizer");
-    }
-  }
   let executor: Executor | undefined;
 
   if ("call" in registryOrExecutor || "callAsync" in registryOrExecutor) {
-    // Already an Executor
-    if (options?.strategy) {
-      console.warn(
-        `strategy='${options.strategy}' ignored: input is already an Executor instance.`,
-      );
-    }
-    if (options?.compiledPipeline) {
-      (options.warn ?? console.warn)(
-        "mcp.pipeline validated against Core PEP invariants but ignored: input is already an Executor instance.",
-        { code: "MCP_PIPELINE_PREBUILT_EXECUTOR", configPath: "mcp.pipeline" },
-      );
+    if (governance) {
+      throw new Error("Configure governance on the supplied executor");
     }
     executor = registryOrExecutor as Executor;
   } else {
-    // It's a bare Registry — create a default Executor
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const apcore = (await import("apcore-js")) as any;
-      const ExecutorClass = apcore.Executor ?? apcore.default?.Executor;
-      if (ExecutorClass) {
-        const executorOpts: Record<string, unknown> = {
-          registry: registryOrExecutor,
-          ...(governance && { ...governance, governed: true }),
-        };
-        if (options?.approvalHandler) {
-          if (governance) {
-            executorOpts.governedApprovalHandler = options.approvalHandler;
-          } else {
-            executorOpts.approvalHandler = options.approvalHandler;
-          }
-        }
-        if (options?.compiledPipeline) {
-          executorOpts.strategy = options.compiledPipeline;
-        } else if (options?.strategy) {
-          executorOpts.strategy = options.strategy;
-        }
-        executor = new ExecutorClass(executorOpts) as Executor;
-      }
-    } catch (error) {
-      if (options?.compiledPipeline || governance) throw error;
-      // apcore-js not installed — fall through to error.
-    }
-    if (!executor) {
-      throw new Error(
-        "serve() requires an Executor instance, or apcore-js must be installed to auto-create one from a Registry.",
-      );
-    }
+    const registry = registryOrExecutor as unknown as CoreRegistry;
+    executor = new CoreExecutor({
+      registry,
+      authorizer: governance?.authorizer ?? (options?.local ? new AllowAllAuthorizer() : null),
+      auditSink: governance?.auditSink ?? (options?.local ? new NoopAuditSink() : null),
+      governedApprovalHandler: options?.approvalHandler as GovernedApprovalHandler | undefined,
+    }) as unknown as Executor;
   }
 
   // Apply middleware via executor.use() per instance. Mirrors the Python
@@ -307,17 +275,7 @@ function buildOutputSchemaMap(registry: Registry): Record<string, Record<string,
   return map;
 }
 
-/**
- * Structural mirror of apcore-typescript's `GovernanceState`
- * (`src/pipeline.ts`, apcore 0.28.0, PROTOCOL_SPEC §6.6.5).
- *
- * Declared locally rather than imported from `apcore-js` because
- * `Executor.governanceState()` is detected via runtime duck-typing (like
- * every other optional apcore-js>=N feature in this file — `.use()`,
- * `.setAcl()`) so this bridge keeps working, minus the warning, against an
- * apcore-js older than 0.28.0. A static `import type { GovernanceState }
- * from "apcore-js"` would fail `tsc` against such an install.
- */
+/** Governance diagnostics exposed by the backend. */
 interface GovernanceStateLike {
   controlModulesRegistered: boolean;
   readModulesRegistered: boolean;
@@ -406,7 +364,7 @@ export function formatUnprotectedControlSurfaceWarning(
 
   const gaps: string[] = [];
   if (!state.aclConfigured) {
-    gaps.push("No ACL is configured (executor.setAcl() / mcp.acl was never set).");
+    gaps.push("Configure an authorizer for this executor.");
   } else if (!state.builtinAclGateWired) {
     gaps.push(
       "An ACL is configured, but the running execution strategy does not " +
@@ -510,7 +468,7 @@ interface ConfigBusDefaults {
 }
 
 /**
- * Load Config Bus overrides for strategy, middleware, ACL, and the scalar
+ * Load Config Bus overrides for middleware, ACL, and the scalar
  * `mcp.*` keys consumed by serve()/asyncServe().
  *
  * F-040: YAML Pipeline Config via Config Bus. Extracted to eliminate the
@@ -524,36 +482,36 @@ interface ConfigBusDefaults {
  * see the change take effect. Caller options still win over Config Bus.
  */
 async function loadConfigBusOverrides(
-  strategy: string | undefined,
   callerMiddleware: unknown[] | undefined,
   callerAcl: unknown | undefined,
   usePrebuiltAuthorizer: boolean,
-  fixedGovernedPipeline = false,
+  backend: RegistryOrExecutor | undefined,
 ): Promise<{
-  resolvedStrategy: string | undefined;
-  compiledPipeline?: unknown;
   combinedMiddleware: unknown[];
   effectiveAcl: unknown | null;
   configOpenapi: unknown | null;
   projectRoot?: string;
   configBusDefaults: ConfigBusDefaults;
 }> {
-  let resolvedStrategy = strategy;
   let configMiddleware: unknown[] = [];
   let configAcl: unknown | null = null;
   const configBusDefaults: ConfigBusDefaults = {};
   const config = loadMcpConfig();
   const pipeline = config.get<Record<string, unknown>>("mcp.pipeline");
-  let compiledPipeline: unknown | undefined;
   if (pipeline != null) {
     // Validate and compile through the shared Kit config seam under mandatory
     // Governed Assembly Mode: invalid YAML, unknown strategies, and PEP-weakening
     // step edits fail fast even when a prebuilt Executor is supplied.
-    const compiled = compilePipelineConfig(pipeline, {
+    compilePipelineConfig(pipeline, {
       governed: true,
       strategyDeps: { config },
     });
-    if (fixedGovernedPipeline) {
+    if (backend && ("call" in backend || "callAsync" in backend)) {
+      console.warn(
+        "mcp.pipeline was validated. The supplied executor owns its configuration.",
+        { code: "MCP_PIPELINE_PREBUILT_EXECUTOR", configPath: "mcp.pipeline" },
+      );
+    } else {
       const changesLayout = Object.entries(pipeline).some(([key, value]) => {
         if (key === "strategy") return value !== "standard";
         if (key === "configure") return value != null && Object.keys(value).length > 0;
@@ -562,12 +520,6 @@ async function loadConfigBusOverrides(
       if (changesLayout) {
         throw new Error("Registry governance uses the fixed governed pipeline");
       }
-    } else if (Object.keys(pipeline).length > 0) {
-      if (resolvedStrategy) {
-        console.warn("mcp.pipeline takes precedence over the supplied strategy name.");
-      }
-      compiledPipeline = compiled.strategy;
-      resolvedStrategy = undefined;
     }
   }
   // Load declarative middleware from Config Bus (`mcp.middleware`).
@@ -629,7 +581,7 @@ async function loadConfigBusOverrides(
   // Caller-supplied ACL wins over Config Bus.
   const effectiveAcl = callerAcl !== undefined ? callerAcl : configAcl;
 
-  return { resolvedStrategy, compiledPipeline, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot: config.projectRoot, configBusDefaults };
+  return { combinedMiddleware, effectiveAcl, configOpenapi, projectRoot: config.projectRoot, configBusDefaults };
 }
 
 /**
@@ -736,8 +688,6 @@ export interface BaseServeOptions {
    * Signature: (approvalId, moduleId, args) => Promise<void>
    */
   approvalNotify?: (approvalId: string, moduleId: string, args: Record<string, unknown>) => Promise<void>;
-  /** Execution strategy name passed to the Executor constructor (e.g. "standard", "internal"). */
-  strategy?: string;
   /**
    * Optional function that formats execution results into text for LLM consumption.
    * When undefined, results are serialised with `JSON.stringify(result)`.
@@ -767,9 +717,8 @@ export interface BaseServeOptions {
    */
   middleware?: unknown[];
   /**
-   * Optional Kit ACL for a compatibility executor. When omitted, the
-   * compatibility executor uses `mcp.acl` from the Config Bus.
-   * Configure the authorizer on a governed executor before supplying it.
+   * Optional Kit ACL for a registry backend. Defaults to `mcp.acl` when set.
+   * A supplied executor owns its authorizer.
    */
   acl?: unknown;
   /**
@@ -856,7 +805,6 @@ async function serveInternal(
     outputFormatter,
     outputFormat,
     redactOutput,
-    strategy,
     trace,
     middleware: callerMiddleware,
     acl: callerAcl,
@@ -883,23 +831,21 @@ async function serveInternal(
   const origError = console.error;
 
   // ── F-040: YAML Pipeline Config via Config Bus ─────────────────────
-  const { resolvedStrategy, compiledPipeline, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
+  if ("strategy" in options) throw new Error("MCP uses the fixed governed pipeline");
+  const { combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
     await loadConfigBusOverrides(
-      strategy, callerMiddleware, callerAcl,
+      callerMiddleware, callerAcl,
       options.governance !== undefined || hasGovernedExecutor(registryOrExecutor),
-      options.governance !== undefined,
+      registryOrExecutor,
     );
 
   const transport = optTransport ?? configBusDefaults.transport ?? "stdio";
+  if (transport !== "stdio" && transport !== "streamable-http" && transport !== "sse") {
+    throw new Error(`Unknown transport: '${transport as string}'. Expected 'stdio', 'streamable-http', or 'sse'.`);
+  }
   if (transport !== "stdio") stdioLease?.release();
-  if (options.governance && transport !== "stdio") {
-    const authRequired = optRequireAuth ?? configBusDefaults.requireAuth ?? authenticator?.requireAuth ?? true;
-    if (!authenticator || !authRequired) {
-      throw new Error("Governed network serving requires an authenticator and mandatory authentication");
-    }
-    if (exemptPaths?.some((path) => path !== "/health" && path !== "/metrics")) {
-      throw new Error("Governed network serving allows authentication exemptions only for /health and /metrics");
-    }
+  if (transport !== "stdio") {
+    requireNetworkAuthentication(authenticator, optRequireAuth ?? configBusDefaults.requireAuth, exemptPaths);
   }
 
   // PRD F-054 Acceptance Criterion 1: `mcp.openapi.spec` alone, with no
@@ -965,13 +911,12 @@ async function serveInternal(
     const registry = resolveRegistry(resolvedBackend);
     const executor = await resolveExecutor(resolvedBackend, {
       approvalHandler: scopedApproval?.handler ?? effectiveApprovalHandler,
-      strategy: resolvedStrategy,
-      compiledPipeline,
       middleware: combinedMiddleware,
       acl: effectiveAcl,
       governance: options.governance,
-      warn: origWarn,
+      local: transport === "stdio",
     });
+    if (transport !== "stdio") requireNetworkExecutor(executor);
 
     // apstack/apcore-mcp#15(b): ACL/approval/policy are fully wired by
     // this point (resolveExecutor above). Warn — before the server actually
@@ -1135,10 +1080,6 @@ async function serveInternal(
       await transportManager.runStreamableHttp(server, { host, port });
     } else if (transport === "sse") {
       await transportManager.runSse(server, { host, port });
-    } else {
-      throw new Error(
-        `Unknown transport: '${transport as string}'. Expected 'stdio', 'streamable-http', or 'sse'.`,
-      );
     }
   } finally {
     console.debug = origDebug;
@@ -1162,6 +1103,8 @@ async function serveInternal(
 
 /** Options for asyncServe() — extends BaseServeOptions with embed-specific options. */
 export interface AsyncServeOptions extends BaseServeOptions {
+  /** Configure the authorizer and audit sink when the backend is a registry. */
+  governance?: RegistryGovernance;
   /** MCP endpoint path. Default: "/mcp" */
   endpoint?: string;
   /**
@@ -1235,7 +1178,6 @@ export async function asyncServe(
     outputFormatter,
     outputFormat,
     redactOutput,
-    strategy,
     trace,
     dynamic,
     middleware: callerMiddleware,
@@ -1261,8 +1203,13 @@ export async function asyncServe(
   const origError = console.error;
 
   // ── F-040: YAML Pipeline Config via Config Bus ─────────────────────
-  const { resolvedStrategy, compiledPipeline, combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
-    await loadConfigBusOverrides(strategy, callerMiddleware, callerAcl, hasGovernedExecutor(registryOrExecutor));
+  if ("strategy" in options) throw new Error("MCP uses the fixed governed pipeline");
+  const { combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
+    await loadConfigBusOverrides(
+      callerMiddleware, callerAcl,
+      options.governance !== undefined || hasGovernedExecutor(registryOrExecutor),
+      registryOrExecutor,
+    );
 
   // PRD F-054 Acceptance Criterion 1: `mcp.openapi.spec` alone, with no
   // explicit backend and no CLI flag, must start a server. When a backend
@@ -1309,17 +1256,17 @@ export async function asyncServe(
   // Config-Bus-resolved values.
   validateServeOptions({ name, tags, prefix, explorer, explorerPrefix });
 
+  requireNetworkAuthentication(authenticator, requireAuth, exemptPaths);
   const scopedApproval = configuredScopedApproval(effectiveApprovalHandler, resolvedBackend);
 
   const registry = resolveRegistry(resolvedBackend);
   const executor = await resolveExecutor(resolvedBackend, {
     approvalHandler: scopedApproval?.handler ?? effectiveApprovalHandler,
-    strategy: resolvedStrategy,
-    compiledPipeline,
     middleware: combinedMiddleware,
     acl: effectiveAcl,
-    warn: origWarn,
+    governance: options.governance,
   });
+  requireNetworkExecutor(executor);
   const governanceState = tryGovernanceState(executor);
   if (scopedApproval && (!governanceState?.builtinApprovalGateWired || !governanceState.approvalHandlerConfigured)) {
     throw new Error("Phase B requires a wired Core approval gate");

@@ -9,9 +9,12 @@ use std::time::Duration;
 
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::module::{ChunkStream, Module};
+use apcore::module::{ChunkStream, Module, StreamingModule};
 use apcore::registry::registry::Registry;
-use apcore::{Executor, GovernedConfig, NoopAuditSink};
+use apcore::{
+    AllowAllAuthorizer, AuditAck, AuditFailurePolicy, AuditPhase, AuditRecord, AuditSink, Executor,
+    GovernedConfig, NoopAuditSink,
+};
 use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
 use apcore_kit::config::{ACLAuthorizer, ACL};
 use async_trait::async_trait;
@@ -49,28 +52,42 @@ impl Module for StallingStream {
         "Yields a chosen number of chunks and then stalls"
     }
 
+    fn annotations(&self) -> apcore::ModuleAnnotations {
+        apcore::ModuleAnnotations {
+            streaming: true,
+            ..Default::default()
+        }
+    }
+
     async fn execute(&self, _: Value, _: &Context<Value>) -> Result<Value, ModuleError> {
         panic!("the native streaming module must not run execute")
     }
 
-    fn stream(&self, _: Value, _: &Context<Value>) -> Option<ChunkStream> {
+    fn as_streaming(&self) -> Option<&dyn StreamingModule> {
+        Some(self)
+    }
+}
+
+impl StreamingModule for StallingStream {
+    fn stream_typed(&self, _: Value, _: &Context<Value>) -> ChunkStream {
         let chunks = self.chunks;
         let started = self.started.clone();
         let closed = self.closed.clone();
-        Some(Box::pin(async_stream::stream! {
+        Box::pin(async_stream::stream! {
             let _closed = NotifyOnDrop(closed);
             started.notify_one();
             for index in 0..chunks {
                 yield Ok(json!({ "chunk": index }));
             }
             std::future::pending::<()>().await;
-        }))
+        })
     }
 }
 
 async fn stalling_server(
     chunks: usize,
     timeout_secs: u64,
+    governance: Option<GovernedConfig>,
 ) -> (
     axum::Router,
     Arc<tokio::sync::Notify>,
@@ -91,6 +108,7 @@ async fn stalling_server(
         .expect("register stalling stream");
     let config = APCoreA2AConfig {
         execution_timeout: timeout_secs,
+        governance,
         ..Default::default()
     };
     let (router, _) = build_app(BackendSource::Registry(Arc::new(registry)), config)
@@ -153,7 +171,7 @@ async fn remaining_stream_events(mut stream: axum::body::BodyDataStream) -> Vec<
 
 #[tokio::test]
 async fn stalled_stream_timeout_persists_despite_sse_backpressure() {
-    let (router, started, closed) = stalling_server(1000, 1).await;
+    let (router, started, closed) = stalling_server(1000, 1, None).await;
     let (id, stream) = open_stalling_stream(router.clone()).await;
     tokio::time::timeout(Duration::from_secs(2), started.notified())
         .await
@@ -203,7 +221,7 @@ async fn stalled_stream_timeout_persists_despite_sse_backpressure() {
 
 #[tokio::test]
 async fn disconnected_stalled_stream_drops_the_producer_before_deadline() {
-    let (router, started, closed) = stalling_server(0, 30).await;
+    let (router, started, closed) = stalling_server(0, 30, None).await;
     let (id, stream) = open_stalling_stream(router.clone()).await;
     tokio::time::timeout(Duration::from_secs(2), started.notified())
         .await
@@ -226,7 +244,7 @@ async fn disconnected_stalled_stream_drops_the_producer_before_deadline() {
 #[tokio::test]
 async fn stalled_stream_timeout_terminates_before_or_after_first_artifact() {
     for chunk_count in [0, 1] {
-        let (router, _, closed) = stalling_server(chunk_count, 1).await;
+        let (router, _, closed) = stalling_server(chunk_count, 1, None).await;
         let (id, stream) = open_stalling_stream(router.clone()).await;
         let events = remaining_stream_events(stream).await;
         tokio::time::timeout(Duration::from_secs(2), closed.notified())
@@ -255,7 +273,7 @@ async fn stalled_stream_timeout_terminates_before_or_after_first_artifact() {
 
 #[tokio::test]
 async fn client_cancel_persists_one_terminal_before_a_stalled_stream_deadline() {
-    let (router, started, closed) = stalling_server(0, 30).await;
+    let (router, started, closed) = stalling_server(0, 30, None).await;
     let (id, stream) = open_stalling_stream(router.clone()).await;
     tokio::time::timeout(Duration::from_secs(2), started.notified())
         .await
@@ -293,6 +311,47 @@ async fn client_cancel_persists_one_terminal_before_a_stalled_stream_deadline() 
     )
     .await;
     assert_eq!(task["result"]["status"], canceled["result"]["status"]);
+}
+
+#[tokio::test]
+async fn canceled_a2a_stream_persists_the_settled_outcome_audit_failure() {
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(RejectPhase(AuditPhase::Outcome)));
+    let (router, started, _) = stalling_server(0, 30, Some(governance)).await;
+    let (id, stream) = open_stalling_stream(router.clone()).await;
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+
+    let (_, canceled) = tokio::time::timeout(
+        Duration::from_secs(2),
+        post_rpc(
+            router.clone(),
+            json!({"jsonrpc":"2.0","id":2,"method":"tasks/cancel","params":{"id":id}}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(canceled["result"]["status"]["state"], "TASK_STATE_CANCELED");
+    let metadata = &canceled["result"]["metadata"];
+    let recovery = &metadata["apcore"]["recovery"];
+    assert_eq!(recovery["error_code"], "AUDIT_POST_COMMIT_FAILED");
+    assert_eq!(recovery["audit_status"], "post_commit_failed");
+    assert_eq!(recovery["module_outcome"], "cancelled");
+    assert_eq!(recovery["retryable"], false);
+
+    let events = remaining_stream_events(stream).await;
+    assert_eq!(
+        events.last().unwrap()["statusUpdate"]["metadata"],
+        *metadata
+    );
+    let (_, task) = post_rpc(
+        router,
+        json!({"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"id":id}}),
+    )
+    .await;
+    assert_eq!(task["result"]["metadata"], *metadata);
 }
 
 /// Minimal echo module: returns its inputs unchanged.
@@ -440,6 +499,111 @@ async fn collect_sse_frames(router: axum::Router, body: Value) -> Vec<Value> {
         .filter_map(|l| l.strip_prefix("data:"))
         .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
         .collect()
+}
+
+#[derive(Debug)]
+struct RejectPhase(AuditPhase);
+
+#[async_trait]
+impl AuditSink for RejectPhase {
+    async fn record(&self, record: AuditRecord) -> Result<AuditAck, ModuleError> {
+        if record.phase == self.0 {
+            Ok(AuditAck::rejected(record.audit_id, "test rejection"))
+        } else {
+            Ok(AuditAck::ok(record.audit_id))
+        }
+    }
+}
+
+#[tokio::test]
+async fn governed_a2a_projects_audit_recovery_to_tasks_and_streams() {
+    for (phase, policy, status, code, executed) in [
+        (
+            AuditPhase::Intent,
+            AuditFailurePolicy::FailClosed,
+            "reservation_failed",
+            Some("AUDIT_RESERVATION_FAILED"),
+            false,
+        ),
+        (
+            AuditPhase::Outcome,
+            AuditFailurePolicy::FailClosed,
+            "post_commit_failed",
+            Some("AUDIT_POST_COMMIT_FAILED"),
+            true,
+        ),
+        (
+            AuditPhase::Outcome,
+            AuditFailurePolicy::FailOpen,
+            "dropped_fail_open",
+            None,
+            true,
+        ),
+    ] {
+        let mut governance = GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(AllowAllAuthorizer));
+        governance.audit_sink = Some(Arc::new(RejectPhase(phase)));
+        governance.audit_failure_policy = policy;
+        let (router, _) = build_app(
+            BackendSource::Registry(echo_registry()),
+            APCoreA2AConfig {
+                governance: Some(governance),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut request = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "message/send",
+            "params": {
+                "message": {
+                    "messageId": "echo", "role": "ROLE_USER",
+                    "parts": [{"data": {"label": "draft"}}],
+                    "metadata": {"idempotency_key": "echo-attempt"},
+                },
+                "metadata": {"skillId": "test.echo"}
+            }
+        });
+        let (_, response) = post_rpc(router.clone(), request.clone()).await;
+        let task = &response["result"];
+        let key = if code.is_some() {
+            "recovery"
+        } else {
+            "audit_diagnostic"
+        };
+        let check = |metadata: &Value| {
+            let recovery = &metadata["apcore"][key];
+            assert_eq!(recovery["audit_status"], status, "{metadata}");
+            assert_eq!(recovery["executed"], executed);
+            assert_eq!(
+                recovery["execution_state"],
+                if executed { "executed" } else { "not_executed" }
+            );
+            assert_eq!(recovery["retryable"], false);
+            assert_eq!(recovery["error_code"].as_str(), code);
+            assert!(recovery["audit_id"].is_string());
+            assert!(recovery["attempt_id"].is_string());
+            assert!(recovery["trace_id"].is_string());
+            assert_eq!(recovery["idempotency_key"], "echo-attempt");
+        };
+        check(&task["metadata"]);
+        if code.is_none() {
+            assert_eq!(task["status"]["state"], "TASK_STATE_COMPLETED");
+            assert_eq!(task["artifacts"][0]["parts"][0]["data"]["label"], "draft");
+        }
+        let (_, saved) = post_rpc(
+            router.clone(),
+            json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tasks/get", "params": {"id": task["id"]},
+            }),
+        )
+        .await;
+        assert_eq!(saved["result"]["metadata"], task["metadata"]);
+
+        request["method"] = json!("message/stream");
+        let events = collect_sse_frames(router, request).await;
+        check(&events.last().unwrap()["result"]["statusUpdate"]["metadata"]);
+    }
 }
 
 /// Collect a stream's A2A events, unwrapping each frame's JSON-RPC envelope.
@@ -1257,7 +1421,10 @@ fn standalone_a2a_requires_host_governance_before_backend_loading() {
     )
     .unwrap();
     let settings = [
-        ("APCORE_JWT_SECRET", "local-test-signing-key-for-rust-a2a-cli"),
+        (
+            "APCORE_JWT_SECRET",
+            "local-test-signing-key-for-rust-a2a-cli",
+        ),
         ("APCORE_A2A_ACL_FILE", "acl.yaml"),
         ("APCORE_A2A_AUDIT_FILE", "."),
     ];
@@ -1440,7 +1607,9 @@ async fn registry_backend_uses_configured_authorization_approval_and_audit() {
     let audit = Arc::new(InMemoryAuditSink::default());
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(ACLAuthorizer::new(ACL::new(
-        vec![allow], "deny", None,
+        vec![allow],
+        "deny",
+        None,
     ))));
     governed.audit_sink = Some(audit.clone());
     governed.approval_handler = Some(Arc::new(InMemoryGovernedApprovalHandler::new("approved")));
@@ -1469,14 +1638,16 @@ async fn registry_backend_uses_configured_authorization_approval_and_audit() {
         )
         .await;
         assert_eq!(
-            reply["result"]["task"]["status"]["state"],
-            expected,
+            reply["result"]["task"]["status"]["state"], expected,
             "{reply}"
         );
     }
     let records = audit.records();
     assert_eq!(
-        records.iter().filter(|r| r.phase == AuditPhase::Intent).count(),
+        records
+            .iter()
+            .filter(|r| r.phase == AuditPhase::Intent)
+            .count(),
         1
     );
     assert!(records.iter().any(|r| {
@@ -1633,7 +1804,11 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
 #[tokio::test]
 async fn extensions_backend_uses_explicit_discovery_and_governance() {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("echo.rs"), "// resolved by the test factory").unwrap();
+    std::fs::write(
+        directory.path().join("echo.rs"),
+        "// resolved by the test factory",
+    )
+    .unwrap();
     let discoverer = apcore_kit::toolkit::DefaultDiscoverer::new()
         .with_factory(Arc::new(|_| Ok(Some(Box::new(EchoModule)))));
     let audit = Arc::new(apcore::InMemoryAuditSink::default());
@@ -1663,8 +1838,7 @@ async fn extensions_backend_uses_explicit_discovery_and_governance() {
     )
     .await;
     assert_eq!(
-        reply["result"]["task"]["status"]["state"],
-        "TASK_STATE_COMPLETED",
+        reply["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
         "{reply}"
     );
     assert_eq!(audit.records().len(), 2);
@@ -1792,8 +1966,7 @@ async fn openapi_backend_governs_discovered_operations() {
     )
     .await;
     assert_eq!(
-        reply["result"]["task"]["status"]["state"],
-        "TASK_STATE_REJECTED",
+        reply["result"]["task"]["status"]["state"], "TASK_STATE_REJECTED",
         "{reply}"
     );
     let records = audit.records();
@@ -1805,7 +1978,7 @@ async fn openapi_backend_governs_discovered_operations() {
 const ARTIFACT_SKILL: &str = "test.download";
 
 struct ArtifactModule {
-    initial: &'static str,
+    identifier: &'static str,
     requires_approval: bool,
 }
 
@@ -1839,51 +2012,12 @@ impl Module for ArtifactModule {
     }
 
     async fn execute(&self, _: Value, _: &Context<Value>) -> Result<Value, ModuleError> {
-        Ok(download_output(self.initial))
+        Ok(download_output(self.identifier))
     }
 }
 
 fn download_output(identifier: &str) -> Value {
     json!({"download": identifier, "duplicate": identifier, "private": "private"})
-}
-
-#[derive(Debug)]
-struct FinalizeArtifact(&'static str);
-
-#[async_trait]
-impl apcore::Middleware for FinalizeArtifact {
-    fn name(&self) -> &str {
-        "finalize-artifact"
-    }
-
-    async fn before(
-        &self,
-        _: &str,
-        _: Value,
-        _: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        Ok(None)
-    }
-
-    async fn after(
-        &self,
-        _: &str,
-        _: Value,
-        _: Value,
-        _: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        Ok(Some(download_output(self.0)))
-    }
-
-    async fn on_error(
-        &self,
-        _: &str,
-        _: Value,
-        _: &ModuleError,
-        _: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        Ok(Some(download_output(self.0)))
-    }
 }
 
 #[derive(Default)]
@@ -1927,7 +2061,6 @@ impl apcore_kit::a2a::ArtifactResolver for RecordingArtifactResolver {
 
 async fn artifact_server(
     module: ArtifactModule,
-    finalized: &'static str,
     authenticated: bool,
     enable_links: bool,
     reinstate: bool,
@@ -1939,11 +2072,13 @@ async fn artifact_server(
         .unwrap();
     let backend = match acl {
         Some(acl) => governed_executor(registry.clone(), acl),
-        None => Executor::new_default(registry.clone()),
+        None => {
+            let mut governance = GovernedConfig::default();
+            governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+            governance.audit_sink = Some(Arc::new(NoopAuditSink));
+            Executor::in_memory_governed(registry.clone(), governance)
+        }
     };
-    backend
-        .use_middleware(Box::new(FinalizeArtifact(finalized)))
-        .unwrap();
     let resolver = Arc::new(RecordingArtifactResolver {
         reinstate: reinstate.then_some(registry),
         ..Default::default()
@@ -1981,10 +2116,9 @@ async fn artifact_reply(app: &axum::Router, token: &str) -> Value {
 async fn hosted_artifact_links_append_metadata_after_verified_unary_output() {
     let (app, resolver) = artifact_server(
         ArtifactModule {
-            initial: "initial",
+            identifier: "download_1",
             requires_approval: false,
         },
-        "download_1",
         true,
         true,
         false,
@@ -2021,18 +2155,12 @@ async fn hosted_artifact_links_append_metadata_after_verified_unary_output() {
 
 #[tokio::test]
 async fn hosted_artifact_links_leave_ordinary_output_when_projection_is_ineligible() {
-    for (initial, final_id, authenticated, enabled) in [
-        ("initial", "download_1", true, false),
-        ("initial", "download_1", false, true),
-        ("initial", "bad", true, true),
-        ("bad", "recovery_1", true, true),
-    ] {
+    for (authenticated, enabled) in [(true, false), (false, true)] {
         let (app, resolver) = artifact_server(
             ArtifactModule {
-                initial,
+                identifier: "download_1",
                 requires_approval: false,
             },
-            final_id,
             authenticated,
             enabled,
             false,
@@ -2042,22 +2170,37 @@ async fn hosted_artifact_links_leave_ordinary_output_when_projection_is_ineligib
         let reply = artifact_reply(&app, "Bearer good").await;
         assert_eq!(
             reply["result"]["task"]["artifacts"][0]["parts"],
-            json!([
-                {"data": download_output(final_id)}
-            ])
+            json!([{"data": download_output("download_1")}])
         );
         assert!(resolver.calls.lock().unwrap().is_empty());
     }
+    let (app, resolver) = artifact_server(
+        ArtifactModule {
+            identifier: "bad",
+            requires_approval: false,
+        },
+        true,
+        true,
+        false,
+        None,
+    )
+    .await;
+    let reply = artifact_reply(&app, "Bearer good").await;
+    assert_eq!(
+        reply["result"]["task"]["status"]["state"],
+        "TASK_STATE_FAILED"
+    );
+    assert!(reply["result"]["task"]["artifacts"][0].is_null());
+    assert!(resolver.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn hosted_artifact_links_reject_a_reinstated_registration() {
     let (app, resolver) = artifact_server(
         ArtifactModule {
-            initial: "initial",
+            identifier: "download_1",
             requires_approval: false,
         },
-        "download_1",
         true,
         true,
         true,
@@ -2081,10 +2224,9 @@ async fn hosted_artifact_links_reject_a_reinstated_registration() {
 async fn hosted_artifact_links_do_not_resolve_a_call_that_requires_approval() {
     let (app, resolver) = artifact_server(
         ArtifactModule {
-            initial: "initial",
+            identifier: "download_1",
             requires_approval: true,
         },
-        "download_1",
         true,
         true,
         false,
@@ -2104,10 +2246,9 @@ async fn hosted_artifact_links_do_not_resolve_a_call_that_requires_approval() {
 async fn hosted_artifact_links_do_not_resolve_a_call_refused_by_acl() {
     let (app, resolver) = artifact_server(
         ArtifactModule {
-            initial: "initial",
+            identifier: "download_1",
             requires_approval: false,
         },
-        "download_1",
         true,
         true,
         false,
@@ -2672,13 +2813,13 @@ async fn advertised_skills(router: axum::Router, bearer: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn delegated_jwt_rechecks_current_skill_access_for_cards_and_task_operations() {
-    use apcore_kit::config::{ACLAuthorizer, ACLRule, ACL};
     use apcore::executor::Executor;
     use apcore_kit::a2a::{
         A2AServerFactory, ApCoreAgentExecutor, CreateOptions, DelegatedClaims,
         InMemoryPushConfigStore, InMemoryTaskStore, JWTAuthenticator, PartConverter,
         SchemaConverter,
     };
+    use apcore_kit::config::{ACLAuthorizer, ACLRule, ACL};
     use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 
     const KEY: &str = "a2a-test-key";
@@ -3142,34 +3283,25 @@ async fn extended_card_keeps_the_system_namespace() {
 }
 
 #[tokio::test]
-async fn an_unprotected_control_surface_warns_without_refusing_to_start() {
-    // srs FR-AGC-007 criteria 1, 2 and 4: the server warns and still starts.
-    // The explicit non-strict policy leaves approval-required control modules
-    // callable without a handler while the public card omits the namespace.
-    let mut executor = Executor::new_default(system_namespace_registry());
-    executor.set_policy(Some(apcore::ExecutionPolicy::default().with_strict(false)));
-    assert!(
-        executor.governance_state().unprotected_control_surface,
-        "precondition: control modules registered with no gate engaging"
-    );
+async fn a_bare_control_surface_remains_fail_closed() {
+    let executor = system_namespace_executor(allow_all_acl("*", "allow"));
+    let config = apcore::GovernedConfig::default();
+    let executor = Arc::try_unwrap(executor).unwrap().with_governed(config);
+    assert!(!executor.governance_state().unprotected_control_surface);
+    let error = executor
+        .call("test.echo", json!({"message": "hello"}), None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, apcore::ErrorCode::ACLDenied);
 
     let (built, logged) = captured_logs(apcore_kit::a2a::build_app(
         BackendSource::Executor(Arc::new(executor)),
         APCoreA2AConfig::default(),
     ))
     .await;
-    let (app, _card) =
-        built.expect("an unprotected control surface must warn, never refuse to start");
-
-    assert!(
-        logged.contains("system.control"),
-        "the warning must name the control surface; logged: {logged:?}"
-    );
-    assert!(
-        logged.contains("remain callable"),
-        "the warning must say the modules are still callable; logged: {logged:?}"
-    );
-    assert_eq!(public_skills(app).await, vec!["test.echo".to_string()]);
+    let (app, _card) = built.expect("fail-closed executor starts");
+    assert!(!logged.contains("remain callable"), "{logged}");
+    assert!(public_skills(app).await.is_empty());
 }
 
 #[tokio::test]

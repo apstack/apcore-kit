@@ -8,6 +8,7 @@ from apcore import Context, Executor, Identity, ModuleAnnotations, Registry
 from apcore.audit import InMemoryAuditSink
 from apcore.errors import ACLDeniedError
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+from apcore.audit import NoopAuditSink
 
 
 class Module:
@@ -61,7 +62,7 @@ async def test_discovery_uses_registered_compound_condition_identity(
     registry.register("demo.visible", Module())
     acl = ACL([ACLRule(["@external"], ["demo.visible"], "allow", conditions=conditions)])
     context = Context.create(identity=Identity("reader", roles=("staff",)))
-    with Executor(registry, acl=acl) as executor:
+    with Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink()) as executor:
         with pytest.raises(ACLDeniedError):
             await executor.call_async("demo.visible", {}, context)
         assert calls == ["evaluated"]

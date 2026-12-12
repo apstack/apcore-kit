@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from apcore_kit.mcp._utils import RegistryGovernance
     from apcore_kit.mcp.auth.protocol import Authenticator
     from apcore_kit.mcp.server.transport import MetricsExporter
 
@@ -30,7 +31,7 @@ class MCPServer:
     Capability parity: this wrapper delegates all pipeline assembly to
     :class:`~apcore_kit.mcp.APCoreMCP`, so it supports the same feature surface as
     the blocking :func:`~apcore_kit.mcp.serve` entry point — output formatting,
-    pipeline strategy, observability, output redaction, pipeline tracing, the
+    observability, output redaction, pipeline tracing, the
     Tool Explorer, runtime approval (handler / store / notify), caller
     middleware, ACLs, and dynamic registration. The [TM-4] async-task bridge
     is wired automatically so client disconnects mass-cancel session tasks.
@@ -64,12 +65,12 @@ class MCPServer:
         approval_notify: object | None = None,
         output_formatter: Callable[[dict], str] | None = None,
         output_format: str | None = None,
-        strategy: str | None = None,
         redact_output: bool = True,
         trace: bool = False,
         dynamic: bool = False,
         middleware: list[object] | None = None,
         acl: object | None = None,
+        governance: RegistryGovernance | None = None,
         observability: bool = False,
         explorer: bool = False,
         explorer_prefix: str = "/explorer",
@@ -105,12 +106,12 @@ class MCPServer:
         self._approval_notify = approval_notify
         self._output_formatter = output_formatter
         self._output_format = output_format
-        self._strategy = strategy
         self._redact_output = redact_output
         self._trace = trace
         self._dynamic = dynamic
         self._middleware = middleware
         self._acl = acl
+        self._governance = governance
         self._observability = observability
         self._explorer = explorer
         self._explorer_prefix = explorer_prefix
@@ -187,12 +188,12 @@ class MCPServer:
             approval_notify=self._approval_notify,
             output_formatter=self._output_formatter,
             output_format=self._output_format,
-            strategy=self._strategy,
             redact_output=self._redact_output,
             trace=self._trace,
             dynamic=self._dynamic,
             middleware=self._middleware,
             acl=self._acl,
+            governance=self._governance,
             observability=self._observability,
             async_tasks=self._async_tasks,
             async_max_concurrent=self._async_max_concurrent,

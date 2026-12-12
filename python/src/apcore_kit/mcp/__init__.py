@@ -29,7 +29,7 @@ from apcore_kit.mcp.apcore_mcp import APCoreMCP
 from apcore_kit.mcp.apcore_mcp import (
     _load_config_bus_overrides as _load_config_bus_overrides,  # noqa: F401 - re-export for tests
 )
-from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, InMemoryApprovalStore, ScopedApprovalStore
+from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, GovernedApprovalStore, InMemoryApprovalStore
 from apcore_kit.mcp.artifacts import MCPArtifactStore
 from apcore_kit.mcp.auth import (
     Authenticator,
@@ -98,7 +98,7 @@ __all__ = [
     "ApprovalScope",
     "ApprovalStore",
     "InMemoryApprovalStore",
-    "ScopedApprovalStore",
+    "GovernedApprovalStore",
     "StorageBackedApprovalHandler",
     "ApprovalBridge",
     "APPROVAL_META_TOOL_NAMES",
@@ -178,7 +178,6 @@ def serve(
     multi_round: MultiRound | None = None,
     output_formatter: Callable | None = None,
     output_format: str | None = None,
-    strategy: str | None = None,
     redact_output: bool = True,
     trace: bool = False,
     middleware: list[object] | None = None,
@@ -230,12 +229,10 @@ def serve(
         multi_round: Optional MCP 2026 input preflights for published tools and resources.
         output_formatter: Optional callable that formats results into text.
         output_format: Optional built-in output format name ("json", "csv", "jsonl").
-        strategy: Pipeline execution strategy ("standard", "internal",
-            "testing", "performance", "minimal").
         redact_output: Redact sensitive fields from tool outputs.
         trace: Enable pipeline trace capture.
         middleware: Optional list of apcore ``Middleware`` instances.
-        acl: Optional Kit ACL for a compatibility executor. Configure the
+        acl: Optional Kit ACL for a registry-backed executor. Configure the
             authorizer on a governed executor before supplying it.
         governance: Authorizer and fail-closed audit sink for a registry backend.
         observability: Auto-provision metrics + usage middleware when True.
@@ -262,7 +259,6 @@ def serve(
             multi_round=multi_round,
             output_formatter=output_formatter,
             output_format=output_format,
-            strategy=strategy,
             redact_output=redact_output,
             trace=trace,
             dynamic=dynamic,
@@ -316,11 +312,11 @@ def async_serve(
     multi_round: MultiRound | None = None,
     output_formatter: Callable | None = None,
     output_format: str | None = None,
-    strategy: str | None = None,
     trace: bool = False,
     redact_output: bool = True,
     middleware: list[object] | None = None,
     acl: object | None = None,
+    governance: RegistryGovernance | None = None,
     observability: bool = False,
     async_tasks: bool = True,
     async_max_concurrent: int = 10,
@@ -362,12 +358,12 @@ def async_serve(
         multi_round=multi_round,
         output_formatter=output_formatter,
         output_format=output_format,
-        strategy=strategy,
         redact_output=redact_output,
         trace=trace,
         dynamic=dynamic,
         middleware=middleware,
         acl=acl,
+        governance=governance,
         observability=observability,
         async_tasks=async_tasks,
         async_max_concurrent=async_max_concurrent,

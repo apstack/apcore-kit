@@ -257,7 +257,10 @@ impl AsyncTaskBridge {
             Value::Bool(true),
         );
         let mut owners = self.scoped_task_owners.write().await;
-        let task_id = self.manager.submit(module_id, inputs, Some(context)).await?;
+        let task_id = self
+            .manager
+            .submit(module_id, inputs, Some(context))
+            .await?;
         if let Some(owner) = owner {
             if owners.len() >= self.task_capacity.saturating_mul(2) {
                 if let Ok(tasks) = self.manager.list_tasks(None) {
@@ -541,14 +544,18 @@ impl AsyncTaskBridge {
         let context = identity
             .cloned()
             .map_or_else(Context::anonymous, Context::new);
-        Ok(self.manager.get_status_async(task_id).await?.filter(|task| {
-            self.may_access_task(
-                task,
-                &context,
-                current_owner.as_deref(),
-                owners.get(task_id).map(String::as_str),
-            )
-        }))
+        Ok(self
+            .manager
+            .get_status_async(task_id)
+            .await?
+            .filter(|task| {
+                self.may_access_task(
+                    task,
+                    &context,
+                    current_owner.as_deref(),
+                    owners.get(task_id).map(String::as_str),
+                )
+            }))
     }
 
     /// List all tracked tasks, optionally filtered by status.

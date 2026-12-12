@@ -117,32 +117,30 @@ pub(crate) fn safe_execution_message(error: &ModuleError) -> String {
     let _ = APPROVAL_REPLY.try_with(|reply| {
         let mut reply = reply.borrow_mut();
         reply.confirmed = reply.pending.as_ref().is_some_and(|pending| {
-            error.details.get("result").is_some_and(|result| {
-                result.get("audit_id").and_then(Value::as_str) == Some(&pending.audit_id)
-                    && result.get("approval_id").and_then(Value::as_str)
-                        == Some(&pending.credential)
-            })
+            error.details.get("audit_id").and_then(Value::as_str) == Some(&pending.audit_id)
         });
     });
     "APPROVAL_PENDING: Approval is pending".to_string()
 }
 
 pub struct ApprovalBridge {
-    handler: Arc<dyn ApprovalHandler>,
+    handler: Option<Arc<dyn ApprovalHandler>>,
     store: Option<Arc<dyn ApprovalStore>>,
 }
 
 impl ApprovalBridge {
     pub fn new(handler: Arc<dyn ApprovalHandler>) -> Self {
         Self {
-            handler,
+            handler: Some(handler),
             store: None,
         }
     }
 
-    pub(crate) fn with_store(mut self, store: Arc<dyn ApprovalStore>) -> Self {
-        self.store = Some(store);
-        self
+    pub(crate) fn from_store(store: Arc<dyn ApprovalStore>) -> Self {
+        Self {
+            handler: None,
+            store: Some(store),
+        }
     }
 
     pub(crate) fn supports_scoped_approval(&self) -> bool {
@@ -228,7 +226,13 @@ impl ApprovalBridge {
             return (json!({"error": "Approval record not found"}), true);
         }
 
-        let result: ApprovalResult = match self.handler.check_approval(&approval_id).await {
+        let Some(handler) = &self.handler else {
+            return (
+                json!({"error": "Scoped approval status is unavailable"}),
+                true,
+            );
+        };
+        let result: ApprovalResult = match handler.check_approval(&approval_id).await {
             Ok(r) => r,
             Err(_) => {
                 return (

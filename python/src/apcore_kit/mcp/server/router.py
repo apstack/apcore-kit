@@ -974,12 +974,18 @@ class ExecutionRouter:
         output = completion.output
         if completion.reason != "completed" or not isinstance(output, dict):
             raise ModuleError(completion.error_code or "MODULE_EXECUTE_ERROR", "Stream did not complete")
-        for outcome, code in (
-            (completion.output_validation, "SCHEMA_VALIDATION_ERROR"),
-            (completion.middleware_after, "MODULE_EXECUTE_ERROR"),
+        validation = completion.output_validation
+        if validation.status != "passed" and not (
+            validation.status == "skipped" and validation.reason in _POLICY_SKIPS
         ):
-            if outcome.status != "passed" and not (outcome.status == "skipped" and outcome.reason in _POLICY_SKIPS):
-                raise ModuleError(code, "Stream post-processing failed")
+            raise ModuleError("SCHEMA_VALIDATION_ERROR", "Stream post-processing failed")
+        after = completion.middleware_after
+        if not (
+            after.status == "passed"
+            or (after.status == "skipped" and after.reason in _POLICY_SKIPS)
+            or (after.status == "failed" and after.disposition == "ignored")
+        ):
+            raise ModuleError("MODULE_EXECUTE_ERROR", "Stream post-processing failed")
         return output
 
     async def _send_chunk(

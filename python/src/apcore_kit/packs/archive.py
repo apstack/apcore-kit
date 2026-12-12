@@ -10,10 +10,9 @@ import re
 import struct
 import tarfile
 import unicodedata
-import zipfile
 import zlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from apcore_kit.packs.canonical_json import PackError
 from apcore_kit.packs.signature import verify_envelope

@@ -18,7 +18,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Type } from '@sinclair/typebox';
-import { ACL } from '../../src/config/acl.js';
+import { ACL, ACLAuthorizer } from '../../src/config/acl.js';
 import type { ACLRule } from '../../src/config/acl.js';
 import type { AuditEntry } from '../../src/config/acl-audit.js';
 import { ArgumentsHandler, buildGovernanceProjection } from '../../src/config/acl-handlers.js';
@@ -32,7 +32,7 @@ import {
 import { Context } from 'apcore-js';
 import { ApprovalDeniedError } from 'apcore-js';
 import { ACLRuleError } from 'apcore-kit/config';
-import { Executor } from 'apcore-js';
+import { AllowAllAuthorizer, Executor, NoopAuditSink } from 'apcore-js';
 import { createAnnotations } from 'apcore-js';
 import type { ModuleAnnotations } from 'apcore-js';
 import type { PipelineContext } from 'apcore-js';
@@ -70,6 +70,9 @@ class RecordingHandler {
     this.requests.push(request);
     return createApprovalResult({ status: this._status });
   }
+
+  async verifyApproval() { return { valid: false, status: 'rejected' as const }; }
+  async consumeApproval() { return { consumed: false, status: 'rejected' as const }; }
 
   async checkApproval(_id: string): Promise<ApprovalResult> {
     return createApprovalResult({ status: 'rejected', reason: 'not supported' });
@@ -584,8 +587,9 @@ describe('§7.4 the approval gate consults the ACL decision', () => {
     registry.register('cli.git_push', makeModule());
     return new Executor({
       registry,
-      acl,
-      approvalHandler: handler as never,
+      authorizer: acl ? new ACLAuthorizer(acl) : new AllowAllAuthorizer(),
+      auditSink: new NoopAuditSink(),
+      governedApprovalHandler: handler ?? undefined,
       policy,
     });
   }
@@ -651,11 +655,12 @@ describe('§7.4 the approval gate consults the ACL decision', () => {
     const handler = new RecordingHandler('approved');
     const executor = new Executor({
       registry,
-      acl: new ACL(
+      authorizer: new ACLAuthorizer(new ACL(
         [rule({ callers: ['agent.*'], targets: ['cli.git_push'], effect: 'allow' })],
         'deny',
-      ),
-      approvalHandler: handler as never,
+      )),
+      auditSink: new NoopAuditSink(),
+      governedApprovalHandler: handler,
     });
     await executor.call('cli.git_push', {}, callerContext());
     // The ACL required nothing; the annotation still gates.
@@ -853,8 +858,9 @@ describe('§6.1.1 rule 5: an unevaluable allow rule leaves its approval requirem
     const handler = new RecordingHandler('approved');
     const executor = new Executor({
       registry,
-      acl: new ACL(gateThenBroadAllow({ arguments: { has_keys: ['force'] } }), 'deny'),
-      approvalHandler: handler as never,
+      authorizer: new ACLAuthorizer(new ACL(gateThenBroadAllow({ arguments: { has_keys: ['force'] } }), 'deny')),
+      auditSink: new NoopAuditSink(),
+      governedApprovalHandler: handler,
     });
 
     await executor.call('cli.git_push', { remote: 'origin', force: true }, callerContext());
@@ -937,7 +943,7 @@ describe('§7.9.5 preflight reports the union, not the policy-effective value', 
     registry.register('cli.git_push', makeModule());
     return new Executor({
       registry,
-      acl: new ACL(
+      authorizer: new ACLAuthorizer(new ACL(
         [
           rule({
             callers: ['agent.*'],
@@ -949,7 +955,8 @@ describe('§7.9.5 preflight reports the union, not the policy-effective value', 
           rule({ callers: ['agent.*'], targets: ['cli.git_push'], effect: 'allow' }),
         ],
         'deny',
-      ),
+      )),
+      auditSink: new NoopAuditSink(),
       policy,
     });
   }

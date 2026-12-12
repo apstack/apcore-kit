@@ -298,9 +298,7 @@ export class ApCoreAgentExecutor implements AgentExecutor {
         await this.executeStreaming(eventBus, task, skillId, inputObj, apcoreCtx, diagnostic);
       } else {
         const execution: Promise<readonly [Record<string, unknown>, PipelineTrace | undefined]> = declaration
-          ? declaration.executor.callWithTrace(skillId, inputObj, apcoreCtx, {
-            strategy: declaration.strategy,
-          })
+          ? declaration.executor.callWithTrace(skillId, inputObj, apcoreCtx)
           : this.executor.callAsync(skillId, inputObj, apcoreCtx).then((result) => [result, undefined] as const);
         // Core owns the governed deadline and audit settlement. A parallel host
         // timeout would discard its recovery data while the outcome is recorded.

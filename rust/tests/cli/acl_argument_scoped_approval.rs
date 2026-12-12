@@ -16,13 +16,13 @@
 // requirement — this test measures that rather than inferring it from the code
 // path. (apcore-cli-python shipped a handler that failed the equivalent check.)
 
-use apcore_kit::config::{ACLAuthorizer, ACLRule, ApprovalRequirement, ACL};
-use apcore::module::Module;
-use apcore::{Executor, ModuleAnnotations, Registry};
 use apcore::approval::{
     ApprovalBinding, ApprovalConsumeResult, ApprovalVerification, GovernedApprovalHandler,
 };
+use apcore::module::Module;
 use apcore::InMemoryGovernedApprovalHandler;
+use apcore::{Executor, ModuleAnnotations, Registry};
+use apcore_kit::config::{ACLAuthorizer, ACLRule, ApprovalRequirement, ACL};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -249,11 +249,10 @@ async fn a_refusing_handler_is_consulted_only_for_the_acl_matched_call() {
     // reached the registered handler — both calls would succeed and `seen`
     // would stay empty, which no other assertion in this file would catch.
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let executor = executor_with_argument_scoped_rule_and_handler(Arc::new(
-        RecordingRefusingHandler {
+    let executor =
+        executor_with_argument_scoped_rule_and_handler(Arc::new(RecordingRefusingHandler {
             seen: Arc::clone(&seen),
-        },
-    ));
+        }));
 
     let plain = executor
         .call("git.push", json!({"remote": "origin"}), None, None)

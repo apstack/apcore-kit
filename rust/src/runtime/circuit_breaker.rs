@@ -762,7 +762,10 @@ mod tests {
         );
         let result = mw.before(module, serde_json::json!({}), &ctx).await;
         assert!(result.is_err());
-        assert_eq!(result.unwrap_err().code, ErrorCode::official("CIRCUIT_BREAKER_OPEN"));
+        assert_eq!(
+            result.unwrap_err().code,
+            ErrorCode::official("CIRCUIT_BREAKER_OPEN")
+        );
     }
 
     #[tokio::test]
@@ -807,7 +810,10 @@ mod tests {
         // Second concurrent probe is rejected with CIRCUIT_OPEN.
         let second = mw.before(module, serde_json::json!({}), &ctx).await;
         assert!(second.is_err());
-        assert_eq!(second.unwrap_err().code, ErrorCode::official("CIRCUIT_BREAKER_OPEN"));
+        assert_eq!(
+            second.unwrap_err().code,
+            ErrorCode::official("CIRCUIT_BREAKER_OPEN")
+        );
     }
 
     #[tokio::test]

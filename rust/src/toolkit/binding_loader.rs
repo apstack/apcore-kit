@@ -1036,7 +1036,9 @@ impl BindingLoader {
                         })?;
                     parsed_auto
                         .normalize()
-                        .map_err(|msg| ModuleError::new(ErrorCode::official("BINDING_FILE_INVALID"), msg))?
+                        .map_err(|msg| {
+                            ModuleError::new(ErrorCode::official("BINDING_FILE_INVALID"), msg)
+                        })?
                         .map(str::to_string)
                 }
             };
@@ -1234,7 +1236,10 @@ impl BindingLoader {
 }
 
 fn binding_file_error(error: BindingLoadError) -> ModuleError {
-    ModuleError::new(ErrorCode::official("BINDING_FILE_INVALID"), error.to_string())
+    ModuleError::new(
+        ErrorCode::official("BINDING_FILE_INVALID"),
+        error.to_string(),
+    )
 }
 
 /// Boxed async handler function type used by [`BindingLoader::register_into`].

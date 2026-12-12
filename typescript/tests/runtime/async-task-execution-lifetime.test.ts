@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Type } from '@sinclair/typebox';
 import { AsyncTaskManager, InMemoryTaskStore, TaskRetryConfig } from 'apcore-kit/runtime';
-import { CancelToken } from 'apcore-js';
+import { AllowAllAuthorizer, NoopAuditSink, CancelToken } from 'apcore-js';
 import { Context } from 'apcore-js';
 import { Executor } from 'apcore-js';
 import { Registry } from 'apcore-js';
@@ -34,7 +34,7 @@ function cancellationFixture() {
       return {};
     },
   });
-  return { executor: Executor.fromRegistry(registry), started, cleanup, state };
+  return { executor: Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }), started, cleanup, state };
 }
 
 describe('async task execution lifetime', () => {

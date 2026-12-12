@@ -21,6 +21,13 @@ static VERBOSE_MUTEX: Mutex<()> = Mutex::new(());
 // validate_module_id
 // ---------------------------------------------------------------------------
 
+fn trusted_executor(registry: impl Into<std::sync::Arc<apcore::Registry>>) -> apcore::Executor {
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+    apcore::Executor::in_memory_governed(registry, governance)
+}
+
 #[test]
 fn test_validate_module_id_valid_ids() {
     for id in ["math.add", "text.summarize", "a", "a.b.c"] {
@@ -495,7 +502,7 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
             registry
         };
         let provider = ApCoreRegistryProvider::new(registry());
-        let executor = apcore::Executor::new_default(registry());
+        let executor = trusted_executor(registry());
         set_audit_logger(Some(AuditLogger::new(Some(
             std::env::var(AUDIT_PATH).unwrap().into(),
         ))));
@@ -539,14 +546,19 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
     for (mode, expected_exit, expected_value, expected_error) in [
         ("fallback", 0, Some(json!(9)), ""),
         ("native", 0, Some(json!(9)), ""),
-        ("legacy_validation", 0, Some(json!("invalid")), ""),
+        (
+            "legacy_validation",
+            45,
+            Some(json!("invalid")),
+            "SCHEMA_VALIDATION_ERROR",
+        ),
         (
             "validation",
             45,
             Some(json!("invalid")),
             "SCHEMA_VALIDATION_ERROR",
         ),
-        ("after", 1, Some(json!(9)), "MODULE_EXECUTE_ERROR"),
+        ("after", 0, Some(json!(9)), ""),
         ("closed_pipe", 1, None, "Unable to write streaming output"),
         ("script", 2, None, "requires in-process Core execution"),
     ] {
@@ -835,7 +847,7 @@ async fn embedded_dispatch_returns_raw_result() {
     use apcore_kit::cli::{build_module_command, dispatch_module_with_result};
 
     let provider = ApCoreRegistryProvider::new(status_registry(false));
-    let executor = apcore::Executor::new_default(status_registry(false));
+    let executor = trusted_executor(status_registry(false));
     let descriptor = provider.get_module_descriptor("post.status").unwrap();
     let module_matches = build_module_command(&descriptor)
         .unwrap()
@@ -892,7 +904,7 @@ async fn embedded_dispatch_suppresses_stdout_and_preserves_terminal_trace() {
     if let Ok(mode) = std::env::var(CHILD_MODE) {
         let streaming = mode == "stream";
         let provider = ApCoreRegistryProvider::new(status_registry(streaming));
-        let executor = apcore::Executor::new_default(status_registry(streaming));
+        let executor = trusted_executor(status_registry(streaming));
         if streaming {
             let matches = exec_command().get_matches_from(["exec", "post.status", "--stream"]);
             assert_eq!(
@@ -971,7 +983,7 @@ async fn embedded_dispatch_rejects_sandbox_before_constructing_dispatch_future()
     use apcore_kit::cli::{dispatch_module_with_result, EXIT_INVALID_INPUT};
 
     let provider = ApCoreRegistryProvider::new(status_registry(false));
-    let executor = apcore::Executor::new_default(status_registry(false));
+    let executor = trusted_executor(status_registry(false));
     for flags in [
         &["--sandbox"][..],
         &["--sandbox", "--trace"][..],
@@ -1048,7 +1060,7 @@ async fn embedded_dispatch_merges_extra_input() {
     registry
         .register_module("echo.input", Box::new(EchoModule))
         .unwrap();
-    let executor = apcore::Executor::new_default({
+    let executor = trusted_executor({
         let r = apcore::Registry::new();
         r.register_module("echo.input", Box::new(EchoModule))
             .unwrap();
@@ -1203,8 +1215,9 @@ async fn embedded_dispatch_reports_early_failures_once_as_json() {
     registry
         .register_module("echo.input", Box::new(EchoModule))
         .unwrap();
-    let provider = ApCoreRegistryProvider::new(registry);
-    let executor = apcore::Executor::new_default(apcore::Registry::new());
+    let registry = Arc::new(registry);
+    let provider = ApCoreRegistryProvider::from_shared(Arc::clone(&registry));
+    let executor = trusted_executor(registry);
     for (module_id, flags, code, fallback) in [
         ("missing.module", &[][..], "MODULE_NOT_FOUND", 44),
         ("INVALID", &[][..], "GENERAL_INVALID_INPUT", 2),

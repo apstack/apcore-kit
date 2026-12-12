@@ -11,10 +11,11 @@
  * and clamps `min_samples` down to `window_size` (parity with Python/Rust), so a
  * breaker can always eventually open.
  */
-import { describe, expect, it } from 'vitest';
-import { CancelToken, Context, Executor, Registry } from 'apcore-js';
+import { describe, expect, it, vi } from 'vitest';
+import { CallbackAuthorizer, CancelToken, Context, Executor, InMemoryAuditSink, Registry } from 'apcore-js';
 import {
   CircuitBreakerMiddleware,
+  CircuitBreakerOpenError,
   CircuitBreakerState,
 } from 'apcore-kit/runtime';
 
@@ -43,7 +44,7 @@ describe('CircuitBreaker min_samples (A-D-05)', () => {
     let release!: () => void;
     const finishProbe = new Promise<void>((resolve) => { release = resolve; });
     const enteredProbe = new Promise<void>((resolve) => { entered = resolve; });
-    registry.register(moduleId, {
+    await registry.register(moduleId, {
       description: 'A circuit breaker test module',
       inputSchema: { type: 'object' },
       outputSchema: { type: 'object' },
@@ -57,9 +58,22 @@ describe('CircuitBreaker min_samples (A-D-05)', () => {
         return { settled: true };
       },
     });
-    const executor = new Executor({ registry });
     const breaker = new CircuitBreakerMiddleware({ minSamples: 1, recoveryWindowMs: 0 });
-    executor.use(breaker);
+    const denied = vi.fn();
+    const auditSink = new InMemoryAuditSink();
+    const authorizer = new CallbackAuthorizer((request) => {
+      if (request.phase === 'pre_execute') {
+        try {
+          breaker.before(request.moduleId, {}, request.context);
+        } catch (error) {
+          if (!(error instanceof CircuitBreakerOpenError)) throw error;
+          denied(error);
+          return { verdict: 'deny', reason: error.message };
+        }
+      }
+      return { verdict: 'allow' };
+    });
+    const executor = new Executor({ registry, authorizer, auditSink, middlewares: [breaker] });
     await expect(executor.call(moduleId)).rejects.toThrow('Service failure');
 
     const token = new CancelToken();
@@ -68,7 +82,11 @@ describe('CircuitBreaker min_samples (A-D-05)', () => {
     token.cancel();
     await expect(probe).rejects.toMatchObject({ code: 'EXECUTION_CANCELLED' });
     try {
-      await expect(executor.call(moduleId)).rejects.toMatchObject({ code: 'CIRCUIT_BREAKER_OPEN' });
+      await expect(executor.call(moduleId)).rejects.toMatchObject({ code: 'ACL_DENIED' });
+      expect(denied).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'CIRCUIT_BREAKER_OPEN' }));
+      expect(auditSink.records.at(-1)).toMatchObject({
+        phase: 'outcome', executionState: 'not_executed', authVerdict: 'deny',
+      });
       expect(calls).toBe(2);
     } finally {
       release();

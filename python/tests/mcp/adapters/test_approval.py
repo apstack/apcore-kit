@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from apcore import Context
-from apcore.approval import ApprovalRequest
+from apcore.approval import ApprovalBinding, ApprovalRequest
 from apcore.module import ModuleAnnotations
 
 from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler
@@ -98,12 +98,10 @@ class TestElicitationApprovalHandler:
         assert result.status == "rejected"
         assert "failed" in result.reason.lower()
 
-    async def test_check_approval_always_rejected(self, handler: ElicitationApprovalHandler) -> None:
-        """check_approval always returns 'rejected' (Phase B not supported)."""
-        result = await handler.check_approval("apr-123")
-
-        assert result.status == "rejected"
-        assert "Phase B" in result.reason
+    async def test_elicitation_cannot_verify_or_consume_pending_approvals(self, handler: ElicitationApprovalHandler) -> None:
+        binding = ApprovalBinding("registry", "test.module", "1.0.0", "default", 1, None, None, "a" * 64)
+        assert (await handler.verify_approval("apr-123", binding, 0)).status == "rejected"
+        assert (await handler.consume_approval("apr-123", binding, 0)).status == "rejected"
 
     async def test_approval_message_formatting(self, handler: ElicitationApprovalHandler) -> None:
         """Approval message includes module_id, description, and arguments."""
@@ -165,17 +163,16 @@ class TestElicitationApprovalHandler:
         assert result.status == "approved"
 
     async def test_isinstance_check_passes(self) -> None:
-        """ElicitationApprovalHandler passes isinstance check against ApprovalHandler protocol."""
-        from apcore.approval import ApprovalHandler
+        """ElicitationApprovalHandler passes isinstance check against GovernedApprovalHandler protocol."""
+        from apcore.approval import GovernedApprovalHandler
 
         handler = ElicitationApprovalHandler()
-        assert isinstance(handler, ApprovalHandler)
+        assert isinstance(handler, GovernedApprovalHandler)
 
 
 @pytest.mark.asyncio
 async def test_storage_approval_binds_current_delegated_authority() -> None:
     from apcore import Context, Identity, ModuleAnnotations
-    from apcore.approval import ApprovalRequest
 
     from apcore_kit.mcp.adapters.approval import StorageBackedApprovalHandler
     from apcore_kit.mcp.approval_store import InMemoryApprovalStore
@@ -188,13 +185,21 @@ async def test_storage_approval_binds_current_delegated_authority() -> None:
     narrowed = root.delegate(actor, ["read"])
 
     def request(identity: Identity) -> ApprovalRequest:
+        authority = identity.authority_key()
+        binding = ApprovalBinding("registry", "test.run", "1.0.0", "default", 1, None, authority, "a" * 64)
         return ApprovalRequest(
             "test.run", {}, Context.create(identity), ModuleAnnotations(requires_approval=True),
-            authority_key=identity.authority_key(),
+            authority_key=authority,
+            module_version=binding.module_version,
+            canonical_args_digest=binding.canonical_args_digest,
+            binding=binding,
         )
 
-    pending = await handler.request_approval(request(original))
+    original_request, narrowed_request = request(original), request(narrowed)
+    assert original_request.binding is not None and narrowed_request.binding is not None
+    pending = await handler.request_approval(original_request)
     assert pending.approval_id is not None and pending.audit_id is not None
     assert await store.resolve(pending.audit_id, approved=True)
-    assert (await handler.check_approval_for_call(pending.approval_id, request(narrowed))).status == "rejected"
-    assert (await handler.check_approval_for_call(pending.approval_id, request(original))).status == "approved"
+    assert not (await handler.verify_approval(pending.approval_id, narrowed_request.binding, 0)).valid
+    assert (await handler.verify_approval(pending.approval_id, original_request.binding, 0)).valid
+    assert (await handler.consume_approval(pending.approval_id, original_request.binding, 0)).consumed

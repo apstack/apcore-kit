@@ -43,7 +43,6 @@ pub trait Discoverer: Send + Sync {
     async fn discover(&self, roots: &[String]) -> Result<Vec<DiscoveredModule>, ModuleError>;
 }
 
-
 fn is_ephemeral_module_id(id: &str) -> bool {
     id.starts_with(EPHEMERAL_NAMESPACE_PREFIX)
 }

@@ -33,6 +33,7 @@ from apcore.errors import ErrorCodes, InvalidInputError, ModuleError
 from apcore_kit.runtime.errors import TaskLimitExceededError
 from apcore.executor import Executor
 from apcore.registry import Registry
+from apcore import AllowAllAuthorizer, NoopAuditSink
 
 
 # === Helper modules ===
@@ -83,7 +84,7 @@ def registry() -> Registry:
 
 @pytest.fixture
 def executor(registry: Registry) -> Executor:
-    return Executor(registry=registry)
+    return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)
 
 
 @pytest.fixture

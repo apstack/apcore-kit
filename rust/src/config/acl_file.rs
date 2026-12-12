@@ -181,11 +181,8 @@ impl ACL {
         // apcore-typescript both raise `ACLRuleError`. Previously Rust used
         // `ErrorCode::official("CONFIG_INVALID")`, which broke cross-language fixtures
         // asserting on the error code.
-        let raw: serde_json::Value = serde_yaml::from_str(&content).map_err(|e| {
-            acl_rule_error(
-                format!("Failed to parse ACL file '{path}': {e}"),
-            )
-        })?;
+        let raw: serde_json::Value = serde_yaml::from_str(&content)
+            .map_err(|e| acl_rule_error(format!("Failed to parse ACL file '{path}': {e}")))?;
 
         // PROTOCOL_SPEC §9.2.4.1 (aiperceivable/apcore#118): an `audit:` block
         // in an ACL file has never been read. Deleting it from
@@ -254,21 +251,17 @@ impl ACL {
         // at THIS door and behind it at the constructor, which is precisely
         // the cross-door disagreement §6.2.1 point 2 exists to end.
         if !EFFECTS.contains(&default_effect.as_str()) {
-            return Err(acl_rule_error(
-                format!(
-                    "Invalid ACL config in '{path}': Invalid default_effect \
+            return Err(acl_rule_error(format!(
+                "Invalid ACL config in '{path}': Invalid default_effect \
                      '{default_effect}': must be 'allow' or 'deny'"
-                ),
-            ));
+            )));
         }
 
         // Expect top-level "rules" key — the first file-level check on the
         // collection, and behind `default_effect` on §6.2.1 point 2.
-        let rules_val = raw.get("rules").ok_or_else(|| {
-            acl_rule_error(
-                format!("ACL file '{path}' missing 'rules' key"),
-            )
-        })?;
+        let rules_val = raw
+            .get("rules")
+            .ok_or_else(|| acl_rule_error(format!("ACL file '{path}' missing 'rules' key")))?;
 
         // A12-ACL: every rule MUST explicitly declare `callers` and `targets`.
         // `#[serde(default)]` on those fields would otherwise let an omitted
@@ -286,15 +279,15 @@ impl ACL {
         if let Some(rules_arr) = rules_val.as_array() {
             for (i, raw_rule) in rules_arr.iter().enumerate() {
                 let Some(obj) = raw_rule.as_object() else {
-                    return Err(acl_rule_error(
-                        format!("ACL rule {i} in '{path}' must be a mapping"),
-                    ));
+                    return Err(acl_rule_error(format!(
+                        "ACL rule {i} in '{path}' must be a mapping"
+                    )));
                 };
                 for key in ["callers", "targets"] {
                     if !obj.contains_key(key) {
-                        return Err(acl_rule_error(
-                            format!("ACL rule {i} in '{path}' missing required key '{key}'"),
-                        ));
+                        return Err(acl_rule_error(format!(
+                            "ACL rule {i} in '{path}' missing required key '{key}'"
+                        )));
                     }
                 }
 
@@ -308,31 +301,21 @@ impl ACL {
                 // every other door uses. `try_new` re-runs it below; that is
                 // deliberate — the funnel stays the single place the three
                 // axes are defined, and this loop only decides WHEN it runs.
-                let rule: ACLRule = serde_json::from_value(raw_rule.clone()).map_err(|e| {
-                    acl_rule_error(
-                        format!("Invalid ACL rules in '{path}': {e}"),
-                    )
-                })?;
+                let rule: ACLRule = serde_json::from_value(raw_rule.clone())
+                    .map_err(|e| acl_rule_error(format!("Invalid ACL rules in '{path}': {e}")))?;
                 Self::validate_rule(i, &rule).map_err(|e| {
-                    acl_rule_error(
-                        format!("Invalid ACL config in '{path}': {}", e.message),
-                    )
+                    acl_rule_error(format!("Invalid ACL config in '{path}': {}", e.message))
                 })?;
             }
         }
 
-        let rules: Vec<ACLRule> = serde_json::from_value(rules_val.clone()).map_err(|e| {
-            acl_rule_error(
-                format!("Invalid ACL rules in '{path}': {e}"),
-            )
-        })?;
+        let rules: Vec<ACLRule> = serde_json::from_value(rules_val.clone())
+            .map_err(|e| acl_rule_error(format!("Invalid ACL rules in '{path}': {e}")))?;
 
         // Propagate try_new validation errors as Result rather than panicking
         // — YAML errors must not crash the host process (sync finding A-D-302).
         let mut acl = Self::try_new(rules, default_effect, None).map_err(|e| {
-            acl_rule_error(
-                format!("Invalid ACL config in '{path}': {}", e.message),
-            )
+            acl_rule_error(format!("Invalid ACL config in '{path}': {}", e.message))
         })?;
         acl.yaml_path = Some(path.to_string());
         // §6.3.2 requirement 2 — the declared block becomes the default sink's
@@ -424,9 +407,7 @@ impl ACL {
             // Narrow scope: the immutable borrow on `self.yaml_path` ends
             // at the closing brace, *before* file I/O is initiated below.
             self.yaml_path.clone().ok_or_else(|| {
-                acl_rule_error(
-                    "Cannot reload: ACL was not loaded from a YAML file".to_string(),
-                )
+                acl_rule_error("Cannot reload: ACL was not loaded from a YAML file".to_string())
             })?
         };
 
@@ -457,4 +438,3 @@ impl ACL {
         Ok(())
     }
 }
-

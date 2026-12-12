@@ -24,7 +24,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from apcore import APCore, Executor
+from apcore import APCore
 from starlette.routing import Mount, Route
 
 from apcore_kit import __version__
@@ -37,7 +37,6 @@ from apcore_kit.mcp._utils import (
     resolve_registry,
 )
 from apcore_kit.mcp.adapters.approval import (
-    _CORE_SCOPED_APPROVAL,
     StorageBackedApprovalHandler,
     _implements_mcp_scoped_approval,
     _MCPScopedApprovalGate,
@@ -57,18 +56,10 @@ logger = logging.getLogger(__name__)
 def _load_config_bus_overrides(
     *,
     registry: object,
-    strategy: str | None,
     load_pipeline: bool,
     load_acl: bool = True,
-    fixed_governed_pipeline: bool = False,
 ) -> dict[str, object]:
-    """Load Config Bus overrides for strategy / middleware / ACL / scalar keys.
-
-    [D9-002] Mirrors the TS helper ``loadConfigBusOverrides`` (index.ts:256).
-    Returns a mapping with the keys ``pipeline_strategy``, ``config_middleware``,
-    ``config_acl``, and ``scalars``.
-    """
-    pipeline_strategy: object | None = None
+    """Load middleware, authorizer and server settings for the fixed pipeline."""
     config_middleware: list[object] = []
     config_acl: object | None = None
     scalars: dict[str, object] = {}
@@ -77,7 +68,6 @@ def _load_config_bus_overrides(
     except ImportError as exc:
         logger.debug("Config Bus not available, skipping: %s", exc)
         return {
-            "pipeline_strategy": None,
             "config_middleware": config_middleware,
             "config_acl": None,
             "scalars": scalars,
@@ -85,7 +75,6 @@ def _load_config_bus_overrides(
     config = Config.load() if Config is not None else None  # type: ignore[possibly-undefined]
     if not config:
         return {
-            "pipeline_strategy": None,
             "config_middleware": config_middleware,
             "config_acl": None,
             "scalars": scalars,
@@ -96,26 +85,18 @@ def _load_config_bus_overrides(
         if pipeline_config is not None:
             # Governed Assembly Mode is mandatory for MCP: invalid YAML, unknown
             # strategies, and PEP-weakening step edits always fail fast here.
-            compiled = build_strategy_from_config(
+            build_strategy_from_config(
                 pipeline_config,
                 registry=registry,
                 governed=True,
                 config=config,
             )
-            if fixed_governed_pipeline:
-                if pipeline_config.get("strategy", "standard") != "standard" or any(
-                    value for key, value in pipeline_config.items() if key != "strategy"
-                ):
-                    from apcore_kit.config import PipelineConfigurationError
+            if pipeline_config.get("strategy", "standard") != "standard" or any(
+                value for key, value in pipeline_config.items() if key != "strategy"
+            ):
+                from apcore_kit.config import PipelineConfigurationError
 
-                    raise PipelineConfigurationError("Registry governance uses the fixed governed pipeline")
-            else:
-                pipeline_strategy = compiled
-            if strategy:
-                logger.warning(
-                    "Both an explicit strategy and a YAML mcp.pipeline section were supplied; "
-                    "the compiled mcp.pipeline strategy takes precedence over the strategy argument"
-                )
+                raise PipelineConfigurationError("MCP uses the fixed governed pipeline")
 
     mw_config = config.get("mcp.middleware")
     if mw_config and isinstance(mw_config, list):
@@ -164,7 +145,6 @@ def _load_config_bus_overrides(
         scalars["require_auth"] = cfg_require_auth
 
     return {
-        "pipeline_strategy": pipeline_strategy,
         "config_middleware": config_middleware,
         "config_acl": config_acl,
         "scalars": scalars,
@@ -441,7 +421,6 @@ class APCoreMCP:
         multi_round: MultiRound | None = None,
         output_formatter: Callable[[dict], str] | None = None,
         output_format: str | None = None,
-        strategy: str | None = None,
         redact_output: bool = True,
         trace: bool = False,
         dynamic: bool = False,
@@ -490,16 +469,13 @@ class APCoreMCP:
             output_format: Optional built-in output format name ("json", "csv",
                 "jsonl"). When set, automatically uses the corresponding
                 formatter from ``apcore-toolkit``.
-            strategy: Pipeline execution strategy ("standard", "internal",
-                "testing", "performance", "minimal"). Ignored when an Executor
-                is provided directly.
             redact_output: Redact sensitive fields from tool outputs using
                 ``apcore.redact_sensitive()``. Defaults to True.
             trace: Enable pipeline trace capture via ``call_async_with_trace()``.
             dynamic: Enable dynamic tool registration via RegistryListener.
             middleware: Optional list of apcore ``Middleware`` instances appended
                 to any middleware declared under Config Bus ``mcp.middleware``.
-            acl: Optional Kit ACL for a compatibility executor. It overrides
+            acl: Optional Kit ACL for a registry-backed executor. It overrides
                 Config Bus ``mcp.acl``. Configure the authorizer on a governed
                 executor before supplying it.
             governance: Authorizer and fail-closed audit sink for a registry backend.
@@ -523,7 +499,7 @@ class APCoreMCP:
 
         scoped_handler = approval_handler if _implements_mcp_scoped_approval(approval_handler) else None
         gate_handler = _MCPScopedApprovalGate(scoped_handler) if scoped_handler is not None else approval_handler
-        self._phase_b_handler = scoped_handler if _CORE_SCOPED_APPROVAL else None
+        self._phase_b_handler = scoped_handler
 
         # Resolve mcp.openapi from the Config Bus early — before the base
         # backend is built — because an omitted extensions_dir_or_backend
@@ -576,12 +552,9 @@ class APCoreMCP:
         # Config Bus overrides — single canonical entry point.
         _cfg = _load_config_bus_overrides(
             registry=self._registry,
-            strategy=strategy,
             load_pipeline=_load_pipeline_from_config,
             load_acl=governance is None and not has_governed_executor(backend),
-            fixed_governed_pipeline=governance is not None,
         )
-        pipeline_strategy: object | None = _cfg["pipeline_strategy"]
         config_middleware: list[object] = list(_cfg["config_middleware"])  # type: ignore[arg-type]
         config_acl: object | None = _cfg["config_acl"]
         scalars: dict[str, object] = _cfg["scalars"]  # type: ignore[assignment]
@@ -610,35 +583,13 @@ class APCoreMCP:
             governance = governance_from_acl(effective_acl)
         self._acl = effective_acl
 
-        if strategy is not None and hasattr(backend, "call_async"):
-            logger.warning("strategy parameter ignored when Executor is provided")
-
-        storage_backed = isinstance(gate_handler, (_MCPScopedApprovalGate, StorageBackedApprovalHandler))
-        supplied_executor = backend.executor if isinstance(backend, APCore) else backend
-        if (
-            storage_backed
-            and isinstance(supplied_executor, Executor)
-            and supplied_executor.governance_state().approval_handler_configured
-        ):
-            raise ValueError("The supplied Core executor already has an approval handler")
-
         self._executor = resolve_executor(
             backend,
             approval_handler=gate_handler,
-            strategy=pipeline_strategy or strategy,
             middleware=combined_middleware,
             governance=governance,
         )
-        if storage_backed:
-            executor = self._executor.executor if isinstance(self._executor, APCore) else self._executor
-            if not isinstance(executor, Executor) or not executor.governance_state().builtin_approval_gate_wired:
-                raise ValueError("Storage-backed approval requires a Core executor with a wired approval gate")
-            # resolve_executor preserves an executor supplied by the host. Bind
-            # the same handler to that executor and the MCP polling bridge.
-            if executor.is_governed:
-                executor.bind_governed_approval_handler(gate_handler)
-            else:
-                executor.set_approval_handler(gate_handler)
+        self._owns_executor = not hasattr(backend, "call_async")
 
         # Observability auto-wiring. ``metrics_collector=True`` or
         # ``observability=True`` provisions apcore's default MetricsCollector +
@@ -649,6 +600,7 @@ class APCoreMCP:
         resolved_metrics: MetricsExporter | None
         if observability or metrics_collector is True:
             from apcore.perception import UsageCollector, UsageMiddleware
+
             from apcore_kit.ops import MetricsCollector, MetricsMiddleware
 
             mc: MetricsExporter
@@ -686,7 +638,6 @@ class APCoreMCP:
         self._authenticator = authenticator
         self._require_auth = require_auth
         self._exempt_paths = exempt_paths
-        self._registry_governance = governance is not None
         self._redact_output = redact_output
         self._trace = trace
         self._dynamic = dynamic
@@ -720,6 +671,16 @@ class APCoreMCP:
     # ---------------------------------------------------------- internal helpers
     def _resolve_version(self) -> str:
         return self._version or __version__
+
+    def _check_network_governance(self, *, listener_host: str | None = None) -> None:
+        executor = self._executor.executor if isinstance(self._executor, APCore) else self._executor
+        if getattr(executor, "remote_governance_ready", False) is not True:
+            raise ValueError("MCP network serving requires an executor with a non-permissive Authorizer")
+        remote_listener = listener_host is not None and listener_host not in {"127.0.0.1", "::1", "localhost"}
+        if (self._owns_executor or remote_listener) and (self._authenticator is None or not self._require_auth):
+            raise ValueError("Governed network serving requires an authenticator and mandatory authentication")
+        if self._exempt_paths and self._exempt_paths - {"/health", "/metrics"}:
+            raise ValueError("Governed network exemptions are limited to /health and /metrics")
 
     def _build_output_schema_map(self) -> dict[str, dict]:
         """Build per-tool output schema map for redaction."""
@@ -776,9 +737,8 @@ class APCoreMCP:
 
         async_bridge: Any = None
         if self._async_tasks:
-            from apcore_kit.runtime import AsyncTaskManager
-
             from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
+            from apcore_kit.runtime import AsyncTaskManager
 
             mgr = AsyncTaskManager(
                 self._executor,
@@ -938,6 +898,8 @@ class APCoreMCP:
 
         if transport.lower() == "sse" and self._phase_b_handler is not None:
             raise ValueError("Scoped approval is unavailable on the legacy SSE transport; use Streamable HTTP or stdio")
+        if transport.lower() in {"sse", "streamable-http"}:
+            self._check_network_governance(listener_host=host)
 
         server, router, tools, init_options, version = self._build_server_components()
 
@@ -1067,7 +1029,6 @@ class APCoreMCP:
             # them).
             _cfg = _load_config_bus_overrides(
                 registry=self._registry,
-                strategy=None,
                 load_pipeline=False,
                 load_acl=False,
             )
@@ -1082,12 +1043,6 @@ class APCoreMCP:
                 explorer = scalars["explorer"]  # type: ignore[assignment]
             if "explorer_prefix" in scalars:
                 explorer_prefix = scalars["explorer_prefix"]  # type: ignore[assignment]
-
-            if self._registry_governance and transport != "stdio":
-                if self._authenticator is None or not self._require_auth:
-                    raise ValueError("Governed network serving requires an authenticator and mandatory authentication")
-                if self._exempt_paths and self._exempt_paths - {"/health", "/metrics"}:
-                    raise ValueError("Governed network exemptions are limited to /health and /metrics")
 
             _run = self._build_serve_coro(
                 transport=transport,
@@ -1151,6 +1106,7 @@ class APCoreMCP:
         """
         if explorer and not explorer_prefix.startswith("/"):
             raise ValueError("explorer_prefix must start with '/'")
+        self._check_network_governance()
 
         if output_format is not None:
             self._output_format = output_format

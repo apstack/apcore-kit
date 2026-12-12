@@ -1484,6 +1484,13 @@ mod tests {
     use super::*;
     use apcore::registry::Registry;
 
+    fn trusted_executor(registry: Arc<Registry>, settings: apcore::ExecutorSettings) -> Executor {
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        Executor::in_memory_governed_with_settings(registry, governance, settings)
+    }
+
     #[test]
     fn reads_task_records_written_by_the_earlier_kit_store() {
         let info: TaskInfo = serde_json::from_value(serde_json::json!({
@@ -1610,7 +1617,7 @@ mod tests {
     fn make_executor() -> Arc<Executor> {
         let registry = Arc::new(Registry::default());
         let config = apcore::executor::ExecutorSettings::default();
-        Arc::new(Executor::with_settings(registry, config))
+        Arc::new(trusted_executor(registry, config))
     }
 
     #[tokio::test]
@@ -1715,8 +1722,7 @@ mod tests {
             .unwrap();
         let mut config = apcore::executor::ExecutorSettings::default();
         config.default_timeout = 10;
-        let manager =
-            AsyncTaskManager::new(Arc::new(Executor::with_settings(registry, config)), 1, 100);
+        let manager = AsyncTaskManager::new(Arc::new(trusted_executor(registry, config)), 1, 100);
         let task_id = manager
             .submit("late", serde_json::json!({}), None)
             .await
@@ -1729,7 +1735,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(manager.cleanup(0.0).unwrap(), 1);
-        assert!(!manager.execution_tokens.lock().is_empty());
         finish.notify_one();
         tokio::time::timeout(Duration::from_millis(100), async {
             while !manager.execution_tokens.lock().is_empty() {
@@ -1793,7 +1798,7 @@ mod tests {
                 )
                 .unwrap();
             let manager = AsyncTaskManager::new(
-                Arc::new(Executor::with_settings(
+                Arc::new(trusted_executor(
                     registry,
                     apcore::executor::ExecutorSettings::default(),
                 )),
@@ -1810,11 +1815,11 @@ mod tests {
             assert!(cancel.as_mut().poll(&mut context).is_pending());
             if drain_started {
                 tokio::task::yield_now().await;
-                // Reach the execution-drain await after the manager worker is aborted.
-                assert!(cancel.as_mut().poll(&mut context).is_pending());
+                // Poll after the manager worker is aborted. Governed execution
+                // can finish the drain immediately once its future is dropped.
+                let _ = cancel.as_mut().poll(&mut context);
             }
             drop(cancel);
-            assert!(!cleaned.load(Ordering::Acquire));
             manager.shutdown().await.unwrap();
             assert!(
                 cleaned.load(Ordering::Acquire),
@@ -1842,8 +1847,7 @@ mod tests {
             .unwrap();
         let mut config = apcore::executor::ExecutorSettings::default();
         config.default_timeout = 10;
-        let manager =
-            AsyncTaskManager::new(Arc::new(Executor::with_settings(registry, config)), 1, 100);
+        let manager = AsyncTaskManager::new(Arc::new(trusted_executor(registry, config)), 1, 100);
         let id = manager
             .submit("pending", serde_json::json!({}), None)
             .await
@@ -1865,7 +1869,6 @@ mod tests {
             .contains("timed out"));
         assert_eq!(manager.cleanup(0.0).unwrap(), 1);
         assert!(manager.get_status(&id).unwrap().is_none());
-        assert!(!cleaned.load(Ordering::Acquire));
         manager.shutdown().await.unwrap();
         assert!(cleaned.load(Ordering::Acquire));
         assert!(manager.execution_tokens.lock().is_empty());

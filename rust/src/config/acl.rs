@@ -12,16 +12,16 @@ use super::acl_handlers::{
     has_stock_scope_grant, precheck_conditions, register_builtin_handlers, ConditionOutcome,
     PrecheckPath, RuleFault, CONDITION_HANDLERS,
 };
-use apcore::context::Context;
 use super::errors::acl_rule_error;
-use apcore::errors::ModuleError;
-use apcore::utils::match_pattern;
-use apcore::capability::AccessHint;
 use apcore::authorizer::{
     AccessDecision as CoreAccessDecision, AuthorizationPhase, AuthorizationRequest, Authorizer,
     DecisionVerdict, VisibilityDecision as CoreVisibilityDecision, VisibilityHint,
 };
+use apcore::capability::AccessHint;
+use apcore::context::Context;
+use apcore::errors::ModuleError;
 use apcore::registry::ModuleDescriptor;
+use apcore::utils::match_pattern;
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -602,9 +602,9 @@ impl ACL {
     ) -> Result<Self, ModuleError> {
         let default_effect = default_effect.into();
         if !EFFECTS.contains(&default_effect.as_str()) {
-            return Err(acl_rule_error(
-                format!("Invalid default_effect '{default_effect}': must be 'allow' or 'deny'"),
-            ));
+            return Err(acl_rule_error(format!(
+                "Invalid default_effect '{default_effect}': must be 'allow' or 'deny'"
+            )));
         }
         for (index, rule) in rules.iter().enumerate() {
             Self::validate_rule(index, rule)?;
@@ -752,30 +752,24 @@ impl ACL {
     /// raises, not what a *reporting* validator returns.
     fn validate_rule(index: usize, rule: &ACLRule) -> Result<(), ModuleError> {
         if !EFFECTS.contains(&rule.effect.as_str()) {
-            return Err(acl_rule_error(
-                format!(
-                    "Rule {index} has invalid effect '{}', must be 'allow' or 'deny'",
-                    rule.effect
-                ),
-            ));
+            return Err(acl_rule_error(format!(
+                "Rule {index} has invalid effect '{}', must be 'allow' or 'deny'",
+                rule.effect
+            )));
         }
         if rule.effect == "deny" && rule.approval.is_some_and(ApprovalRequirement::is_required) {
-            return Err(acl_rule_error(
-                format!(
-                    "Rule {index} carries 'approval: required' on a 'deny' rule. \
+            return Err(acl_rule_error(format!(
+                "Rule {index} carries 'approval: required' on a 'deny' rule. \
                      Authorization and approval are two independent results \
                      (PROTOCOL_SPEC §6.1.6): a refusal is not a question, so the \
                      combination has no meaning. Use 'effect: allow' with \
                      'approval: required' to ask a human, or drop the 'approval' key \
                      to refuse outright."
-                ),
-            ));
+            )));
         }
         for (field, patterns) in [("callers", &rule.callers), ("targets", &rule.targets)] {
             if let Some(reason) = pattern_shape_fault(field, patterns) {
-                return Err(acl_rule_error(
-                    format!("Rule {index}: {reason}"),
-                ));
+                return Err(acl_rule_error(format!("Rule {index}: {reason}")));
             }
         }
         Ok(())
@@ -1360,11 +1354,15 @@ impl ACL {
             possible_with_approval |= requires_approval || pending_approval;
             possible_without_approval |= !(requires_approval || pending_approval);
             if decision == DiscoveryRule::Match {
-                return Some(approval_access_hint(possible_with_approval, possible_without_approval));
+                return Some(approval_access_hint(
+                    possible_with_approval,
+                    possible_without_approval,
+                ));
             }
-            conditional |= rule.conditions.as_ref().is_some_and(
-                super::acl_handlers::supports_conditional_visibility,
-            );
+            conditional |= rule
+                .conditions
+                .as_ref()
+                .is_some_and(super::acl_handlers::supports_conditional_visibility);
         }
         if allow_conditional && conditional {
             return Some(AccessHint::Conditional);
@@ -2256,7 +2254,6 @@ impl Default for ACL {
     }
 }
 
-
 /// Kit name for the concrete rule engine decision.
 pub type ACLDecision = AccessDecision;
 
@@ -2302,7 +2299,6 @@ impl From<ACLEffect> for String {
     }
 }
 
-
 impl From<AccessDecision> for apcore::acl_provider::AccessDecision {
     fn from(decision: AccessDecision) -> Self {
         Self::new(
@@ -2313,7 +2309,6 @@ impl From<AccessDecision> for apcore::acl_provider::AccessDecision {
         )
     }
 }
-
 
 #[derive(Clone, Debug)]
 pub struct ACLAuthorizer {
@@ -2346,7 +2341,13 @@ impl Authorizer for ACLAuthorizer {
         if request.phase == AuthorizationPhase::PreExecute {
             // A registered custom predicate cannot be projected by discovery.
             // Admission defers it to the authoritative post-validation phase.
-            let vis = self.acl.visibility(caller, &request.module_id, Some(&request.context), true, true);
+            let vis = self.acl.visibility(
+                caller,
+                &request.module_id,
+                Some(&request.context),
+                true,
+                true,
+            );
             if vis.is_none() {
                 return Ok(CoreAccessDecision::deny(format!(
                     "Access denied for '{}'",
@@ -2370,13 +2371,19 @@ impl Authorizer for ACLAuthorizer {
             return Ok(CoreAccessDecision::allow());
         }
 
-        let projection = request.inputs.as_ref().map(GovernanceProjection::from_arguments);
-        let decision = self.acl.async_check_access(
-            caller,
-            &request.module_id,
-            Some(&request.context),
-            projection.as_ref(),
-        ).await;
+        let projection = request
+            .inputs
+            .as_ref()
+            .map(GovernanceProjection::from_arguments);
+        let decision = self
+            .acl
+            .async_check_access(
+                caller,
+                &request.module_id,
+                Some(&request.context),
+                projection.as_ref(),
+            )
+            .await;
         let rule_id = decision.matched_rule_index.map(|i| i.to_string());
         if !decision.is_allowed() {
             let mut d = CoreAccessDecision::deny(decision.reason);

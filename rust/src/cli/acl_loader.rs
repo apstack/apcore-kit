@@ -14,8 +14,8 @@
 
 use std::path::{Path, PathBuf};
 
-use apcore::errors::{ErrorCode, ModuleError};
 use crate::config::{AuditEntry, ACL};
+use apcore::errors::{ErrorCode, ModuleError};
 
 use crate::cli::config::ConfigResolver;
 use crate::cli::security::AuditLogger;

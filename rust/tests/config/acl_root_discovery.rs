@@ -11,13 +11,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use apcore_kit::config::{ACLAuthorizer, Config, ACL};
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::Executor;
 use apcore::governed::GovernedConfig;
 use apcore::module::Module;
 use apcore::registry::{ModuleDescriptor, Registry};
+use apcore_kit::config::{ACLAuthorizer, Config, ACL};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -153,7 +153,7 @@ fn governed_executor(registry: Arc<Registry>, acl: ACL) -> Executor {
     let mut governance = GovernedConfig::default();
     governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
     governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
-    Executor::new_default(registry).with_governed(governance)
+    crate::trusted_executor(registry, apcore::ExecutorSettings::default()).with_governed(governance)
 }
 
 #[tokio::test]
@@ -221,7 +221,8 @@ async fn conformance_acl_root_discovery() {
                         // `ACL::discover` alone would still find the file — that
                         // is exactly what must NOT be attached.
                         let registry = std::sync::Arc::new(Registry::new());
-                        let client = Executor::new_default(registry);
+                        let client =
+                            crate::trusted_executor(registry, apcore::ExecutorSettings::default());
                         assert_eq!(
                             observe_enforcement(&client).await,
                             want_attached,
@@ -248,7 +249,9 @@ async fn conformance_acl_root_discovery() {
                     let registry = Arc::new(Registry::new());
                     let client = match discovered {
                         Some(acl) => governed_executor(registry, acl),
-                        None => Executor::new_default(registry),
+                        None => {
+                            crate::trusted_executor(registry, apcore::ExecutorSettings::default())
+                        }
                     };
                     assert_eq!(
                         observe_enforcement(&client).await,

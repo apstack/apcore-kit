@@ -383,12 +383,14 @@ fn transport_to_str(t: &Transport) -> &'static str {
 }
 
 fn load_http_governance(args: &CliArgs) -> Result<apcore::GovernedConfig, CliError> {
-    let acl_path = args.acl_file.as_ref().ok_or_else(|| {
-        CliError::StartupFailure("MCP HTTP serving requires --acl-file".into())
-    })?;
-    let audit_path = args.audit_file.as_ref().ok_or_else(|| {
-        CliError::StartupFailure("MCP HTTP serving requires --audit-file".into())
-    })?;
+    let acl_path = args
+        .acl_file
+        .as_ref()
+        .ok_or_else(|| CliError::StartupFailure("MCP HTTP serving requires --acl-file".into()))?;
+    let audit_path = args
+        .audit_file
+        .as_ref()
+        .ok_or_else(|| CliError::StartupFailure("MCP HTTP serving requires --audit-file".into()))?;
     let acl = crate::config::ACL::load(acl_path)
         .map_err(|err| CliError::StartupFailure(format!("could not load MCP ACL: {err}")))?;
     let audit = crate::ops::JsonlAuditSink::open(audit_path)
@@ -469,7 +471,10 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
         )
     });
     let governed = if network_transport {
-        if !authenticator.as_ref().is_some_and(|auth| auth.has_verification_key()) {
+        if !authenticator
+            .as_ref()
+            .is_some_and(|auth| auth.has_verification_key())
+        {
             return Err(CliError::StartupFailure(
                 "MCP HTTP serving requires a valid JWT verification key".into(),
             ));
@@ -483,23 +488,28 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
     let exempt_paths = args.exempt_paths.as_deref().map(parse_exempt_paths);
 
     // Build approval handler.
-    let approval_handler: Option<Arc<dyn apcore::approval::ApprovalHandler>> = match args.approval {
-        ApprovalMode::Elicit => {
-            log_info(format_args!("Approval handler: elicit (MCP elicitation)"));
-            Some(Arc::new(
-                crate::mcp::adapters::approval::ElicitationApprovalHandler::new(None),
-            ))
-        }
-        ApprovalMode::AutoApprove => {
-            log_info(format_args!("Approval handler: auto-approve (dev/testing)"));
-            Some(Arc::new(apcore::approval::AutoApproveHandler))
-        }
-        ApprovalMode::AlwaysDeny => {
-            log_info(format_args!("Approval handler: always-deny (enforcement)"));
-            Some(Arc::new(apcore::approval::AlwaysDenyHandler))
-        }
-        ApprovalMode::Off => None,
-    };
+    let approval_handler: Option<Arc<dyn apcore::approval::GovernedApprovalHandler>> =
+        match args.approval {
+            ApprovalMode::Elicit => {
+                log_info(format_args!("Approval handler: elicit (MCP elicitation)"));
+                Some(Arc::new(
+                    crate::mcp::adapters::approval::ElicitationApprovalHandler::new(None),
+                ))
+            }
+            ApprovalMode::AutoApprove => {
+                log_info(format_args!("Approval handler: auto-approve (dev/testing)"));
+                Some(Arc::new(
+                    apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+                ))
+            }
+            ApprovalMode::AlwaysDeny => {
+                log_info(format_args!("Approval handler: always-deny (enforcement)"));
+                Some(Arc::new(
+                    apcore::approval::InMemoryGovernedApprovalHandler::default(),
+                ))
+            }
+            ApprovalMode::Off => None,
+        };
 
     // Resolve server version.
     let version = args

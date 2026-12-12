@@ -1,3 +1,4 @@
+import { DenyAllAuthorizer, Executor as CoreExecutor, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for serve() Features 1, 2, and 4:
  *   F1: tags/prefix filtering passed to buildTools
@@ -44,7 +45,7 @@ vi.mock("../../src/mcp/server/factory.js", () => ({
 
 // Import serve after mocks are set up
 import { serve } from "../../src/mcp/index.js";
-import { ElicitationApprovalHandler, supportsScopedCore } from "../../src/mcp/adapters/approval.js";
+import { ElicitationApprovalHandler } from "../../src/mcp/adapters/approval.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -365,7 +366,7 @@ describe("serve() approvalStore lifecycle", () => {
       resolve: vi.fn().mockResolvedValue(false),
     };
     await expect(serve(createMockRegistry({}), { transport: "stdio", approvalStore: store }))
-      .rejects.toThrow(supportsScopedCore() ? "scoped approval store" : "scoped approval support");
+      .rejects.toThrow("governed approval store");
     expect(mockRunStdio).not.toHaveBeenCalled();
   });
 
@@ -457,8 +458,9 @@ describe("serve() output restoration", () => {
 
   it.each(["streamable-http", "sse"] as const)("does not redirect explicit %s bootstrap/output", async (transport) => {
     const stdout = process.stdout.write;
-    await serve(createMockExecutor(createMockRegistry({})), {
-      transport, async: false,
+    const executor = new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer() });
+    await serve(executor, {
+      transport, async: false, authenticator: { authenticate: async () => null },
       onStartup: () => { expect(process.stdout.write).toBe(stdout); },
     });
     expect(process.stdout.write).toBe(stdout);

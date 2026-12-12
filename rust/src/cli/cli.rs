@@ -1462,7 +1462,7 @@ fn validate_sandbox_flags(
 }
 
 fn strict_stream_error(completion: &apcore::StreamCompletion) -> Option<&str> {
-    use apcore::{StreamEndReason, StreamSkipReason, StreamStepOutcome};
+    use apcore::{StreamEndReason, StreamFailureDisposition, StreamSkipReason, StreamStepOutcome};
 
     let failed = |step| {
         matches!(
@@ -1473,13 +1473,18 @@ fn strict_stream_error(completion: &apcore::StreamCompletion) -> Option<&str> {
                 }
         )
     };
+    let after_failed = failed(completion.middleware_after)
+        && !matches!(
+            completion.middleware_after,
+            StreamStepOutcome::Failed {
+                disposition: StreamFailureDisposition::Ignored
+            }
+        );
     match completion.reason {
         StreamEndReason::Completed if failed(completion.output_validation) => {
             Some("SCHEMA_VALIDATION_ERROR")
         }
-        StreamEndReason::Completed
-            if failed(completion.middleware_after) || completion.output.is_none() =>
-        {
+        StreamEndReason::Completed if after_failed || completion.output.is_none() => {
             Some("MODULE_EXECUTE_ERROR")
         }
         StreamEndReason::Completed => None,
@@ -1905,7 +1910,10 @@ async fn run_module_dispatch(
         let acl_configured = acl.is_some();
         #[cfg(not(feature = "cli-host"))]
         let acl_configured = false;
-        crate::cli::identity::warn_if_strategy_bypasses_acl(strategy_name.as_deref(), acl_configured);
+        crate::cli::identity::warn_if_strategy_bypasses_acl(
+            strategy_name.as_deref(),
+            acl_configured,
+        );
     }
 
     // FE-14 §4.3: `--identity-id` / `--identity-type` / `--role` build the
@@ -2049,7 +2057,7 @@ async fn run_module_dispatch(
     // approval axis feeds the gate.
     let input_value = serde_json::to_value(&merged).unwrap_or(Value::Object(Default::default()));
 
-    if strict_stream && (script_executable.is_some() || use_sandbox) {
+    if strict_stream && (discovered_script || use_sandbox) {
         return Err(errors.invalid_input("--strict-stream requires in-process Core execution."));
     }
 
@@ -2993,8 +3001,7 @@ mod tests {
     fn test_acl_rule_error_maps_from_official_wire_code() {
         let (_, authority) = apcore::errors::ErrorCodeRegistry::with_authority();
         let token = authority.issue("config").unwrap();
-        let err =
-            apcore::ModuleError::new_official(&token, "ACL_RULE_ERROR", "bad rule").unwrap();
+        let err = apcore::ModuleError::new_official(&token, "ACL_RULE_ERROR", "bad rule").unwrap();
         assert_eq!(map_module_error_to_exit_code(&err), 47);
     }
 

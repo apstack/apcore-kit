@@ -17,6 +17,7 @@ from apcore.errors import SchemaValidationError
 from apcore_kit.toolkit.errors import BindingCallableNotFoundError, BindingFileInvalidError, BindingInvalidTargetError, BindingModuleNotFoundError, BindingNotCallableError, BindingSchemaMissingError
 from apcore.executor import Executor
 from apcore.registry import Registry
+from apcore import AllowAllAuthorizer, NoopAuditSink
 
 
 class _Response(BaseModel):
@@ -51,7 +52,7 @@ def test_binding_infers_result_envelope(loader, registry, tmp_path, monkeypatch,
     source.write_text("bindings:\n  - module_id: test.response\n    target: tests.binding_helpers:respond\n")
     loader.load_bindings(str(source), registry)
 
-    assert Executor(registry=registry).call("test.response", {}) == expected
+    assert Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry).call("test.response", {}) == expected
 
 
 @pytest.fixture
@@ -393,7 +394,7 @@ class TestSchemaMode:
         fm = result[0]
         assert fm.input_schema.model_json_schema()["oneOf"] == [{"type": "string"}, {"type": "integer"}]
         with pytest.raises(SchemaValidationError):
-            Executor(registry=registry).call("test.unsupported", {"name": "sample"})
+            Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry).call("test.unsupported", {"name": "sample"})
 
     @pytest.mark.parametrize("external", [False, True])
     def test_binding_preserves_local_schema_references_and_declared_metadata(
@@ -417,7 +418,7 @@ class TestSchemaMode:
 
         [module] = loader.load_bindings(str(source), registry)
         assert module.input_schema.model_json_schema() == input_schema
-        executor = Executor(registry=registry)
+        executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)
         with caplog.at_level(logging.WARNING, logger="apcore.schema.hardening"):
             assert executor.call("test.contract", {"name": "ABC"})["name"] == "ABC"
         assert "field '/name' does not conform to format='email'" in caplog.text
@@ -626,7 +627,7 @@ class TestBindingLoaderExecutorIntegration:
             loader = BindingLoader()
             loader.load_bindings(str(binding_file), reg)
 
-            executor = Executor(registry=reg)
+            executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
             result = executor.call("sample.greet", {"name": "World"})
             assert result == {"greeting": "Hello, World!"}
         finally:

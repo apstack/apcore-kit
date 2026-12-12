@@ -132,12 +132,11 @@ impl ErrorMapper {
                 code: CODE_INTERNAL_ERROR,
                 message: "Execution cancelled".to_string(),
             },
-            ApcoreErrorCode::Official("CIRCUIT_BREAKER_OPEN") | ApcoreErrorCode::Official("TASK_LIMIT_EXCEEDED") => {
-                JsonRpcError {
-                    code: CODE_INTERNAL_ERROR,
-                    message: "Service temporarily unavailable".to_string(),
-                }
-            }
+            ApcoreErrorCode::Official("CIRCUIT_BREAKER_OPEN")
+            | ApcoreErrorCode::Official("TASK_LIMIT_EXCEEDED") => JsonRpcError {
+                code: CODE_INTERNAL_ERROR,
+                message: "Service temporarily unavailable".to_string(),
+            },
             ApcoreErrorCode::CallDepthExceeded
             | ApcoreErrorCode::CircularCall
             | ApcoreErrorCode::CallFrequencyExceeded => JsonRpcError {
@@ -466,7 +465,10 @@ mod tests {
 
     #[test]
     fn test_config_error() {
-        let err = make_error(ApcoreErrorCode::Official("CONFIG_NAMESPACE_DUPLICATE"), "dup");
+        let err = make_error(
+            ApcoreErrorCode::Official("CONFIG_NAMESPACE_DUPLICATE"),
+            "dup",
+        );
         let resp = ErrorMapper::to_jsonrpc_error(&err);
         assert_eq!(resp.code, CODE_INTERNAL_ERROR);
         assert_eq!(resp.message, "Configuration error");

@@ -96,7 +96,42 @@ fn embedded_approval_rejects_without_reading_tty() {
             "output_schema": {"type": "object"},
             "annotations": {"requires_approval": true}
         })]);
-        let executor = apcore::Executor::new_default(apcore::Registry::new());
+        struct Guarded;
+
+        #[async_trait::async_trait]
+        impl apcore::Module for Guarded {
+            fn input_schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            fn output_schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            fn description(&self) -> &str {
+                "Requires approval"
+            }
+            fn annotations(&self) -> apcore::ModuleAnnotations {
+                apcore::ModuleAnnotations {
+                    requires_approval: true,
+                    ..Default::default()
+                }
+            }
+            async fn execute(
+                &self,
+                _: serde_json::Value,
+                _: &apcore::Context<serde_json::Value>,
+            ) -> Result<serde_json::Value, apcore::ModuleError> {
+                panic!("the guarded module must not execute without a decision")
+            }
+        }
+
+        let core_registry = apcore::Registry::new();
+        core_registry
+            .register_module("test.guarded", Box::new(Guarded))
+            .unwrap();
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
+        governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+        let executor = apcore::Executor::in_memory_governed(core_registry, governance);
         let matches =
             exec_command().get_matches_from(["exec", "test.guarded", "--approval-timeout", "1"]);
         let runtime = tokio::runtime::Builder::new_current_thread()

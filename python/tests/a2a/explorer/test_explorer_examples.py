@@ -14,6 +14,8 @@ from uuid import uuid4
 from tests._paths import PYTHON_ROOT
 import pytest
 from starlette.testclient import TestClient
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 # Ensure binding_demo is on sys.path so binding YAML can resolve `myapp:*`
 _BINDING_DEMO_DIR = str(PYTHON_ROOT / "examples" / "a2a" / "binding_demo")
@@ -86,7 +88,7 @@ def app():
     loader = BindingLoader()
     loader.load_binding_dir(str(BINDING_DIR), registry)
 
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     return asyncio.run(async_serve(executor, explorer=True))
 
 
@@ -394,7 +396,7 @@ class TestExplorerCustomPrefix:
         from apcore_kit.toolkit import create_discovery_registry
 
         registry = create_discovery_registry([EXTENSIONS_DIR])
-        executor = Executor(registry)
+        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
         return asyncio.run(async_serve(executor, explorer=True, explorer_prefix="/dev"))
 
     def test_custom_prefix_index(self, custom_app):
@@ -425,7 +427,7 @@ class TestExplorerDisabledByDefault:
         from apcore_kit.toolkit import create_discovery_registry
 
         registry = create_discovery_registry([EXTENSIONS_DIR])
-        executor = Executor(registry)
+        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
         return asyncio.run(async_serve(executor, explorer=False))
 
     def test_explorer_404_when_disabled(self, no_explorer_app):

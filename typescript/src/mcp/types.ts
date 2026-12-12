@@ -164,6 +164,7 @@ export interface StreamCompletion {
 export interface StreamStepOutcome {
   readonly status: string;
   readonly reason?: string;
+  readonly disposition?: string;
 }
 
 // ─── Error Type ──────────────────────────────────────────────────────────────

@@ -21,7 +21,6 @@ class TestTaskStoreErrorIsDefinedAndExported:
         assert hasattr(runtime, "TaskStoreError")
 
     def test_it_carries_the_registry_code(self):
-        from apcore.errors import ErrorCodes
         from apcore_kit.runtime import TaskStoreError
 
         assert "TASK_STORE_UNAVAILABLE" == "TASK_STORE_UNAVAILABLE"

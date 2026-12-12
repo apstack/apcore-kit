@@ -215,29 +215,22 @@ class TestExtraCommandsRuntime:
             )
 
 
-class TestApprovalHandlerWiringFailure:
-    """W2: approval-handler wiring failure must surface at WARNING, not DEBUG."""
+class TestInjectedApprovalProvider:
+    def test_injected_executor_keeps_its_approval_configuration(self):
+        from apcore import AllowAllAuthorizer, Executor, NoopAuditSink, Registry, module
+        from click.testing import CliRunner
 
-    def test_wiring_failure_logs_warning(self, tmp_path, caplog):
-        """When executor.set_approval_handler raises, the message reaches the
-        default WARNING log level — otherwise operators never see that
-        requires_approval modules will silently bypass the gate."""
-        from unittest.mock import MagicMock
+        starts = []
+        registry = Registry()
 
-        # Injected executor whose set_approval_handler raises — simulates an
-        # apcore version whose signature drifted or whose handler hook is broken.
-        registry = MagicMock()
-        registry.list.return_value = []
-        executor = MagicMock()
-        executor.set_approval_handler.side_effect = RuntimeError("handler hook broken")
+        @module(id="demo.gated", annotations={"requires_approval": True}, registry=registry)
+        def gated() -> dict:
+            starts.append("gated")
+            return {"ok": True}
 
-        with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.factory"):
-            create_cli(
-                extensions_dir=str(tmp_path),
-                prog_name="apcore-cli",
-                registry=registry,
-                executor=executor,
-            )
-        text = " ".join(r.getMessage() for r in caplog.records)
-        assert "Failed to wire CliApprovalHandler" in text
-        assert "handler hook broken" in text
+        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+        cli = create_cli(registry=registry, executor=executor, apcli=True)
+        result = CliRunner().invoke(cli, ["apcli", "exec", "demo.gated", "--yes"])
+        assert result.exit_code == 46, result.output
+        assert not executor.governance_state().approval_handler_configured
+        assert starts == []

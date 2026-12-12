@@ -1,7 +1,7 @@
 //! Tests for ACL types, construction, and check() behavior.
 
-use apcore_kit::config::acl::{ACLRule, ApprovalRequirement, ACL};
 use apcore::context::{Context, Identity};
+use apcore_kit::config::acl::{ACLRule, ApprovalRequirement, ACL};
 use serde_json::Value;
 use std::collections::HashMap;
 

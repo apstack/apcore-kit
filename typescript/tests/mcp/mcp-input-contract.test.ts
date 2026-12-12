@@ -1,7 +1,7 @@
 /** Issue #20: real discovery, preflight and execution share one input contract. */
 import { describe, expect, it } from "vitest";
 import Ajv from "ajv";
-import { Executor, Registry } from "apcore-js";
+import { AllowAllAuthorizer, NoopAuditSink, Executor, Registry } from "apcore-js";
 import { MCPServerFactory } from "../../src/mcp/server/factory.js";
 import { ExecutionRouter } from "../../src/mcp/server/router.js";
 import { loadFixture, skipMessage } from "./conformance-fixtures.js";
@@ -38,7 +38,7 @@ describe("MCP input contract", () => {
         const ajv = new Ajv({ strict: false });
         expect(ajv.compile(schema)({})).toBe(true);
         expect(ajv.compile(tool.inputSchema)({})).toBe(true);
-        expect((await Executor.fromRegistry(registry).validate("demo.echo", {})).valid).toBe(true);
+        expect((await Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }).validate("demo.echo", {})).valid).toBe(true);
       } else {
         expect(() => factory.buildTool(descriptor)).toThrow("MCP input schema must allow an object root");
         expect(factory.buildTools(registry)).toEqual([]);
@@ -59,7 +59,7 @@ describe("MCP input contract", () => {
             return { received: inputs, limit: Object.hasOwn(inputs, "limit") ? inputs.limit : 7 };
           },
         } as never);
-        const executor = Executor.fromRegistry(registry);
+        const executor = Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
         const factory = new MCPServerFactory();
         const tool = factory.buildTools(registry)[0];
         const expected = Object.keys(schema).length ? { ...schema, type: "object" } : { type: "object", properties: {} };

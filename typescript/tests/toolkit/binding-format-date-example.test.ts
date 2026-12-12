@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 import { BindingLoader } from 'apcore-kit/toolkit';
-import { Executor, Registry } from 'apcore-js';
+import { AllowAllAuthorizer, NoopAuditSink, Executor, Registry } from 'apcore-js';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 const BINDING_DIR = join(REPO_ROOT, 'examples', 'bindings', 'format-date');
@@ -57,7 +57,7 @@ describe('C6: the format-date YAML binding example loads and runs', () => {
       'formatted',
     );
 
-    const executor = new Executor({ registry });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     const result = await executor.call('utils.format_date', {
       dateString: '2024-01-15',
       outputFormat: '%B %d, %Y',

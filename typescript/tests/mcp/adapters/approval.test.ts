@@ -1,10 +1,11 @@
+import { Context, createApprovalRequest, type ApprovalBinding } from "apcore-js";
 import { describe, it, expect, vi } from "vitest";
 import {
   ElicitationApprovalHandler,
   StorageBackedApprovalHandler,
-  supportsScopedCore,
 } from "../../../src/mcp/adapters/approval.js";
 import { InMemoryApprovalStore } from "../../../src/mcp/approval-store.js";
+import { runApprovalInvocation } from "../../../src/mcp/approval-reply.js";
 import { MCP_ELICIT_KEY } from "../../../src/mcp/helpers.js";
 
 describe("ElicitationApprovalHandler", () => {
@@ -145,68 +146,70 @@ describe("ElicitationApprovalHandler", () => {
     expect(result.status).toBe("approved");
   });
 
-  it("checkApproval always returns rejected (Phase B not supported)", async () => {
-    const result = await handler.checkApproval("some-id");
-
-    expect(result.status).toBe("rejected");
-    expect(result.reason).toContain("Phase B");
+  it("does not verify or consume credentials for immediate elicitation", async () => {
+    expect(await handler.verifyApproval()).toMatchObject({ valid: false, status: "rejected" });
+    expect(await handler.consumeApproval()).toMatchObject({ consumed: false, status: "rejected" });
   });
 });
 
 describe("StorageBackedApprovalHandler", () => {
-  const request = { moduleId: "test.module", arguments: { x: 1 } };
+  const binding: ApprovalBinding = {
+    registryNamespace: "test-registry",
+    resolvedModuleId: "test.module",
+    moduleVersion: "1.2.3",
+    versionSlot: "1.2.3",
+    registrationGeneration: 1,
+    callerId: null,
+    identityProjection: null,
+    canonicalArgsDigest: "a".repeat(64),
+  };
 
-  it.skipIf(supportsScopedCore())("declines Phase B when Core only supports unscoped approval", async () => {
-    const handler = new StorageBackedApprovalHandler(new InMemoryApprovalStore());
-    expect(() => handler.assertScopedSupport()).toThrow("scoped approval support");
+  it("only issues a credential within the active tool invocation", async () => {
+    const store = new InMemoryApprovalStore();
+    const handler = new StorageBackedApprovalHandler(store).forMcpServer();
+    const request = createApprovalRequest({
+      moduleId: binding.resolvedModuleId,
+      arguments: { x: 1 },
+      context: Context.create(),
+      moduleVersion: binding.moduleVersion,
+      canonicalArgsDigest: binding.canonicalArgsDigest,
+      binding,
+    });
     expect(await handler.requestApproval(request)).toMatchObject({ status: "rejected" });
   });
 
-  it.skipIf(!supportsScopedCore())("binds final approval to the module version and digest", async () => {
+  it("keeps operator IDs public and verifies then consumes the complete binding", async () => {
     const store = new InMemoryApprovalStore();
-    const handler = new StorageBackedApprovalHandler(store);
-    const finalRequest = { ...request, moduleVersion: "1.2.3", canonicalArgsDigest: "a".repeat(64) };
+    const notifyCallback = vi.fn().mockResolvedValue(undefined);
+    const provider = new StorageBackedApprovalHandler(store, { notifyCallback });
+    const handler = provider.forMcpServer();
+    const context = Context.create();
+    const request = createApprovalRequest({
+      moduleId: binding.resolvedModuleId,
+      arguments: { x: 1 },
+      context,
+      moduleVersion: binding.moduleVersion,
+      canonicalArgsDigest: binding.canonicalArgsDigest,
+      binding,
+    });
+    const reply = { moduleId: binding.resolvedModuleId, confirmed: false, provider };
+    const invoke = async <T,>(action: () => Promise<T>) => runApprovalInvocation(reply, context.data, action);
     try {
-      const pending = await handler.requestApproval(finalRequest);
-      expect(pending).toMatchObject({ status: "pending", auditId: expect.any(String) });
-      await store.resolve(pending.auditId!, { approved: true });
-      for (const changed of [
-        request,
-        { ...finalRequest, moduleVersion: "1.2.4" },
-        { ...finalRequest, canonicalArgsDigest: "b".repeat(64) },
-      ]) {
-        expect(await handler.checkApprovalForCall(pending.approvalId!, changed)).toMatchObject({ status: "rejected" });
-      }
-      expect(await handler.checkApprovalForCall(pending.approvalId!, finalRequest)).toMatchObject({ status: "approved" });
-      expect(await handler.checkApprovalForCall(pending.approvalId!, finalRequest)).toMatchObject({ status: "rejected" });
-      expect(handler.forMcpServer()).toMatchObject({ supportsFinalScope: true });
-    } finally {
-      store.stop();
-    }
-  });
-
-  it.skipIf(!supportsScopedCore())("keeps Core credentials separate from public operator IDs", async () => {
-    const store = new InMemoryApprovalStore();
-    const notify = vi.fn().mockResolvedValue(undefined);
-    const handler = new StorageBackedApprovalHandler(store, { notifyCallback: notify });
-    try {
-      const pending = await handler.requestApproval(request);
+      const pending = await invoke(() => handler.requestApproval(request));
       expect(pending).toMatchObject({ status: "pending", auditId: expect.any(String), approvalId: expect.any(String) });
-      expect(pending.approvalId).not.toBe(pending.auditId);
-      expect(notify).toHaveBeenCalledWith(pending.auditId, request.moduleId, request.arguments);
-      expect(await store.getResult(pending.auditId!)).toMatchObject({ moduleId: request.moduleId });
-      expect(await store.getResult(pending.approvalId!)).toBeNull();
-      expect(await handler.checkApproval(pending.approvalId!)).toMatchObject({ status: "rejected" });
-      expect(await handler.checkApprovalForPrincipal(pending.auditId!, null)).toEqual({
-        status: "pending", auditId: pending.auditId,
-      });
-      expect(await handler.checkApprovalForCall(pending.approvalId!, request)).toEqual(pending);
-
-      await store.resolve(pending.auditId!, { approved: true });
-      expect(await handler.checkApprovalForCall(pending.approvalId!, request)).toEqual({
-        status: "approved", auditId: pending.auditId,
-      });
-      expect(await handler.checkApprovalForCall(pending.approvalId!, request)).toMatchObject({ status: "rejected" });
+      const { auditId, approvalId } = pending;
+      expect(auditId).not.toBe(approvalId);
+      expect(notifyCallback).toHaveBeenCalledWith(auditId, binding.resolvedModuleId, { x: 1 });
+      expect(await store.getResult(approvalId!)).toBeNull();
+      expect(await handler.checkApprovalForPrincipal(auditId!, null)).toMatchObject({ status: "pending" });
+      expect(await invoke(() => handler.verifyApproval(approvalId!, binding, 0))).toMatchObject({ valid: false });
+      await store.resolve(auditId!, { approved: true });
+      const stale = { ...binding, registrationGeneration: 2 };
+      expect(await invoke(() => handler.verifyApproval(approvalId!, stale, 0))).toMatchObject({ valid: false });
+      expect(await invoke(() => handler.verifyApproval(approvalId!, binding, 0))).toMatchObject({ valid: true });
+      expect(await invoke(() => handler.verifyApproval(approvalId!, binding, 0))).toMatchObject({ valid: true });
+      expect(await invoke(() => handler.consumeApproval(approvalId!, binding, 0))).toMatchObject({ consumed: true });
+      expect(await invoke(() => handler.consumeApproval(approvalId!, binding, 0))).toMatchObject({ consumed: false });
     } finally {
       store.stop();
     }

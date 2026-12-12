@@ -155,9 +155,6 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     // Launch as MCP Server
     await mcp.serve();
 
-    // Or with HTTP + Explorer UI
-    await mcp.serve({ transport: "streamable-http", port: 8000, explorer: true });
-
     // Or convert to OpenAI tool definitions
     const tools = mcp.toOpenaiTools();
     ```
@@ -165,11 +162,10 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     You can also pass an existing Registry or Executor:
 
     ```typescript
-    import { Registry } from "apcore-js/full";
     import { APCoreMCP } from "apcore-kit/mcp";
+    import { createDiscoveryRegistry } from "apcore-kit/toolkit";
 
-    const registry = new Registry({ extensionsDir: "./extensions" });
-    await registry.discover();
+    const registry = await createDiscoveryRegistry(["./extensions"]);
     const mcp = new APCoreMCP(registry, { name: "my-server", tags: ["public"] });
     ```
 

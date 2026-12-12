@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Mapping
 
 from apcore_kit.packs.canonical_json import PackError, canonicalize_json
@@ -328,13 +328,6 @@ class PackManager:
 
     def disable(self, pack_id: str) -> None:
         self.selected.pop(pack_id, None)
-
-    def prune(self) -> dict[str, Any]:
-        selected_digests = {c["artifact"]["sha256"] for c in self.selected.values()}
-        absent = []
-        for digests in self.installed.values():
-            absent.extend(sorted(digests - selected_digests))
-        return {"absent_digests": absent}
 
     def snapshot(self, pack_ids: list[str]) -> dict[str, Any]:
         if self.index_corrupted:

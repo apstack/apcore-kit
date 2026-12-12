@@ -18,8 +18,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Command } from "commander";
-import { APCore } from "apcore-js";
-import { ACL } from "../../src/config/index.js";
+import { APCore, NoopAuditSink } from "apcore-js";
+import { ACL, ACLAuthorizer } from "../../src/config/index.js";
 
 import { registerAclCommand } from "../../src/cli/acl-cmd.js";
 import {
@@ -824,7 +824,8 @@ describe("apcli acl status (FE-14 §4.7)", () => {
 describe("an attached ACL makes existing surfaces live (FE-14 §4.9)", () => {
   /** Real APCore holding `db.migrate` behind a deny rule. */
   async function deniedApp() {
-    const app = new APCore();
+    const acl = new ACL([{ callers: ["*"], targets: ["db.migrate"], effect: "deny" }], "allow");
+    const app = new APCore({ authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
     await app.registry.register("db.migrate", {
       moduleId: "db.migrate",
       description: "Migrate the test database",
@@ -833,17 +834,7 @@ describe("an attached ACL makes existing surfaces live (FE-14 §4.9)", () => {
       execute: async () => ({ migrated: true }),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const executor = app.executor as any;
-    executor.setAcl(
-      new ACL(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        [{ callers: ["*"], targets: ["db.migrate"], effect: "deny" }] as any,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        "allow" as any,
-      ),
-    );
-    return executor;
+    return app.executor;
   }
 
   it("T-ACL-22: a denied call raises ACL_DENIED, which the CLI maps to exit 77", async () => {
@@ -945,7 +936,7 @@ rules:
     // The discriminating half. If the in-process path let this through, the
     // case above would be proving nothing about the ACL.
     attach(SANDBOX_ACL);
-    const app = new APCore();
+    const app = new APCore({ authorizer: new ACLAuthorizer(getAttachedAcl()!), auditSink: new NoopAuditSink() });
     await app.registry.register("ops.control", {
       moduleId: "ops.control",
       description: "Run the test control operation",
@@ -956,7 +947,6 @@ rules:
     } as any);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const executor = app.executor as any;
-    executor.setAcl(getAttachedAcl());
 
     const err = await executor.call("ops.control", {}).catch((e: unknown) => e);
     expect((err as { code?: string }).code).toBe("ACL_DENIED");

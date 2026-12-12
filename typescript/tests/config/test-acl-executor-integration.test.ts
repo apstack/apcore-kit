@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
-import { Executor } from 'apcore-js';
+import { Executor, NoopAuditSink } from 'apcore-js';
 import { FunctionModule } from 'apcore-js';
 import { Registry } from 'apcore-js';
-import { ACL } from 'apcore-kit/config';
+import { ACL, ACLAuthorizer } from 'apcore-kit/config';
 import { Context, createIdentity } from 'apcore-js';
 import { Config } from 'apcore-kit/config';
 import {
@@ -40,7 +40,7 @@ describe('ACL Integration', () => {
       { callers: ['*'], targets: ['math.*'], effect: 'allow', description: 'Allow math' },
     ], 'deny');
 
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     const result = await executor.call('math.add', { a: 2, b: 3 });
     expect(result['result']).toBe(5);
@@ -53,7 +53,7 @@ describe('ACL Integration', () => {
     registry.register('test.mod', makeModule('test.mod'));
 
     const acl = new ACL([], 'deny');
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     // No context = null caller = @external
     await expect(executor.call('test.mod', {})).rejects.toThrow(ACLDeniedError);
@@ -73,7 +73,7 @@ describe('ACL Integration', () => {
       },
     ], 'deny');
 
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     // System identity - allowed
     const sysCtx = Context.create(createIdentity('sys', 'system'));
@@ -99,7 +99,7 @@ describe('ACL Integration', () => {
       },
     ], 'deny');
 
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     // Admin role - allowed
     const adminCtx = Context.create(createIdentity('admin1', 'user', ['admin']));
@@ -125,7 +125,7 @@ describe('ACL Integration', () => {
       },
     ], 'deny');
 
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     // Shallow call - allowed
     const ctx = Context.create();
@@ -155,7 +155,7 @@ describe('ACL Integration', () => {
       { callers: ['*'], targets: ['*'], effect: 'allow', description: 'Allow rest' },
     ], 'deny');
 
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     await expect(executor.call('secret.data', {})).rejects.toThrow(ACLDeniedError);
 
@@ -171,7 +171,7 @@ describe('ACL Integration', () => {
       { callers: ['*'], targets: ['*'], effect: 'deny', description: 'Deny all' },
     ], 'deny');
 
-    const executor = new Executor({ registry, acl });
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
 
     // Initially denied
     await expect(executor.call('test.mod', {})).rejects.toThrow(ACLDeniedError);

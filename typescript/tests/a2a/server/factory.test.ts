@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { AllowAllAuthorizer, Executor, ModuleError, Registry as CoreRegistry } from "apcore-js";
+import { AllowAllAuthorizer, Executor, ModuleError, NoopAuditSink, Registry as CoreRegistry } from "apcore-js";
 import { Type } from "@sinclair/typebox";
 import request from "supertest";
 import { once } from "node:events";
@@ -270,7 +270,9 @@ describe("A2AServerFactory", () => {
     });
     expect(registry.list()).toContain("test.stall");
     const { app } = await new A2AServerFactory().create(
-      registry as unknown as Registry, new Executor({ registry }), { ...baseOpts, executionTimeout: 0.1 },
+      registry as unknown as Registry,
+      new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }),
+      { ...baseOpts, executionTimeout: 0.1 },
     );
     try {
       const streamed = await request(app).post("/").set("A2A-Version", "1.0").send({

@@ -189,9 +189,12 @@ where
                 let identity = authenticator.authenticate(&headers).await;
                 AUTH_IDENTITY.scope(identity, inner.call(req)).await
             } else {
-                let identity = authenticator.authenticate(&headers).await.filter(|identity| {
-                    !identity.id().trim().is_empty() && identity.identity_type() != "anonymous"
-                });
+                let identity = authenticator
+                    .authenticate(&headers)
+                    .await
+                    .filter(|identity| {
+                        !identity.id().trim().is_empty() && identity.identity_type() != "anonymous"
+                    });
                 let invalid_credential = req
                     .headers()
                     .contains_key(axum::http::header::AUTHORIZATION)

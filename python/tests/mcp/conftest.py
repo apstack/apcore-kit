@@ -4,8 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+
+
+@pytest.fixture
+def network_mcp_options() -> dict[str, Any]:
+    """Authorize transport setup while denying all tool calls in forwarding tests."""
+    from apcore_kit.config import ACL
+    from apcore_kit.mcp.auth import Authenticator
+
+    authenticator = AsyncMock(spec=Authenticator)
+    authenticator.authenticate.return_value = None
+    return {"acl": ACL(rules=[], default_effect="deny"), "authenticator": authenticator}
+
 
 # ---------------------------------------------------------------------------
 # Lightweight stubs for apcore types used in unit tests.

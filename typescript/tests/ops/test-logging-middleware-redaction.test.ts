@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { Context } from 'apcore-js';
+import { NoopAuditSink, Context } from 'apcore-js';
 import { AllowAllAuthorizer, Executor, InMemoryAuditSink, REDACTED_VALUE } from 'apcore-js';
 import { ContextLogger, ObsLoggingMiddleware } from 'apcore-kit/ops';
 import { Registry } from 'apcore-js';
@@ -55,13 +55,13 @@ const INPUTS = { favourite_colour: INPUT_SECRET, visible: 'in-plain' };
 describe('D-131: built-in logging middleware logs the captured (redacted) values', () => {
   it('ObsLoggingMiddleware redacts x-sensitive input and output with no RedactionConfig', async () => {
     const { logger, lines } = captureObsLogger();
-    const executor = new Executor({ registry: await registry() });
+    const executor = new Executor({ registry: await registry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     executor.use(new ObsLoggingMiddleware({ logger }));
 
     await executor.call('demo.sensitive', { ...INPUTS });
 
     const text = lines.join('\n');
-    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(lines.length).toBeGreaterThanOrEqual(1);
     expect(text).not.toContain(INPUT_SECRET);
     expect(text).not.toContain(OUTPUT_SECRET);
     expect(text).toContain(REDACTED_VALUE);

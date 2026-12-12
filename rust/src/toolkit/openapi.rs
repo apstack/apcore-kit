@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 pub use crate::schema_projection::references::{deep_resolve_refs, resolve_ref};
 pub(crate) use crate::schema_projection::references::{
-    deep_resolve_schema_refs, display_effective_reference, resolve_local_pointer, SchemaReferenceMode,
+    deep_resolve_schema_refs, display_effective_reference, resolve_local_pointer,
+    SchemaReferenceMode,
 };
 
 /// If `schema` contains a `$ref`, resolve it; otherwise return as-is.

@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { DenyAllAuthorizer, Executor as CoreExecutor, Registry as CoreRegistry } from "apcore-js";
 import type { Executor, Registry } from "../../src/mcp/types.js";
 
 // ---------------------------------------------------------------------------
@@ -64,6 +65,12 @@ import { serve, asyncServe } from "../../src/mcp/index.js";
 // Helpers
 // ---------------------------------------------------------------------------
 
+const authenticator = { authenticate: async () => null };
+
+function makeNetworkExecutor(): Executor {
+  return new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer() });
+}
+
 function makeRegistry(): Registry {
   return {
     list: vi.fn().mockReturnValue([]),
@@ -97,9 +104,7 @@ describe("D9-002: Config Bus deduplication", () => {
   });
 
   it("asyncServe() calls Config.load() exactly once via loadConfigBusOverrides", async () => {
-    const registry = makeRegistry();
-    const executor = makeExecutor(registry);
-    const app = await asyncServe(executor, {});
+    const app = await asyncServe(makeNetworkExecutor(), { authenticator });
     await app.close();
     expect(loadConfigSpy).toHaveBeenCalledTimes(1);
   });
@@ -124,9 +129,7 @@ describe("D9-002: Config Bus scalar key reads (transport/host/port)", () => {
         return null;
       }),
     });
-    const registry = makeRegistry();
-    const executor = makeExecutor(registry);
-    await serve(executor, {}); // no transport/host/port passed
+    await serve(makeNetworkExecutor(), { authenticator }); // no transport/host/port passed
 
     const { TransportManager } = await import("../../src/mcp/server/transport.js");
     // The mock instance's runStreamableHttp should have been called with the
@@ -146,9 +149,7 @@ describe("D9-002: Config Bus scalar key reads (transport/host/port)", () => {
         return null;
       }),
     });
-    const registry = makeRegistry();
-    const executor = makeExecutor(registry);
-    await serve(executor, { port: 7777 }); // caller wins
+    await serve(makeNetworkExecutor(), { port: 7777, authenticator }); // caller wins
 
     const { TransportManager } = await import("../../src/mcp/server/transport.js");
     const lastInstance = (TransportManager as unknown as { mock: { results: Array<{ value: { runStreamableHttp: ReturnType<typeof vi.fn> } }> } }).mock.results.at(-1)?.value;
@@ -166,8 +167,8 @@ describe("stdio reservation while resolving Config Bus transport", () => {
       expect(process.stdout.write).not.toBe(stdout);
       return { get: (key: string) => key === "mcp.transport" ? "streamable-http" : null };
     });
-    await serve(makeExecutor(makeRegistry()), {
-      async: false,
+    await serve(makeNetworkExecutor(), {
+      async: false, authenticator,
       onStartup: () => { expect(process.stdout.write).toBe(stdout); },
     });
     expect(process.stdout.write).toBe(stdout);
@@ -194,7 +195,7 @@ describe("MCP project YAML through Core Config.load", () => {
       const actual = await vi.importActual<typeof import("../../src/config/index.js")>("../../src/config/index.js");
       loadConfigSpy.mockImplementationOnce(() => actual.Config.load(undefined, { validate: false }));
 
-      await serve(makeExecutor(makeRegistry()), { async: false });
+      await serve(makeNetworkExecutor(), { async: false, authenticator });
 
       const { TransportManager } = await import("../../src/mcp/server/transport.js");
       const instances = vi.mocked(TransportManager).mock.results;

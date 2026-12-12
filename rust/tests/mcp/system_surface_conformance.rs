@@ -57,7 +57,10 @@ fn real_registry() -> Arc<Registry> {
     let registry = Arc::new(Registry::new());
     register_sys_modules(
         &registry,
-        RegisterSysModulesOptions { include_control: Some(true), ..Default::default() },
+        RegisterSysModulesOptions {
+            include_control: Some(true),
+            ..Default::default()
+        },
     )
     .expect("Kit ops should register its catalog");
     registry

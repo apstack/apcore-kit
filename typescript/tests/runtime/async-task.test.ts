@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { Type } from '@sinclair/typebox';
 import { AsyncTaskManager, TaskStatus, InMemoryTaskStore, TaskRetryConfig } from 'apcore-kit/runtime';
 import type { TaskInfo } from 'apcore-kit/runtime';
-import { Executor } from 'apcore-js';
+import { AllowAllAuthorizer, NoopAuditSink, Executor } from 'apcore-js';
 import { FunctionModule } from 'apcore-js';
 import { Registry } from 'apcore-js';
 import {
@@ -51,7 +51,7 @@ function createRegistry(): Registry {
 
 function createManager(maxConcurrent: number = 10): { manager: AsyncTaskManager; executor: Executor } {
   const registry = createRegistry();
-  const executor = new Executor({ registry });
+  const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
   const manager = new AsyncTaskManager({ executor, maxConcurrent });
   return { manager, executor };
 }
@@ -80,7 +80,7 @@ describe('AsyncTaskManager', () => {
           throw new Error('initial store write failed');
         }
       }
-      const manager = new AsyncTaskManager({ executor: new Executor({ registry: createRegistry() }), store: new RejectingStore() });
+      const manager = new AsyncTaskManager({ executor: new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }), store: new RejectingStore() });
       await expect(manager.submit('test.simple', {}, { onTaskAllocated: id => { allocated.push(id); } }))
         .rejects.toThrow('initial store write failed');
       expect(allocated).toHaveLength(1);
@@ -103,7 +103,7 @@ describe('AsyncTaskManager', () => {
         }
       }
       const store = new Store();
-      const executor = new Executor({ registry: createRegistry() });
+      const executor = new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const execute = vi.spyOn(executor, 'call');
       const manager = new AsyncTaskManager({ executor, store, maxTasks: 1 });
       const task = await manager.submit('test.simple', { x: 9 });
@@ -127,7 +127,7 @@ describe('AsyncTaskManager', () => {
           await super.save(task);
         }
       }
-      const executor = new Executor({ registry: createRegistry() });
+      const executor = new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       vi.spyOn(executor, 'call').mockImplementation(async () => {
         started();
         await gate;
@@ -162,7 +162,7 @@ describe('AsyncTaskManager', () => {
         }
       }
       const manager = new AsyncTaskManager({
-        executor: new Executor({ registry: createRegistry() }),
+        executor: new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }),
         store: new DelayedStore(),
       });
       const taskId = await manager.submit('test.simple', { x: 42 });
@@ -198,7 +198,7 @@ describe('AsyncTaskManager', () => {
         }
       }
       const store = new CopyingStore();
-      const executor = new Executor({ registry: createRegistry() });
+      const executor = new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const execute = vi.spyOn(executor, 'call');
       const manager = new AsyncTaskManager({ executor, store, maxTasks: 1 });
       const task = await manager.submit('test.simple', { x: 7 }, {
@@ -430,7 +430,7 @@ describe('AsyncTaskManager', () => {
       const { manager } = createManager();
       // Create a manager with a small limit
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const limitedManager = new AsyncTaskManager({ executor, maxConcurrent: 10, maxTasks: 3 });
 
       await limitedManager.submit('test.simple', { x: 1 });
@@ -447,7 +447,7 @@ describe('AsyncTaskManager', () => {
     // Python/Rust — not a bare Error.
     it('rejects with TaskLimitExceededError when over capacity', async () => {
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const limitedManager = new AsyncTaskManager({ executor, maxConcurrent: 10, maxTasks: 1 });
 
       await limitedManager.submit('test.simple', { x: 1 });
@@ -476,7 +476,7 @@ describe('AsyncTaskManager', () => {
     // `_admission_lock` across the pair; apcore-rust holds `admission_lock`.
     it('serializes concurrent submits at capacity — exactly one is admitted', async () => {
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const limitedManager = new AsyncTaskManager({ executor, maxConcurrent: 10, maxTasks: 1 });
 
       const results = await Promise.allSettled([
@@ -503,7 +503,7 @@ describe('AsyncTaskManager', () => {
 
     it('a rejected admission does not poison the serializer for later submits', async () => {
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const limitedManager = new AsyncTaskManager({ executor, maxConcurrent: 10, maxTasks: 1 });
 
       const first = await limitedManager.submit('test.slow', { delay: 300 });
@@ -521,7 +521,7 @@ describe('AsyncTaskManager', () => {
 
     it('allows submissions after cleanup frees slots', async () => {
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const limitedManager = new AsyncTaskManager({ executor, maxConcurrent: 10, maxTasks: 2 });
 
       await limitedManager.submit('test.simple', { x: 1 });
@@ -545,7 +545,7 @@ describe('AsyncTaskManager', () => {
       // `wait(20)` cumulative can stretch well past 50ms when many
       // test files run in parallel.
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const mgr = new AsyncTaskManager({ executor, maxConcurrent: 1 });
 
       // Submit a long-enough task to fill the single slot
@@ -704,7 +704,7 @@ describe('AsyncTaskManager', () => {
 
     function managerOver(store: UnavailableStore): AsyncTaskManager {
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       return new AsyncTaskManager({ executor, store });
     }
 
@@ -835,7 +835,7 @@ describe('AsyncTaskManager', () => {
       await seedPending(store, 't3');
 
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const manager = new AsyncTaskManager({ executor, store });
 
       await expect(manager.shutdown()).rejects.toThrow('TASK_STORE_UNAVAILABLE');
@@ -871,7 +871,7 @@ describe('AsyncTaskManager', () => {
       await seedPending(store, 't1');
 
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const manager = new AsyncTaskManager({ executor, store });
       // Replace the reaper handle with a spy: `startReaper` would install a real
       // timer, and what is under test is the ordering, not the sweep.
@@ -906,7 +906,7 @@ describe('AsyncTaskManager', () => {
 
     function managerWith(store: InMemoryTaskStore): AsyncTaskManager {
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       return new AsyncTaskManager({ executor, store });
     }
 
@@ -983,7 +983,7 @@ describe('AsyncTaskManager', () => {
         }
 
         const store = new FaultStore();
-        const executor = new Executor({ registry: createRegistry() });
+        const executor = new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
         const call = executor.call.bind(executor);
         const calls = vi.spyOn(executor, 'call').mockImplementation(async (...args) => {
           const output = await call(...args);
@@ -1019,7 +1019,7 @@ describe('AsyncTaskManager', () => {
       }
 
       const store = new RejectResultStore();
-      const executor = new Executor({ registry: createRegistry() });
+      const executor = new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const calls = vi.spyOn(executor, 'call');
       const manager = new AsyncTaskManager({ executor, store });
       const rejected = await manager.submit('test.simple', { x: 77 });
@@ -1046,7 +1046,7 @@ describe('AsyncTaskManager', () => {
     it('does not overwrite a terminal status written out of band', async () => {
       const store = new InMemoryTaskStore();
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const manager = new AsyncTaskManager({ executor, store });
 
       const taskId = await manager.submit('test.slow', { delay: 200 });
@@ -1071,7 +1071,7 @@ describe('AsyncTaskManager', () => {
     it('does not resurrect an out-of-band cancel as a PENDING retry', async () => {
       const store = new InMemoryTaskStore();
       const registry = createRegistry();
-      const executor = new Executor({ registry });
+      const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
       const manager = new AsyncTaskManager({ executor, store });
 
       const retry = new TaskRetryConfig({ maxRetries: 3, retryDelayMs: 50, backoffMultiplier: 1 });

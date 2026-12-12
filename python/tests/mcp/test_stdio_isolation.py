@@ -701,21 +701,20 @@ def test_config_bus_stdio_override_still_conflicts_with_other_owner() -> None:
 def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(transport: str) -> None:
     completed = run_script(f"""
         import asyncio, socket, threading, time, urllib.error, urllib.request
+        from apcore import Executor, InMemoryAuditSink, Registry
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
         from mcp import ClientSession
         from mcp.client.sse import sse_client
         from mcp.client.streamable_http import streamable_http_client
         from apcore_kit.mcp import MCPServer
         from apcore_kit.mcp._stdio import stdio_output
-        from tests.mcp.conftest import ModuleDescriptor
-        from tests.mcp.test_serve_params import StubRegistry
 
         started = threading.Event(); release = threading.Event()
-        class Executor:
-            def __init__(self):
-                self.registry = StubRegistry([ModuleDescriptor(
-                    module_id='live_output', description='Exercise live output policy',
-                    input_schema={{'type': 'object'}}, output_schema={{'type': 'object'}})])
-            async def call_async(self, module_id, inputs, context=None, **kwargs):
+        class LiveOutput:
+            description = 'Exercise live output policy'
+            input_schema = {{'type': 'object'}}
+            output_schema = {{'type': 'object'}}
+            async def execute(self, inputs, context):
                 print('live-handler-before-lease', flush=True)
                 started.set()
                 assert await asyncio.to_thread(release.wait, 5)
@@ -725,7 +724,11 @@ def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1', 0))
             port = reservation.getsockname()[1]
-        server = MCPServer(Executor(), transport={transport!r}, port=port, async_tasks=False)
+        registry = Registry()
+        registry.register('live_output', LiveOutput())
+        acl = ACL([ACLRule(callers=['@external'], targets=['live_output'], effect='allow')], default_effect='deny')
+        executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+        server = MCPServer(executor, transport={transport!r}, port=port, async_tasks=False)
         server.start()
         try:
             deadline = time.monotonic() + 5

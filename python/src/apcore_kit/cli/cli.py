@@ -69,7 +69,6 @@ from apcore_kit.cli.schema_parser import (
 from apcore_kit.cli.security.audit import get_audit_logger as get_audit_logger  # noqa: PLC0414
 from apcore_kit.cli.security.audit import set_audit_logger as set_audit_logger  # noqa: PLC0414
 from apcore_kit.cli.security.sandbox import Sandbox
-from apcore_kit.cli.strategy import warn_if_acl_bypassed
 
 # FE-13 §11.4: ``BUILTIN_COMMANDS`` was retired in v0.7.0. All apcore-cli-provided
 # commands now live under the single reserved ``apcli`` group, so the only
@@ -557,9 +556,9 @@ def _get_module_id(module_def: ModuleDescriptor) -> str:
     return module_def.module_id
 
 
-def _check_sandbox_options(*, sandbox: bool, trace: bool, strategy: str | None, stream: bool, dry_run: bool) -> None:
-    if sandbox and not dry_run and (trace or strategy is not None or stream):
-        raise InvalidCliInputError("--sandbox cannot be combined with --trace, --stream, or --strategy.")
+def _check_sandbox_options(*, sandbox: bool, trace: bool, stream: bool, dry_run: bool) -> None:
+    if sandbox and not dry_run and (trace or stream):
+        raise InvalidCliInputError("--sandbox cannot be combined with --trace or --stream.")
 
 
 def _strict_stream_opener(
@@ -568,13 +567,12 @@ def _strict_stream_opener(
     strict_stream: bool,
     sandbox: bool,
     trace: bool,
-    strategy: str | None,
     dry_run: bool,
 ) -> Callable[..., Any] | None:
     if not strict_stream or dry_run:
         return None
-    if sandbox or trace or strategy is not None:
-        raise InvalidCliInputError("--strict-stream cannot be combined with --sandbox, --trace, or --strategy.")
+    if sandbox or trace:
+        raise InvalidCliInputError("--strict-stream cannot be combined with --sandbox or --trace.")
     opener = (
         getattr(executor, "stream_with_completion", None)
         if inspect.getattr_static(executor, "stream_with_completion", None) is not None
@@ -608,12 +606,16 @@ def _run_strict_stream(
         if completion.reason != "completed" or not isinstance(output, dict):
             raise ModuleError(completion.error_code or "MODULE_EXECUTE_ERROR", "Stream did not complete")
         allowed_skips = {"not_configured", "no_match", "strategy_skipped"}
-        for outcome, code, message in (
-            (completion.output_validation, "SCHEMA_VALIDATION_ERROR", "Stream output validation failed"),
-            (completion.middleware_after, "MODULE_EXECUTE_ERROR", "Stream after-middleware failed"),
+        validation = completion.output_validation
+        if validation.status != "passed" and not (validation.status == "skipped" and validation.reason in allowed_skips):
+            raise ModuleError("SCHEMA_VALIDATION_ERROR", "Stream output validation failed")
+        after = completion.middleware_after
+        if not (
+            after.status == "passed"
+            or (after.status == "skipped" and after.reason in allowed_skips)
+            or (after.status == "failed" and after.disposition == "ignored")
         ):
-            if outcome.status != "passed" and not (outcome.status == "skipped" and outcome.reason in allowed_skips):
-                raise ModuleError(code, message)
+            raise ModuleError("MODULE_EXECUTE_ERROR", "Stream after-middleware failed")
         return output
 
     return asyncio.run(run())
@@ -759,7 +761,6 @@ def build_module_command(
         trace_flag = kwargs.pop("trace", False)
         stream_flag = kwargs.pop("stream", False)
         strict_stream = kwargs.pop("strict_stream", False)
-        strategy_name = kwargs.pop("strategy", None)
         approval_timeout = kwargs.pop("approval_timeout", None)
         governed = getattr(executor, "is_governed", None) is True
 
@@ -779,11 +780,10 @@ def build_module_command(
                 strict_stream=strict_stream,
                 sandbox=sandbox_flag,
                 trace=trace_flag,
-                strategy=strategy_name,
                 dry_run=dry_run,
             )
             _check_sandbox_options(
-                sandbox=sandbox_flag, trace=trace_flag, strategy=strategy_name, stream=stream_flag, dry_run=dry_run
+                sandbox=sandbox_flag, trace=trace_flag, stream=stream_flag, dry_run=dry_run
             )
             # Decode property and document inputs with the same byte limit.
             merge_positionals(kwargs, positionals)
@@ -918,7 +918,6 @@ def build_module_command(
 
             # -- Traced execution --
             if trace_flag and hasattr(executor, "call_with_trace"):
-                warn_if_acl_bypassed(strategy_name)
                 _acl_ctx = context
                 if _acl_ctx is not None:
                     result, trace = invoke(
@@ -926,15 +925,13 @@ def build_module_command(
                         module_id,
                         merged,
                         _acl_ctx,
-                        strategy=strategy_name,
-                    )
+                            )
                 else:
                     result, trace = invoke(
                         executor.call_with_trace,
                         module_id,
                         merged,
-                        strategy=strategy_name,
-                    )
+                            )
                 duration_ms = int((time.monotonic() - audit_start) * 1000)
 
                 # Print result (before audit so a formatter raise doesn't double-log)
@@ -992,40 +989,8 @@ def build_module_command(
                 emit_audit_diagnostic(context.audit_diagnostic if context is not None else None)
                 return
 
-            # -- Standard execution (with optional strategy) --
             sandbox = Sandbox(enabled=sandbox_flag).with_extensions_root(extensions_root)
-            _acl_ctx = context
-            if strategy_name and hasattr(executor, "call_with_trace"):
-                warn_if_acl_bypassed(strategy_name)
-                if _acl_ctx is not None:
-                    result, _trace = invoke(
-                        executor.call_with_trace,
-                        module_id,
-                        merged,
-                        _acl_ctx,
-                        strategy=strategy_name,
-                    )
-                else:
-                    # Strategy requires call_with_trace to pass strategy param
-                    result, _trace = invoke(
-                        executor.call_with_trace,
-                        module_id,
-                        merged,
-                        strategy=strategy_name,
-                    )
-                if strategy_name != "standard" and sys.stderr.isatty():
-                    click.echo(
-                        f"Warning: Using '{strategy_name}' strategy.",
-                        err=True,
-                    )
-            else:
-                if strategy_name and not hasattr(executor, "call_with_trace"):
-                    logger.warning(
-                        "--strategy '%s' requested but executor does not support call_with_trace; "
-                        "using default pipeline.",
-                        strategy_name,
-                    )
-                result = invoke(sandbox.execute, module_id, merged, executor, _acl_ctx)
+            result = invoke(sandbox.execute, module_id, merged, executor, context)
             duration_ms = int((time.monotonic() - audit_start) * 1000)
 
             # 6. Format and print result (before audit so a formatter raise doesn't
@@ -1185,15 +1150,6 @@ def build_module_command(
             is_flag=True,
             default=False,
             help="Stream JSONL and require successful pipeline completion.",
-            hidden=_hide,
-        )
-    )
-    cmd.params.append(
-        click.Option(
-            ["--strategy"],
-            type=click.Choice(["standard", "internal", "testing", "performance", "minimal"]),
-            default=None,
-            help="Execution pipeline strategy: standard (default), internal, testing, performance.",
             hidden=_hide,
         )
     )

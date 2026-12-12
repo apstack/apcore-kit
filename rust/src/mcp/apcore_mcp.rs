@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use serde_json::Value;
 
-use apcore::approval::ApprovalHandler;
+use apcore::approval::GovernedApprovalHandler;
 use apcore::executor::{Executor, ExecutorSettings};
 use apcore::registry::registry::Registry;
 
@@ -187,7 +187,7 @@ pub struct APCoreMCPConfig {
     /// Optional built-in output format name ("json", "csv", "jsonl").
     /// When set, automatically uses the corresponding formatter from `apcore-toolkit`.
     pub output_format: crate::mcp::server::router::OutputFormat,
-    /// Pipeline execution strategy preset (e.g. "standard", "internal", "testing").
+    /// Obsolete strategy preset input. Governed startup rejects a supplied value.
     pub strategy: Option<String>,
     /// Enable pipeline trace mode. When true, tool responses include
     /// pipeline trace data (strategy name, duration, steps).
@@ -245,26 +245,12 @@ const VALID_LOG_LEVELS: &[&str] = &["CRITICAL", "DEBUG", "ERROR", "INFO", "WARNI
 /// so that `ExecutionRouter` can dispatch MCP tool calls through it.
 struct ApcoreExecutorAdapter {
     inner: Arc<Executor>,
-    /// Optional resolved pipeline strategy override. When set, trace-path
-    /// calls (`call_with_trace`) run under this strategy instead of the
-    /// executor default. [L-3]
-    strategy: Option<Arc<apcore::ExecutionStrategy>>,
 }
 
 #[async_trait::async_trait]
 impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
-    fn discovery_executor(
-        &self,
-        want_trace: bool,
-    ) -> Option<(&Executor, &apcore::ExecutionStrategy)> {
-        let strategy = if want_trace {
-            self.strategy
-                .as_deref()
-                .unwrap_or_else(|| self.inner.strategy())
-        } else {
-            self.inner.strategy()
-        };
-        Some((&self.inner, strategy))
+    fn discovery_executor(&self) -> Option<&Executor> {
+        Some(&self.inner)
     }
 
     async fn call_async(
@@ -318,15 +304,9 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
         _context: Option<&Value>,
         version_hint: Option<&str>,
     ) -> Option<Result<(Value, Value), ExecutorError>> {
-        // Delegates to apcore::Executor::call_with_trace. As of apcore 0.22.0
-        // the trace variant accepts `version_hint` (4th arg) and a `strategy`
-        // override (5th arg). We forward the resolved version_hint and, when a
-        // pipeline strategy preset was configured on the builder, the resolved
-        // strategy override so trace-path calls honour it. [L-3]
-        let strategy_ref = self.strategy.as_deref();
         let result = self
             .inner
-            .call_with_trace(module_id, inputs.clone(), None, version_hint, strategy_ref)
+            .call_with_trace(module_id, inputs.clone(), None, version_hint, None)
             .await;
         Some(match result {
             Ok((out, trace)) => {
@@ -373,15 +353,8 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
             .map(|_| context.clone().with_audit_diagnostic_capture());
         let context = captured.as_ref().map_or(context, |(context, _)| context);
         let result = if want_trace {
-            let strategy_ref = self.strategy.as_deref();
             self.inner
-                .call_with_trace(
-                    module_id,
-                    inputs.clone(),
-                    Some(context),
-                    version_hint,
-                    strategy_ref,
-                )
+                .call_with_trace(module_id, inputs.clone(), Some(context), version_hint, None)
                 .await
                 .map(|(out, trace)| {
                     (
@@ -445,10 +418,6 @@ pub struct APCoreMCP {
     /// `Arc<dyn Fn>` or taking `&mut self`).
     #[allow(dead_code)]
     output_formatter: Option<OutputFormatter>,
-    /// Phase B approval handler. When present, `build_server_components`
-    /// instantiates an [`ApprovalBridge`](crate::mcp::server::approval_bridge::ApprovalBridge)
-    /// and advertises the `__apcore_approval_check` meta-tool. [H-1]
-    approval_handler: Option<Arc<dyn ApprovalHandler>>,
     /// Retained Phase B approval store (when configured via
     /// [`approval_store`](APCoreMCPBuilder::approval_store)). Kept so the
     /// serve entry points can start its TTL sweep
@@ -456,9 +425,6 @@ pub struct APCoreMCP {
     approval_store: Option<Arc<dyn crate::mcp::approval_store::ApprovalStore>>,
     artifact_store: Option<Arc<crate::mcp::MCPArtifactStore>>,
     multi_round: Option<crate::mcp::MultiRound>,
-    /// Pre-resolved pipeline execution strategy (from builder/Config Bus).
-    /// Threaded into the executor adapter so trace-path calls honour it. [L-3]
-    resolved_strategy: Option<Arc<apcore::ExecutionStrategy>>,
     /// Kit ACL retained for `validate_rules()` diagnostics after it has been
     /// wrapped in the official `ACLAuthorizer`.
     #[cfg(feature = "mcp-host")]
@@ -584,10 +550,7 @@ impl APCoreMCP {
             .clone()
             .unwrap_or_else(|| crate::mcp::VERSION.to_string());
 
-        // Enable manifest search on raw Core executors as well as APCore.
-        if self.reg().has("system.manifest.search") {
-            self.executor.enable_nested_calls();
-        }
+        self.executor.enable_nested_calls();
 
         let factory = MCPServerFactory::new().with_artifact_store(self.artifact_store.clone());
         let mut server = factory
@@ -644,23 +607,16 @@ impl APCoreMCP {
         // instantiate the ApprovalBridge and advertise the
         // `__apcore_approval_check` meta-tool so MCP clients can poll the
         // status of pending approval requests.
-        let approval_bridge = self.approval_handler.as_ref().map(|handler| {
-            let bridge =
-                crate::mcp::server::approval_bridge::ApprovalBridge::new(Arc::clone(handler));
-            let bridge = if let Some(store) = &self.approval_store {
-                MCPServerFactory::append_approval_meta_tools(&mut tools);
-                bridge.with_store(Arc::clone(store))
-            } else {
-                bridge
-            };
-            Arc::new(bridge)
+        use crate::mcp::server::approval_bridge::ApprovalBridge;
+        let approval_bridge = self.approval_store.as_ref().map(|store| {
+            MCPServerFactory::append_approval_meta_tools(&mut tools);
+            Arc::new(ApprovalBridge::from_store(Arc::clone(store)))
         });
 
         // Create execution router backed by the real apcore Executor, and
         // wire in the async bridge.
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::clone(&self.executor),
-            strategy: self.resolved_strategy.clone(),
         };
         let mut router_builder =
             ExecutionRouter::new(Box::new(adapter), self.config.validate_inputs, None)
@@ -1250,7 +1206,10 @@ impl APCoreMCP {
             ));
         }
 
-        Ok(crate::mcp::server::transport::apply_auth_layer(app, self.network_auth_config()))
+        Ok(crate::mcp::server::transport::apply_auth_layer(
+            app,
+            self.network_auth_config(),
+        ))
     }
 
     fn transport_manager(&self, module_count: usize) -> TransportManager {
@@ -1284,9 +1243,18 @@ impl APCoreMCP {
         let governed = self.executor.governed_config();
         if !state.governed_assembly
             || !governed.is_some_and(|governed| {
-                governed.authorizer.as_ref().is_some_and(|a| !a.local_only())
-                    && governed.audit_sink.as_ref().is_some_and(|s| !s.discards_records())
-                    && matches!(governed.audit_failure_policy, apcore::AuditFailurePolicy::FailClosed)
+                governed
+                    .authorizer
+                    .as_ref()
+                    .is_some_and(|a| !a.local_only())
+                    && governed
+                        .audit_sink
+                        .as_ref()
+                        .is_some_and(|s| !s.discards_records())
+                    && matches!(
+                        governed.audit_failure_policy,
+                        apcore::AuditFailurePolicy::FailClosed
+                    )
             })
         {
             return Err(APCoreMCPError::Config(
@@ -1295,24 +1263,18 @@ impl APCoreMCP {
         }
         if self.authenticator.is_none() || !self.config.require_auth {
             return Err(APCoreMCPError::Config(
-                "network serving requires an Authenticator and mandatory caller authentication".into(),
-            ));
-        }
-        if self.approval_handler.is_some() || self.approval_store.is_some() {
-            return Err(APCoreMCPError::Config(
-                "network approvals must be configured on the governed Executor".into(),
-            ));
-        }
-        if self.resolved_strategy.is_some() {
-            return Err(APCoreMCPError::Config(
-                "legacy pipeline strategies are unavailable for governed network serving".into(),
+                "network serving requires an Authenticator and mandatory caller authentication"
+                    .into(),
             ));
         }
         if self.config.exempt_paths.as_ref().is_some_and(|paths| {
-            paths.iter().any(|path| !matches!(path.trim_start_matches('/'), "health" | "metrics"))
+            paths
+                .iter()
+                .any(|path| !matches!(path.trim_start_matches('/'), "health" | "metrics"))
         }) {
             return Err(APCoreMCPError::Config(
-                "network serving allows authentication exemptions only for /health and /metrics".into(),
+                "network serving allows authentication exemptions only for /health and /metrics"
+                    .into(),
             ));
         }
         Ok(())
@@ -1503,7 +1465,7 @@ pub struct APCoreMCPBuilder {
     authenticator: Option<Arc<dyn Authenticator>>,
     metrics_collector: Option<Arc<dyn MetricsExporter>>,
     output_formatter: Option<OutputFormatter>,
-    approval_handler: Option<Arc<dyn ApprovalHandler>>,
+    approval_handler: Option<Arc<dyn GovernedApprovalHandler>>,
     approval_store: Option<Arc<dyn crate::mcp::approval_store::ApprovalStore>>,
     artifact_store: Option<Arc<crate::mcp::MCPArtifactStore>>,
     multi_round: Option<crate::mcp::MultiRound>,
@@ -1653,25 +1615,25 @@ impl APCoreMCPBuilder {
         self
     }
 
-    /// Set the Phase B approval handler directly.
+    /// Set the governed approval handler directly.
     ///
-    /// When set, `build()` retains this handler for host integrations.
+    /// When set, `build()` installs it on the Executor.
     /// Use [`approval_store`](Self::approval_store) to enable scoped MCP
     /// polling and resumption with an optional notification callback.
-    pub fn approval_handler(mut self, handler: Arc<dyn ApprovalHandler>) -> Self {
+    pub fn approval_handler(mut self, handler: Arc<dyn GovernedApprovalHandler>) -> Self {
         self.approval_handler = Some(handler);
         self
     }
 
     /// Configure Phase B async approvals backed by the given store.
     ///
-    /// At `build()` time a [`StorageBackedApprovalHandler`] is installed on
+    /// At `build()` time a [`GovernedStorageBackedApprovalHandler`] is installed on
     /// the executor and on the MCP status bridge. Supported on stdio and
     /// Streamable HTTP for direct tool calls. A supplied executor must be
     /// unshared and must not already have an approval handler. Combine with
     /// [`approval_notify`] to attach an out-of-band notification callback.
     ///
-    /// [`StorageBackedApprovalHandler`]: crate::mcp::adapters::approval::StorageBackedApprovalHandler
+    /// [`GovernedStorageBackedApprovalHandler`]: crate::mcp::adapters::approval::GovernedStorageBackedApprovalHandler
     pub fn approval_store(
         mut self,
         store: Arc<dyn crate::mcp::approval_store::ApprovalStore>,
@@ -1770,7 +1732,7 @@ impl APCoreMCPBuilder {
         self
     }
 
-    /// Set the pipeline execution strategy.
+    /// Record a strategy preset input so the builder can report a configuration error.
     pub fn strategy(mut self, name: &str) -> Self {
         self.config.strategy = Some(name.to_string());
         self
@@ -1908,7 +1870,7 @@ impl APCoreMCPBuilder {
         #[allow(unused_variables)]
         let (governed, prebuilt) = match &backend {
             BackendSource::Executor(executor) => (executor.governed_config().is_some(), true),
-            _ => (self.governance.is_some(), false),
+            _ => (true, false),
         };
         let has_authorizer = self
             .governance
@@ -1930,13 +1892,11 @@ impl APCoreMCPBuilder {
         }
         #[cfg(feature = "mcp-host")]
         let mut effective_acl = self.acl;
-        #[cfg(not(feature = "mcp-host"))]
-        let mut effective_acl: Option<()> = None;
         #[cfg(feature = "mcp-host")]
         let retained_acl = effective_acl.clone();
 
         #[cfg(feature = "mcp-host")]
-        let (configured_strategy, has_yaml_pipeline, executor_settings) = {
+        let executor_settings = {
             let discovered;
             let config = if let Some(config) = host_config {
                 config
@@ -1966,26 +1926,6 @@ impl APCoreMCPBuilder {
                 crate::config::pipeline::validate_fixed_governed_pipeline(raw)
                     .map_err(|error| APCoreMCPError::Config(error.to_string()))?;
             }
-            let strategy = if raw.is_some() && !prebuilt && !governed {
-                let removed_gates: Vec<&str> = raw
-                    .and_then(|value| value.get("remove"))
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .filter(|name| matches!(*name, "acl_check" | "approval_gate"))
-                    .collect();
-                if !removed_gates.is_empty() {
-                    tracing::warn!(
-                        code = "MCP_PIPELINE_LEGACY_GATES_REMOVED",
-                        steps = %removed_gates.join(", "),
-                        "Local compatibility pipeline removes built-in governance gates"
-                    );
-                }
-                Some(compiled.strategy)
-            } else {
-                None
-            };
             let settings = if matches!(&backend, BackendSource::Registry(_)) {
                 crate::config::compile_executor_settings(config)
                     .map_err(|error| APCoreMCPError::Config(error.to_string()))?
@@ -1994,14 +1934,14 @@ impl APCoreMCPBuilder {
             };
             let use_executor_authorizer = governed && (prebuilt || has_authorizer);
             if effective_acl.is_none() && !use_executor_authorizer {
-                effective_acl = crate::mcp::acl_builder::build_acl_from_config(config.get("mcp.acl"))?
-                    .map(Arc::new);
+                effective_acl =
+                    crate::mcp::acl_builder::build_acl_from_config(config.get("mcp.acl"))?
+                        .map(Arc::new);
             }
-            (strategy, raw.is_some(), settings)
+            settings
         };
         #[cfg(not(feature = "mcp-host"))]
-        let (configured_strategy, has_yaml_pipeline, executor_settings) =
-            (None, false, ExecutorSettings::default());
+        let executor_settings = ExecutorSettings::default();
 
         let (standalone_registry, mut executor) = match backend {
             BackendSource::ExtensionsDir(path) => {
@@ -2014,87 +1954,68 @@ impl APCoreMCPBuilder {
             }
             BackendSource::Registry(reg) => {
                 // Tool discovery and execution share the registry instance.
-                let executor = Arc::new(match (self.governance, effective_acl.take()) {
-                    (governance, acl) if governance.is_some() || acl.is_some() => {
-                        let mut governance = governance.unwrap_or_default();
-                        if let Some(acl) = acl {
-                            #[cfg(feature = "mcp-host")]
-                            {
-                                APCoreMCP::warn_ineffective_acl_rules(&acl);
-                                governance.authorizer = Some(Arc::new(
-                                    crate::config::ACLAuthorizer::new((*acl).clone()),
-                                )
-                                    as Arc<dyn apcore::Authorizer>);
-                            }
-                            #[cfg(not(feature = "mcp-host"))]
-                            {
-                                let _ = acl;
-                                return Err(APCoreMCPError::Config(
-                                    "The mcp feature must be built with mcp-host to install a Kit ACL".into(),
-                                ));
-                            }
-                        }
-                        if governance.audit_sink.is_none() {
-                            governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
-                        }
-                        Executor::in_memory_governed_with_settings(
-                            Arc::clone(&reg),
-                            governance,
-                            executor_settings,
-                        )
-                    }
-                    _ => match configured_strategy {
-                        Some(strategy) => Executor::with_settings_and_strategy(
-                            Arc::clone(&reg),
-                            executor_settings,
-                            strategy,
-                        ),
-                        None => Executor::with_settings(Arc::clone(&reg), executor_settings),
-                    },
-                });
+                let mut governance = self.governance.unwrap_or_default();
+                #[cfg(feature = "mcp-host")]
+                if let Some(acl) = effective_acl.take() {
+                    APCoreMCP::warn_ineffective_acl_rules(&acl);
+                    governance.authorizer =
+                        Some(Arc::new(crate::config::ACLAuthorizer::new((*acl).clone())));
+                }
+                if governance.authorizer.is_none() {
+                    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+                }
+                if governance.audit_sink.is_none() {
+                    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+                }
+                let executor = Arc::new(Executor::in_memory_governed_with_settings(
+                    Arc::clone(&reg),
+                    governance,
+                    executor_settings,
+                ));
                 (Some(reg), executor)
             }
             BackendSource::Executor(exec) => (None, exec),
         };
 
-        // Build approval handler: approval_store takes precedence over approval_handler.
-        // The store (when supplied) is retained so the serve entry points can
-        // start its TTL sweep. [H-1]
-        let retained_store = self.approval_store.clone();
-        let approval_handler = if let Some(store) = self.approval_store {
-            use crate::mcp::adapters::approval::StorageBackedApprovalHandler;
-            if !store.supports_scoped_approval() {
-                return Err(APCoreMCPError::Config(
-                    "Phase B approval requires a scoped approval store".to_string(),
-                ));
-            }
-            let owned_executor = Arc::get_mut(&mut executor).ok_or_else(|| {
-                APCoreMCPError::Config("Phase B approval requires an unshared Executor".to_string())
+        let retained_store = self.approval_store;
+        if retained_store.is_some() || self.approval_handler.is_some() {
+            use crate::mcp::adapters::approval::GovernedStorageBackedApprovalHandler;
+            let owned_executor = Arc::try_unwrap(executor).map_err(|_| {
+                APCoreMCPError::Config(
+                    "Approval configuration requires an unshared Executor".to_string(),
+                )
             })?;
-            if owned_executor.approval_handler.is_some() {
+            if (retained_store.is_some() && self.approval_handler.is_some())
+                || owned_executor
+                    .governed_config()
+                    .is_some_and(|config| config.approval_handler.is_some())
+            {
                 return Err(APCoreMCPError::Config(
                     "The Executor already has an approval handler".to_string(),
                 ));
             }
-            if !owned_executor
-                .governance_state()
-                .builtin_approval_gate_wired
-            {
-                return Err(APCoreMCPError::Config(
-                    "Phase B approval requires the built-in approval gate in the Executor"
-                        .to_string(),
-                ));
-            }
-            let mut handler = StorageBackedApprovalHandler::new(store).for_tool_responses();
-            if let Some(cb) = self.approval_notify_callback {
-                handler = handler.with_notify(move |id, module, args| cb(id, module, args));
-            }
-            let handler: Arc<dyn ApprovalHandler> = Arc::new(handler);
-            owned_executor.set_approval_handler_shared(Arc::clone(&handler));
-            Some(handler)
-        } else {
-            self.approval_handler
-        };
+            let mut governance = owned_executor
+                .governed_config()
+                .expect("Executor is always governed")
+                .clone();
+            governance.approval_handler = if let Some(store) = &retained_store {
+                if !store.supports_scoped_approval() || !store.supports_governed_approval() {
+                    return Err(APCoreMCPError::Config(
+                        "Phase B approval requires a scoped approval store with governed support"
+                            .into(),
+                    ));
+                }
+                let mut handler = GovernedStorageBackedApprovalHandler::new(Arc::clone(store))
+                    .for_tool_responses();
+                if let Some(cb) = self.approval_notify_callback {
+                    handler = handler.with_notify(move |id, module, args| cb(id, module, args));
+                }
+                Some(Arc::new(handler))
+            } else {
+                self.approval_handler
+            };
+            executor = Arc::new(owned_executor.with_governed(governance));
+        }
 
         // ── Install middleware (Config Bus entries first, then builder) ──
         #[cfg(feature = "mcp-host")]
@@ -2154,45 +2075,9 @@ impl APCoreMCPBuilder {
             (None, None)
         };
 
-        // [L-3] Resolve the strategy preset by name (when set) so it can be
-        // threaded into execution. Unknown names surface a warning and are
-        // ignored (the executor keeps its default strategy) rather than
-        // failing the build.
-        let resolved_strategy: Option<Arc<apcore::ExecutionStrategy>> = self
-            .config
-            .strategy
-            .as_deref()
-            .filter(|_| !has_yaml_pipeline)
-            .and_then(|name| {
-                match apcore::executor::resolve_strategy_by_name(name) {
-                    Ok(strat) => {
-                        log_info(format_args!(
-                            "Pipeline execution strategy resolved: {}",
-                            name
-                        ));
-                        Some(Arc::new(strat))
-                    }
-                    Err(e) => {
-                        log_warn(format_args!(
-                            "Ignoring unknown pipeline strategy '{}': {}",
-                            name, e
-                        ));
-                        None
-                    }
-                }
-            });
-
-        if retained_store.is_some()
-            && self.config.trace
-            && resolved_strategy.as_ref().is_some_and(|strategy| {
-                !strategy.steps().iter().any(|step| {
-                    step.builtin_gate() == Some(apcore::pipeline::BuiltinGate::Approval)
-                })
-            })
-        {
+        if self.config.strategy.is_some() {
             return Err(APCoreMCPError::Config(
-                "Phase B approval requires the built-in approval gate in the traced strategy"
-                    .to_string(),
+                "Governed execution does not accept a strategy preset".into(),
             ));
         }
 
@@ -2207,11 +2092,9 @@ impl APCoreMCPBuilder {
             #[cfg(feature = "mcp-host")]
             auto_usage,
             output_formatter: self.output_formatter,
-            approval_handler,
             approval_store: retained_store,
             artifact_store: self.artifact_store,
             multi_round: self.multi_round,
-            resolved_strategy,
             #[cfg(feature = "mcp-host")]
             acl: retained_acl,
         })
@@ -2793,43 +2676,6 @@ mod tests {
 
     // -- Test helpers ---------------------------------------------------------
 
-    /// Test-only legacy `AclProvider` for the one MCP test that must exercise
-    /// Core's strategy-aware legacy discovery. The production `ACL:
-    /// AclProvider` bridge was retired in 0.35/0.3; this wrapper keeps that
-    /// test's exact ACL semantics without exposing a public adapter.
-    #[cfg(feature = "mcp-host")]
-    #[derive(Debug)]
-    struct LegacyAclTestProvider(crate::config::ACL);
-
-    #[cfg(feature = "mcp-host")]
-    impl apcore::acl_provider::AclProvider for LegacyAclTestProvider {
-        fn check_access(
-            &self,
-            caller_id: Option<&str>,
-            target_id: &str,
-            context: Option<&apcore::context::Context<Value>>,
-            inputs: Option<&Value>,
-        ) -> apcore::acl_provider::AccessDecision {
-            let projection = inputs.map(crate::config::GovernanceProjection::from_arguments);
-            self.0
-                .check_access(caller_id, target_id, context, projection.as_ref())
-                .into()
-        }
-
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-
-        fn evaluate_visibility(
-            &self,
-            caller_id: Option<&str>,
-            target_id: &str,
-            context: Option<&apcore::context::Context<Value>>,
-        ) -> Option<apcore::capability::AccessHint> {
-            self.0.evaluate_visibility(caller_id, target_id, context)
-        }
-    }
-
     /// Attach the Kit ACL to an executor through Governed Assembly Mode.
     ///
     /// 0.35/0.3 retired the `ACL: AclProvider` bridge; every host path now
@@ -2956,9 +2802,8 @@ mod tests {
         registry
             .register("demo.reference", Box::new(module), descriptor)
             .unwrap();
-        let executor = Arc::new(Executor::new_default(registry));
         let mcp = APCoreMCP::builder()
-            .backend(BackendSource::Executor(executor))
+            .backend(BackendSource::Registry(registry))
             .build()
             .unwrap();
         let (server, _, _, options, _, _) = mcp.build_server_components().unwrap();
@@ -3168,11 +3013,7 @@ mod tests {
         rule.conditions = Some(json!({"roles":["reader"]}));
         let executor = governed_executor(
             Executor::new_default(Arc::clone(&registry)),
-            crate::config::ACL::new(
-                vec![conditional_deny.clone(), rule.clone()],
-                "deny",
-                None,
-            ),
+            crate::config::ACL::new(vec![conditional_deny.clone(), rule.clone()], "deny", None),
         );
         let mut kit_conditional = crate::config::ACLRule::new(
             vec!["@external".into()],
@@ -3186,12 +3027,8 @@ mod tests {
             "allow",
         );
         kit_rule.conditions = Some(json!({"roles":["reader"]}));
-        let kit_acl = crate::config::ACL::try_new(
-            vec![kit_conditional, kit_rule],
-            "deny",
-            None,
-        )
-        .unwrap();
+        let kit_acl =
+            crate::config::ACL::try_new(vec![kit_conditional, kit_rule], "deny", None).unwrap();
         let mut options = crate::ops::RegisterSysModulesOptions::default();
         options
             .initial_config
@@ -3376,13 +3213,7 @@ mod tests {
 
     #[tokio::test]
     #[cfg(feature = "mcp-host")]
-    async fn test_http_discovery_uses_stream_and_background_strategies_when_tracing() {
-        verify_traced_discovery(true).await;
-        verify_traced_discovery(false).await;
-    }
-
-    #[cfg(feature = "mcp-host")]
-    async fn verify_traced_discovery(default_allows_stream: bool) {
+    async fn test_traced_discovery_uses_governed_authorizer() {
         let registry = Arc::new(Registry::new());
         register_discovery_fixture(
             &registry,
@@ -3410,38 +3241,13 @@ mod tests {
         );
         let mut rule =
             crate::config::ACLRule::new(vec!["@external".into()], vec!["demo.*".into()], "allow");
-        rule.conditions = Some(json!({"roles":["reader"], "$not":{"max_call_depth":0}}));
-        let default_strategy = if default_allows_stream {
-            apcore::builtin_steps::build_standard_strategy()
-        } else {
-            let mut strategy = apcore::builtin_steps::build_standard_strategy();
-            strategy.apply_step_overrides(
-                "context_creation",
-                apcore::pipeline::StepOverrides {
-                    match_modules: Some(vec!["demo.unary".into()]),
-                    ..Default::default()
-                },
-            ).unwrap();
-            strategy
-        };
-        let trace_override = if default_allows_stream {
-            "internal"
-        } else {
-            "standard"
-        };
-        // The subject here is strategy/trace discovery. Governed discovery
-        // projects every authorizer-visible module and deliberately ignores the
-        // pipeline strategy, so this one test stays on the legacy
-        // strategy-aware path with a test-only ACL provider.
-        let mut executor = Executor::with_strategy_default(registry, default_strategy);
-        executor.set_acl(LegacyAclTestProvider(crate::config::ACL::new(
-            vec![rule],
-            "deny",
-            None,
-        )));
+        rule.conditions = Some(json!({"roles":["reader"]}));
+        let executor = governed_executor(
+            Executor::new_default(registry),
+            crate::config::ACL::new(vec![rule], "deny", None),
+        );
         let mcp = APCoreMCP::builder()
-            .backend(BackendSource::Executor(Arc::new(executor)))
-            .strategy(trace_override)
+            .backend(Arc::new(executor))
             .trace(true)
             .build()
             .unwrap();
@@ -3465,10 +3271,7 @@ mod tests {
             json!({"name":"demo.streaming","arguments":{}}),
         )
         .await;
-        assert_eq!(
-            stream["result"]["isError"], !default_allows_stream,
-            "{stream}",
-        );
+        assert_eq!(stream["result"]["isError"], false, "{stream}");
         let background = discovery_http_request(
             &app,
             "reader",
@@ -3484,17 +3287,9 @@ mod tests {
 
         let listing = discovery_http_request(&app, "reader", "tools/list", json!({})).await;
         let tools = listing["result"]["tools"].as_array().unwrap();
-        for name in ["demo.streaming", "demo.background"] {
-            assert_eq!(
-                tools.iter().any(|tool| tool["name"] == name),
-                default_allows_stream,
-                "{name}",
-            );
+        for name in ["demo.streaming", "demo.background", "demo.unary"] {
+            assert!(tools.iter().any(|tool| tool["name"] == name), "{name}");
         }
-        assert_eq!(
-            tools.iter().any(|tool| tool["name"] == "demo.unary"),
-            !default_allows_stream,
-        );
     }
 
     #[tokio::test]
@@ -3573,8 +3368,11 @@ mod tests {
         use tower::ServiceExt;
 
         const SECRET: &str = "mcp-delegation-wire-test";
-        let mut grant =
-            crate::config::ACLRule::new(vec!["@external".into()], vec!["demo.echo".into()], "allow");
+        let mut grant = crate::config::ACLRule::new(
+            vec!["@external".into()],
+            vec!["demo.echo".into()],
+            "allow",
+        );
         grant.conditions =
             Some(json!({"scopes": ["echo"], "roles": ["worker"], "subject_roles": ["reviewer"]}));
         let acl = crate::config::ACL::new(vec![grant], "deny", None);
@@ -3654,25 +3452,17 @@ mod tests {
     }
 
     #[test]
-    fn phase_b_requires_the_builtin_approval_gate_for_default_and_traced_calls() {
+    fn phase_b_rejects_legacy_strategy_presets() {
         use crate::mcp::approval_store::InMemoryApprovalStore;
 
-        let executor = Executor::with_strategy_name_default(Registry::new(), "internal").unwrap();
-        let default = APCoreMCP::builder()
-            .backend(Arc::new(executor))
-            .approval_store(Arc::new(InMemoryApprovalStore::new()))
-            .build();
-        assert!(matches!(default, Err(APCoreMCPError::Config(message))
-            if message.contains("built-in approval gate")));
-
-        let traced = APCoreMCP::builder()
+        let result = APCoreMCP::builder()
             .backend(Arc::new(Registry::new()))
             .strategy("internal")
             .trace(true)
             .approval_store(Arc::new(InMemoryApprovalStore::new()))
             .build();
-        assert!(matches!(traced, Err(APCoreMCPError::Config(message))
-            if message.contains("built-in approval gate")));
+        assert!(matches!(result, Err(APCoreMCPError::Config(message))
+            if message.contains("strategy preset")));
     }
 
     #[tokio::test]
@@ -3696,7 +3486,7 @@ mod tests {
         use crate::mcp::server::transport::McpHandler;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        struct Render(Arc<AtomicUsize>, bool);
+        struct Render(Arc<AtomicUsize>, bool, bool);
 
         #[async_trait::async_trait]
         impl apcore::Module for Render {
@@ -3717,7 +3507,7 @@ mod tests {
 
             fn annotations(&self) -> apcore::ModuleAnnotations {
                 apcore::ModuleAnnotations {
-                    requires_approval: true,
+                    requires_approval: !self.2,
                     ..Default::default()
                 }
             }
@@ -3753,34 +3543,37 @@ mod tests {
         registry
             .register_module(
                 "demo.render",
-                Box::new(Render(Arc::clone(&calls), native_stream)),
+                Box::new(Render(Arc::clone(&calls), native_stream, final_scope)),
             )
             .unwrap();
         let store = Arc::new(InMemoryApprovalStore::new());
         let notified = Arc::new(AtomicUsize::new(0));
         let notices = Arc::clone(&notified);
 
-        struct RequireFinalApproval;
-
-        #[async_trait::async_trait]
-        impl apcore::PolicyEvaluator for RequireFinalApproval {
-            async fn evaluate(
-                &self,
-                _: &apcore::PolicyEvaluationRequest,
-            ) -> Result<apcore::PolicyVerdict, apcore::ModuleError> {
-                Ok(apcore::PolicyVerdict {
-                    decision: apcore::PolicyEffect::RequireApproval,
-                    rule_id: None,
-                })
-            }
-        }
-
-        let mut executor = Executor::new_default(registry);
-        if final_scope {
-            executor
-                .set_policy_evaluator(Some(Arc::new(RequireFinalApproval)))
-                .unwrap();
-        }
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(
+            apcore::authorizer::CallbackAuthorizer::new(move |request| {
+                let requires_approval =
+                    final_scope && request.phase == apcore::AuthorizationPhase::PostValidation;
+                async move {
+                    Ok(if requires_approval {
+                        apcore::authorizer::AccessDecision::new(
+                            apcore::DecisionVerdict::RequireApproval,
+                        )
+                    } else {
+                        apcore::authorizer::AccessDecision::allow()
+                    })
+                }
+            })
+            .with_visibility(|_, _, _| {
+                Ok(apcore::authorizer::VisibilityDecision::new(
+                    true,
+                    apcore::VisibilityHint::Unknown,
+                ))
+            }),
+        ));
+        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        let executor = Executor::in_memory_governed(registry, governance);
         let bridge = APCoreMCP::builder()
             .backend(Arc::new(executor))
             .approval_store(store.clone())
@@ -3882,10 +3675,8 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(
-            still_pending["result"]["_meta"]["apcore"]["approval"]["resumeToken"].as_str()
-                == Some(token)
-        );
+        assert_eq!(still_pending["result"]["isError"], true);
+        assert!(!still_pending.to_string().contains(token));
 
         assert!(store.resolve(audit_id, true, None).await.unwrap());
 
@@ -4165,7 +3956,10 @@ mod tests {
             .unwrap()
             .annotations
             .is_some_and(|annotations| annotations.streaming));
-        let executor = Executor::new_default(registry);
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        let executor = Executor::in_memory_governed(registry, governance);
         executor
             .update_setting("stream.max_merge_depth", &json!(1))
             .unwrap();
@@ -4208,16 +4002,16 @@ mod tests {
         for (id, progress, error) in [
             (1, true, None),
             (2, false, None),
-            (3, true, Some("SCHEMA_VALIDATION_ERROR")),
-            (4, true, Some("MODULE_EXECUTE_ERROR")),
+            (3, true, Some("Output validation failed")),
+            (4, true, None),
             (5, false, Some("executor panicked")),
             (6, false, None),
         ] {
             let mut request = json!({
                 "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
                     "name": "demo.completion", "arguments": {
-                        "invalid": error == Some("SCHEMA_VALIDATION_ERROR"),
-                        "after_failure": error == Some("MODULE_EXECUTE_ERROR"),
+                        "invalid": id == 3,
+                        "after_failure": id == 4,
                         "panic": error == Some("executor panicked"),
                     }
                 }
@@ -4257,7 +4051,10 @@ mod tests {
             assert_eq!(reply["result"]["isError"], error.is_some());
             let content = reply["result"]["content"][0]["text"].as_str().unwrap();
             if let Some(code) = error {
-                assert!(content.contains(code));
+                assert!(
+                    content.contains(code),
+                    "request {id}: expected {code}, got {content}"
+                );
                 assert!(reply["result"].get("structuredContent").is_none());
             } else {
                 assert_eq!(
@@ -4318,10 +4115,8 @@ mod tests {
             #[cfg(feature = "mcp-host")]
             auto_usage: None,
             output_formatter: None,
-            approval_handler: None,
             approval_store: None,
             multi_round: None,
-            resolved_strategy: None,
             artifact_store: None,
             #[cfg(feature = "mcp-host")]
             acl: None,
@@ -4346,10 +4141,8 @@ mod tests {
             #[cfg(feature = "mcp-host")]
             auto_usage: None,
             output_formatter: None,
-            approval_handler: None,
             approval_store: None,
             multi_round: None,
-            resolved_strategy: None,
             artifact_store: None,
             #[cfg(feature = "mcp-host")]
             acl: None,
@@ -4382,10 +4175,8 @@ mod tests {
             #[cfg(feature = "mcp-host")]
             auto_usage: None,
             output_formatter: None,
-            approval_handler: None,
             approval_store: None,
             multi_round: None,
-            resolved_strategy: None,
             artifact_store: None,
             #[cfg(feature = "mcp-host")]
             acl: None,
@@ -4414,10 +4205,8 @@ mod tests {
             #[cfg(feature = "mcp-host")]
             auto_usage: None,
             output_formatter: None,
-            approval_handler: None,
             approval_store: None,
             multi_round: None,
-            resolved_strategy: None,
             artifact_store: None,
             #[cfg(feature = "mcp-host")]
             acl: None,
@@ -4442,10 +4231,8 @@ mod tests {
             #[cfg(feature = "mcp-host")]
             auto_usage: None,
             output_formatter: None,
-            approval_handler: None,
             approval_store: None,
             multi_round: None,
-            resolved_strategy: None,
             artifact_store: None,
             #[cfg(feature = "mcp-host")]
             acl: None,
@@ -4741,18 +4528,23 @@ mod tests {
 
     #[cfg(feature = "mcp-host")]
     #[test]
-    fn hosted_pipeline_applies_edits_to_a_registry_executor() {
+    fn hosted_pipeline_rejects_raw_step_configuration() {
         let config = crate::config::Config::from_value(json!({
             "executor": {"default_timeout": 130},
             "mcp": {"pipeline": {"configure": {"execute": {"timeout_ms": 71}}}}
+        }));
+        let result = APCoreMCP::builder()
+            .backend(Arc::new(Registry::new()))
+            .build_with_pipeline_config(Some(&config));
+        assert!(matches!(result, Err(APCoreMCPError::Config(_))));
+
+        let config = crate::config::Config::from_value(json!({
+            "executor": {"default_timeout": 130}
         }));
         let server = APCoreMCP::builder()
             .backend(Arc::new(Registry::new()))
             .build_with_pipeline_config(Some(&config))
             .unwrap();
-        let execute = server.executor.strategy().steps().iter()
-            .find(|step| step.name() == "execute").unwrap();
-        assert_eq!(execute.timeout_ms(), 71);
         assert_eq!(server.executor.settings().default_timeout, 130);
     }
 
@@ -4766,7 +4558,6 @@ mod tests {
         let build = |config| {
             APCoreMCP::builder()
                 .backend(Arc::clone(&executor))
-                .strategy("internal")
                 .build_with_pipeline_config(Some(config))
         };
         let invalid = crate::config::Config::from_value(json!({
@@ -4787,9 +4578,12 @@ mod tests {
             .finish();
         let server = tracing::subscriber::with_default(subscriber, || build(&valid)).unwrap();
         assert!(Arc::ptr_eq(&executor, &server.executor));
-        assert!(server.resolved_strategy.is_none());
         let log = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();
-        assert_eq!(log.matches("MCP_PIPELINE_PREBUILT_EXECUTOR_PRECEDENCE").count(), 1);
+        assert_eq!(
+            log.matches("MCP_PIPELINE_PREBUILT_EXECUTOR_PRECEDENCE")
+                .count(),
+            1
+        );
         assert!(log.contains("mcp.pipeline"), "{log}");
     }
 
@@ -4806,40 +4600,9 @@ mod tests {
         let Err(APCoreMCPError::Config(error)) = result else {
             panic!("the configured timeout bound must fail startup");
         };
-        assert!(error.contains("validation.pipeline.timeout_ms_max"), "{error}");
-    }
-
-    #[test]
-    fn builder_resolves_known_strategy() {
-        // [L-3] A known strategy preset must resolve and be retained on the
-        // built APCoreMCP so the trace path can apply it.
-        let reg = Registry::new();
-        let exec = Arc::new(Executor::new_default(reg));
-        let mcp = APCoreMCP::builder()
-            .backend(BackendSource::Executor(exec))
-            .strategy("testing")
-            .build()
-            .expect("build should succeed");
         assert!(
-            mcp.resolved_strategy.is_some(),
-            "known strategy 'testing' must resolve to an ExecutionStrategy"
-        );
-    }
-
-    #[test]
-    fn builder_ignores_unknown_strategy() {
-        // [L-3] An unknown strategy name is logged and ignored rather than
-        // failing the build (executor keeps its default strategy).
-        let reg = Registry::new();
-        let exec = Arc::new(Executor::new_default(reg));
-        let mcp = APCoreMCP::builder()
-            .backend(BackendSource::Executor(exec))
-            .strategy("does-not-exist")
-            .build()
-            .expect("unknown strategy must not fail the build");
-        assert!(
-            mcp.resolved_strategy.is_none(),
-            "unknown strategy must resolve to None"
+            error.contains("validation.pipeline.timeout_ms_max"),
+            "{error}"
         );
     }
 
@@ -4856,7 +4619,7 @@ mod tests {
             .approval_store(store)
             .build()
             .expect("build should succeed");
-        assert!(mcp.approval_handler.is_some(), "handler must be built");
+        assert!(mcp.executor.governance_state().approval_handler_configured);
         assert!(mcp.approval_store.is_some(), "store must be retained");
         let (_server, _router, tools, _init, _ver, _bridge) =
             mcp.build_server_components().expect("components");
@@ -4895,7 +4658,10 @@ mod tests {
         let exec = Arc::new(Executor::new_default(reg));
         APCoreMCP::builder()
             .backend(BackendSource::Executor(exec.clone()))
-            .middleware(Box::new(BeforeAdapter::new("test-middleware", |_, _, _| async { Ok(None) })))
+            .middleware(Box::new(BeforeAdapter::new(
+                "test-middleware",
+                |_, _, _| async { Ok(None) },
+            )))
             .build()
             .expect("build should succeed");
         let names = exec.middlewares();
@@ -4914,7 +4680,8 @@ mod tests {
         APCoreMCP::builder()
             .backend(BackendSource::Executor(exec.clone()))
             .middleware_batch(vec![
-                Box::new(RetryMiddleware::new(Default::default(), 100)) as Box<dyn apcore::Middleware>,
+                Box::new(RetryMiddleware::new(Default::default(), 100))
+                    as Box<dyn apcore::Middleware>,
                 Box::new(LoggingMiddleware::with_defaults()) as Box<dyn apcore::Middleware>,
             ])
             .build()
@@ -4968,7 +4735,6 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(error.code, apcore::errors::ErrorCode::ACLDenied);
-            assert!(executor.acl_provider.is_none());
         }
     }
 
@@ -4978,7 +4744,8 @@ mod tests {
         let config = crate::config::Config::from_value(json!({
             "mcp": {"acl": {"default_effect": "allow"}}
         }));
-        let authorizer: Arc<dyn apcore::Authorizer> = Arc::new(apcore::DenyAllAuthorizer::default());
+        let authorizer: Arc<dyn apcore::Authorizer> =
+            Arc::new(apcore::DenyAllAuthorizer::default());
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(Arc::clone(&authorizer));
         let executor = Arc::new(Executor::in_memory_governed(
@@ -4998,7 +4765,6 @@ mod tests {
                 installed.authorizer.as_ref().unwrap(),
                 &authorizer
             ));
-            assert!(mcp.executor().acl_provider.is_none());
         }
 
         for builder in [
@@ -5019,11 +4785,6 @@ mod tests {
     #[cfg(feature = "mcp-host")]
     fn builder_acl_setter_installs_on_executor() {
         use crate::config::{ACLRule, ACL};
-        // apcore 0.19.0: `Executor::set_acl` takes `&mut self`. To install an
-        // ACL through `APCoreMCPBuilder`, the backend Executor Arc must be
-        // unique — do NOT hold a clone across the call to `build()`. The
-        // builder surfaces this as a `Config` error; we verify the happy path
-        // here by inspecting the MCP instance's executor.
         let reg = Arc::new(Registry::new());
         let acl = ACL::try_new(
             vec![ACLRule::new(
@@ -5043,7 +4804,6 @@ mod tests {
         assert!(mcp.acl.is_some(), "expected retained ACL for diagnostics");
         let governed = mcp.executor().governed_config().expect("governed assembly");
         assert!(governed.authorizer.is_some(), "expected ACLAuthorizer");
-        assert!(mcp.executor().acl_provider.is_none(), "legacy provider unused");
         assert_eq!(mcp.acl.as_ref().unwrap().rules().len(), 1);
     }
 
@@ -5194,7 +4954,10 @@ mod tests {
         // caller-did-not-set-ACL path — if tests are run with a config file
         // that defines acl, this assertion is skipped.
         if crate::mcp::config::get_acl_config().is_none() {
-            assert!(exec.acl_provider.is_none(), "expected no ACL when none supplied");
+            assert!(
+                exec.governed_config().unwrap().authorizer.is_none(),
+                "expected no ACL when none supplied"
+            );
         }
     }
 
@@ -5215,19 +4978,11 @@ mod tests {
         // Just verify it returns without panic
     }
 
-    // Task 2: default strategy is "standard" for MCP (external-facing).
     #[test]
-    fn default_executor_uses_standard_strategy() {
+    fn default_executor_uses_governed_assembly() {
         let mcp = make_test_apcore_mcp();
-        let info = mcp.executor().describe_pipeline();
-        assert_eq!(info.name, "standard");
-        // Standard strategy has several steps including ACL + validate + execute.
-        assert!(info.step_count >= 3, "got {} steps", info.step_count);
-        assert!(
-            info.step_names.iter().any(|s| s == "execute"),
-            "steps: {:?}",
-            info.step_names
-        );
+        assert!(mcp.executor().governance_state().governed_assembly);
+        assert_eq!(mcp.executor().describe_pipeline().name, "governed");
     }
 
     #[test]
@@ -5377,10 +5132,8 @@ mod tests {
             #[cfg(feature = "mcp-host")]
             auto_usage: None,
             output_formatter: None,
-            approval_handler: None,
             approval_store: None,
             multi_round: None,
-            resolved_strategy: None,
             artifact_store: None,
             #[cfg(feature = "mcp-host")]
             acl: None,
@@ -5474,14 +5227,21 @@ mod tests {
         assert!(error.to_string().contains("governed Executor"), "{error}");
         mcp.config.transport = "stdio".into();
         mcp.config.remote_gateway = true;
-        let error = mcp.serve_with_options_async(ServeOptions::default()).await.unwrap_err();
+        let error = mcp
+            .serve_with_options_async(ServeOptions::default())
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("governed Executor"), "{error}");
     }
 
     #[tokio::test]
     async fn async_serve_returns_router() {
         let mcp = APCoreMCP::builder()
-            .backend(Arc::new(make_test_registry(vec![("demo.echo", "Echo", vec![])])))
+            .backend(Arc::new(make_test_registry(vec![(
+                "demo.echo",
+                "Echo",
+                vec![],
+            )])))
             .governance(test_network_governance())
             .authenticator(test_network_authenticator())
             .build()
@@ -5645,7 +5405,9 @@ mod tests {
             .unwrap();
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         let response: Value = serde_json::from_slice(&bytes).unwrap();
         let result = &response["result"];
         assert_eq!(result["resultType"], "complete", "{response}");
@@ -5819,7 +5581,11 @@ mod tests {
     async fn network_serving_rejects_incomplete_posture_before_bind() {
         let build = |governance, authenticate, require_auth, exemptions| {
             let builder = APCoreMCP::builder()
-                .backend(Arc::new(make_test_registry(vec![("demo.echo", "Echo", vec![])])))
+                .backend(Arc::new(make_test_registry(vec![(
+                    "demo.echo",
+                    "Echo",
+                    vec![],
+                )])))
                 .governance(governance)
                 .require_auth(require_auth);
             let builder = if authenticate {
@@ -5844,17 +5610,37 @@ mod tests {
             (build(permissive, true, true, None), "governed Executor"),
             (build(noop_audit, true, true, None), "governed Executor"),
             (build(fail_open, true, true, None), "governed Executor"),
-            (build(test_network_governance(), false, true, None), "Authenticator"),
-            (build(test_network_governance(), true, false, None), "Authenticator"),
-            (build(test_network_governance(), true, true, Some("/mcp".into())), "exemptions"),
+            (
+                build(test_network_governance(), false, true, None),
+                "Authenticator",
+            ),
+            (
+                build(test_network_governance(), true, false, None),
+                "Authenticator",
+            ),
+            (
+                build(test_network_governance(), true, true, Some("/mcp".into())),
+                "exemptions",
+            ),
         ] {
-            let error = mcp.async_serve(AsyncServeOptions::default()).await.unwrap_err();
+            let error = mcp
+                .async_serve(AsyncServeOptions::default())
+                .await
+                .unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
         let mut gateway = build(test_network_governance(), true, true, None);
         gateway.config.remote_gateway = true;
-        let error = gateway.serve_with_options_async(ServeOptions::default()).await.unwrap_err();
-        assert!(error.to_string().contains("no verified caller identity channel"), "{error}");
+        let error = gateway
+            .serve_with_options_async(ServeOptions::default())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("no verified caller identity channel"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -6389,92 +6175,17 @@ mod tests {
     // approval_handler() must complete without panic (smoke test).
 
     #[test]
-    fn approval_handler_setter_does_not_panic() {
-        // [Ru-W1] APCoreMCPBuilder::approval_handler() must complete without panic.
-        // The handler is stored even though it is not yet wired.
-        use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
-        use apcore::errors::ModuleError;
-        use async_trait::async_trait;
-
-        #[derive(Debug)]
-        struct NoOpApproval;
-
-        #[async_trait]
-        impl ApprovalHandler for NoOpApproval {
-            async fn request_approval(
-                &self,
-                _request: &ApprovalRequest,
-            ) -> Result<ApprovalResult, ModuleError> {
-                let mut result = ApprovalResult::default();
-                result.status = "approved".to_string();
-                Ok(result)
-            }
-            async fn check_approval(&self, _id: &str) -> Result<ApprovalResult, ModuleError> {
-                let mut result = ApprovalResult::default();
-                result.status = "approved".to_string();
-                Ok(result)
-            }
-        }
-
-        let handler: Arc<dyn ApprovalHandler + Send + Sync> = Arc::new(NoOpApproval);
-        // Must not panic; warning is emitted internally.
-        let builder = APCoreMCP::builder()
-            .name("approval-test")
-            .approval_handler(handler);
-
-        assert!(
-            builder.approval_handler.is_some(),
-            "approval_handler must be stored on the builder"
-        );
-    }
-
-    #[test]
-    fn builder_build_with_approval_handler_emits_warn_and_succeeds() {
-        // [Ru-W3] build() with approval_handler configured must succeed and store
-        // the handler (not panic or error).
-        use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
-        use apcore::errors::ModuleError;
-        use async_trait::async_trait;
-
-        #[derive(Debug)]
-        struct NoOpApproval;
-
-        #[async_trait]
-        impl ApprovalHandler for NoOpApproval {
-            async fn request_approval(
-                &self,
-                _request: &ApprovalRequest,
-            ) -> Result<ApprovalResult, ModuleError> {
-                let mut result = ApprovalResult::default();
-                result.status = "approved".to_string();
-                Ok(result)
-            }
-            async fn check_approval(&self, _id: &str) -> Result<ApprovalResult, ModuleError> {
-                let mut result = ApprovalResult::default();
-                result.status = "approved".to_string();
-                Ok(result)
-            }
-        }
-
-        let handler: Arc<dyn ApprovalHandler + Send + Sync> = Arc::new(NoOpApproval);
-        let reg = Registry::new();
-        let exec = Arc::new(Executor::new_default(reg));
-
+    fn builder_installs_governed_approval_handler() {
+        let executor = Arc::new(Executor::new_default(Registry::new()));
         let mcp = APCoreMCP::builder()
-            .backend(BackendSource::Executor(exec))
-            .name("approval-build-test")
-            .approval_handler(handler)
+            .backend(BackendSource::Executor(executor))
+            .approval_handler(Arc::new(
+                apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+            ))
             .build()
-            .expect("build with approval_handler must succeed");
-
-        // Handler is stored on the struct (dead_code, but accessible via debug).
-        assert!(
-            mcp.approval_handler.is_some(),
-            "approval_handler must be stored on APCoreMCP after build"
-        );
+            .expect("build with governed approval handler");
+        assert!(mcp.executor.governance_state().approval_handler_configured);
     }
-
-    // ── A-002 regression: approval_store / approval_notify builder methods ────
 
     #[test]
     fn builder_approval_store_setter_stores_field() {
@@ -6527,7 +6238,7 @@ mod tests {
             .expect("build with approval_store must succeed");
 
         assert!(
-            mcp.approval_handler.is_some(),
+            mcp.executor.governance_state().approval_handler_configured,
             "approval_handler must be wired from approval_store after build"
         );
     }
@@ -6551,7 +6262,7 @@ mod tests {
             .expect("build with approval_store+notify must succeed");
 
         assert!(
-            mcp.approval_handler.is_some(),
+            mcp.executor.governance_state().approval_handler_configured,
             "approval_handler must be wired when both store and notify are configured"
         );
     }
@@ -6669,17 +6380,18 @@ mod tests {
             .register("demo.gated", Box::new(GatedModule { executed }), descriptor)
             .expect("register gated module");
 
-        let mut executor = Executor::new_default(registry);
-        // `None`: the handler is built outside the router and never sees a
-        // session. This is precisely the construction that used to reject
-        // every call, and it must now resolve the live callback per request.
-        executor.set_approval_handler(Box::new(
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        // The handler is assembled before a session exists and obtains the
+        // live elicitation callback from each request.
+        governance.approval_handler = Some(Arc::new(
             crate::mcp::adapters::ElicitationApprovalHandler::new(None),
         ));
+        let executor = Executor::in_memory_governed(registry, governance);
 
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::new(executor),
-            strategy: None,
         };
         crate::mcp::server::router::ExecutionRouter::new(Box::new(adapter), false, None)
     }
@@ -7169,7 +6881,6 @@ mod tests {
         let (executor, _) = acl_gated_executor(seen);
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::new(executor),
-            strategy: None,
         };
         crate::mcp::server::router::ExecutionRouter::new(Box::new(adapter), false, None)
     }
@@ -7337,7 +7048,6 @@ mod tests {
 
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::new(executor),
-            strategy: None,
         };
         let router = Arc::new(crate::mcp::server::router::ExecutionRouter::new(
             Box::new(adapter),

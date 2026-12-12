@@ -46,15 +46,11 @@ async function connect(
     },
   } as never);
   const config = new Config({ stream: { max_merge_depth: 1 } });
-  const governed = throughFacade && "isGoverned" in sdk.Executor.prototype;
   const configuredExecutor = new sdk.Executor({
     registry,
     settings: compileExecutorSettings(config),
-    ...(governed ? {
-      governed: true,
-      authorizer: new sdk.AllowAllAuthorizer(),
-      auditSink: new sdk.NoopAuditSink(),
-    } : {}),
+    authorizer: new sdk.AllowAllAuthorizer(),
+    auditSink: new sdk.NoopAuditSink(),
   });
   const executor = throughFacade ? new sdk.APCore({ executor: configuredExecutor }) : configuredExecutor;
   if (fail === "after") executor.useAfter(() => { throw new Error("private-after-cause"); });
@@ -206,7 +202,7 @@ it.each([false, true])("preserves unary output when progress is requested (facad
         authorizer: new core.AllowAllAuthorizer(),
         auditSink: new core.InMemoryAuditSink(),
       })
-    : new core.Executor({ registry });
+    : new core.Executor({ registry, authorizer: new core.AllowAllAuthorizer(), auditSink: new core.InMemoryAuditSink() });
   executor.useAfter(() => ({ message: "from middleware" }));
   const target = await connectClient(registry, executor, outputSchema);
   const progress: unknown[] = [];
@@ -216,7 +212,7 @@ it.each([false, true])("preserves unary output when progress is requested (facad
     const subscribed = await target.client.callTool(args, undefined, {
       onprogress: ({ message }) => { progress.push(message); },
     });
-    expect(ordinary.structuredContent).toEqual({ message: throughFacade ? "from module" : "from middleware" });
+    expect(ordinary.structuredContent).toEqual({ message: "from module" });
     expect(subscribed.structuredContent).toEqual(ordinary.structuredContent);
     expect(progress).toEqual(["running"]);
     expect(calls).toBe(2);
@@ -301,15 +297,20 @@ it.skipIf(!hasCompletion)("runs marked native streams without annotations or a p
   }
 });
 
-it.skipIf(!hasCompletion).each(["validation", "after"] as const)("rejects failed %s after provisional progress", async (failure) => {
+it.skipIf(!hasCompletion).each(["validation", "after"] as const)("settles success or failure after provisional progress (%s)", async (failure) => {
   const target = await connect(failure);
   const notifications: unknown[] = [];
   try {
     const result = await target.client.callTool({ name: moduleId, arguments: {} }, undefined, {
       onprogress: ({ message }) => { notifications.push(JSON.parse(message ?? "null")); },
     });
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toBeUndefined();
+    if (failure === "validation") {
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+    } else {
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({ items: [2], secret: redacted });
+    }
     expect(notifications).toHaveLength(2);
     expect(JSON.stringify(result)).not.toMatch(/wire-secret|private-after-cause/);
     expect(target.counts()).toEqual({ calls: 0, streams: 1 });

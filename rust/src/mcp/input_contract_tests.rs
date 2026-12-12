@@ -56,11 +56,16 @@ async fn mcp_input_contract() {
             expected["type"] = json!("object");
             assert_eq!(tool.input_schema, expected, "{}", case["id"]);
             let validator = jsonschema::validator_for(&tool.input_schema).unwrap();
-            let executor = Arc::new(Executor::new_default(Arc::clone(&registry)));
+            let mut governance = apcore::GovernedConfig::default();
+            governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+            governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+            let executor = Arc::new(Executor::in_memory_governed(
+                Arc::clone(&registry),
+                governance,
+            ));
             let router = ExecutionRouter::new(
                 Box::new(ApcoreExecutorAdapter {
                     inner: Arc::clone(&executor),
-                    strategy: None,
                 }),
                 validate_inputs,
                 None,
@@ -175,7 +180,10 @@ async fn mcp_root_schema_contract() {
             assert!(jsonschema::validator_for(&tool.input_schema)
                 .unwrap()
                 .is_valid(&json!({})));
-            let executor = Executor::new_default(Arc::clone(&registry));
+            let mut governance = apcore::GovernedConfig::default();
+            governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+            governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+            let executor = Executor::in_memory_governed(Arc::clone(&registry), governance);
             assert!(
                 executor
                     .validate("demo.echo", &json!({}), None)

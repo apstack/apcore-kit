@@ -304,7 +304,7 @@ jobs:
           ref: ${{ needs.verify-source.outputs.example_sha }}
           path: core-source
           persist-credentials: false
-      - name: Test with the selected Core crate and its published dependencies
+      - name: Test with the selected Core crate and its macro dependency
         shell: bash
         env:
           CORE_DIGEST: ${{ inputs.rust_sha256 }}
@@ -320,12 +320,32 @@ jobs:
           temporary=$(mktemp -d)
           mkdir "$temporary/core"
           tar -xf "$crate" --strip-components=1 -C "$temporary/core"
-          cargo tree --manifest-path "$temporary/core/Cargo.toml" --locked --features macros --edges normal
+          macro_crates=("$RUNNER_TEMP"/apcore-crate/apcore-macros-[0-9]*.crate)
+          patches=(--config "patch.crates-io.apcore.path='$temporary/core'")
+          if (( ${#macro_crates[@]} )); then
+            [[ ${#macro_crates[@]} == 1 ]]
+            python3 - "$temporary/core/Cargo.lock" "${macro_crates[0]}" <<'PYTHON'
+          import hashlib
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          lock_file, archive = map(Path, sys.argv[1:])
+          lock = tomllib.loads(lock_file.read_text())
+          macro, = (item for item in lock["package"] if item["name"] == "apcore-macros")
+          assert archive.name == f"apcore-macros-{macro['version']}.crate"
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == macro["checksum"]
+          PYTHON
+            mkdir "$temporary/macro"
+            tar -xf "${macro_crates[0]}" --strip-components=1 -C "$temporary/macro"
+            patches+=(--config "patch.crates-io.apcore-macros.path='$temporary/macro'")
+            cargo tree --manifest-path "$temporary/core/Cargo.toml" "${patches[@]}" --features macros --edges normal
+          fi
+          cargo tree --manifest-path "$temporary/core/Cargo.toml" "${patches[@]}" --locked --features macros --edges normal
           for module in acl acl_handlers pipeline_config sys_modules; do
             test ! -e "$temporary/core/src/$module"
             test ! -e "$temporary/core/src/$module.rs"
           done
-          patches=(--config "patch.crates-io.apcore.path='$temporary/core'")
           cargo test --manifest-path rust/Cargo.toml "${patches[@]}" --all-features
           cp core-source/examples/rust/golden-path/verify.rs rust/tests/candidate_typed_module.rs
           cat >> rust/Cargo.toml <<'TOML'

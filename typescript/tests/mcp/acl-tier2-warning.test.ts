@@ -73,7 +73,7 @@ describe("asyncServe() wires ACL.validateRules() into a startup warning", () => 
     });
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const app = await asyncServe(registry as never, { acl: acl as never });
+    const app = await asyncServe(registry as never, { acl, authenticator: { authenticate: async () => null } });
     try {
       const calls = warnSpy.mock.calls.map((args) => String(args[0]));
       const tier2 = calls.find((c) => c.includes("mcp.acl.rules[0]"));
@@ -94,7 +94,7 @@ describe("asyncServe() wires ACL.validateRules() into a startup warning", () => 
     });
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const app = await asyncServe(registry as never, { acl: acl as never });
+    const app = await asyncServe(registry as never, { acl, authenticator: { authenticate: async () => null } });
     try {
       const calls = warnSpy.mock.calls.map((args) => String(args[0]));
       expect(calls.some((c) => c.includes("mcp.acl.rules"))).toBe(false);

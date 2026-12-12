@@ -279,7 +279,11 @@ export class RetryMiddleware extends Middleware {
     error: Error,
     context: Context,
   ): Promise<RetrySignal | null> {
-    // Core Contracts §3.3 / Kit §4.3: NEVER redispatch executed or unknown states.
+    // Core publishes execution timing to its governed outcome observers.
+    // A dispatched attempt must not spend retry budget or block on backoff.
+    if (context.executionDurationMs !== undefined) return null;
+
+    // Also honor explicit outcomes when a host asks for a retry decision.
     const execState = extractExecutionState(error);
     if (execState && NON_RETRYABLE_EXECUTION_STATES.has(execState)) {
       return null;
@@ -363,12 +367,14 @@ export class LoggingMiddleware extends Middleware {
     const start = this._startedAt.get(scope);
     this._startedAt.delete(scope);
     const durationMs = context.executionDurationMs ?? (start === undefined ? 0 : performance.now() - start);
-    if (this._logOutputs) {
+    const includeInputs = start === undefined && this._logInputs && context.redactedInputs != null;
+    if (this._logOutputs || includeInputs) {
       this._log("info", `[${context.traceId}] END ${moduleId} (${durationMs.toFixed(2)}ms)`, {
         trace_id: context.traceId,
         module_id: moduleId,
         duration_ms: durationMs,
-        ...(context.redactedOutput == null ? {} : { output: context.redactedOutput }),
+        ...(includeInputs ? { inputs: context.redactedInputs } : {}),
+        ...(!this._logOutputs || context.redactedOutput == null ? {} : { output: context.redactedOutput }),
       });
     }
     return null;
@@ -386,7 +392,7 @@ export class LoggingMiddleware extends Middleware {
         trace_id: context.traceId,
         module_id: moduleId,
         error: error.message,
-        ...(context.redactedInputs == null ? {} : { inputs: context.redactedInputs }),
+        ...(!this._logInputs || context.redactedInputs == null ? {} : { inputs: context.redactedInputs }),
       });
     }
     return null;

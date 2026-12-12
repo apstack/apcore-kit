@@ -162,7 +162,10 @@ impl MetricsCollector {
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn estimate_p99_latency_ms(&self, module_id: &str) -> Option<f64> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = *state.dur_count.get(module_id)?;
         let counts = state.dur_buckets.get(module_id)?;
         let target = count as f64 * 0.99;

@@ -16,6 +16,7 @@ from click.testing import CliRunner
 
 from apcore_kit.cli.cli import build_module_command
 from apcore_kit.cli.exit_codes import EXIT_SCHEMA_VALIDATION_ERROR
+from apcore import AllowAllAuthorizer, NoopAuditSink
 
 _FIXTURE = json.loads(
     (shared_fixtures("cli") / "structured_flags.json").read_text(encoding="utf-8")
@@ -41,7 +42,7 @@ def _command(schema: dict[str, Any]) -> tuple[click.Command, _CaptureModule]:
     registry.register("test.structured_flags", module)
     descriptor = registry.get_definition("test.structured_flags")
     assert descriptor is not None
-    return build_module_command(descriptor, Executor(registry)), module
+    return build_module_command(descriptor, Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())), module
 
 
 @pytest.mark.parametrize("case", _FIXTURE["test_cases"], ids=lambda case: case["id"])
@@ -139,7 +140,7 @@ def test_generated_and_generic_stdin_limit_precedence(monkeypatch: pytest.Monkey
     registry.register("test.structured_flags", module)
     descriptor = registry.get_definition("test.structured_flags")
     assert descriptor is not None
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     command = build_module_command(descriptor, executor)
     group = click.Group()
     register_exec_command(group, registry, executor)

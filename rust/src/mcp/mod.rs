@@ -143,7 +143,6 @@ pub const META_TOOL_NAMES: [&str; 5] = [
 
 // ---- Re-exports: approval store & bridge ------------------------------------
 pub use crate::mcp::adapters::GovernedStorageBackedApprovalHandler;
-pub use crate::mcp::adapters::StorageBackedApprovalHandler;
 pub use crate::mcp::approval_store::{
     ApprovalRecord, ApprovalStatus, ApprovalStore, InMemoryApprovalStore,
 };

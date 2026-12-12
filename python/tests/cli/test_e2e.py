@@ -17,6 +17,8 @@ from apcore_kit.cli.cli import LazyModuleGroup, build_module_command, set_audit_
 from apcore_kit.cli.discovery import register_discovery_commands
 
 from .shell_test_utils import register_shell_commands
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 # ---------------------------------------------------------------------------
 # Real apcore module definitions
@@ -71,7 +73,7 @@ def real_registry():
 @pytest.fixture
 def real_executor(real_registry):
     """Create a real apcore Executor."""
-    return Executor(real_registry)
+    return Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
 
 
 @pytest.fixture
@@ -312,9 +314,7 @@ class TestRealApprovalGate:
         result = runner.invoke(real_cli, ["admin.dangerous", "--target", "my-data"])
         # CliRunner is non-TTY, no --yes → exit 46
         assert result.exit_code == 46
-        assert "requires approval" in result.output.lower() or "requires approval" in (
-            result.stderr if hasattr(result, "stderr") else ""
-        )
+        assert json.loads(result.output)["code"] == "APPROVAL_DENIED"
 
     def test_yes_does_not_replace_a_core_approval_handler(self, real_cli):
         runner = CliRunner()
@@ -345,7 +345,7 @@ class TestRealSchemaFlags:
 
     def test_math_add_has_a_and_b_flags(self, real_cli, real_registry):
         module_def = real_registry.get_definition("math.add")
-        executor = Executor(real_registry)
+        executor = Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
         cmd = build_module_command(module_def, executor)
 
         param_names = [p.name for p in cmd.params]
@@ -354,7 +354,7 @@ class TestRealSchemaFlags:
 
     def test_text_upper_has_text_flag(self, real_cli, real_registry):
         module_def = real_registry.get_definition("text.upper")
-        executor = Executor(real_registry)
+        executor = Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
         cmd = build_module_command(module_def, executor)
 
         param_names = [p.name for p in cmd.params]

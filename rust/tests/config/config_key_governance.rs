@@ -657,7 +657,16 @@ fn every_case_in_the_fixture_is_named_by_this_driver() {
 fn config_get_empty_key_is_not_an_error() {
     let config = Config::from_value(serde_json::json!({"executor": {"max_call_depth": 7}}));
     assert_eq!(config.get(""), config.get("executor.absent_key"));
-    assert_eq!(config.get_declared(""), config.get_declared("executor.absent_key"));
-    assert_eq!(config.get("executor.max_call_depth"), Some(&serde_json::json!(7)));
-    assert_eq!(config.get_declared("executor.max_call_depth"), Some(&serde_json::json!(7)));
+    assert_eq!(
+        config.get_declared(""),
+        config.get_declared("executor.absent_key")
+    );
+    assert_eq!(
+        config.get("executor.max_call_depth"),
+        Some(&serde_json::json!(7))
+    );
+    assert_eq!(
+        config.get_declared("executor.max_call_depth"),
+        Some(&serde_json::json!(7))
+    );
 }

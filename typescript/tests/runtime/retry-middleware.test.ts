@@ -1,17 +1,38 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Type } from '@sinclair/typebox';
-import { RetryMiddleware } from 'apcore-kit/runtime';
-import { Middleware, RetrySignal } from 'apcore-js';
-import { ModuleError, ModuleTimeoutError } from 'apcore-js';
-import { Context } from 'apcore-js';
-import { CancelToken, ExecutionCancelledError } from 'apcore-js';
-import { ExecutorSettings } from 'apcore-js';
-import { Executor } from 'apcore-js';
-import { Registry } from 'apcore-js';
-import { FunctionModule } from 'apcore-js';
-import { buildStandardStrategy } from 'apcore-js';
-import { MiddlewareManager } from 'apcore-js';
-import type { StepResult } from 'apcore-js';
+import { AsyncTaskManager, RetryMiddleware, TaskRetryConfig, TaskStatus } from 'apcore-kit/runtime';
+import {
+  AllowAllAuthorizer,
+  CallbackAuthorizer,
+  CancelToken,
+  Context,
+  ExecutionCancelledError,
+  Executor,
+  FunctionModule,
+  InMemoryAuditSink,
+  Middleware,
+  ModuleError,
+  ModuleTimeoutError,
+  Registry,
+  RetrySignal,
+  type AuditRecord,
+} from 'apcore-js';
+
+const moduleId = 'test.module';
+
+async function makeExecutor(
+  execute: (inputs: Record<string, unknown>, context: Context) => Record<string, unknown> | Promise<Record<string, unknown>>,
+  options: Omit<ConstructorParameters<typeof Executor>[0], 'registry'> = {},
+): Promise<Executor> {
+  const registry = new Registry();
+  await registry.register(moduleId, new FunctionModule({
+    moduleId, description: 'Retry boundary test module',
+    inputSchema: Type.Object({ x: Type.Number() }),
+    outputSchema: Type.Object({ x: Type.Number() }),
+    execute,
+  }));
+  return new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(), ...options });
+}
 
 describe('RetryMiddleware', () => {
   const makeContext = () => new Context('trace-1', null, ['test.module'], null, null, null, {});
@@ -99,237 +120,174 @@ describe('RetryMiddleware', () => {
     }
   });
 
-  it('drives a real end-to-end retry: flaky module recovers after N attempts', async () => {
-    let invocations = 0;
-    const flaky = new FunctionModule({
-      execute: () => {
-        invocations += 1;
-        if (invocations < 3) {
-          throw new ModuleTimeoutError('flaky', 5000); // retryable
-        }
-        return { x: invocations };
-      },
-      moduleId: 'flaky',
-      inputSchema: Type.Object({ x: Type.Number() }),
-      outputSchema: Type.Object({ x: Type.Number() }),
-      description: 'Flaky module',
-    });
-    const registry = new Registry();
-    registry.register('flaky', flaky);
-    const executor = new Executor({
-      registry,
-      middlewares: [new RetryMiddleware({ baseDelayMs: 1, jitter: false, maxRetries: 5 })],
-    });
+});
 
-    const out = await executor.call('flaky', { x: 42 });
-    // Failed twice, succeeded on the 3rd attempt.
-    expect(invocations).toBe(3);
-    expect(out).toEqual({ x: 3 });
-  });
-
-  it('does NOT retry a non-retryable error: module runs once and error propagates', async () => {
-    let invocations = 0;
-    const broken = new FunctionModule({
-      execute: () => {
-        invocations += 1;
-        // retryable=false
-        throw new ModuleError('BROKEN', 'permanent failure', {}, undefined, undefined, false);
-      },
-      moduleId: 'broken',
-      inputSchema: Type.Object({ x: Type.Number() }),
-      outputSchema: Type.Object({ x: Type.Number() }),
-      description: 'Permanently broken module',
-    });
-    const registry = new Registry();
-    registry.register('broken', broken);
-    const executor = new Executor({
-      registry,
-      middlewares: [new RetryMiddleware({ baseDelayMs: 1, jitter: false })],
-    });
-
-    await expect(executor.call('broken', { x: 42 })).rejects.toThrow(ModuleError);
-    expect(invocations).toBe(1);
-  });
-
-  it('exhausts retries and propagates when the module never recovers', async () => {
-    let invocations = 0;
-    const flaky = new FunctionModule({
-      execute: () => {
-        invocations += 1;
-        throw new ModuleTimeoutError('flaky', 5000); // always retryable
-      },
-      moduleId: 'flaky',
-      inputSchema: Type.Object({ x: Type.Number() }),
-      outputSchema: Type.Object({ x: Type.Number() }),
-      description: 'Flaky module',
-    });
-    const registry = new Registry();
-    registry.register('flaky', flaky);
-    const executor = new Executor({
-      registry,
-      middlewares: [new RetryMiddleware({ baseDelayMs: 1, jitter: false, maxRetries: 2 })],
-    });
-
-    await expect(executor.call('flaky', { x: 42 })).rejects.toThrow(ModuleTimeoutError);
-    // Initial attempt + 2 retries = 3 invocations.
-    expect(invocations).toBe(3);
-  });
-
-  it('clears the retry counter after a successful end-to-end recovery', async () => {
-    let invocations = 0;
-    const flaky = new FunctionModule({
-      execute: () => {
-        invocations += 1;
-        if (invocations < 2) throw new ModuleTimeoutError('flaky', 5000);
-        return { x: 1 };
-      },
-      moduleId: 'flaky',
-      inputSchema: Type.Object({ x: Type.Number() }),
-      outputSchema: Type.Object({ x: Type.Number() }),
-      description: 'Flaky module',
-    });
-    const registry = new Registry();
-    registry.register('flaky', flaky);
-    const ctx = new Context('trace-2', null, ['flaky'], null, null, null, {});
-    const executor = new Executor({
-      registry,
-      middlewares: [new RetryMiddleware({ baseDelayMs: 1, jitter: false })],
-    });
-
-    await executor.call('flaky', { x: 42 }, ctx);
-    expect(ctx.data['_apcore.mw.retry.count.flaky']).toBeUndefined();
-  });
-
-  it('A-D-011: a retryable error thrown in before() retries exactly maxRetries times', async () => {
-    // A middleware whose before() throws a retryable error. on_error must fire
-    // exactly ONCE per attempt (the executor is the sole on_error site). The
-    // before-step must NOT also run on_error, otherwise the RetryMiddleware
-    // counter double-increments and the retry budget is halved.
-    let beforeCalls = 0;
-
-    // Lower priority than RetryMiddleware (default 100) so RetryMiddleware's
-    // before() runs first and lands in executedMiddlewares, making its
-    // onError eligible when this middleware's before() throws.
-    class ThrowingBeforeMiddleware extends Middleware {
-      constructor() {
-        super(50);
-      }
-      override before(): Record<string, unknown> {
-        beforeCalls += 1;
-        throw new ModuleTimeoutError('target', 5000); // retryable
-      }
-    }
-
-    const target = new FunctionModule({
-      execute: () => ({ ok: true }),
-      moduleId: 'target',
-      inputSchema: Type.Object({}),
-      outputSchema: Type.Object({ ok: Type.Boolean() }),
-      description: 'Never reached — before() always throws',
-    });
-    const registry = new Registry();
-    registry.register('target', target);
-    // Raise the per-module repeat limit so the 4 pipeline attempts (each of
-    // which appends 'target' to the call chain) are not cut short by the
-    // call-chain frequency guard; that lets the original retryable error
-    // surface and isolates the retry-budget assertion below.
-    const settings = new ExecutorSettings({ maxModuleRepeat: 100 });
-    const executor = new Executor({
-      registry,
-      settings,
-      middlewares: [
-        new RetryMiddleware({ maxRetries: 3, baseDelayMs: 1, jitter: false }),
-        new ThrowingBeforeMiddleware(),
-      ],
-    });
-
-    await expect(executor.call('target', {})).rejects.toThrow(ModuleTimeoutError);
-    // Initial attempt + 3 retries = 4 pipeline attempts -> before() called 4x.
-    // (With the double-on_error bug, the counter advanced 2x/attempt and only
-    // ~2 attempts ran.)
-    expect(beforeCalls).toBe(4);
-  });
-
-  it('A-D-011: before()-failure recovery output is still produced by the executor', async () => {
-    // Removing the step-level on_error must not lose the recovery-output path:
-    // a middleware whose onError returns a plain object should short-circuit
-    // the call with that object as the result, even when the failure happened
-    // in another middleware's before().
-    class RecoveringMiddleware extends Middleware {
-      constructor() {
-        super(200); // runs first -> lands in executedMiddlewares
-      }
-      override onError(): Record<string, unknown> {
-        return { recovered: true };
-      }
-    }
-    class ThrowingBeforeMiddleware extends Middleware {
-      constructor() {
-        super(50);
-      }
-      override before(): Record<string, unknown> {
-        throw new ModuleError('BOOM', 'before exploded', {}, undefined, undefined, false);
-      }
-    }
-
-    const target = new FunctionModule({
-      execute: () => ({ ok: true }),
-      moduleId: 'target',
-      inputSchema: Type.Object({}),
-      outputSchema: Type.Object({ ok: Type.Boolean() }),
-      description: 'Never reached — before() throws',
-    });
-    const registry = new Registry();
-    registry.register('target', target);
-    const executor = new Executor({
-      registry,
-      middlewares: [new RecoveringMiddleware(), new ThrowingBeforeMiddleware()],
-    });
-
-    const out = await executor.call('target', {});
-    expect(out).toEqual({ recovered: true });
-  });
-
-  it('retries a real pipeline step timeout after module middleware has entered', async () => {
-    const observed: Error[] = [];
+describe('Governed resilience boundaries', () => {
+  it.each([true, false])('dispatches once when an executed error has retryable=%s', async (retryable) => {
+    const error = new ModuleError('TEST_FAILURE', 'module failed', {}, undefined, undefined, retryable);
+    const execute = vi.fn(() => { throw error; });
+    const auditSink = new InMemoryAuditSink();
+    const observations: Array<{
+      error: Error; executionState: string | undefined; retry: RetrySignal | null;
+    }> = [];
     class RecordingRetry extends RetryMiddleware {
-      override async onError(
-        moduleId: string, inputs: Record<string, unknown>, error: Error, context: Context,
-      ): Promise<RetrySignal | null> {
-        observed.push(error);
-        return super.onError(moduleId, inputs, error, context);
+      override async onError(id: string, inputs: Record<string, unknown>, failure: Error, context: Context) {
+        const executionState = auditSink.records.at(-1)?.executionState;
+        const retry = await super.onError(id, inputs, failure, context);
+        observations.push({ error: failure, executionState, retry });
+        return retry;
       }
     }
-    const retry = new RecordingRetry({ maxRetries: 1, baseDelayMs: 1, jitter: false });
-    const manager = new MiddlewareManager();
-    manager.add(retry);
-    const registry = new Registry();
-    let moduleCalls = 0;
-    registry.register('test.module', new FunctionModule({
-      moduleId: 'test.module', description: 'Step timeout retry target',
-      inputSchema: Type.Object({}), outputSchema: Type.Object({ ok: Type.Boolean() }),
-      execute: () => { moduleCalls += 1; return { ok: true }; },
-    }));
-    const settings = new ExecutorSettings({ maxModuleRepeat: 100 });
-    const strategy = buildStandardStrategy({
-      registry, settings, acl: null, approvalHandler: null, middlewareManager: manager,
+    const executor = await makeExecutor(execute, {
+      auditSink,
+      middlewares: [new RecordingRetry({ baseDelayMs: 0, jitter: false, maxRetries: 5 })],
     });
-    let stepCalls = 0;
-    strategy.insertAfter('middleware_before', {
-      name: 'timed_step', description: 'Times out once before succeeding',
-      removable: true, replaceable: true, timeoutMs: 5,
-      execute: async (): Promise<StepResult> => {
-        stepCalls += 1;
-        if (stepCalls === 1) return new Promise<StepResult>(() => {});
-        return { action: 'continue' };
-      },
+    const context = Context.create();
+    await expect(executor.call(moduleId, { x: 42 }, context)).rejects.toMatchObject({ code: 'TEST_FAILURE', retryable });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(observations).toEqual([{ error, executionState: 'executed', retry: null }]);
+    expect(context.data[`_apcore.mw.retry.count.${moduleId}`]).toBeUndefined();
+    expect(auditSink.records).toEqual([
+      expect.objectContaining({ phase: 'intent' }),
+      expect.objectContaining({ phase: 'outcome', executionState: 'executed', errorCode: 'TEST_FAILURE' }),
+    ]);
+  });
+
+  it('clears the retry counter after a later successful invocation', async () => {
+    const retry = new RetryMiddleware({ baseDelayMs: 0, jitter: false });
+    const context = Context.create();
+    const retryKey = `_apcore.mw.retry.count.${moduleId}`;
+    const failure = new ModuleError('TEST_PRE_ADMISSION_FAILURE', 'first admission failed', {
+      execution_state: 'not_executed',
+    }, undefined, undefined, true);
+    expect(await retry.onError(moduleId, { x: 42 }, failure, context)).toBeInstanceOf(RetrySignal);
+    expect(context.data[retryKey]).toBe(1);
+
+    const executor = await makeExecutor((inputs) => inputs, { middlewares: [retry] });
+    await expect(executor.call(moduleId, { x: 42 }, context)).resolves.toEqual({ x: 42 });
+    expect(context.data[retryKey]).toBeUndefined();
+  });
+
+  it('uses normalization before dispatch and does not run before middleware', async () => {
+    const execute = vi.fn((inputs: Record<string, unknown>) => inputs);
+    const before = vi.fn(() => { throw new ModuleTimeoutError(moduleId, 5000); });
+    const onError = vi.fn(() => new RetrySignal({ x: 50 }));
+    const error = new ModuleError('TEST_NORMALIZER_FAILURE', 'normalizer failed');
+    const normalize = vi.fn(() => { throw error; });
+    class SetupMiddleware extends Middleware {
+      override before = before;
+      override onError = onError;
+    }
+    const executor = await makeExecutor(execute, {
+      normalizers: [normalize],
+      middlewares: [new SetupMiddleware()],
     });
-    const executor = new Executor({ registry, settings, strategy, middlewares: [retry] });
-    await expect(executor.call('test.module', {})).resolves.toEqual({ ok: true });
-    expect(stepCalls).toBe(2);
-    expect(moduleCalls).toBe(1);
-    expect(observed).toHaveLength(1);
-    expect(observed[0]).toBeInstanceOf(ModuleTimeoutError);
-    expect(observed[0]).toMatchObject({ code: 'MODULE_TIMEOUT', retryable: true });
+
+    await expect(executor.call(moduleId, { x: 42 })).rejects.toBe(error);
+    expect(normalize).toHaveBeenCalledOnce();
+    expect(before).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('preserves the audited failure when an observer returns recovery output', async () => {
+    const execute = vi.fn(() => { throw new ModuleError('TEST_FAILURE', 'module failed'); });
+    const auditSink = new InMemoryAuditSink();
+    const onError = vi.fn(() => ({ x: 0 }));
+    class RecoveryObserver extends Middleware {
+      override onError = onError;
+    }
+    const executor = await makeExecutor(execute, { auditSink, middlewares: [new RecoveryObserver()] });
+
+    await expect(executor.call(moduleId, { x: 42 })).rejects.toMatchObject({ code: 'TEST_FAILURE' });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledOnce();
+    expect(auditSink.records.at(-1)).toMatchObject({
+      phase: 'outcome', outcome: 'error', executionState: 'executed', errorCode: 'TEST_FAILURE',
+    });
+  });
+
+  it.each([
+    { rejectedAdmissions: 1, status: TaskStatus.COMPLETED, moduleDispatches: 1 },
+    { rejectedAdmissions: 3, status: TaskStatus.FAILED, moduleDispatches: 0 },
+  ])('starts fresh governed attempts after transient admission errors (terminal $status)', async ({
+    rejectedAdmissions, status, moduleDispatches,
+  }) => {
+    const execute = vi.fn((inputs: Record<string, unknown>) => inputs);
+    const auditSink = new InMemoryAuditSink();
+    const preAuthorize = vi.fn(() => {
+      if (preAuthorize.mock.calls.length <= rejectedAdmissions) throw new Error('transient authorization backend');
+    });
+    const authorizer = new CallbackAuthorizer((request) => {
+      if (request.phase === 'pre_execute') preAuthorize();
+      return { verdict: 'allow' };
+    });
+    const executor = await makeExecutor(execute, { auditSink, authorizer });
+    const manager = new AsyncTaskManager({ executor });
+    try {
+      const task = await manager.submit(moduleId, { x: 42 }, {
+        retry: new TaskRetryConfig({ maxRetries: 2, retryDelayMs: 0 }),
+      });
+      await vi.waitFor(async () => expect(await manager.getStatus(task)).toMatchObject({
+        status,
+        retryCount: Math.min(2, rejectedAdmissions),
+      }));
+      expect(execute).toHaveBeenCalledTimes(moduleDispatches);
+      const outcomes = auditSink.records.filter((record) => record.phase === 'outcome');
+      const failed = outcomes.filter((record) => record.errorCode === 'POLICY_EVALUATION_ERROR');
+      expect(failed).toHaveLength(rejectedAdmissions);
+      expect(failed.every((record) => record.executionState === 'not_executed')).toBe(true);
+      expect(new Set(outcomes.map((record) => record.attemptId)).size).toBe(outcomes.length);
+
+      const intents = auditSink.records.filter((record) => record.phase === 'intent');
+      expect(intents).toHaveLength(moduleDispatches);
+      if (status === TaskStatus.COMPLETED) {
+        expect(intents[0].attemptId).toBe(outcomes.at(-1)?.attemptId);
+        await expect(manager.getResult(task)).resolves.toEqual({ x: 42 });
+      }
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('waits for the first audit outcome before reauthorizing a retry', async () => {
+    let releaseAudit!: () => void;
+    const auditGate = new Promise<void>((resolve) => { releaseAudit = resolve; });
+    let reachedAudit!: () => void;
+    const auditStarted = new Promise<void>((resolve) => { reachedAudit = resolve; });
+    const auditSink = new class extends InMemoryAuditSink {
+      override async record(record: AuditRecord) {
+        if (record.phase === 'outcome' && record.errorCode === 'POLICY_EVALUATION_ERROR') {
+          reachedAudit();
+          await auditGate;
+        }
+        return super.record(record);
+      }
+    }();
+    const execute = vi.fn((inputs: Record<string, unknown>) => inputs);
+    const preAuthorize = vi.fn().mockImplementationOnce(() => { throw new Error('transient authorization backend'); });
+    const authorizer = new CallbackAuthorizer((request) => {
+      if (request.phase === 'pre_execute') preAuthorize();
+      return { verdict: 'allow' };
+    });
+    const executor = await makeExecutor(execute, { auditSink, authorizer });
+    const manager = new AsyncTaskManager({ executor });
+    try {
+      const task = await manager.submit(moduleId, { x: 42 }, {
+        retry: new TaskRetryConfig({ maxRetries: 1, retryDelayMs: 0 }),
+      });
+      await auditStarted;
+      expect(preAuthorize).toHaveBeenCalledOnce();
+      expect(execute).not.toHaveBeenCalled();
+      releaseAudit();
+      await vi.waitFor(async () => expect(await manager.getStatus(task)).toMatchObject({
+        status: TaskStatus.COMPLETED, retryCount: 1,
+      }));
+      expect(preAuthorize).toHaveBeenCalledTimes(2);
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      releaseAudit();
+      await manager.shutdown();
+    }
   });
 });

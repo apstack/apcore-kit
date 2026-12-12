@@ -20,6 +20,8 @@ from apcore_kit.runtime.errors import TaskLimitExceededError
 
 from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
 from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -312,7 +314,7 @@ async def test_preview_meta_tool_returns_predicted_changes() -> None:
 
     registry = Registry()
     registry.register("demo.preview", _PreviewableModule())
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     mgr = AsyncTaskManager(executor)
     bridge = AsyncTaskBridge(mgr)
 

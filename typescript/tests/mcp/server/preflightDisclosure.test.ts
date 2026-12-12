@@ -1,32 +1,5 @@
-import { ACL as KitACL } from "../../../src/config/index.js";
-/**
- * `__apcore_module_preview` must not disclose module introspection to a caller
- * the ACL denied — apcore PROTOCOL_SPEC §12.8.5.1 (spec v1.13.0, apcore#96).
- *
- * `Module.preflight()` and `Module.preview()` are module-authored code, and what
- * they return names what the call would do: for a command-wrapping module the
- * resolved binary and its argv, for a writer the target of the side effect. This
- * bridge serialises `Executor.validate()`'s `PreflightResult` verbatim, so
- * whatever `validate()` puts in `checks` / `predictedChanges` reaches the MCP
- * caller. Before apcore-js 0.27.0 `validate()` gated those hooks on module
- * lookup alone — Step 3 — while the ACL check is Step 4, so a denied caller ran
- * module code and got back what it said.
- *
- * These tests drive a REAL `Executor` over a REAL `Registry` and a REAL `ACL`.
- * A mocked executor would assert nothing: the gate lives inside `validate()`.
- *
- * Two of the six cases are deliberately not denial cases. The allowed-caller
- * control exists because without it a bridge that never surfaced introspection
- * at all would pass every denial case for entirely the wrong reason; the
- * schema-failure case exists because the rule is about AUTHORIZATION, not
- * validity — a caller the ACL permits is entitled to the module's account of
- * what would happen even when its inputs are malformed, which is what it needs
- * in order to fix the call.
- *
- * Mirrors `conformance/fixtures/preflight_disclosure.json` in the apcore spec
- * repo, which pins the same four shapes on the SDKs themselves.
- */
-
+import { ACL as KitACL, ACLAuthorizer } from "../../../src/config/index.js";
+// Exercise the governed preview boundary through Kit's MCP adapter with a real registry and ACL.
 import { describe, expect, it } from "vitest";
 import {
   AsyncTaskBridge,
@@ -55,9 +28,6 @@ class SentinelModule {
   readonly hooksInvoked: string[] = [];
 
   readonly description = "Deletes a directory tree";
-  // Annotated so the `requires_approval` case below has something to report.
-  // Governance annotations are metadata the ACL never reads, which is exactly
-  // why they survive a denial — see that test.
   readonly annotations = {
     requiresApproval: true,
     destructive: true,
@@ -141,7 +111,7 @@ async function preview(options: {
     rules: [{ callers: ["*"], targets: [MODULE_ID], effect: options.effect }] as never,
     defaultEffect: options.effect === "deny" ? "allow" : "deny",
   });
-  const executor = new apcore.Executor({ registry, acl });
+  const executor = new apcore.Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new apcore.NoopAuditSink() });
   const context = apcore.Context.create(
     apcore.createIdentity("mcp.caller", "module"),
   );
@@ -202,12 +172,9 @@ describe("__apcore_module_preview disclosure gate (PROTOCOL_SPEC §12.8.5.1)", (
     expect(module.hooksInvoked).toEqual([]);
   });
 
-  it("still tells a denied caller that the acl check is the only failure", async () => {
+  it("withholds lookup and schema checks on denial", async () => {
     const { envelope } = await previewDenied();
-
-    // §12.8.5.1 withholds introspection, not the denial reason. Exactly one
-    // failure, because a second failed check could itself carry module detail.
-    expect(failedCheckNames(envelope)).toEqual(["acl"]);
+    expect(checkNames(envelope)).toEqual(["module_id", "acl"]);
   });
 
   it("CONTROL: an allowed caller still receives the full preview", async () => {
@@ -227,29 +194,12 @@ describe("__apcore_module_preview disclosure gate (PROTOCOL_SPEC §12.8.5.1)", (
     expect(JSON.stringify(envelope)).toContain(SENTINEL_BINARY);
   });
 
-  it("reports requires_approval=true to a denied caller (cross-SDK divergence)", async () => {
-    // Deliberate, and pinned because apcore-mcp-rust diverges here.
-    //
-    // §12.8.5.1 withholds MODULE-AUTHORED introspection — what `preflight()`
-    // and `preview()` computed. `requires_approval` is neither: apcore-js
-    // resolves it from the module's declared annotations (or the
-    // ExecutionPolicy) at a point before the disclosure gate, and the fixture
-    // `preflight_disclosure.json` deliberately asserts nothing about it.
-    //
-    // It is also not much of a disclosure: it says the module is
-    // approval-gated, not what the call would touch. Zeroing it would cost a
-    // denied caller the ability to distinguish "denied" from "denied AND would
-    // have needed approval anyway".
+  it("withholds approval metadata on denial", async () => {
     const { envelope } = await previewDenied();
-
-    expect(envelope.requires_approval).toBe(true);
-    // ...while still disclosing nothing the module computed.
-    expect(envelope.predicted_changes).toEqual([]);
+    expect(envelope.requires_approval).toBe(false);
   });
 
-  it("a schema failure alone does NOT withhold the preview", async () => {
-    // The gate is scoped to authorization. A permitted caller whose inputs are
-    // malformed still gets the module's account of what would happen.
+  it("reports schema failure without calling module-authored preview hooks", async () => {
     const { envelope, module } = await preview({
       effect: "allow",
       inputs: {},
@@ -257,8 +207,7 @@ describe("__apcore_module_preview disclosure gate (PROTOCOL_SPEC §12.8.5.1)", (
 
     expect(envelope.valid).toBe(false);
     expect(failedCheckNames(envelope)).toEqual(["schema"]);
-    expect(module.hooksInvoked).toEqual(["preflight", "preview"]);
-    expect(checkNames(envelope)).toContain("module_preview");
-    expect(envelope.predicted_changes).toHaveLength(1);
+    expect(module.hooksInvoked).toEqual([]);
+    expect(envelope.predicted_changes).toEqual([]);
   });
 });

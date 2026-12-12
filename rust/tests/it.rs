@@ -5,6 +5,22 @@
 //!
 //! Run one module with `cargo test --all-features --test it <module>`.
 
+#[cfg(any(
+    feature = "cli",
+    feature = "runtime",
+    feature = "config",
+    all(feature = "a2a", feature = "openapi")
+))]
+fn trusted_executor(
+    registry: impl Into<std::sync::Arc<apcore::Registry>>,
+    settings: apcore::ExecutorSettings,
+) -> apcore::Executor {
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+    apcore::Executor::in_memory_governed_with_settings(registry, governance, settings)
+}
+
 #[cfg(feature = "mcp")]
 #[path = "mcp/common/mod.rs"]
 mod mcp_common;
@@ -79,7 +95,6 @@ mod toolkit_binding_schema_ref_scope_conformance;
 #[cfg(feature = "toolkit")]
 #[path = "toolkit/binding_yaml_canonical_conformance.rs"]
 mod toolkit_binding_yaml_canonical_conformance;
-
 
 #[cfg(feature = "toolkit")]
 #[path = "toolkit/id_map_from_config_conformance.rs"]

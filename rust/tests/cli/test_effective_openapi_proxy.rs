@@ -132,7 +132,7 @@ async fn test_effective_openapi_parameters_are_validated_and_forwarded() {
         .write(&modules, &registry)
         .iter()
         .all(|result| result.verified));
-    let executor = Executor::new_default(registry);
+    let executor = crate::trusted_executor(registry, apcore::ExecutorSettings::default());
 
     let (line, body) = invoke(
         &executor,
@@ -198,7 +198,7 @@ async fn test_effective_array_query_uses_repeated_keys() {
             .write(&modules, &registry)
             .iter()
             .all(|result| result.verified));
-        let executor = Executor::new_default(registry);
+        let executor = crate::trusted_executor(registry, apcore::ExecutorSettings::default());
         let (line, _) = invoke(
             &executor,
             &listener,
@@ -251,7 +251,7 @@ async fn test_effective_required_body_sends_empty_json_for_omitted_optional_fiel
             .write(&modules, &registry)
             .iter()
             .all(|result| result.verified));
-        let executor = Executor::new_default(registry);
+        let executor = crate::trusted_executor(registry, apcore::ExecutorSettings::default());
         let (line, body) = invoke(&executor, &listener, "create_item", json!({})).await;
         assert_eq!(line, "POST /items HTTP/1.1\r\n");
         assert_eq!(body, expected_body);

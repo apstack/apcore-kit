@@ -15,6 +15,9 @@ from mcp import ClientSession
 from apcore_kit.mcp import APCoreMCP
 from apcore_kit.mcp.server.router import ExecutionRouter
 from apcore_kit.mcp.server.transport import TransportManager
+from apcore_kit.config.authorizer import ACLAuthorizer
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 _MODULE = "fixture.versioned"
 
@@ -179,10 +182,10 @@ async def test_denied_preview_does_not_disclose_which_versions_are_registered() 
     registry.register(_MODULE, Report("count", 2), version="2.0.0")
     executor = Executor(
         registry=registry,
-        acl=ACL(
+        authorizer=ACLAuthorizer(ACL(
             [ACLRule(callers=["*"], targets=[_MODULE], effect="deny")],
             default_effect="allow",
-        ),
+        )), audit_sink=NoopAuditSink(),
     )
 
     async with connected_client(executor) as session:
@@ -242,7 +245,7 @@ async def test_direct_router_keeps_version_hint_without_a_published_contract() -
     registry.register(_MODULE, older, version="1.0.0")
     registry.register(_MODULE, current, version="2.0.0")
 
-    router = ExecutionRouter(Executor(registry))
+    router = ExecutionRouter(Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink()))
     output, is_error, _ = await router.handle_call(_MODULE, {}, extra={"version_hint": "^1.0"})
 
     assert not is_error

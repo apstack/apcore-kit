@@ -1,31 +1,4 @@
-"""``__apcore_module_preview`` must not disclose module introspection to a denied caller.
-
-apcore PROTOCOL_SPEC §12.8.5.1 (spec v1.13.0, apcore#96). ``Module.preflight()``
-and ``Module.preview()`` are module-authored code, and what they return names
-what the call would do: for a command-wrapping module the resolved binary and
-its argv, for a writer the target of the side effect. This bridge serialises
-``Executor.validate()``'s ``PreflightResult`` verbatim through
-``_preflight_to_dict``, so whatever ``validate()`` puts in ``checks`` /
-``predicted_changes`` reaches the MCP caller. Before apcore 0.27.0 ``validate()``
-gated those hooks on module lookup alone -- pipeline Step 3 -- while the ACL
-check is Step 4, so a denied caller ran module code and got back what it said.
-
-These tests drive a REAL ``Executor`` over a REAL ``Registry`` and a REAL
-``ACL``. A mocked executor would assert nothing: the gate lives inside
-``validate()``.
-
-Three of the eight cases are deliberately not denial cases. The allowed-caller
-control exists because without it a bridge that never surfaced introspection at
-all would pass every denial case for entirely the wrong reason; the
-schema-failure case exists because the rule is about AUTHORIZATION, not
-validity -- a caller the ACL permits is entitled to the module's account of what
-would happen even when its inputs are malformed, which is what it needs in order
-to fix the call.
-
-Mirrors ``conformance/fixtures/preflight_disclosure.json`` in the apcore spec
-repo, which pins the same four shapes on the SDKs themselves, and
-``tests/server/preflightDisclosure.test.ts`` in apcore-mcp-typescript.
-"""
+"""Governed MCP preview discloses module introspection after authorization and validation."""
 
 from __future__ import annotations
 
@@ -42,6 +15,8 @@ from apcore.module import Module, ModuleAnnotations
 from apcore_kit.toolkit import SchemaLoader
 
 from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
+from apcore_kit.config.authorizer import ACLAuthorizer
+from apcore.audit import NoopAuditSink
 
 # Sentinels chosen so that a plain substring search over the serialised envelope
 # is a sufficient leak assertion: neither string can arise from any value the
@@ -75,9 +50,6 @@ class _SentinelModule(Module):
     input_schema = _INPUT_SCHEMA
     output_schema = _OUTPUT_SCHEMA
     description = "Deletes a directory tree"
-    # Annotated so the ``requires_approval`` case below has something to
-    # report. Governance annotations are metadata the ACL never reads, which is
-    # exactly why they survive a denial -- see that test.
     annotations = ModuleAnnotations(requires_approval=True, destructive=True)
 
     def __init__(self) -> None:
@@ -120,7 +92,7 @@ async def _preview(effect: str, inputs: dict[str, Any]) -> tuple[dict[str, Any],
         rules=[ACLRule(callers=["*"], targets=[MODULE_ID], effect=effect)],
         default_effect="allow" if effect == "deny" else "deny",
     )
-    executor = Executor(registry, acl=acl)
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
     bridge = AsyncTaskBridge(AsyncTaskManager(executor))
 
     content, is_error, _ = await bridge.handle_meta_tool(
@@ -191,24 +163,10 @@ async def test_preview_still_reports_acl_as_the_only_failure_when_denied() -> No
 
 
 @pytest.mark.asyncio
-async def test_preview_reports_requires_approval_when_acl_denies() -> None:
-    """Deliberate, and pinned because apcore-mcp-rust diverges here.
-
-    §12.8.5.1 withholds MODULE-AUTHORED introspection -- what ``preflight()``
-    and ``preview()`` computed. ``requires_approval`` is neither: apcore
-    resolves it from the module's declared annotations (or the
-    ``ExecutionPolicy``) at a point before the disclosure gate, and the fixture
-    ``preflight_disclosure.json`` deliberately asserts nothing about it.
-
-    It is also not much of a disclosure: it says the module is approval-gated,
-    not what the call would touch. Zeroing it would cost a denied caller the
-    ability to distinguish "denied" from "denied AND would have needed approval
-    anyway".
-    """
+async def test_preview_withholds_approval_metadata_when_acl_denies() -> None:
     envelope, _ = await _preview_denied()
 
-    assert envelope["requires_approval"] is True
-    # ...while still disclosing nothing the module computed.
+    assert envelope["requires_approval"] is False
     assert envelope["predicted_changes"] == []
 
 
@@ -227,12 +185,11 @@ async def test_preview_control_allowed_caller_receives_the_full_preview() -> Non
 
 
 @pytest.mark.asyncio
-async def test_preview_schema_failure_alone_does_not_withhold_the_preview() -> None:
-    """The gate is scoped to authorization, not validity."""
+async def test_preview_does_not_run_module_introspection_after_schema_failure() -> None:
     envelope, module = await _preview("allow", {})
 
     assert envelope["valid"] is False
     assert _failed_check_names(envelope) == ["schema"]
-    assert module.hooks_invoked == ["preflight", "preview"]
-    assert "module_preview" in _check_names(envelope)
-    assert len(envelope["predicted_changes"]) == 1
+    assert module.hooks_invoked == []
+    assert "module_preview" not in _check_names(envelope)
+    assert envelope["predicted_changes"] == []

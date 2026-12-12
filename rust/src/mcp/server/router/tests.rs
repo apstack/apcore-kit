@@ -2502,7 +2502,12 @@ async fn handle_call_inherits_traceparent_trace_id() {
 
 fn make_apcore_executor() -> Arc<apcore::executor::Executor> {
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    Arc::new(apcore::executor::Executor::new_default(registry))
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    Arc::new(apcore::executor::Executor::in_memory_governed(
+        registry, governance,
+    ))
 }
 
 /// Build an executor with a single async-hinted module pre-registered.
@@ -2558,7 +2563,12 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
         .register(module_id, Box::new(AsyncDummyModule), descriptor)
         .expect("register async module");
 
-    Arc::new(apcore::executor::Executor::new_default(registry))
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    Arc::new(apcore::executor::Executor::in_memory_governed(
+        registry, governance,
+    ))
 }
 
 /// Build an executor whose single async-hinted module echoes the context
@@ -2613,7 +2623,12 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
     registry
         .register(module_id, Box::new(IdentityEchoModule), descriptor)
         .expect("register async module");
-    Arc::new(apcore::executor::Executor::new_default(registry))
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    Arc::new(apcore::executor::Executor::in_memory_governed(
+        registry, governance,
+    ))
 }
 
 /// [A-D-FA-7] The async-bridge branch of `handle_call` resolved identity

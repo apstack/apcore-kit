@@ -567,7 +567,11 @@ async fn handle_exec(
         .get_one::<String>("module_id")
         .expect("module_id is required");
     apcore_kit::cli::cli::dispatch_module_with_policy(
-        module_id, sub_m, registry_provider, apcore_executor, acl,
+        module_id,
+        sub_m,
+        registry_provider,
+        apcore_executor,
+        acl,
     )
     .await;
 }
@@ -821,7 +825,10 @@ async fn main() {
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let audit_logger = (!audit_disabled).then(|| apcore_kit::cli::AuditLogger::new(None));
     let acl = load_dispatch_acl(&raw_args, audit_logger.clone()).map(|(rules, source)| {
-        (std::sync::Arc::new(apcore_kit::config::ACLAuthorizer::new(rules)), source)
+        (
+            std::sync::Arc::new(apcore_kit::config::ACLAuthorizer::new(rules)),
+            source,
+        )
     });
     let acl_source = acl.as_ref().and_then(|(_, source)| source.as_deref());
     let acl_policy = acl.as_ref().map(|(authorizer, _)| authorizer.acl());

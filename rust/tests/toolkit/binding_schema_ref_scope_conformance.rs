@@ -113,6 +113,9 @@ fn reference_cannot_escape_through_a_symbolic_link() {
         &registry,
     )
     .expect_err("a linked target outside the authorized roots must be rejected");
-    assert_eq!(error.code, apcore::ErrorCode::official("BINDING_FILE_INVALID"));
+    assert_eq!(
+        error.code,
+        apcore::ErrorCode::official("BINDING_FILE_INVALID")
+    );
     assert!(!registry.has("probe"));
 }

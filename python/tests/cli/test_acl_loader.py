@@ -1,7 +1,7 @@
 """FE-14 ACL root resolution, loading and factory wiring.
 
 Covers the T-ACL-* matrix rows that live below the command layer:
-T-ACL-01..08 (resolution + load faults), T-ACL-25 (strategy bypass warning),
+T-ACL-01..08 (resolution + load faults), rejection of strategy overrides,
 T-ACL-26/27/27a/27b/27c (§4.8 audit wiring), T-ACL-28/29 (embedded-host
 attachment rules) and the identity-flag plumbing behind T-ACL-14/15.
 """
@@ -30,7 +30,6 @@ from apcore_kit.cli.acl_loader import (
     make_acl_audit_logger,
     resolve_acl_root,
     resolve_audit_settings,
-    set_cli_acl,
     set_cli_identity,
 )
 from apcore_kit.cli.cli import set_audit_logger
@@ -477,36 +476,28 @@ class TestFactoryWiring:
 
 
 # ---------------------------------------------------------------------------
-# Strategy bypass warning (§6.2)
+# Fixed governed assembly
 # ---------------------------------------------------------------------------
 
 
-class TestStrategyBypassWarning:
-    @pytest.mark.parametrize("strategy", ["internal", "testing", "minimal"])
-    def test_warns_for_acl_dropping_strategies(self, strategy, capsys):
-        """T-ACL-25: the warning names the *configured* ACL."""
-        from apcore_kit.cli.strategy import warn_if_acl_bypassed
+class TestStrategyExit:
+    @pytest.mark.parametrize("strategy", ["internal", "testing", "minimal", "standard", "performance"])
+    def test_rejects_strategy_override_before_dispatch(self, strategy):
+        from apcore import Registry, module
 
-        set_cli_acl(object())
-        warn_if_acl_bypassed(strategy)
-        err = capsys.readouterr().err
-        assert f"'{strategy}' strategy" in err
-        assert "configured ACL is not enforced" in err
+        calls = []
+        registry = Registry()
 
-    @pytest.mark.parametrize("strategy", ["standard", "performance", None, ""])
-    def test_silent_for_acl_preserving_strategies(self, strategy, capsys):
-        from apcore_kit.cli.strategy import warn_if_acl_bypassed
+        @module(id="demo.read", registry=registry)
+        def read() -> dict:
+            calls.append("read")
+            return {"ok": True}
 
-        set_cli_acl(object())
-        warn_if_acl_bypassed(strategy)
-        assert capsys.readouterr().err == ""
-
-    def test_silent_when_no_acl_attached(self, capsys):
-        from apcore_kit.cli.strategy import warn_if_acl_bypassed
-
-        set_cli_acl(None)
-        warn_if_acl_bypassed("testing")
-        assert capsys.readouterr().err == ""
+        cli = create_cli(registry=registry, apcli=True)
+        result = CliRunner().invoke(cli, ["apcli", "exec", "demo.read", "--strategy", strategy])
+        assert result.exit_code == 2, result.output
+        assert "No such option '--strategy'" in result.output
+        assert calls == []
 
 
 # ---------------------------------------------------------------------------

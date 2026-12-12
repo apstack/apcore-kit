@@ -1,4 +1,5 @@
-import { ACL as KitACL } from "../../src/config/index.js";
+import { createApprovalResult } from "apcore-js";
+import { ACL as KitACL, ACLAuthorizer } from "../../src/config/index.js";
 import { Config } from '../../src/config/index.js';
 import { registerSysModules } from '../../src/ops/index.js';
 /**
@@ -67,14 +68,13 @@ class DeleteModule {
 class RecordingApprovalHandler {
   readonly requests: Array<{ moduleId: string }> = [];
 
-  async requestApproval(request: { moduleId: string }): Promise<unknown> {
+  async requestApproval(request: { moduleId: string }) {
     this.requests.push({ moduleId: request.moduleId });
-    return { status: "approved", approvedBy: "test", approvalId: "test-approval" };
+    return createApprovalResult({ status: "approved", approvedBy: "test" });
   }
 
-  async checkApproval(approvalId: string): Promise<unknown> {
-    return { status: "approved", approvedBy: "test", approvalId };
-  }
+  async verifyApproval() { return { valid: false, status: "rejected" as const }; }
+  async consumeApproval() { return { consumed: false, status: "rejected" as const }; }
 }
 
 /** A real executor whose only approval source is an argument-scoped ACL rule. */
@@ -107,8 +107,9 @@ async function buildExecutor(alias?: string) {
     // Isolate the caller-specific ACL requirement from destructive defaults.
     policy: new apcore.ExecutionPolicy([], { gateDestructive: false }),
     registry,
-    acl,
-    approvalHandler: handler as never,
+    authorizer: new ACLAuthorizer(acl),
+    auditSink: new apcore.NoopAuditSink(),
+    governedApprovalHandler: handler,
   });
 
   return { executor, handler, registry };
@@ -228,23 +229,14 @@ describe("ACL enforcement on apcore:// management resource reads", () => {
   }
 
   async function systemServer(effect: "allow" | "deny") {
-    const apcore = (await import("apcore-js")) as unknown as {
-      Registry: new () => unknown;
-      Executor: new (opts: { registry: unknown }) => unknown;
-      Config: new (data?: Record<string, unknown>) => unknown;
-      ACL: new (rules: unknown[], defaultEffect: string) => unknown;
-      registerSysModules: (r: unknown, e: unknown, c: unknown, m: unknown) => void;
-    };
-
+    const apcore = await import("apcore-js");
     const registry = new apcore.Registry();
-    const executor = new apcore.Executor({ registry }) as {
-      setAcl?: (acl: unknown) => void;
-    };
+    const acl = new KitACL({ rules: [{ callers: ["*"], targets: ["system.*"], effect }], defaultEffect: "deny" });
+    const executor = new apcore.Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new apcore.NoopAuditSink() });
     const config = new Config({
       sys_modules: { enabled: true, events: { enabled: true } },
     });
     await registerSysModules(registry, { config });
-    executor.setAcl?.(new KitACL({ rules: [{ callers: ["*"], targets: ["system.*"], effect }] as never, defaultEffect: "deny" }));
 
     const factory = new MCPServerFactory();
     const { server, handlers } = mockServer();

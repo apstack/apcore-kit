@@ -65,7 +65,9 @@ impl std::fmt::Debug for ManagedReloaderOpsAdapter {
 #[async_trait]
 impl OpsReloadHandler for ManagedReloaderOpsAdapter {
     async fn reload(&self, module_id: &str, timeout_ms: Option<i64>) -> Result<(), String> {
-        self.reload_with_version(module_id, timeout_ms).await.map(|_| ())
+        self.reload_with_version(module_id, timeout_ms)
+            .await
+            .map(|_| ())
     }
 
     async fn reload_with_version(
@@ -300,7 +302,10 @@ impl AppBuilder {
         register_builtin_middleware_factories(&mut middleware_registry);
         let middleware = if let Some(chain) = self.middleware_config {
             middleware_registry.build_configured_chain(chain)?
-        } else if let Some(entries) = config.get("middleware").and_then(serde_json::Value::as_array) {
+        } else if let Some(entries) = config
+            .get("middleware")
+            .and_then(serde_json::Value::as_array)
+        {
             middleware_registry.build_chain(entries)?
         } else {
             Vec::new()
@@ -323,7 +328,8 @@ impl AppBuilder {
         }
         let authorizer = governed.authorizer.clone();
         let settings = compile_executor_settings(&config)?;
-        let executor = Executor::in_memory_governed_with_settings(Arc::clone(&registry), governed, settings);
+        let executor =
+            Executor::in_memory_governed_with_settings(Arc::clone(&registry), governed, settings);
         for middleware in middleware {
             executor.use_middleware_shared(middleware)?;
         }

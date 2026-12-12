@@ -30,7 +30,7 @@ import {
   InMemoryTaskStore,
   type TaskInfo,
 } from 'apcore-kit/runtime';
-import { Executor } from 'apcore-js';
+import { AllowAllAuthorizer, NoopAuditSink, Executor } from 'apcore-js';
 import { FunctionModule } from 'apcore-js';
 import { Registry } from 'apcore-js';
 import {
@@ -84,7 +84,7 @@ function createManager(
   opts: { maxConcurrent?: number; maxTasks?: number } = {},
 ): { manager: AsyncTaskManager; executor: Executor } {
   const registry = createRegistry();
-  const executor = new Executor({ registry });
+  const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
   const manager = new AsyncTaskManager({
     executor,
     maxConcurrent: opts.maxConcurrent ?? 10,
@@ -293,7 +293,7 @@ describe('AsyncTaskManager.getStatus', () => {
       }
     }
     const store = new TimerTaskStore();
-    const executor = new Executor({ registry: createRegistry() });
+    const executor = new Executor({ registry: createRegistry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     const manager = new AsyncTaskManager({ executor, store });
     await store.save({
       taskId: 'done',

@@ -158,7 +158,10 @@ fn assert_reports_side_prefixed_features() {
     let err = assert_openai_strict_compatible(&schema, "demo.mod", Some("input"), Some("b.yaml"))
         .expect_err("must reject");
 
-    assert_eq!(err.code, ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE"));
+    assert_eq!(
+        err.code,
+        ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE")
+    );
     assert_eq!(
         err.details.get("features_listed"),
         Some(&json!(["input:$.s.minLength"]))
@@ -226,7 +229,10 @@ fn strict_rejects_incompatible_handler_schema() {
         .register_into(&path, &Registry::new(), &handlers, false, None)
         .expect_err("uniqueItems must be rejected under auto_schema: strict");
 
-    assert_eq!(err.code, ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE"));
+    assert_eq!(
+        err.code,
+        ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE")
+    );
     let features = err.details.get("features_listed").unwrap();
     assert!(
         features.to_string().contains("input:$.tags.uniqueItems"),

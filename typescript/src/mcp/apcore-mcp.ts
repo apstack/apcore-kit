@@ -55,6 +55,8 @@ import type {
 
 /** Options for the APCoreMCP constructor. */
 export interface APCoreMCPOptions {
+  /** Authorization and audit providers used to assemble a registry backend. */
+  governance?: ServeOptions["governance"];
   /** MCP server name. Default: "apcore-mcp" */
   name?: string;
   /** MCP server version. Default: package version */
@@ -109,8 +111,6 @@ export interface APCoreMCPOptions {
    * `redactSensitive()` before formatting.
    */
   redactOutput?: boolean;
-  /** Execution strategy name passed to the Executor constructor (e.g. "standard", "internal"). */
-  strategy?: string;
   /**
    * When true, enable pipeline trace via callWithTrace(). Adds `_meta.trace`
    * to non-streaming tool responses. Default: false.
@@ -124,8 +124,7 @@ export interface APCoreMCPOptions {
    */
   middleware?: unknown[];
   /**
-   * Optional Kit ACL for a compatibility executor. When omitted, the
-   * compatibility executor uses `mcp.acl` from the Config Bus.
+   * Optional Kit ACL for a registry backend. Defaults to `mcp.acl` when set.
    * Configure the authorizer on a governed executor before supplying it.
    */
   acl?: unknown;
@@ -279,7 +278,6 @@ export class APCoreMCP {
       metricsCollector: this._options.metricsCollector,
       observability: this._options.observability,
       async: this._options.async,
-      strategy: this._options.strategy,
       redactOutput: this._options.redactOutput,
       outputFormat: this._options.outputFormat,
       trace: this._options.trace,
@@ -300,6 +298,7 @@ export class APCoreMCP {
       outputFormatter: this._options.outputFormatter,
       middleware: this._options.middleware,
       acl: this._options.acl,
+      governance: this._options.governance,
     };
   }
 
@@ -332,6 +331,7 @@ export class APCoreMCP {
    * @param options - Transport and lifecycle options.
    */
   async serve(options: APCoreMCPServeOptions = {}): Promise<void> {
+    if ("strategy" in this._options) throw new Error("MCP uses the fixed governed pipeline");
     const launch = async (): Promise<void> => {
       const backend = await this._resolveBackend();
       await serve(backend, this._buildServeOptions(options));
@@ -354,6 +354,7 @@ export class APCoreMCP {
    * @returns Object with `handler` and `close()`.
    */
   async asyncServe(options: APCoreMCPAsyncServeOptions = {}): Promise<AsyncServeApp> {
+    if ("strategy" in this._options) throw new Error("MCP uses the fixed governed pipeline");
     const backend = await this._resolveBackend();
 
     const asyncOpts: AsyncServeOptions = {
@@ -366,7 +367,6 @@ export class APCoreMCP {
       metricsCollector: this._options.metricsCollector,
       observability: this._options.observability,
       async: this._options.async,
-      strategy: this._options.strategy,
       redactOutput: this._options.redactOutput,
       outputFormat: this._options.outputFormat,
       trace: this._options.trace,
@@ -388,6 +388,7 @@ export class APCoreMCP {
       outputFormatter: this._options.outputFormatter,
       middleware: this._options.middleware,
       acl: this._options.acl,
+      governance: this._options.governance,
     };
 
     return asyncServe(backend, asyncOpts);

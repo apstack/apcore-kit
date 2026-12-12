@@ -5,7 +5,7 @@
  * alongside asyncBridge.
  */
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { isPublicApprovalId, supportsScopedCore } from "../adapters/approval.js";
+import { isPublicApprovalId } from "../adapters/approval.js";
 import type { ApprovalPrincipal } from "../approval-store.js";
 
 export const APPROVAL_META_TOOL_NAMES = ["__apcore_approval_check"] as const;
@@ -15,14 +15,13 @@ export type ApprovalMetaToolName = (typeof APPROVAL_META_TOOL_NAMES)[number];
 export class ApprovalBridge {
   constructor(private readonly handler: {
     readonly supportsAuthorityScope?: boolean;
-    checkApproval?(approvalId: string): Promise<{ status: string }>;
     checkApprovalForPrincipal?(
       approvalId: string, principal: ApprovalPrincipal | null,
     ): Promise<{ status: string }>;
   }, readonly replyProvider?: object) {}
 
   get available(): boolean {
-    return supportsScopedCore() && typeof this.handler.checkApprovalForPrincipal === "function";
+    return typeof this.handler.checkApprovalForPrincipal === "function";
   }
 
   static isMetaTool(name: string): name is ApprovalMetaToolName {

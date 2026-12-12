@@ -241,15 +241,15 @@ class TestMCPDefaultsWiredIntoServe:
                 with (
                     patch("apcore_kit.mcp._utils.resolve_registry", return_value=mock_registry),
                     patch("apcore_kit.mcp.apcore_mcp.resolve_registry", return_value=mock_registry),
-                    patch("apcore_kit.mcp._utils.resolve_executor", return_value=MagicMock()),
-                    patch("apcore_kit.mcp.apcore_mcp.resolve_executor", return_value=MagicMock()),
-                    # serve() calls asyncio.run() — we intercept via the captured calls.
-                    # asyncio.run may error in test context; we only care about call args.
-                    contextlib.suppress(Exception),
+                    patch(
+                        "apcore_kit.mcp.apcore_mcp.resolve_executor",
+                        return_value=MagicMock(remote_governance_ready=True),
+                    ),
                 ):
                     apcore_kit.mcp.serve(
                         mock_registry,
                         transport="streamable-http",
+                        authenticator=MagicMock(),
                         # NOT passing host= — should come from Config Bus
                     )
 

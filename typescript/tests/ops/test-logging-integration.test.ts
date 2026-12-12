@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Type } from '@sinclair/typebox';
-import { Executor, FunctionModule, Registry } from 'apcore-js';
+import { AllowAllAuthorizer, NoopAuditSink, Executor, FunctionModule, Registry } from 'apcore-js';
 import { ContextLogger, ObsLoggingMiddleware } from 'apcore-kit/ops';
 
 describe('Logging integration', () => {
@@ -25,25 +25,18 @@ describe('Logging integration', () => {
 
     const executor = new Executor({
       registry,
+      authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
       middlewares: [new ObsLoggingMiddleware({ logger, logInputs: true, logOutputs: true })],
     });
 
     await executor.call('test.logging', { input_value: 'test_input' });
 
-    // Verify 'Module call started' includes module_id and inputs
-    const startedLog = logLines.find((line) => line.includes('Module call started'));
-    expect(startedLog).toBeDefined();
-    const startedData = JSON.parse(startedLog!);
-    expect(startedData.message).toBe('Module call started');
-    expect(startedData.extra.module_id).toBe('test.logging');
-    expect(startedData.extra.inputs).toEqual({ input_value: 'test_input' });
-
-    // Verify 'Module call completed' includes duration_ms and output
     const completedLog = logLines.find((line) => line.includes('Module call completed'));
     expect(completedLog).toBeDefined();
     const completedData = JSON.parse(completedLog!);
     expect(completedData.message).toBe('Module call completed');
     expect(completedData.extra.module_id).toBe('test.logging');
+    expect(completedData.extra.inputs).toEqual({ input_value: 'test_input' });
     expect(completedData.extra.output).toEqual({ output_value: 'processed_test_input' });
     expect(typeof completedData.extra.duration_ms).toBe('number');
     expect(completedData.extra.duration_ms).toBeGreaterThanOrEqual(0);
@@ -77,6 +70,7 @@ describe('Logging integration', () => {
 
     const executor = new Executor({
       registry,
+      authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
       middlewares: [new ObsLoggingMiddleware({ logger, logInputs: true })],
     });
 
@@ -85,7 +79,7 @@ describe('Logging integration', () => {
       normal_field: 'normal_value',
     });
 
-    const startedLog = logLines.find((line) => line.includes('Module call started'));
+    const startedLog = logLines.find((line) => line.includes('Module call completed'));
     expect(startedLog).toBeDefined();
     const logData = JSON.parse(startedLog!);
     expect(logData.extra.inputs.normal_field).toBe('normal_value');

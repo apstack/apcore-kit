@@ -14,8 +14,8 @@ from unittest.mock import MagicMock
 
 import click
 import pytest
-from apcore import Executor, Registry, module
-from apcore_kit.config import ACL
+from apcore import Executor, NoopAuditSink, Registry, module
+from apcore_kit.config import ACL, ACLAuthorizer
 from click.testing import CliRunner
 
 from apcore_kit.cli.acl_cmd import register_acl_command
@@ -479,10 +479,9 @@ class TestAclStatus:
         assert result.exit_code == 47
         assert "Unprotected control surface." in result.output
 
-    def test_attached_acl_flips_acl_configured(self, tmp_path):
+    def test_authorizer_configured_at_assembly_is_reported(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry())
-        executor.set_acl(acl)
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status", "--format", "json"])
         assert result.exit_code == 0
         payload = json.loads(result.output)
@@ -492,8 +491,7 @@ class TestAclStatus:
 
     def test_table_renders_nine_observations(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry())
-        executor.set_acl(acl)
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status"])
         assert result.exit_code == 0
         for label in (
@@ -512,8 +510,7 @@ class TestAclStatus:
 
     def test_strict_exits_0_when_protected(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry())
-        executor.set_acl(acl)
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status", "--strict"])
         assert result.exit_code == 0
 
@@ -551,9 +548,8 @@ def denied_executor(tmp_path):
     registry = Registry()
     fm = _db_wipe.apcore_module
     registry.register(fm.module_id, fm)
-    executor = Executor(registry)
     acl, _source = _acl_from(tmp_path, _DENY_ALL)
-    executor.set_acl(acl)
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
     return registry, executor
 
 
@@ -789,16 +785,16 @@ class TestSandboxPathIsAclGated:
         assert result.exit_code == 0, result.output
         assert calls == ["sbx.run"]
 
-    def test_no_acl_leaves_the_sandbox_exactly_as_before(self, tmp_path, monkeypatch):
-        """Enforcement-only-when-configured (§4.2) still holds for this path."""
+    def test_injected_executor_cannot_use_the_cli_sandbox(self, monkeypatch):
         calls = self._stub_sandboxed_run(monkeypatch)
         registry = Registry()
         fm = _sbx_run.apcore_module
         registry.register(fm.module_id, fm)
         cli = create_cli(registry=registry, executor=Executor(registry), apcli=True)
         result = CliRunner().invoke(cli, ["apcli", "exec", "sbx.run", "--sandbox", "--yes"])
-        assert result.exit_code == 0, result.output
-        assert calls == ["sbx.run"]
+        assert result.exit_code == 2, result.output
+        assert "CLI-owned governed Executor" in result.output
+        assert calls == []
 
     def test_sandbox_execute_gates_direct_api_callers(self, tmp_path):
         """The guard lives in `Sandbox.execute`, so a downstream embedder

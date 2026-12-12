@@ -106,7 +106,7 @@ fn executor_with_schema(declares_schema: bool) -> Executor {
     };
     reg.register(MODULE_ID, Box::new(login), descriptor)
         .expect("register");
-    Executor::with_settings(reg, ExecutorSettings::default())
+    crate::trusted_executor(reg, ExecutorSettings::default())
 }
 
 #[derive(Clone, Default)]
@@ -209,7 +209,7 @@ async fn logging_middleware_logs_redacted_values() {
         .expect("call succeeds");
 
     let log = buf.text();
-    assert!(log.contains("START demo.login"), "middleware logged: {log}");
+    assert!(log.contains("END demo.login"), "middleware logged: {log}");
     assert_redacted(&log);
 }
 

@@ -28,9 +28,9 @@ use apcore::registry::{ModuleDescriptor, Registry};
 
 use apcore_kit::app::AppBuilder;
 use apcore_kit::config::{
-    build_strategy_from_config, compile_pipeline_config, register_config_error_codes, ACLAuthorizer,
-    ACLRule, Config, MiddlewareChainConfig, MiddlewareFactoryRegistry, PipelineCompileOptions, ACL,
-    CONFIG_ERROR_CODES,
+    build_strategy_from_config, compile_pipeline_config, register_config_error_codes,
+    ACLAuthorizer, ACLRule, Config, MiddlewareChainConfig, MiddlewareFactoryRegistry,
+    PipelineCompileOptions, ACL, CONFIG_ERROR_CODES,
 };
 
 #[test]
@@ -56,10 +56,8 @@ fn declarative_middleware_loads_yaml_and_installs_runtime_factories() {
 
 #[test]
 fn declarative_middleware_rejects_unknown_types_during_assembly() {
-    let chain = MiddlewareChainConfig::from_json(
-        r#"{"middleware":[{"type":"missing_factory"}]}"#,
-    )
-    .unwrap();
+    let chain =
+        MiddlewareChainConfig::from_json(r#"{"middleware":[{"type":"missing_factory"}]}"#).unwrap();
     let err = AppBuilder::new()
         .with_middleware_config(chain)
         .build()
@@ -1437,7 +1435,8 @@ async fn ops_conformance_fixtures_and_sys_modules() {
                         .into_iter()
                         .map(|entry| entry.correlation_id)
                         .collect();
-                    let expected: HashSet<_> = groups[0].iter().cloned().chain([String::new()]).collect();
+                    let expected: HashSet<_> =
+                        groups[0].iter().cloned().chain([String::new()]).collect();
                     assert_eq!(exact, expected);
                 }
             }
@@ -1645,10 +1644,14 @@ impl TaskExecutor for CancelAwareExecutor {
         struct RecordCancellation<'a>(&'a CancelToken, &'a std::sync::atomic::AtomicBool);
         impl Drop for RecordCancellation<'_> {
             fn drop(&mut self) {
-                self.1.store(self.0.is_cancelled(), std::sync::atomic::Ordering::SeqCst);
+                self.1
+                    .store(self.0.is_cancelled(), std::sync::atomic::Ordering::SeqCst);
             }
         }
-        let token = ctx.cancel_token.as_ref().expect("background cancellation token");
+        let token = ctx
+            .cancel_token
+            .as_ref()
+            .expect("background cancellation token");
         let _record_cancellation = RecordCancellation(token, &self.saw_cancel);
         self.started.notify_one();
         token.cancelled().await;
@@ -1815,7 +1818,8 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
     let mut owner_ctx = Context::anonymous();
     owner_ctx.caller_id = Some("alice".into());
     let tid = mgr
-        .submit("demo.slow", json!({}), Some(owner_ctx)).await
+        .submit("demo.slow", json!({}), Some(owner_ctx))
+        .await
         .expect("submit");
     started.notified().await;
     assert!(mgr.get_status_for(&tid, "mallory").is_err());
@@ -2438,7 +2442,11 @@ async fn app_usage_and_metrics_record_governed_execution_duration() {
             json!({"type": "object"})
         }
 
-        async fn execute(&self, _inputs: Value, _context: &Context<Value>) -> Result<Value, ModuleError> {
+        async fn execute(
+            &self,
+            _inputs: Value,
+            _context: &Context<Value>,
+        ) -> Result<Value, ModuleError> {
             self.0.advance(12);
             Ok(json!({"ok": true}))
         }
@@ -2446,7 +2454,9 @@ async fn app_usage_and_metrics_record_governed_execution_duration() {
 
     let clock = Arc::new(FakeClock::new(0, None));
     let registry = Arc::new(Registry::new());
-    registry.register_module("demo.timed", Box::new(TimedModule(clock.clone()))).unwrap();
+    registry
+        .register_module("demo.timed", Box::new(TimedModule(clock.clone())))
+        .unwrap();
     let app = AppBuilder::new()
         .with_registry(registry)
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
@@ -2454,9 +2464,25 @@ async fn app_usage_and_metrics_record_governed_execution_duration() {
         .build()
         .unwrap();
     let context = Context::anonymous().with_clock(clock);
-    assert_eq!(app.executor.call("demo.timed", json!({}), Some(&context), None).await.unwrap(), json!({"ok": true}));
-    let metrics = app.metrics.as_ref().unwrap().get_avg_latency_ms("demo.timed");
-    let usage = app.usage.as_ref().unwrap().get_module_summary("demo.timed").unwrap().avg_latency_ms;
+    assert_eq!(
+        app.executor
+            .call("demo.timed", json!({}), Some(&context), None)
+            .await
+            .unwrap(),
+        json!({"ok": true})
+    );
+    let metrics = app
+        .metrics
+        .as_ref()
+        .unwrap()
+        .get_avg_latency_ms("demo.timed");
+    let usage = app
+        .usage
+        .as_ref()
+        .unwrap()
+        .get_module_summary("demo.timed")
+        .unwrap()
+        .avg_latency_ms;
     assert!((metrics - 12.0).abs() < 0.01);
     assert!((usage - 12.0).abs() < 0.01);
 }
@@ -2507,13 +2533,19 @@ async fn governed_calls_apply_core_defaults_and_kit_yaml_redaction() {
             "Echo a payload to verify audit redaction"
         }
 
-        async fn execute(&self, inputs: Value, _context: &Context<Value>) -> Result<Value, ModuleError> {
+        async fn execute(
+            &self,
+            inputs: Value,
+            _context: &Context<Value>,
+        ) -> Result<Value, ModuleError> {
             Ok(inputs)
         }
     }
 
     let registry = Arc::new(Registry::new());
-    registry.register_module("demo.redaction", Box::new(RedactionProbe)).unwrap();
+    registry
+        .register_module("demo.redaction", Box::new(RedactionProbe))
+        .unwrap();
     let input = json!({"username": "alice", "password": "default-secret", "payload": "secret-42"});
 
     let direct_audit = Arc::new(apcore::audit::InMemoryAuditSink::default());
@@ -2521,14 +2553,28 @@ async fn governed_calls_apply_core_defaults_and_kit_yaml_redaction() {
     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
     governance.audit_sink = Some(direct_audit.clone());
     let executor = apcore::Executor::in_memory_governed(registry.clone(), governance);
-    assert_eq!(executor.call("demo.redaction", input.clone(), None, None).await.unwrap(), input);
+    assert_eq!(
+        executor
+            .call("demo.redaction", input.clone(), None, None)
+            .await
+            .unwrap(),
+        input
+    );
     let direct = direct_audit.records();
-    assert_eq!(direct[0].redacted_inputs.as_ref().unwrap()["password"], "***REDACTED***");
-    assert_eq!(direct[1].redacted_output.as_ref().unwrap()["password"], "***REDACTED***");
+    assert_eq!(
+        direct[0].redacted_inputs.as_ref().unwrap()["password"],
+        "***REDACTED***"
+    );
+    assert_eq!(
+        direct[1].redacted_output.as_ref().unwrap()["password"],
+        "***REDACTED***"
+    );
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("apcore.yaml");
-    std::fs::write(&path, r#"
+    std::fs::write(
+        &path,
+        r#"
 apcore:
   version: '2.1.0'
 obs:
@@ -2536,14 +2582,27 @@ obs:
     sensitive_keys: [username]
     regex_patterns: ['secret-[0-9]+']
     replacement: '[hidden]'
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let config = Config::load_from_path(Some(&path), None).unwrap();
     let kit_audit = Arc::new(apcore::audit::InMemoryAuditSink::default());
-    let app = AppBuilder::new().with_registry(registry).with_config(Arc::new(config))
-        .with_authorizer(Arc::new(apcore::AllowAllAuthorizer)).with_audit_sink(kit_audit.clone())
-        .build().unwrap();
-    assert_eq!(app.executor.call("demo.redaction", input.clone(), None, None).await.unwrap(), input);
-    let projected = json!({"username": "[hidden]", "password": "default-secret", "payload": "[hidden]"});
+    let app = AppBuilder::new()
+        .with_registry(registry)
+        .with_config(Arc::new(config))
+        .with_authorizer(Arc::new(apcore::AllowAllAuthorizer))
+        .with_audit_sink(kit_audit.clone())
+        .build()
+        .unwrap();
+    assert_eq!(
+        app.executor
+            .call("demo.redaction", input.clone(), None, None)
+            .await
+            .unwrap(),
+        input
+    );
+    let projected =
+        json!({"username": "[hidden]", "password": "default-secret", "payload": "[hidden]"});
     let records = kit_audit.records();
     assert_eq!(records[0].redacted_inputs.as_ref(), Some(&projected));
     assert_eq!(records[1].redacted_output.as_ref(), Some(&projected));
@@ -2580,8 +2639,12 @@ async fn configured_app_wires_acl_and_extension_roots() {
             |input, _| Box::pin(async move { Ok(input) }),
         )
     };
-    registry.register_module("demo.greet", Box::new(echo())).unwrap();
-    registry.register_module("demo.hidden", Box::new(echo())).unwrap();
+    registry
+        .register_module("demo.greet", Box::new(echo()))
+        .unwrap();
+    registry
+        .register_module("demo.hidden", Box::new(echo()))
+        .unwrap();
     let app = AppBuilder::new()
         .with_config(Arc::clone(&config))
         .with_registry(registry)
@@ -2589,8 +2652,21 @@ async fn configured_app_wires_acl_and_extension_roots() {
         .with_sys_modules(false)
         .build()
         .unwrap();
-    assert_eq!(app.executor.call("demo.greet", json!({"ok":true}), None, None).await.unwrap(), json!({"ok":true}));
-    assert_eq!(app.executor.call("demo.hidden", json!({}), None, None).await.unwrap_err().code, ErrorCode::ACLDenied);
+    assert_eq!(
+        app.executor
+            .call("demo.greet", json!({"ok":true}), None, None)
+            .await
+            .unwrap(),
+        json!({"ok":true})
+    );
+    assert_eq!(
+        app.executor
+            .call("demo.hidden", json!({}), None, None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::ACLDenied
+    );
 }
 
 #[test]
@@ -2600,7 +2676,10 @@ fn configured_app_preserves_explicit_wiring_and_rejects_a_missing_policy() {
         "acl": {"root": temp.path().join("missing.yaml")},
         "extensions": {"roots": [], "root": "from-config"}
     })));
-    let startup = AppBuilder::new().with_config(Arc::clone(&config)).build().unwrap_err();
+    let startup = AppBuilder::new()
+        .with_config(Arc::clone(&config))
+        .build()
+        .unwrap_err();
     assert_eq!(startup.code, ErrorCode::official("CONFIG_INVALID"));
     assert!(startup.message.contains("missing.yaml"));
 
@@ -2609,7 +2688,8 @@ fn configured_app_preserves_explicit_wiring_and_rejects_a_missing_policy() {
         .with_config(config)
         .with_registry(registry)
         .with_authorizer(Arc::new(DenyAllAuthorizer::default()))
-        .build().unwrap();
+        .build()
+        .unwrap();
 }
 
 #[test]
@@ -2617,12 +2697,15 @@ fn p99_falls_back_to_the_largest_finite_bucket() {
     let metrics = MetricsCollector::new();
     metrics.observe_duration("probe.slow", 20.0);
     metrics.observe_duration("probe.fast", 0.015);
-    assert_eq!(metrics.estimate_p99_latency_ms("probe.slow"), Some(10_000.0));
+    assert_eq!(
+        metrics.estimate_p99_latency_ms("probe.slow"),
+        Some(10_000.0)
+    );
     assert_eq!(metrics.estimate_p99_latency_ms("probe.fast"), Some(25.0));
     assert_eq!(metrics.estimate_p99_latency_ms("probe.unused"), None);
-    assert!(metrics.export_prometheus().contains(
-        "apcore_module_duration_seconds_bucket{module_id=\"probe.slow\",le=\"+Inf\"} 1"
-    ));
+    assert!(metrics
+        .export_prometheus()
+        .contains("apcore_module_duration_seconds_bucket{module_id=\"probe.slow\",le=\"+Inf\"} 1"));
 }
 
 #[test]
@@ -2642,15 +2725,31 @@ async fn metrics_times_overlapping_invocations_in_one_trace_independently() {
     let metrics = MetricsMiddleware::new(Arc::clone(&collector), 800);
     let first = Context::<Value>::anonymous();
     let second = first.clone();
-    metrics.before("probe.first", json!({}), &first).await.unwrap();
+    metrics
+        .before("probe.first", json!({}), &first)
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(25)).await;
-    metrics.before("probe.second", json!({}), &second).await.unwrap();
-    metrics.after("probe.first", json!({}), json!({}), &first).await.unwrap();
+    metrics
+        .before("probe.second", json!({}), &second)
+        .await
+        .unwrap();
+    metrics
+        .after("probe.first", json!({}), json!({}), &first)
+        .await
+        .unwrap();
     let error = ModuleError::new(ErrorCode::ModuleExecuteError, "probe failure");
-    metrics.on_error("probe.second", json!({}), &error, &second).await.unwrap();
+    metrics
+        .on_error("probe.second", json!({}), &error, &second)
+        .await
+        .unwrap();
 
-    assert!(collector.get_avg_latency_ms("probe.first") > collector.get_avg_latency_ms("probe.second"));
+    assert!(
+        collector.get_avg_latency_ms("probe.first") > collector.get_avg_latency_ms("probe.second")
+    );
     assert_eq!(collector.get_call_counts("probe.first"), (1, 0));
     assert_eq!(collector.get_call_counts("probe.second"), (1, 1));
-    assert!(collector.export_prometheus().contains("error_code=\"MODULE_EXECUTE_ERROR\""));
+    assert!(collector
+        .export_prometheus()
+        .contains("error_code=\"MODULE_EXECUTE_ERROR\""));
 }

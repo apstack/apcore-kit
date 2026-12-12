@@ -38,6 +38,8 @@ from apcore_kit.a2a.server.factory import (
     _ObservedVersionedTaskStore,
     _TerminalAwareRequestHandler,
 )
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 
 @pytest.fixture
@@ -221,7 +223,7 @@ async def test_stream_timeout_is_queryable_through_the_actual_a2a_routes():
     registry = Registry()
     registry.register("test.stall", Stall())
     app, _ = A2AServerFactory().create(
-        registry, Executor(registry), name="agent", description="d", version="1",
+        registry, Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink()), name="agent", description="d", version="1",
         url="http://test", execution_timeout=0.1,
     )
     request = {
@@ -297,7 +299,7 @@ async def test_get_task_reports_the_terminal_before_a_slow_sse_reader_drains(ver
         store = cluster.LegacyTaskStoreAdapter(A2ATaskStore())
     app, _ = A2AServerFactory().create(
         registry,
-        Executor(registry),
+        Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink()),
         name="agent",
         description="description",
         version="1",

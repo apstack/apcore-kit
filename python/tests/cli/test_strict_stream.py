@@ -15,7 +15,7 @@ from typing import Any
 import click
 import pytest
 from apcore import Context, Executor, ModuleAnnotations, ModuleExecuteError, Registry
-from apcore.audit import AuditAck, AuditRecord, InMemoryAuditSink
+from apcore.audit import AuditAck, AuditFailurePolicy, AuditRecord, InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.cancel import ExecutionCancelledError
 from apcore.middleware import Middleware
@@ -71,20 +71,18 @@ def audit_log(tmp_path: Path) -> Iterator[Path]:
 
 def _setup(
     module: _Module, *, generic: bool = False, legacy: bool = False, middleware: Middleware | None = None,
-    sink: InMemoryAuditSink | None = None, failure_policy: str = "fail_closed", error_stream: str | None = None,
+    sink: InMemoryAuditSink | None = None, failure_policy: AuditFailurePolicy = "fail_closed", error_stream: str | None = None,
 ) -> tuple[click.Command, list[str]]:
     class LegacyExecutor(Executor):
         stream_with_completion = None  # type: ignore[assignment]
 
     registry = Registry()
     registry.register("test.stream", module)
-    if sink is not None:
-        executor = Executor(
-            registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=sink,
-            audit_failure_policy=failure_policy,
-        )
-    else:
-        executor = LegacyExecutor(registry) if legacy else Executor(registry)
+    executor_type = LegacyExecutor if legacy else Executor
+    executor = executor_type(
+        registry, authorizer=AllowAllAuthorizer(), audit_sink=sink if sink is not None else InMemoryAuditSink(),
+        audit_failure_policy=failure_policy,
+    )
     if middleware is not None:
         executor.use(middleware)
     if generic:
@@ -291,13 +289,13 @@ def test_old_core_refuses_strict_before_invocation(generic: bool) -> None:
     assert module.entries == 0
 
 
-def test_legacy_stream_preserves_emitted_lines_and_old_terminal_behavior(audit_log: Path) -> None:
+def test_stream_preserves_emitted_lines_and_reports_invalid_final_output(audit_log: Path) -> None:
     module = _Module("not an integer")
     cli, args = _setup(module)
     result = CliRunner().invoke(cli, [*args, "--stream"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == EXIT_SCHEMA_VALIDATION_ERROR, result.output
     assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}, {"value": "not an integer"}]
-    assert json.loads(audit_log.read_text())["status"] == "success"
+    assert json.loads(audit_log.read_text())["status"] == "error"
     assert module.entries == 1
 
 
@@ -307,12 +305,13 @@ def test_strict_rejects_modes_without_completion_before_execution(unsupported: l
     cli, args = _setup(module)
     result = CliRunner().invoke(cli, [*args, "--strict-stream", *unsupported])
     assert result.exit_code == EXIT_INVALID_INPUT
-    assert "cannot be combined" in result.stderr
+    expected_error = "No such option '--strategy'" if unsupported[0] == "--strategy" else "cannot be combined"
+    assert expected_error in result.stderr
     assert module.entries == 0
 
 
 @pytest.mark.skipif(not _HAS_COMPLETION, reason="run with the A2 wheel for the completion path")
-def test_after_hook_failure_preserves_chunks_but_records_audit_error(audit_log: Path) -> None:
+def test_ignored_after_observer_preserves_successful_strict_stream(audit_log: Path) -> None:
     class FailingAfter(Middleware):
         def after(self, module_id: str, inputs: dict[str, Any], output: dict[str, Any], context: Context) -> None:
             raise ModuleExecuteError(module_id, "private diagnostic")
@@ -320,8 +319,8 @@ def test_after_hook_failure_preserves_chunks_but_records_audit_error(audit_log: 
     module = _Module(2)
     cli, args = _setup(module, middleware=FailingAfter())
     result = CliRunner().invoke(cli, [*args, "--strict-stream"])
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 0, result.output
     assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}, {"value": 2}]
-    assert "after-middleware" in result.stderr
-    assert json.loads(audit_log.read_text())["status"] == "error"
+    assert result.stderr == ""
+    assert json.loads(audit_log.read_text())["status"] == "success"
     assert module.entries == 1

@@ -18,14 +18,14 @@ _SOURCES = _RES["sources"]
 @pytest.mark.parametrize("case", _FIXTURE["cases"], ids=[c["id"] for c in _FIXTURE["cases"]])
 def test_lifecycle(case: dict[str, Any]) -> None:
     manager = PackManager(list(_SOURCES), now_utc=_RES["now_utc"])
-    saved: dict[str, Any] = {}
     pending: dict[str, Any] = {}
     for step in case["steps"]:
         op = step["op"]
         expected = step.get("expect", {})
         try:
             if op == "set_clock":
-                manager.set_clock(step["now_utc"]); continue
+                manager.set_clock(step["now_utc"])
+                continue
             if op == "check":
                 out = manager.check(_CATALOGS[step["catalog_ref"]], save_candidate=step.get("save_candidate"))
             elif op == "stage":
@@ -37,9 +37,11 @@ def test_lifecycle(case: dict[str, Any]) -> None:
             elif op == "snapshot":
                 out = manager.acquire_lease(step.get("save_lease", "_anon"), step.get("pack_ids", [])) if step.get("save_lease") else manager.snapshot(step.get("pack_ids", []))
             elif op == "release":
-                manager.release(step["lease"]); out = {}
+                manager.release(step["lease"])
+                out = {}
             elif op == "disable":
-                manager.disable(step["pack_id"]); out = {"selected_sequence": None}
+                manager.disable(step["pack_id"])
+                out = {"selected_sequence": None}
             elif op == "prune":
                 out = manager.prune(step.get("referenced_digests"))
             elif op == "list":
@@ -77,11 +79,14 @@ def test_lifecycle(case: dict[str, Any]) -> None:
                     manager.release(name)
                 out = {}
             elif op == "write_index":
-                manager.index_corrupted = True; out = {}
+                manager.index_corrupted = True
+                out = {}
             elif op == "set_index_schema_version":
-                manager.index_corrupted = True; out = {}
+                manager.index_corrupted = True
+                out = {}
             elif op == "abandon_lock":
-                manager.lock_blocked = True; out = {}
+                manager.lock_blocked = True
+                out = {}
             elif op == "begin_snapshot":
                 pending[step["save_operation"]] = manager.acquire_lease(step["save_lease"], step["pack_ids"])
                 out = {}

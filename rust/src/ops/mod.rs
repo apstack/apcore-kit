@@ -25,7 +25,10 @@ pub use audit::{AuditEntry, AuditStore, InMemoryAuditStore};
 pub use errors::{register_ops_error_codes, OPS_ERROR_CODES};
 pub use identity::{audit_payload_extras, extract_caller_id, extract_identity_dict};
 pub use jsonl_audit_sink::JsonlAuditSink;
-pub use logging::{ContextLogger, LogFormat, ObsLoggingMiddleware, RedactionConfig, DEFAULT_SENSITIVE_KEYS, PROTECTED_LOG_FIELDS};
+pub use logging::{
+    ContextLogger, LogFormat, ObsLoggingMiddleware, RedactionConfig, DEFAULT_SENSITIVE_KEYS,
+    PROTECTED_LOG_FIELDS,
+};
 pub use metrics::{render_prometheus_metrics, MetricsCollector, MetricsMiddleware};
 pub use sys_modules::{
     register_ops_modules, register_sys_modules, HealthModule, HealthSummaryModule,

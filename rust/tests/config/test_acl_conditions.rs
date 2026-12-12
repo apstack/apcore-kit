@@ -1,11 +1,11 @@
 //! Tests for ACL conditions redesign — handler registry, dispatch, and compound operators.
 
+use apcore::context::{Context, Identity};
 use apcore_kit::config::acl::{ACLRule, ACL};
 use apcore_kit::config::acl_handlers::{
     register_condition, ACLConditionHandler, IdentityTypesHandler, MaxCallDepthHandler,
     RolesHandler, CONDITION_HANDLERS,
 };
-use apcore::context::{Context, Identity};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;

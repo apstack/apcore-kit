@@ -4,7 +4,7 @@ use std::sync::{
     Arc,
 };
 
-use apcore::{Context, Executor, Module, ModuleError, Registry};
+use apcore::{Context, Module, ModuleError, Registry};
 use apcore_kit::cli::discovery::{ApCoreRegistryProvider, RegistryProvider};
 use apcore_kit::cli::{
     build_module_command, dispatch_module_with_options, DispatchOptions, ErrorStream,
@@ -67,7 +67,8 @@ async fn run_case(schema: &Value, args: &[String], id: &str, expected: &Expected
     let calls = Arc::new(AtomicUsize::new(0));
     let registry = Arc::new(Registry::new());
     let provider = ApCoreRegistryProvider::from_shared(Arc::clone(&registry));
-    let executor = Executor::new_default(Arc::clone(&registry));
+    let executor =
+        crate::trusted_executor(Arc::clone(&registry), apcore::ExecutorSettings::default());
     registry
         .register_module(
             MODULE,

@@ -19,7 +19,6 @@ from typing import Any
 import click
 
 from apcore_kit import __version__
-
 from apcore_kit.cli.acl_cmd import register_acl_command
 from apcore_kit.cli.acl_loader import (
     acl_file_for_root,
@@ -368,6 +367,7 @@ def create_cli(
     from apcore.audit import NoopAuditSink
     from apcore.authorizer import AllowAllAuthorizer
     from apcore.executor import Executor
+
     from apcore_kit.cli.approval import CliApprovalHandler, bind_sandbox_acl
 
     audit_logger = None
@@ -421,15 +421,8 @@ def create_cli(
             # parent-side gate; it is never re-attached.
             set_cli_acl(resolved_acl)
             bind_sandbox_acl(executor, resolved_acl)
-    elif host_config:
-        # Preserve the bridge for explicitly supplied legacy executors.
-        if hasattr(executor, "set_approval_handler"):
-            try:
-                executor.set_approval_handler(handler)
-            except Exception as e:
-                logger.warning("Failed to wire CliApprovalHandler: %s", e)
-        if resolved_acl is not None:
-            raise ValueError("Configure the Authorizer on the supplied Executor")
+    elif resolved_acl is not None:
+        raise ValueError("Configure the Authorizer on the supplied Executor")
 
     # Build exposure filter (FE-12)
     if isinstance(expose, ExposureFilter):
@@ -816,8 +809,7 @@ def _resolve_cli_acl(
     invalid: the ACL could not be *read*, which is a configuration fault, not
     a denial, so ``77`` stays reserved for an actual access decision.
     """
-    from apcore_kit.config.errors import ConfigNotFoundError
-    from apcore_kit.config.errors import ACLRuleError
+    from apcore_kit.config.errors import ACLRuleError, ConfigNotFoundError
 
     # A pre-built ACL instance is an instruction: attach it verbatim. This is
     # ahead of the §4.8 audit wiring on purpose — an embedder-supplied ACL is

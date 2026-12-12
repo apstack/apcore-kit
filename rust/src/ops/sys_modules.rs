@@ -95,7 +95,8 @@ pub trait OpsReloadHandler: Send + Sync {
         module_id: &str,
         options: &OpsLifecycleReloadOptions,
     ) -> Result<OpsLifecycleReloadResult, ModuleError> {
-        let version_slot = self.reload_with_version(module_id, Some(options.timeout_ms))
+        let version_slot = self
+            .reload_with_version(module_id, Some(options.timeout_ms))
             .await
             .map_err(|reason| ModuleError::new(ErrorCode::ReloadFailed, reason))?;
         Ok(OpsLifecycleReloadResult {
@@ -965,12 +966,15 @@ impl Module for ReloadModule {
                     }
                     version_slot = outcome.version_slot;
                 } else {
-                    version_slot = rel.reload_with_version(&target, timeout_ms).await.map_err(|err| {
-                        ModuleError::new(
-                            ErrorCode::ReloadFailed,
-                            format!("Reload aborted for module '{target}': {err}"),
-                        )
-                    })?;
+                    version_slot =
+                        rel.reload_with_version(&target, timeout_ms)
+                            .await
+                            .map_err(|err| {
+                                ModuleError::new(
+                                    ErrorCode::ReloadFailed,
+                                    format!("Reload aborted for module '{target}': {err}"),
+                                )
+                            })?;
                 }
                 reloaded.push(target.clone());
 

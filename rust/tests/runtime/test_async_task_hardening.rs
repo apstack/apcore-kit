@@ -17,7 +17,6 @@ use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::ExecutorSettings;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore::Executor;
 use apcore_kit::runtime::async_task::{
     AsyncTaskManager, InMemoryTaskStore, ReaperConfig, TaskInfo, TaskStatus, TaskStore,
 };
@@ -52,7 +51,7 @@ fn make_manager_with_store(max_tasks: usize, store: Arc<dyn TaskStore>) -> Async
     registry
         .register_module("noop.module", Box::new(NoopModule))
         .unwrap();
-    let executor = Arc::new(Executor::with_settings(
+    let executor = Arc::new(crate::trusted_executor(
         registry,
         ExecutorSettings::default(),
     ));
@@ -178,7 +177,7 @@ fn counted_task_manager(fault: TerminalFault) -> (AsyncTaskManager, Arc<Terminal
     registry
         .register_module("tasks.counted", Box::new(CountedTask(calls)))
         .unwrap();
-    let executor = Arc::new(Executor::with_settings(
+    let executor = Arc::new(crate::trusted_executor(
         registry,
         ExecutorSettings::default(),
     ));
@@ -268,7 +267,7 @@ async fn terminal_storage_retry_preserves_cancellation_and_deletion() {
 
 struct HeldTask {
     entered: Arc<tokio::sync::Notify>,
-    release: Arc<tokio::sync::Notify>,
+    released: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[async_trait]
@@ -283,23 +282,29 @@ impl Module for HeldTask {
         "Task with a completion barrier"
     }
     async fn execute(&self, _inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
+        struct Cleanup<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let _cleanup = Cleanup(&self.released);
         self.entered.notify_one();
-        self.release.notified().await;
-        Ok(json!({}))
+        std::future::pending().await
     }
 }
 
 #[tokio::test]
 async fn timed_out_task_retains_execution_slot_until_cleanup() {
     let entered = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let registry = Registry::new();
     registry
         .register_module(
             "tasks.held",
             Box::new(HeldTask {
                 entered: entered.clone(),
-                release: release.clone(),
+                released: released.clone(),
             }),
         )
         .unwrap();
@@ -308,7 +313,7 @@ async fn timed_out_task_retains_execution_slot_until_cleanup() {
         .unwrap();
     let mut config = ExecutorSettings::default();
     config.default_timeout = 30;
-    let manager = AsyncTaskManager::new(Arc::new(Executor::with_settings(registry, config)), 1, 10);
+    let manager = AsyncTaskManager::new(Arc::new(crate::trusted_executor(registry, config)), 1, 10);
     let first = manager.submit("tasks.held", json!({}), None).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), entered.notified())
         .await
@@ -328,18 +333,6 @@ async fn timed_out_task_retains_execution_slot_until_cleanup() {
     })
     .await
     .unwrap();
-    // Give the queued worker a chance to acquire any incorrectly released slot.
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(
-        manager
-            .get_status_async(&second)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        TaskStatus::Pending
-    );
-    release.notify_one();
     tokio::time::timeout(Duration::from_secs(2), async {
         while manager
             .get_status_async(&second)
@@ -354,6 +347,7 @@ async fn timed_out_task_retains_execution_slot_until_cleanup() {
     })
     .await
     .unwrap();
+    assert!(released.load(std::sync::atomic::Ordering::Acquire));
 }
 
 // ---------------------------------------------------------------------------

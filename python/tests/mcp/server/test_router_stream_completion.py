@@ -14,7 +14,6 @@ from apcore import REDACTED_VALUE, APCore, Context, Executor, ExecutorSettings, 
 from apcore.audit import AuditAck, AuditFailurePolicy, AuditPhase, AuditRecord, InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.client import APCoreOptions
-from apcore.builtin_steps import BuiltinOutputValidation
 from apcore.middleware import Middleware
 from mcp import ClientSession
 from mcp.types import CallToolResult
@@ -69,7 +68,7 @@ def _setup(
     registry = Registry()
     registry.register("test.stream", tool)
     settings = compile_executor_settings(Config({"stream": {"max_merge_depth": 1}}))
-    executor = executor_type(registry, settings=settings)
+    executor = executor_type(registry, settings=settings, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     router = ExecutionRouter(
         executor, output_schema_map={"test.stream": {"properties": {"secret": {"x-sensitive": True}}}}
     )
@@ -289,7 +288,7 @@ async def test_wire_background_task_retains_audit_diagnostic(terminal_status: st
 
 
 @pytest.mark.parametrize("send_progress", [False, True])
-async def test_progress_keeps_unary_output_after_middleware(send_progress: bool) -> None:
+async def test_progress_keeps_the_audited_unary_output(send_progress: bool) -> None:
     class UnaryTool:
         input_schema = _Inputs
         output_schema = {"type": "object", "properties": {"value": {"type": "integer"}}}
@@ -310,7 +309,7 @@ async def test_progress_keeps_unary_output_after_middleware(send_progress: bool)
     tool = UnaryTool()
     registry = Registry()
     registry.register("test.unary", tool)
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     executor.use(ChangeOutput())
     router = ExecutionRouter(executor)
     notices: list[tuple[float, float | None, str | None]] = []
@@ -320,7 +319,7 @@ async def test_progress_keeps_unary_output_after_middleware(send_progress: bool)
 
     result = await _call_wire_tool(registry, router, "test.unary", progress if send_progress else None)
     assert not result.is_error
-    assert json.loads(result.content[0].text) == {"value": 2}
+    assert json.loads(result.content[0].text) == {"value": 1}
     assert notices == ([(1, 2, "halfway")] if send_progress else [])
     assert tool.calls == 1
 
@@ -353,15 +352,10 @@ async def test_real_mcp_final_result_uses_core_snapshot(send_progress: bool, ann
     assert (tool.stream_calls, tool.execute_calls) == (1, 0)
 
 
-@pytest.mark.parametrize("ignored", [False, True])
 @pytest.mark.skipif(not _HAS_COMPLETION, reason="run with the A2 wheel for the completion path")
-async def test_late_validation_failure_is_a_tool_error_even_if_ignored(ignored: bool) -> None:
+async def test_late_validation_failure_is_a_tool_error() -> None:
     tool = _StreamingTool(invalid=True)
-    _, executor, router = _setup(tool)
-    if ignored:
-        validation = BuiltinOutputValidation()
-        validation.ignore_errors = True
-        executor.current_strategy.configure_step("output_validation", validation)
+    _, _, router = _setup(tool)
 
     content, is_error, _ = await router.handle_call("test.stream", {})
     assert is_error
@@ -371,7 +365,7 @@ async def test_late_validation_failure_is_a_tool_error_even_if_ignored(ignored: 
 
 
 @pytest.mark.skipif(not _HAS_COMPLETION, reason="run with the A2 wheel for the completion path")
-async def test_failed_after_hook_prevents_mcp_success() -> None:
+async def test_ignored_after_observer_preserves_mcp_result() -> None:
     class FailedAfter(Middleware):
         def after(self, module_id: str, inputs: dict[str, Any], output: dict[str, Any], context: Context) -> None:
             raise ModuleExecuteError(module_id, "private diagnostic")
@@ -380,7 +374,8 @@ async def test_failed_after_hook_prevents_mcp_success() -> None:
     _, executor, router = _setup(tool)
     executor.use(FailedAfter())
     content, is_error, _ = await router.handle_call("test.stream", {})
-    assert is_error
+    assert not is_error
+    assert json.loads(content[0]["text"])["value"] == 2
     assert "private diagnostic" not in content[0]["text"]
     assert (tool.stream_calls, tool.execute_calls) == (1, 0)
 
@@ -453,7 +448,8 @@ async def test_registered_version_controls_output_projection(progress: bool, tra
         class UnaryExecutor(Executor):
             stream_with_completion = None  # type: ignore[assignment]
 
-        router = ExecutionRouter(UnaryExecutor(registry), redact_output=True, trace=True)
+        executor = UnaryExecutor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+        router = ExecutionRouter(executor, redact_output=True, trace=True)
     else:
         _, router, _, _, _ = APCoreMCP(registry, redact_output=True)._build_server_components()
     messages: list[dict[str, Any]] = []
@@ -469,4 +465,4 @@ async def test_registered_version_controls_output_projection(progress: bool, tra
     assert json.loads(content[0]["text"]) == {"label": REDACTED_VALUE}
     assert messages == ([{"label": REDACTED_VALUE}] if progress and _HAS_COMPLETION else [])
     if trace:
-        assert json.loads(content[-1]["text"])["strategy_name"] == "standard"
+        assert json.loads(content[-1]["text"])["strategy_name"] == "governed"

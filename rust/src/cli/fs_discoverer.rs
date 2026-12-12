@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 
+use crate::toolkit::discovery::{DiscoveredModule, Discoverer};
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::ModuleDescriptor;
 use apcore::Registry;
-use crate::toolkit::discovery::{DiscoveredModule, Discoverer};
 
 /// Filesystem module that can run a discovered executable inside the Core invocation.
 struct FilesystemModule {

@@ -1,4 +1,5 @@
 import http from "node:http";
+import { AllowAllAuthorizer, Executor, NoopAuditSink, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
 import type { Express } from "express";
 import { Config } from "../config/index.js";
 import { A2AServerFactory } from "./server/factory.js";
@@ -41,6 +42,8 @@ export interface AsyncServeOptions {
   version?: string;
   url?: string;
   auth?: Authenticator;
+  /** Explicit Core providers when assembling the server from a registry. */
+  governance?: { authorizer: Authorizer; auditSink: AuditSink };
   /** Resolve hosted references in authenticated, finalized unary results. */
   artifactLinks?: ArtifactLinkPolicy;
   taskStore?: TaskStore;
@@ -125,31 +128,42 @@ export function resolveRegistryAndExecutor(
  */
 async function ensureExecutor(
   resolved: { registry: RegistryWithConfig; executor: ExecutorLike },
+  governance: AsyncServeOptions["governance"],
+  local: boolean,
 ): Promise<{ registry: RegistryWithConfig; executor: ExecutorLike }> {
   if (typeof resolved.executor.callAsync === "function") {
+    if (governance !== undefined) throw new TypeError("Configure governance on the supplied A2A executor");
     return resolved;
   }
-  // The "executor" is actually the registry (no callAsync) — create a real Executor
-  try {
-    const { Executor } = await import("apcore-js");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const executor = Executor.fromRegistry(resolved.registry as any) as unknown as ExecutorLike;
-    return { registry: resolved.registry, executor };
-  } catch {
-    throw new TypeError(
-      "Registry has no callAsync method and apcore-js Executor could not be created. " +
-        "Pass an Executor instance instead of a bare Registry.",
-    );
-  }
+  const executor = new Executor({
+    registry: resolved.registry as unknown as CoreRegistry,
+    authorizer: governance?.authorizer ?? (local ? new AllowAllAuthorizer() : null),
+    auditSink: governance?.auditSink ?? (local ? new NoopAuditSink() : null),
+  });
+  return { registry: resolved.registry, executor: executor as unknown as ExecutorLike };
 }
 
 export async function asyncServe(
   registryOrExecutor: unknown,
   opts: AsyncServeOptions = {},
 ): Promise<Express> {
+  return buildApp(registryOrExecutor, opts, false, false);
+}
+
+async function buildApp(
+  registryOrExecutor: unknown,
+  opts: AsyncServeOptions,
+  local: boolean,
+  network: boolean,
+): Promise<Express> {
   const { registry, executor } = await ensureExecutor(
     resolveRegistryAndExecutor(registryOrExecutor),
+    opts.governance,
+    local,
   );
+  if (network && (!opts.auth || !(executor instanceof Executor) || !executor.remoteGovernanceReady)) {
+    throw new TypeError("Remote A2A requires authenticated requests and a Core executor with a non-permissive authorizer");
+  }
 
   // Validate registry has at least one module
   const modules = registry.list();
@@ -201,11 +215,12 @@ export function serve(
   registryOrExecutor: unknown,
   opts: ServeOptions = {},
 ): void {
-  const host = opts.host ?? "0.0.0.0";
+  const host = opts.host ?? "127.0.0.1";
   const port = opts.port ?? 8000;
   const resolvedUrl = opts.url ?? `http://${host}:${port}`;
+  const local = host === "127.0.0.1" || host === "::1" || host === "localhost";
 
-  asyncServe(registryOrExecutor, { ...opts, url: resolvedUrl })
+  buildApp(registryOrExecutor, { ...opts, url: resolvedUrl }, local && !opts.auth, !local)
     .then((app) => {
       const server = http.createServer(app);
 

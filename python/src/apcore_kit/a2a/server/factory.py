@@ -393,22 +393,12 @@ class _RequestCountMiddleware(BaseHTTPMiddleware):
 
 
 def _warn_on_unprotected_control_surface(executor: Any) -> None:
-    """Warn when ``system.control.*`` is served with nothing gating it (srs FR-AGC-007).
+    """Report missing host authorization or approval coverage on the control surface.
 
-    Reads apcore's ``Executor.governance_state()`` (apcore ``PROTOCOL_SPEC``
-    §6.6.5), which answers "is a gate *engaging*" rather than "is an ACL
-    *attached*" — the ACL and approval gates are pipeline *steps*, and the
-    ``internal``, ``testing`` and ``minimal`` strategies remove them, so an
-    executor can hold an ACL that no step ever consults. Re-deriving the question
-    from the raw ``acl`` / ``approval_handler`` attributes would answer the wrong
-    one.
-
-    The public Agent Card omits ``system.*`` (FR-AGC-003 criterion 12).
-    Registered controls still have dispatch routes. Core's default approval
-    gate fails closed for annotated controls without a handler. Explicit
-    non-strict policies or strategies without governance gates can leave
-    controls unprotected.
-    A failure to read the diagnostic must never stop a server from starting.
+    Core evaluates authorization for each invocation and requires approval
+    whenever its governed pipeline identifies an approval requirement. This
+    startup diagnostic uses Core's own readiness observation. The public
+    Agent Card independently omits the management namespace.
     """
     accessor = getattr(executor, "governance_state", None)
     if not callable(accessor):
@@ -423,10 +413,8 @@ def _warn_on_unprotected_control_surface(executor: Any) -> None:
     # nobody reads.
     if getattr(state, "unprotected_control_surface", None) is True:
         logger.warning(
-            "apcore system.control.* modules are registered and no built-in governance gate "
-            "engages for them (no ACL, no ApprovalHandler, or a strategy without the gates). "
-            "They are withheld from the public Agent Card but remain callable. Configure an "
-            "acl/ directory, an ApprovalHandler, or ExecutionPolicy(strict=True)."
+            "apcore reports that system.control.* modules lack host authorization or complete "
+            "approval coverage. Configure an Authorizer or require approval on every control module."
         )
 
 

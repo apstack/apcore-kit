@@ -124,16 +124,17 @@ class TestResolveExecutor:
         result = resolve_executor(executor)
         assert result is executor
 
-    def test_creates_executor_from_registry(self, registry):
-        """When given a registry, imports and creates an Executor."""
-        mock_executor_cls = MagicMock()
-        mock_executor_instance = MagicMock()
-        mock_executor_cls.return_value = mock_executor_instance
+    def test_creates_executor_from_registry(self):
+        """A registry-only backend is governed and ready for local calls."""
+        from apcore import Executor, Registry
 
-        with patch("apcore.executor.Executor", mock_executor_cls):
-            result = resolve_executor(registry)
-            mock_executor_cls.assert_called_once_with(registry, approval_handler=None)
-            assert result is mock_executor_instance
+        registry = Registry()
+        executor = resolve_executor(registry)
+        assert isinstance(executor, Executor)
+        assert executor.registry is registry
+        assert executor.governance_state().governed_assembly
+        assert not executor.remote_governance_ready
+
 
 
 # ===========================================================================
@@ -235,7 +236,7 @@ class TestServe:
             mock_factory.register_handlers.assert_called_once()
             mock_factory.build_init_options.assert_called_once()
 
-    def test_serve_streamable_http(self, registry):
+    def test_serve_streamable_http(self, registry, network_mcp_options):
         """serve() with streamable-http transport passes host and port."""
         with (
             patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
@@ -250,14 +251,14 @@ class TestServe:
             mock_tm = mock_tm_cls.return_value
             mock_tm.run_streamable_http = AsyncMock()
 
-            serve(registry, transport="streamable-http", host="0.0.0.0", port=9000)
+            serve(registry, transport="streamable-http", host="0.0.0.0", port=9000, **network_mcp_options)
 
             mock_tm.run_streamable_http.assert_called_once()
             call_kwargs = mock_tm.run_streamable_http.call_args
             assert call_kwargs.kwargs["host"] == "0.0.0.0"
             assert call_kwargs.kwargs["port"] == 9000
 
-    def test_serve_sse(self, registry):
+    def test_serve_sse(self, registry, network_mcp_options):
         """serve() with sse transport passes host and port."""
         with (
             patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
@@ -272,7 +273,7 @@ class TestServe:
             mock_tm = mock_tm_cls.return_value
             mock_tm.run_sse = AsyncMock()
 
-            serve(registry, transport="sse", host="localhost", port=8080)
+            serve(registry, transport="sse", host="localhost", port=8080, **network_mcp_options)
 
             mock_tm.run_sse.assert_called_once()
             call_kwargs = mock_tm.run_sse.call_args

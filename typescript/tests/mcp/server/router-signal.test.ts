@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { Executor, Registry } from "apcore-js";
+import { AllowAllAuthorizer, NoopAuditSink, Executor, Registry } from "apcore-js";
 import { ExecutionRouter } from "../../../src/mcp/server/router.js";
 
 describe("MCP request AbortSignal forwarding", () => {
@@ -9,7 +9,7 @@ describe("MCP request AbortSignal forwarding", () => {
     registry.register("signal.echo", {
       description: "Signal fixture", inputSchema: { type: "object" }, outputSchema: { type: "object" }, execute: called,
     } as never);
-    return { router: new ExecutionRouter(Executor.fromRegistry(registry) as never), called };
+    return { router: new ExecutionRouter(Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }) as never), called };
   };
 
   it("honors an already-aborted signal before the module starts", async () => {

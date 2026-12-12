@@ -35,7 +35,12 @@ from apcore_kit.a2a.adapters.errors import GOVERNANCE_REFUSAL_CODES, carries_cal
 from apcore_kit.a2a.artifacts import ArtifactLinkPolicy, _artifact_declaration, _ArtifactDeclaration, _validated_output
 from apcore_kit.a2a.auth.middleware import auth_identity_var
 from apcore_kit.a2a.server.context import (
-    TASK_OWNER_KEY, TASK_SKILL_KEY, _RPC_AUDIT_KEY, _RpcAudit, identity_of, scoped_owner,
+    _RPC_AUDIT_KEY,
+    TASK_OWNER_KEY,
+    TASK_SKILL_KEY,
+    _RpcAudit,
+    identity_of,
+    scoped_owner,
 )
 
 if TYPE_CHECKING:
@@ -543,7 +548,7 @@ class ApCoreAgentExecutor(AgentExecutor):
             declaration is not None
             and self._artifact_links is not None
             and trace is not None
-            and _validated_output(trace, governed=declaration.generation is not None)
+            and _validated_output(trace)
         ):
             artifact.parts.extend(
                 await self._resolve_artifact_links(

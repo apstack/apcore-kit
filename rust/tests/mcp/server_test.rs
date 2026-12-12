@@ -211,7 +211,12 @@ struct ReaderAuthenticator;
 impl apcore_kit::mcp::Authenticator for ReaderAuthenticator {
     async fn authenticate(&self, headers: &HashMap<String, String>) -> Option<apcore::Identity> {
         (headers.get("authorization")?.as_str() == "Bearer reader-token").then(|| {
-            apcore::Identity::new("reader".into(), "user".into(), vec!["reader".into()], HashMap::new())
+            apcore::Identity::new(
+                "reader".into(),
+                "user".into(),
+                vec!["reader".into()],
+                HashMap::new(),
+            )
         })
     }
 }

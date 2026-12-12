@@ -669,7 +669,7 @@ async fn conformance_openapi_card_exposure() {
 
         let executor = match case.get("acl").filter(|v| !v.is_null()) {
             Some(acl) => governed_executor(registry, build_acl(acl)),
-            None => Executor::new_default(registry),
+            None => crate::trusted_executor(registry, apcore::ExecutorSettings::default()),
         };
         let executor = Arc::new(executor);
 

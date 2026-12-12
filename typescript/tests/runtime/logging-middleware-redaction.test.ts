@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { Context } from 'apcore-js';
+import { AllowAllAuthorizer, NoopAuditSink, Context } from 'apcore-js';
 import { Executor, REDACTED_VALUE } from 'apcore-js';
 import { LoggingMiddleware, type LoggingMiddlewareOptions } from 'apcore-kit/runtime';
 import { Registry } from 'apcore-js';
@@ -57,7 +57,7 @@ const INPUTS = { favourite_colour: INPUT_SECRET, visible: 'in-plain' };
 describe('D-131: built-in logging middleware logs the captured (redacted) values', () => {
   it('LoggingMiddleware redacts x-sensitive input and output with no RedactionConfig', async () => {
     const { log, lines } = captureRuntimeLogger();
-    const executor = new Executor({ registry: await registry() });
+    const executor = new Executor({ registry: await registry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     executor.use(new LoggingMiddleware({ log }));
 
     await executor.call('demo.sensitive', { ...INPUTS });
@@ -84,7 +84,7 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
       },
     });
     const { log, lines } = captureRuntimeLogger();
-    const executor = new Executor({ registry: reg });
+    const executor = new Executor({ registry: reg, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     executor.use(new LoggingMiddleware({ log }));
 
     await expect(executor.call('demo.failing', { favourite_colour: INPUT_SECRET })).rejects.toThrow();
@@ -123,7 +123,7 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
     // Simulate a module whose runtime schema disappeared after registration.
     Reflect.deleteProperty(module, 'outputSchema');
     const { log, lines } = captureRuntimeLogger();
-    const executor = new Executor({ registry: reg });
+    const executor = new Executor({ registry: reg, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     executor.use(new LoggingMiddleware({ log }));
 
     await executor.call('demo.schemaless', { password: 'in-hunter2-VALUE' });

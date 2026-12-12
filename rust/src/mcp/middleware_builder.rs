@@ -138,7 +138,9 @@ pub fn build_middleware_from_config(
                     max_per.unwrap_or(50),
                     None,
                 );
-                Box::new(ErrorHistoryPerceptionMiddleware::new(std::sync::Arc::new(history)))
+                Box::new(ErrorHistoryPerceptionMiddleware::new(std::sync::Arc::new(
+                    history,
+                )))
             }
             other => {
                 return Err(APCoreMCPError::Config(format!(

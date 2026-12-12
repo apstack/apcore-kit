@@ -402,15 +402,20 @@ class LoggingMiddleware(Middleware):
         duration_ms = getattr(context, "execution_duration_ms", None)
         if duration_ms is None:
             duration_ms = 0.0 if start_time is None else (time.monotonic() - start_time) * 1000
-        if self._log_outputs:
+        include_inputs = start_time is None and self._log_inputs and context.redacted_inputs is not None
+        if self._log_outputs or include_inputs:
+            fields: dict[str, Any] = {
+                "trace_id": context.trace_id,
+                "module_id": module_id,
+                "duration_ms": duration_ms,
+            }
+            if include_inputs:
+                fields["inputs"] = context.redacted_inputs
+            if self._log_outputs:
+                fields["output"] = context.redacted_output
             self._logger.info(
                 f"[{context.trace_id}] END {module_id} ({duration_ms:.2f}ms)",
-                extra={
-                    "trace_id": context.trace_id,
-                    "module_id": module_id,
-                    "duration_ms": duration_ms,
-                    "output": getattr(context, "redacted_output", None),
-                },
+                extra=fields,
             )
         return None
 

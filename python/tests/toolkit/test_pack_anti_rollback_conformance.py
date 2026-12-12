@@ -23,7 +23,6 @@ def test_anti_rollback(case: dict[str, Any]) -> None:
         source_overrides=case.get("source_overrides", {}),
         allowed_namespaces=case.get("source_overrides", {}).get("allowed_namespaces"),
     )
-    saved: dict[str, Any] = {}
     for step in case["steps"]:
         op = step["op"]
         expected = step.get("expect", {})

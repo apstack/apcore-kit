@@ -99,7 +99,10 @@ fn case_binding_schema_mode_conflict() {
             input["file_path"].as_str(),
         )
         .expect_err("auto_schema plus an explicit schema pair is a conflict");
-    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_MODE_CONFLICT"));
+    assert_eq!(
+        error.code,
+        ErrorCode::official("BINDING_SCHEMA_MODE_CONFLICT")
+    );
     assert_eq!(error.message, case["expected_message"].as_str().unwrap());
 }
 
@@ -128,7 +131,10 @@ fn case_binding_schema_inference_failed_python() {
             input["file_path"].as_str(),
         )
         .expect_err("an untyped target under auto_schema must fail inference");
-    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
+    assert_eq!(
+        error.code,
+        ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED")
+    );
     let message = error.to_string();
     assert!(message.contains(module_id), "{message}");
     assert!(message.contains(target), "{message}");
@@ -156,7 +162,10 @@ fn case_pipeline_handler_not_supported_rust() {
     .unwrap_err();
     assert_eq!(error.wire_code(), case["error_code"].as_str().unwrap());
     for fragment in case["expected_message_contains"].as_array().unwrap() {
-        assert!(error.message.contains(fragment.as_str().unwrap()), "{error}");
+        assert!(
+            error.message.contains(fragment.as_str().unwrap()),
+            "{error}"
+        );
     }
 }
 

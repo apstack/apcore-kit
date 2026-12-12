@@ -16,11 +16,13 @@ from __future__ import annotations
 import logging
 
 import pytest
-from apcore import Registry
+from apcore import ACLDeniedError, ApprovalDeniedError, Registry, StaticAllowlistAuthorizer
 from apcore.decorator import module as apcore_module
 from apcore.executor import Executor
 
 from apcore_kit.a2a.server.factory import A2AServerFactory
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 
 @pytest.fixture
@@ -49,7 +51,7 @@ def _create(registry: Registry, executor: Executor, **kwargs):
 def test_sys_modules_true_actually_registers_the_system_modules(registry_with_a_user_module):
     """The bug this pins: the flag was a silent no-op in every deployment."""
     registry = registry_with_a_user_module
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     _create(registry, executor, sys_modules=True)
     registered = sorted(m for m in registry.list() if m.startswith("system."))
     assert registered, "sys_modules=True must register apcore's system.* modules"
@@ -59,7 +61,7 @@ def test_sys_modules_true_actually_registers_the_system_modules(registry_with_a_
 
 def test_sys_modules_false_registers_nothing(registry_with_a_user_module):
     registry = registry_with_a_user_module
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     _create(registry, executor, sys_modules=False)
     assert [m for m in registry.list() if m.startswith("system.")] == []
 
@@ -68,7 +70,7 @@ def test_registered_system_modules_stay_off_the_public_card(registry_with_a_user
     """srs FR-AGC-003 criteria 12 and 13, end to end and with no ACL configured —
     which is the state of every deployment without an `acl/` directory."""
     registry = registry_with_a_user_module
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     _, card = _create(registry, executor, sys_modules=True)
     assert [m for m in registry.list() if m.startswith("system.")], "precondition"
     assert [skill.id for skill in card.skills] == ["math.add"]
@@ -78,7 +80,7 @@ def test_no_warning_when_no_control_surface_is_registered(registry_with_a_user_m
     """srs FR-AGC-007 criterion 3. The read modules alone are not a control
     surface, so the single opt-in must stay quiet."""
     registry = registry_with_a_user_module
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
         _create(registry, executor, sys_modules=True)
     assert "system.control" not in caplog.text
@@ -98,36 +100,55 @@ def test_an_executor_without_the_accessor_is_tolerated(registry_with_a_user_modu
     assert "system.control" not in caplog.text
 
 
-def test_warns_when_the_control_surface_is_unprotected(registry_with_a_user_module, caplog):
-    """srs FR-AGC-007 criterion 2.
-
-    Reached the way a real deployment reaches it: the operator builds their own
-    apcore stack with `sys_modules.events` enabled — which is what registers the
-    three `system.control.*` write modules — and hands the Executor to this
-    package with an explicit non-strict policy. The gate warns and continues
-    when no `ApprovalHandler` is configured, so those modules stay callable even though
-    FR-AGC-003 criterion 12 keeps them off the public card. Visibility and
-    invocability are separate questions, and this warning is what stops the card
-    rule being mistaken for a fix to the second.
-    """
-    from apcore_kit.ops import register_sys_modules
-    from apcore_kit.config import Config
-
+def test_warns_when_a_control_module_has_no_declared_approval(registry_with_a_user_module, caplog):
     registry = registry_with_a_user_module
-    from apcore.policy import ExecutionPolicy
 
-    executor = Executor(registry, policy=ExecutionPolicy(strict=False))
-    register_sys_modules(
-        registry,
-        config=Config(data={"sys_modules": {"enabled": True, "events": {"enabled": True}}}),
-    )
-    assert executor.governance_state().unprotected_control_surface is True, "precondition"
+    @apcore_module(id="fixture.control", registry=Registry())
+    def control() -> dict:
+        pytest.fail("A control without a host authorizer must fail closed")
+
+    registry.register_internal("system.control.fixture", control.apcore_module)
+    executor = Executor(registry, audit_sink=NoopAuditSink())
+    assert executor.governance_state().unprotected_control_surface
 
     with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
         _, card = _create(registry, executor)
 
-    assert "system.control" in caplog.text
-    assert "remain callable" in caplog.text
-    # The warning is a diagnostic and changes nothing: the card rule already
-    # withheld the whole namespace, control modules included.
+    assert "system.control.* modules lack host authorization or complete approval coverage" in caplog.text
+    assert all(not skill.id.startswith("system.") for skill in card.skills)
+    with pytest.raises(ACLDeniedError):
+        executor.call("system.control.fixture")
+
+
+def test_annotated_control_requires_approval_even_when_policy_is_non_strict(registry_with_a_user_module, caplog):
+    from apcore.policy import ExecutionPolicy
+    from apcore_kit.config import Config
+    from apcore_kit.ops import register_sys_modules
+
+    registry = registry_with_a_user_module
+    register_sys_modules(
+        registry,
+        config=Config(data={"sys_modules": {"enabled": True, "events": {"enabled": True}}}),
+    )
+    controls = [module_id for module_id in registry.list() if module_id.startswith("system.control.")]
+    assert controls
+    target = "system.control.reload_module"
+    assert target in controls
+    executor = Executor(
+        registry,
+        authorizer=StaticAllowlistAuthorizer([(None, target), (None, "math.add")]),
+        audit_sink=NoopAuditSink(),
+        policy=ExecutionPolicy(strict=False),
+    )
+    assert executor.governance_state().all_control_modules_require_approval
+
+    with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
+        _, card = _create(registry, executor)
+
+    assert "lack host authorization or complete approval coverage" not in caplog.text
     assert [skill.id for skill in card.skills] == ["math.add"]
+    inputs = {"module_id": "math.add"}
+    preflight = executor.validate(target, inputs)
+    assert preflight.valid and preflight.requires_approval
+    with pytest.raises(ApprovalDeniedError):
+        executor.call(target, inputs)

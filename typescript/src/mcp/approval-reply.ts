@@ -44,10 +44,9 @@ function matchingInvocation(
 }
 
 export function canIssueApprovalReply(
-  moduleId: string, callerId: string | null, contextData: object | undefined, requireForeground: boolean,
+  moduleId: string, callerId: string | null, contextData: object | undefined,
 ): boolean {
   if (contextData && backgroundContexts.has(contextData)) return false;
-  if (!requireForeground && invocations.getStore() === undefined) return true;
   return matchingInvocation(moduleId, callerId, contextData) !== undefined;
 }
 

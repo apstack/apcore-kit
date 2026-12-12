@@ -9,7 +9,7 @@
 
 import { inspect } from "node:util";
 import { auditRecoveryToDetails, type AuditRecoveryPayload } from "apcore-js";
-import { EXIT_CODES, exitCodeForError } from "./errors.js";
+import { EXIT_CODES, exitCodeForError, StreamOutputError } from "./errors.js";
 import { exitWith } from "./exit.js";
 import type { ModuleErrorContext, ModuleResultOptions } from "./main.js";
 
@@ -44,7 +44,9 @@ export function resolveModuleError(
     : undefined;
   const usableOverride = mapped !== undefined &&
     (!requireNonZero || (Number.isInteger(mapped) && mapped > 0 && mapped <= 255));
-  const defaultCode = audit?.moduleOutcome === "cancelled" ? EXIT_CODES.KEYBOARD_INTERRUPT : exitCodeForError(error);
+  const defaultCode = audit?.moduleOutcome === "cancelled" && !(error instanceof StreamOutputError)
+    ? EXIT_CODES.KEYBOARD_INTERRUPT
+    : exitCodeForError(error);
   return { error, code, moduleId, exitCode: usableOverride ? mapped : defaultCode };
 }
 
@@ -58,7 +60,9 @@ export async function reportModuleError(
   const output = resolveErrorStream(options.errorStream);
   if (audit) {
     const code = failure.code ?? "MODULE_EXECUTE_ERROR";
-    const message = auditMessage(audit);
+    const message = audit.auditStatus === "recorded" && failure.error instanceof StreamOutputError
+      ? failure.error.message
+      : auditMessage(audit);
     if (format === "json" || !process.stderr.isTTY) {
       output.write(JSON.stringify({
         error: true, code, message, exit_code: failure.exitCode, retryable: audit.retryable,

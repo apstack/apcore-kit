@@ -33,12 +33,12 @@ class TestConfigResolverSkeleton:
             "logging.level",
             "cli.help_text_max_length",
             "cli.approval_timeout",
-            "cli.strategy",
             "cli.group_depth",
             "expose.mode",
         ]
         for key in expected_keys:
             assert key in resolver.DEFAULTS, f"Missing default key: {key}"
+        assert "cli.strategy" not in resolver.DEFAULTS
 
 
 class TestConfigResolverResolve:

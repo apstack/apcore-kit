@@ -18,9 +18,10 @@ from apcore_kit.runtime.async_task import (
     TaskStore,
 )
 from apcore.context import Context
-from apcore.errors import ErrorCodes, ModuleError
+from apcore.errors import ModuleError
 from apcore.executor import Executor
 from apcore.registry import Registry
+from apcore import AllowAllAuthorizer, NoopAuditSink
 
 
 # === Helper modules ===
@@ -83,7 +84,7 @@ def registry() -> Registry:
 
 @pytest.fixture
 def executor(registry: Registry) -> Executor:
-    return Executor(registry=registry)
+    return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)
 
 
 @pytest.fixture
@@ -408,13 +409,13 @@ class TestShutdown:
     def executor(self) -> Executor:
         reg = Registry()
         reg.register("slow_module", SlowAsyncModule())
-        return Executor(registry=reg)
+        return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
 
     @pytest.mark.asyncio
     async def test_shutdown_cancels_all_tasks(self) -> None:
         reg = Registry()
         reg.register("slow_module", SlowAsyncModule())
-        executor = Executor(registry=reg)
+        executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
         mgr = AsyncTaskManager(executor=executor, max_concurrent=2)
         for _ in range(3):
             await mgr.submit("slow_module", {})
@@ -610,7 +611,7 @@ class TestRetryLifecycle:
     def failing_executor(self) -> Executor:
         reg = Registry()
         reg.register("test.failing", FailingModule())
-        return Executor(registry=reg)
+        return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
 
     @pytest.mark.asyncio
     async def test_no_retry_policy_goes_straight_to_failed(self, failing_executor: Executor) -> None:
@@ -789,7 +790,7 @@ class TestReaper:
         """TC-019: active tasks are not removed by the reaper."""
         reg = Registry()
         reg.register("test.slow", SlowAsyncModule())
-        exec_ = Executor(registry=reg)
+        exec_ = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
         mgr = AsyncTaskManager(exec_)
         task_id = await mgr.submit("test.slow", {"delay": 10.0})
         await asyncio.sleep(0.05)

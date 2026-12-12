@@ -12,8 +12,8 @@
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use apcore_kit::config::acl::{AuditEntry, ACL};
 use apcore::errors::ErrorCode;
+use apcore_kit::config::acl::{AuditEntry, ACL};
 
 const RULES: &str = "default_effect: deny\nrules:\n  - callers: [\"api.*\"]\n    targets: [\"executor.*\"]\n    effect: allow\n";
 
@@ -80,7 +80,10 @@ fn audit_lines(logs: &str) -> Vec<&str> {
 /// the name exists twice in the source. This pins them together.
 #[test]
 fn audit_event_name_matches_the_constant() {
-    assert_eq!(apcore_kit::config::acl::AUDIT_EVENT_NAME, "apcore.acl.audit");
+    assert_eq!(
+        apcore_kit::config::acl::AUDIT_EVENT_NAME,
+        "apcore.acl.audit"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -404,7 +407,11 @@ fn a_malformed_audit_block_is_rejected_at_load() {
     ] {
         let (path, _dir) = write(bad, "");
         let err = ACL::load(&path).expect_err("must be rejected");
-        assert_eq!(err.code, ErrorCode::official("CONFIG_INVALID"), "for {bad:?}: {err}");
+        assert_eq!(
+            err.code,
+            ErrorCode::official("CONFIG_INVALID"),
+            "for {bad:?}: {err}"
+        );
     }
 }
 

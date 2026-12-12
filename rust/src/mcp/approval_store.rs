@@ -8,7 +8,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use apcore::{ApprovalRequest, Identity};
+use apcore::{ApprovalBinding, ApprovalRequest, Identity};
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -112,6 +112,11 @@ pub trait ApprovalStore: Send + Sync + 'static {
         false
     }
 
+    /// Opt in to read-only verification and atomic consumption of exact governed bindings.
+    fn supports_governed_approval(&self) -> bool {
+        false
+    }
+
     /// Persist a new pending approval record.
     async fn save_pending(
         &self,
@@ -212,6 +217,43 @@ pub trait ApprovalStore: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Persist a grant for the complete Core invocation binding and its polling scope.
+    async fn save_governed_pending(
+        &self,
+        _audit_id: &str,
+        _verifier: &ApprovalVerifier,
+        _binding: &ApprovalBinding,
+        _principal: Option<&ApprovalPrincipal>,
+        _authority_key: Option<&str>,
+    ) -> StoreResult<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "governed approval storage unavailable",
+        )
+        .into())
+    }
+
+    /// Read-only match of the verifier and exact binding for an approved, unexpired grant.
+    /// Expiry uses the store's clock so persistent grants survive executor restarts.
+    async fn verify_governed(
+        &self,
+        _audit_id: &str,
+        _verifier: &ApprovalVerifier,
+        _binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        Ok(false)
+    }
+
+    /// Recheck the same conditions as verification and consume the grant atomically.
+    async fn consume_governed(
+        &self,
+        _audit_id: &str,
+        _verifier: &ApprovalVerifier,
+        _binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        Ok(false)
+    }
+
     /// Start a background TTL sweep for this store, returning the spawned
     /// task handle (or `None` if the store needs no sweeping).
     ///
@@ -239,11 +281,38 @@ struct InternalRecord {
 
 struct ScopedApproval {
     verifier: Option<ApprovalVerifier>,
-    scope: ApprovalScope,
+    scope: StoredScope,
     authority_key: Option<String>,
 }
 
+enum StoredScope {
+    Legacy(ApprovalScope),
+    Governed {
+        binding: ApprovalBinding,
+        principal: Option<ApprovalPrincipal>,
+    },
+}
+
+impl StoredScope {
+    fn principal(&self) -> Option<&ApprovalPrincipal> {
+        match self {
+            Self::Legacy(scope) => scope.principal.as_ref(),
+            Self::Governed { principal, .. } => principal.as_ref(),
+        }
+    }
+}
+
 impl InternalRecord {
+    fn matches_governed(&self, verifier: &ApprovalVerifier, binding: &ApprovalBinding) -> bool {
+        if self.status != ApprovalStatus::Approved {
+            return false;
+        }
+        self.scoped.as_ref().is_some_and(|scoped| {
+            matches!(&scoped.scope, StoredScope::Governed { binding: stored, .. } if stored == binding)
+                && scoped.verifier.as_ref().is_some_and(|stored| bool::from(stored.ct_eq(verifier)))
+        })
+    }
+
     fn expired(&self, now: Instant, pending_ttl: Duration, resolved_ttl: Duration) -> bool {
         now.duration_since(self.created_at) >= pending_ttl
             || self
@@ -377,7 +446,7 @@ impl InMemoryApprovalStore {
             &scope.module_id,
             Some(ScopedApproval {
                 verifier: Some(*verifier),
-                scope: scope.clone(),
+                scope: StoredScope::Legacy(scope.clone()),
                 authority_key: authority_key.map(str::to_owned),
             }),
         )
@@ -396,7 +465,7 @@ impl InMemoryApprovalStore {
             let scoped = record.scoped.as_mut()?;
             let matches_verifier = bool::from(scoped.verifier.as_ref()?.ct_eq(verifier));
             if !matches_verifier
-                || scoped.scope != *scope
+                || !matches!(&scoped.scope, StoredScope::Legacy(stored) if stored == scope)
                 || scoped.authority_key.as_deref() != authority_key
             {
                 return None;
@@ -426,6 +495,10 @@ impl ApprovalStore for InMemoryApprovalStore {
         true
     }
 
+    fn supports_governed_approval(&self) -> bool {
+        true
+    }
+
     async fn save_pending(
         &self,
         approval_id: &str,
@@ -447,11 +520,10 @@ impl ApprovalStore for InMemoryApprovalStore {
         Ok(self
             .live_record(&mut records, approval_id)
             .filter(|record| {
-                record
-                    .scoped
-                    .as_ref()
-                    .and_then(|scoped| scoped.authority_key.as_ref())
-                    .is_none()
+                record.scoped.as_ref().is_none_or(|scoped| {
+                    matches!(&scoped.scope, StoredScope::Legacy(_))
+                        && scoped.authority_key.is_none()
+                })
             })
             .map(|record| record.snapshot()))
     }
@@ -498,7 +570,7 @@ impl ApprovalStore for InMemoryApprovalStore {
         let mut records = self.records.lock().await;
         let result = self.live_record(&mut records, audit_id).and_then(|record| {
             let scoped = record.scoped.as_ref()?;
-            (scoped.authority_key.is_none() && scoped.scope.principal.as_ref() == principal)
+            (scoped.authority_key.is_none() && scoped.scope.principal() == principal)
                 .then(|| record.snapshot())
         });
         Ok(result)
@@ -546,6 +618,61 @@ impl ApprovalStore for InMemoryApprovalStore {
     ) -> StoreResult<Option<ApprovalRecord>> {
         self.consume_matching_scope(audit_id, verifier, scope, Some(authority_key))
             .await
+    }
+
+    async fn save_governed_pending(
+        &self,
+        audit_id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+        principal: Option<&ApprovalPrincipal>,
+        authority_key: Option<&str>,
+    ) -> StoreResult<()> {
+        self.insert_pending(
+            audit_id,
+            &binding.resolved_module_id,
+            Some(ScopedApproval {
+                verifier: Some(*verifier),
+                scope: StoredScope::Governed {
+                    binding: binding.clone(),
+                    principal: principal.cloned(),
+                },
+                authority_key: authority_key.map(str::to_owned),
+            }),
+        )
+        .await
+    }
+
+    async fn verify_governed(
+        &self,
+        audit_id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        let records = self.records.lock().await;
+        Ok(records.get(audit_id).is_some_and(|record| {
+            !record.expired(Instant::now(), self.pending_ttl, self.resolved_ttl)
+                && record.matches_governed(verifier, binding)
+        }))
+    }
+
+    async fn consume_governed(
+        &self,
+        audit_id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        let mut records = self.records.lock().await;
+        let Some(record) = self.live_record(&mut records, audit_id) else {
+            return Ok(false);
+        };
+        if !record.matches_governed(verifier, binding) {
+            return Ok(false);
+        }
+        if let Some(scoped) = &mut record.scoped {
+            scoped.verifier = None;
+        }
+        Ok(true)
     }
 
     fn start_sweep(&self) -> Option<tokio::task::JoinHandle<()>> {

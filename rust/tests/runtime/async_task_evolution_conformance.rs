@@ -130,7 +130,7 @@ fn make_executor_with_failing_module(
 fn make_bare_executor() -> Arc<Executor> {
     let registry = Arc::new(Registry::default());
     let config = ExecutorSettings::default();
-    Arc::new(Executor::with_settings(registry, config))
+    Arc::new(crate::trusted_executor(registry, config))
 }
 
 #[tokio::test]

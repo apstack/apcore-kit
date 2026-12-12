@@ -10,9 +10,9 @@ For the normative target architecture, acyclic consumer-to-dependency DAG, Optio
 
 ---
 
-## 1. Version Pairing, Prerelease Resolution, and Bridge Release Sequence
+## 1. Version Pairing and Candidate Verification
 
-APStack uses a staged **publish bridge candidates -> cut over and verify rollback -> remove outgoing Core code -> release slim `0.35.0` / `0.3.0` -> freeze `1.0.0`** sequence.
+APStack applies the governance exit to the `0.35.0` / `0.3.0` implementation and its paired candidates. The release sequence verifies those candidates, pilot cutover, and lockfile rollback before stable publication. [Core governance exit decision](https://apcore.apstack.org/spec/legacy-compatibility-exit/)
 
 ### 1.1 Resolvable Version Requirements Across Registries
 
@@ -21,7 +21,7 @@ Prerelease candidates (`0.3.0-rc.*` / `0.3.0rc*`) MUST declare prerelease-compat
 | Stage | Python (PyPI / PEP 440) | TypeScript (npm) | Rust (crates.io) |
 | --- | --- | --- | --- |
 | **Current Baseline (`0.2.1`)** | `apcore-kit==0.2.1`<br>`apcore>=0.34.1,<0.35` | `apcore-kit@0.2.1`<br>`apcore-js: ^0.34.1` | `apcore-kit = "0.2.1"`<br>`apcore = ">=0.34.1, <0.35"` |
-| **Paired Prerelease Bridge / Candidate** | `apcore-kit==0.3.0rc0`<br>`apcore>=0.35.0rc0,<0.36` | `apcore-kit@0.3.0-rc.0` (`next`)<br>`apcore-js: >=0.35.0-rc.0 <0.36.0` | `apcore-kit = "0.3.0-rc.0"`<br>`apcore = ">=0.35.0-rc.0, <0.36.0"` |
+| **Paired Release Candidate** | `apcore-kit==0.3.0rc0`<br>`apcore>=0.35.0rc0,<0.36` | `apcore-kit@0.3.0-rc.0` (`next`)<br>`apcore-js: >=0.35.0-rc.0 <0.36.0` | `apcore-kit = "0.3.0-rc.0"`<br>`apcore = ">=0.35.0-rc.0, <0.36.0"` |
 | **Target Stable (`0.3.0`)** | `apcore-kit==0.3.0`<br>`apcore>=0.35.0,<0.36` | `apcore-kit@0.3.0` (`latest`)<br>`apcore-js: ^0.35.0` | `apcore-kit = "0.3.0"`<br>`apcore = ">=0.35.0, <0.36.0"` |
 | **Core `1.0.0` Freeze** | `apcore>=1.0,<2` | `apcore-js: ^1.0.0` | `apcore = ">=1.0.0, <2.0.0"` |
 
@@ -60,13 +60,13 @@ Published package manifests declare the compatibility ranges above, while valida
     git checkout -- Cargo.toml Cargo.lock && cargo test --locked
     ```
 
-### 1.2 Execution Sequence (Compatibility Bridge vs Slim Candidate vs `1.0.0` Freeze)
+### 1.2 Execution Sequence
 
-1. **Step 1 — Core Bridge Candidate (`0.35.0-rc.0` / `0.35.0rc0`)**: Core lands typed options, two-phase `Authorizer`, single-use 9-field final-snapshot `ApprovalHandler` (including `version_slot`), `AuditSink` side-effect recovery, public slot-qualified `Registry` generation/lease/`commit_replace` hooks, pure-memory `perception/`, and passes all 6 new Phase 1 conformance fixtures — **without removing `0.34.x` paths yet**. (Before the clean-artifact zero-`js-yaml` gate runs in Step 4, Core moves legacy npm YAML behind a compatibility opt-in or removes it in the slim candidate.)
-2. **Step 2 — Kit Bridge Candidate (`0.3.0-rc.0` / `0.3.0rc0`)**: `apcore-kit` lands `config`, `runtime`, `ops`, `app`, deduplicated `toolkit` (`BindingLoader`, shared `openai_strict`, `FileRefResolver`), Option B npm isolation (including `peerDependencies` for `apcore-js` and Node-only `./packs`), transport-only / in-memory `mcp`/`a2a`/`cli` entry points plus gated `mcp/openai`, and migrates all 16 schemas and successor conformance fixtures. Kit's own surfaces stop importing outgoing Core modules. Both bridge artifacts are published as pinned prereleases.
-3. **Step 3 — Validation Host Cutover & Rollback Verification (Prerequisite for Removal)**: Validation hosts (see §5) install the exact pinned prerelease pair, migrate imports and features, verify governance/audit behavior, and verify clean lockfile rollback to `0.34.x` / `0.2.x`.
-4. **Step 4 — Core Deletion & Slim `0.35.0` / `0.3.0` Release**: **Only after** Step 3 bridge adoption, Kit import isolation, in-memory MCP/A2A/CLI assembly, Core driver and `.github/workflows/conformance-integrity.yml` updates, and rollback evidence pass, Core removes outgoing `0.34.x` code and heavy optional deps (including hard `js-yaml`), Kit retires `core-*` passthroughs and `notify-types`, CI verifies all 11 wheel/tarball/crate install-matrix profiles and records size/memory/hot-path baselines, and slim **`apcore 0.35.0` + `apcore-kit 0.3.0`** ship.
-5. **Step 5 — Separate `apcore 1.0.0` Freeze Gate**: Requires **at least two paired `0.35.x` / `0.3.x` candidate cycles**, 100% pass across cross-SDK behavioral gates `C-1` through `C-5` (including provisional `perception/` snapshot stabilization), artifact/telemetry baselines, and all four validation host regressions.
+1. **Core candidate (`0.35.0-rc.0` / `0.35.0rc0`)**. Verify typed assembly, two-phase authorization, nine-field single-use approval binding, audit recovery, registry generation and leases, and the six Phase 1 fixtures on the governed pipeline. Publish the verified Core candidate.
+2. **Kit candidate (`0.3.0-rc.0` / `0.3.0rc0`)**. Refresh the official Core locks and verify Kit's config, runtime, ops, app, toolkit, MCP, A2A, and CLI surfaces against the published Core. Verify import isolation and the wheel, tarball, and crate profiles. Publish the verified Kit candidate.
+3. **Host cutover and rollback**. Install the exact pinned pair in the four [validation host archetypes](#5-validation-host-archetype-checklists). Verify governance and audit behavior, and restore the previous `0.34.x` / `0.2.x` pair from its lockfiles.
+4. **Stable release (`0.35.0` / `0.3.0`)**. Require green SDK suites, packaging checks, host acceptance, and rollback evidence. Record size, memory, and hot-path baselines.
+5. **Core `1.0.0` freeze**. Require at least two paired `0.35.x` / `0.3.x` candidate cycles, complete behavioral gate coverage from `C-1` through `C-5`, and successful artifact and host validation.
 
 For the Core candidate build, set the Core repository's `APCORE_KIT_CONFORMANCE_REF` to the reviewed Kit bridge source commit. The Core package workflows check their installed archives and governed examples against that Kit source. The default Kit `main` ref works once it contains the bridge source. A ref that still resolves to Kit `0.2.1` carries Core `0.34.x` dependency requirements and cannot validate the `0.35` candidate.
 
@@ -113,7 +113,7 @@ In Rust, use `TraceContext::inbound_parent_id(&context)` to read the incoming sp
 
 In TypeScript, connect the Kit emitter with `attachEventEmitter(emitter, { registry, executor })` from `apcore-kit/runtime`. Call the returned function to detach. Import the pure-memory history adapter as `ErrorHistoryPerceptionMiddleware` from `apcore-js/perception`, or use Kit Ops' `PlatformNotifyMiddleware` for histogram-backed health events.
 
-In TypeScript, the governed executor calls middleware only as outcome observers. Hosts using governed execution apply circuit admission before invoking the executor. For retries, wait for the settled outcome and submit a new executor call only for a retryable failure with `execution_state: "not_executed"`. The Kit runtime middleware continues to support admission and `RetrySignal` recovery with the legacy local executor.
+The governed executor runs middleware as outcome observers. In TypeScript, a host can apply circuit admission from a `CallbackAuthorizer` during post-validation authorization, using the invocation's `Context`. Register the same circuit breaker as an outcome observer so it receives the settled result and tracks half-open probe cleanup. For retries, wait for the settled outcome and submit a new executor call only for a retryable failure with `execution_state: "not_executed"`.
 
 For TypeScript background tasks, pass `{ context, retry: new TaskRetryConfig(options) }` to `AsyncTaskManager.submit` to opt into redispatch under the same settled-outcome rule. Start periodic retention cleanup with `await manager.startReaper({ ttlSeconds, sweepIntervalMs })` or run one sweep with `await manager.cleanup(ttlSeconds)`.
 
@@ -156,6 +156,12 @@ Rust MCP Streamable HTTP, SSE, and `APCoreMCP::async_serve` require an authentic
 With `mcp-host` and a registry backend, either set `GovernedConfig.authorizer` or let the builder create it from a Kit ACL passed to `.acl(...)` or declared under `mcp.acl`. The explicit Kit ACL takes precedence over YAML. A prebuilt governed executor supplies its own authorizer.
 
 Python and TypeScript MCP use the authorizer already configured on a supplied governed executor or APCore client. For a registry backend, the MCP `acl` option and Config Bus `mcp.acl` are wrapped in the official `ACLAuthorizer` and executed through Governed Assembly Mode; they are no longer attached with `set_acl`/`setAcl`. A prebuilt executor must already carry its authorizer, and supplying `acl` alongside it is rejected.
+
+### Final governance cutover
+
+The stable pair (`apcore 0.35.0`, `apcore-kit 0.3.0`) removes the legacy executor and its combined approval bridge. Configure the authorizer and audit sink at assembly time. For explicit local single-principal use, select `AllowAllAuthorizer` and `NoopAuditSink`. For remote use, supply a default-deny authorizer and connect the transport's verified identity to Core. An executor with no configured authorizer denies calls.
+
+Move inline approvals to a `GovernedApprovalHandler` before upgrading. For pending approvals, store the final invocation binding and implement read-only `verify_approval` and atomic `consume_approval`. Run the host cutover checks against the governed executor before updating production lockfiles. Consumers who need the old execution contract can retain the `0.34.1` / `0.2.x` pair.
 
 Rust MCP tool errors carry structured audit recovery under `result._meta.apcore.recovery`. Successful local `fail_open` calls retain their output and carry the diagnostic under `result._meta.apcore.audit_diagnostic`. A caller may supply `params._meta.apcore.idempotency_key` as an opaque audit correlation key. Replay and deduplication remain application responsibilities.
 
@@ -224,7 +230,7 @@ Python callers running an ACL check with simulated arguments can use `apcore_kit
 
 1. **`apcore-js/core` Compatibility Alias**: `apcore-js` keeps its lightweight `apcore-js/core` export alias through the announced `0.35.x` deprecation window.
 2. **Core Re-Export Identity Guarantee**: `apcore_kit.core`, `apcore-kit/core`, and `apcore_kit::core` re-export the exact same runtime objects and types as `apcore` / `apcore-js` (`is` / `===` / Rust type equality), enforced in TypeScript via required `peerDependencies` for `apcore-js` + runtime single-copy guard.
-3. **Mandatory Caller-Exposure Remote Governance & Canonical `mcp.pipeline` Precedence**: Every remote, network, multi-tenant, or gateway-exposed surface (`mcp` over HTTP or remote-gateway stdio, `a2a`, HTTP/REST) MUST run in fail-closed Governed Assembly Mode with verified host identity and MUST reject an injected prebuilt `Executor` whose governed posture cannot be established. When YAML `mcp.pipeline` and a prebuilt `Executor` are both present, the explicit `Executor` takes precedence with a structured startup warning, while invalid YAML still fails fast at startup. Legacy compatibility mode is restricted strictly to explicit single-principal in-process local development hosts during the bridge window.
+3. **Mandatory Remote Governance**. Network, multi-tenant, and gateway-exposed hosts must verify caller identity and run the governed pipeline with a default-deny authorizer. Reject a supplied executor whose governed posture cannot be verified. Validate any remaining `mcp.pipeline` configuration at startup. A prebuilt executor owns its configuration, and a registry backend uses the fixed governed pipeline. A local single-principal host can explicitly supply `AllowAllAuthorizer` on the same pipeline.
 4. **Lockfile Rollback Guarantee**: Validation hosts MUST verify clean rollback to `0.34.x` / `0.2.x` lockfiles (`uv.lock`, `pnpm-lock.yaml`, `Cargo.lock`) before Phase 3 removes any outgoing code from Core.
 5. **Retired Subsystems (No Kit Replacement)**:
    - Self-rolled OTLP/Tracing SDK and `StorageBackend` -> standard OpenTelemetry SDKs + host storage via Core `Middleware` / `AuditSink` / `Observer`.

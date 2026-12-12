@@ -31,7 +31,6 @@ that every other unrecognised root key is still ignored exactly as before.
 
 from __future__ import annotations
 
-import logging
 import warnings
 from pathlib import Path
 from typing import Any

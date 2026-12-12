@@ -171,14 +171,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Enable MetricsMiddleware + UsageMiddleware and expose /metrics + " "/<explorer>/api/usage endpoints.",
     )
 
-    # Strategy option
-    parser.add_argument(
-        "--strategy",
-        choices=["standard", "internal", "testing", "performance", "minimal"],
-        default=None,
-        help="Pipeline execution strategy (default: standard).",
-    )
-
     # Output formatting
     parser.add_argument(
         "--output-format",
@@ -377,7 +369,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
 
     governance = None
     if network_transport:
-        if args.approval != "off" or args.strategy is not None:
+        if args.approval != "off":
             parser.error("MCP HTTP serving uses the fixed governed pipeline. Configure approval on an embedded executor.")
         if exempt_paths_set and exempt_paths_set - {"/health", "/metrics"}:
             parser.error("MCP HTTP serving allows authentication exemptions only for /health and /metrics.")
@@ -402,14 +394,14 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         approval_handler = ElicitationApprovalHandler()
         logger.info("Approval handler: elicit (MCP elicitation)")
     elif args.approval == "auto-approve":
-        from apcore.approval import AutoApproveHandler
+        from apcore.approval import InMemoryGovernedApprovalHandler
 
-        approval_handler = AutoApproveHandler()
+        approval_handler = InMemoryGovernedApprovalHandler(default_decision="approved")
         logger.info("Approval handler: auto-approve (dev/testing)")
     elif args.approval == "always-deny":
-        from apcore.approval import AlwaysDenyHandler
+        from apcore.approval import InMemoryGovernedApprovalHandler
 
-        approval_handler = AlwaysDenyHandler()
+        approval_handler = InMemoryGovernedApprovalHandler(default_decision="rejected")
         logger.info("Approval handler: always-deny (enforcement)")
 
     # Launch the MCP server
@@ -429,7 +421,6 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             governance=governance,
             exempt_paths=exempt_paths_set,
             approval_handler=approval_handler,
-            strategy=args.strategy,
             output_format=args.output_format,
             observability=args.observability,
             _use_config_transport=False,

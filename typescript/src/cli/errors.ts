@@ -42,6 +42,13 @@ export class ModuleExecutionError extends Error {
   }
 }
 
+export class StreamOutputError extends ModuleExecutionError {
+  constructor() {
+    super("Streaming output failed");
+    this.name = "StreamOutputError";
+  }
+}
+
 /** Thrown when approval is denied by the user. */
 export class ApprovalDeniedError extends Error {
   readonly code = "APPROVAL_DENIED";

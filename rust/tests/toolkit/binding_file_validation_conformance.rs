@@ -94,7 +94,11 @@ fn assert_invalid_via_registration(id: &str) {
     let error = BindingLoader::new()
         .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
         .expect_err(id);
-    assert_eq!(error.code, ErrorCode::official("BINDING_FILE_INVALID"), "{id}");
+    assert_eq!(
+        error.code,
+        ErrorCode::official("BINDING_FILE_INVALID"),
+        "{id}"
+    );
     assert!(registry.module_ids().is_empty(), "{id}");
 }
 
@@ -147,7 +151,10 @@ fn case_explicit_auto_schema_without_an_inferable_schema_fails() {
     let error = BindingLoader::new()
         .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
         .expect_err("an untyped handler under auto_schema must fail inference");
-    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
+    assert_eq!(
+        error.code,
+        ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED")
+    );
 }
 
 #[test]
@@ -159,7 +166,10 @@ fn case_implicit_mode_without_an_inferable_schema_fails() {
     let error = BindingLoader::new()
         .register_yaml_into(&yaml, &registry, &handlers(), Some("bindings.yaml"))
         .expect_err("implicit mode with no inferable schema must fail");
-    assert_eq!(error.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
+    assert_eq!(
+        error.code,
+        ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED")
+    );
 }
 
 // ---------------------------------------------------------------------------

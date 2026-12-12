@@ -11,9 +11,8 @@ from typing import Annotated
 import pytest
 from apcore import APCore, APCoreOptions, Executor, Identity, Middleware, ModuleAnnotations, Registry
 from apcore.audit import InMemoryAuditSink
-from apcore.authorizer import AllowAllAuthorizer
+from apcore.authorizer import AccessDecision, AllowAllAuthorizer, CallbackAuthorizer, DenyAllAuthorizer
 from apcore.decorator import module
-from apcore.policy import PolicyEvaluationRequest, PolicyVerdict
 from pydantic import BaseModel, Field
 from starlette.testclient import TestClient
 
@@ -80,7 +79,7 @@ class _Authenticator:
         return {"bearer": {"type": "http", "scheme": "bearer"}}
 
 
-def _call(app: TestClient, principal: str = "alice") -> list[dict]:
+def _call(app: TestClient, principal: str = "alice", *, state: str = "COMPLETED") -> list[dict]:
     response = app.post(
         "/",
         headers={"Authorization": f"Bearer {principal}", "A2A-Version": "1.0"},
@@ -100,8 +99,8 @@ def _call(app: TestClient, principal: str = "alice") -> list[dict]:
     ).json()
     assert "result" in response, response
     task = response["result"]["task"]
-    assert task["status"]["state"] == "TASK_STATE_COMPLETED"
-    return task["artifacts"][0]["parts"]
+    assert task["status"]["state"] == f"TASK_STATE_{state}", task
+    return task["artifacts"][0]["parts"] if task.get("artifacts") else []
 
 
 def test_slow_optional_resolver_preserves_completed_result() -> None:
@@ -163,19 +162,19 @@ def test_link_uses_governed_final_output_and_current_identity(
     enabled: bool, final_artifact: str, expect_resolver: bool
 ) -> None:
     registry = Registry()
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     observed: list[tuple[str, str]] = []
 
     @module(id=_SKILL, tags=["artifact"], registry=registry)
     def download() -> _Result:
-        return _Result(artifact="initial", sensitive="private")
+        return _Result.model_construct(artifact=final_artifact, sensitive="private")
 
-    class FinalOutput(Middleware):
+    class OutputObserver(Middleware):
         def after(self, module_id, inputs, output, context):
             context.identity.attrs["authenticated"] = False
-            return {**output, "artifact": final_artifact}
+            return {**output, "artifact": "observer_value"}
 
-    executor.use(FinalOutput())
+    executor.use(OutputObserver())
 
     async def resolve(artifact_id: str, identity: Identity) -> HostedArtifact | None:
         assert identity.attrs["authenticated"] is True
@@ -201,21 +200,27 @@ def test_link_uses_governed_final_output_and_current_identity(
         expected = (
             [{"url": _ALLOWED_URL, "filename": "report.txt", "mediaType": "text/plain"}] if expect_resolver else []
         )
-        assert _call(client) == [data, *expected]
-        assert _call(client, "bob") == [data]
+        if final_artifact == "bad":
+            assert _call(client, state="FAILED") == []
+        else:
+            assert _call(client) == [data, *expected]
+            assert _call(client, "bob") == [data]
     assert observed == ([(final_artifact, "alice"), (final_artifact, "bob")] if expect_resolver else [])
 
 
-@pytest.mark.parametrize("omitted", ["acl_check", "approval_gate"])
-def test_link_requires_the_core_acl_and_approval_steps(omitted: str) -> None:
+@pytest.mark.parametrize("requires_approval", [False, True])
+def test_link_requires_authorized_and_approved_dispatch(requires_approval: bool) -> None:
     registry = Registry()
-    executor = Executor(registry)
+    executor = Executor(
+        registry,
+        authorizer=AllowAllAuthorizer() if requires_approval else DenyAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+    )
 
-    @module(id=_SKILL, tags=["artifact"], registry=registry)
+    @module(id=_SKILL, tags=["artifact"], registry=registry, annotations={"requires_approval": requires_approval})
     def download() -> _Result:
         return _Result(artifact="download_1", sensitive="private")
 
-    executor.current_strategy.remove(omitted)
     seen: list[str] = []
 
     async def resolve(artifact_id: str, _: Identity) -> None:
@@ -232,20 +237,20 @@ def test_link_requires_the_core_acl_and_approval_steps(omitted: str) -> None:
         artifact_links=ArtifactLinkPolicy(resolve, {"downloads.example.test"}),
     )
     with TestClient(app) as client:
-        assert _call(client) == [{"data": {"artifact": "download_1", "sensitive": "private"}}]
+        assert _call(client, state="REJECTED") == []
     assert seen == []
 
 
 def test_link_allows_the_core_post_validation_policy_step() -> None:
     evaluations: list[str] = []
 
-    class Allow:
-        async def evaluate(self, request: PolicyEvaluationRequest) -> PolicyVerdict:
+    async def allow(request) -> AccessDecision:
+        if request.phase == "post_validation":
             evaluations.append(request.module_id)
-            return PolicyVerdict("allow")
+        return AccessDecision("allow")
 
     registry = Registry()
-    executor = Executor(registry, policy_evaluator=Allow())
+    executor = Executor(registry, authorizer=CallbackAuthorizer(allow), audit_sink=InMemoryAuditSink())
 
     @module(id=_SKILL, tags=["artifact"], registry=registry)
     def download() -> _Result:
@@ -305,9 +310,9 @@ def test_unsafe_or_expired_download_is_omitted(override: dict) -> None:
         assert _call(client) == [{"data": {"artifact": "download_1", "sensitive": "private"}}]
 
 
-def test_recovered_output_does_not_publish_a_link() -> None:
+def test_error_observer_cannot_publish_a_link() -> None:
     registry = Registry()
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     observed: list[str] = []
 
     @module(id=_SKILL, tags=["artifact"], registry=registry)
@@ -335,7 +340,7 @@ def test_recovered_output_does_not_publish_a_link() -> None:
         artifact_links=ArtifactLinkPolicy(resolve, {"downloads.example.test"}),
     )
     with TestClient(app) as client:
-        assert _call(client) == [{"data": {"artifact": "recovered"}}]
+        assert _call(client, state="FAILED") == []
     assert observed == []
 
 

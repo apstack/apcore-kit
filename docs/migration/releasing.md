@@ -45,24 +45,34 @@ Run stable releases and release candidates in separate batches. Release candidat
 
 The Core and Kit candidates are published in this order:
 
-1. `apcore-macros 0.35.0-rc.0` (required by the Rust Core crate).
+1. `apcore-macros 0.35.0`, the stable macro dependency shared by Rust Core's candidate and stable release.
 2. `apcore 0.35.0-rc.0` in Python, TypeScript, and Rust.
 3. `apcore-kit 0.3.0-rc.0` in Python, TypeScript, and Rust.
 
-Do not publish Kit from a lockfile that still resolves Core by local path. After
-Core is public, refresh the Kit locks from the registry before the Kit release:
+Before publishing, point Core's `APCORE_KIT_CONFORMANCE_REF` Actions variable at
+the reviewed Kit source commit. Core's **Core distribution verification** workflow
+builds the Rust Core and macro archives together. Use its run ID in Kit's **Core
+candidate compatibility** workflow to test the archives before publication.
+
+After merging Core, its **Release SDK** workflow publishes the macro crate first
+and verifies Core's Rust package against the published macro archive. After Core
+is public, refresh the Kit locks from the registry before merging and releasing Kit:
 
 ```bash
 # Kit Python
-cd python && uv lock --upgrade-package apcore
+uv lock --project python --upgrade-package 'apcore==0.35.0rc0'
+
+# Kit TypeScript
+pnpm --dir typescript install --lockfile-only --no-frozen-lockfile
 
 # Kit Rust
-cd rust && cargo update -p apcore
+cargo update --manifest-path rust/Cargo.toml -p apcore --precise 0.35.0-rc.0
 ```
 
-The Kit release workflow verifies that `python/uv.lock` pins the published Core
-distribution with hashes and that `rust/Cargo.lock` pins the published crate with
-the public registry source and checksum. A path-patched lock fails those checks.
+The Kit release workflow checks PyPI distribution hashes in `python/uv.lock`,
+npm tarball integrity in `typescript/pnpm-lock.yaml`, and the public registry
+source and checksum in `rust/Cargo.lock`. Refresh all three against the published
+Core prerelease before preparing the Kit release.
 
 After Kit is public, refresh the host locks:
 

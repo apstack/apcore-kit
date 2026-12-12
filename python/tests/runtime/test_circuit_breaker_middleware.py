@@ -421,7 +421,6 @@ def test_circuit_open_error_caller_id_optional() -> None:
 
 
 def test_error_codes_circuit_open_constant() -> None:
-    from apcore.errors import ErrorCodes
 
     assert "CIRCUIT_OPEN" == "CIRCUIT_OPEN"
     assert "CIRCUIT_BREAKER_OPEN" == "CIRCUIT_BREAKER_OPEN"

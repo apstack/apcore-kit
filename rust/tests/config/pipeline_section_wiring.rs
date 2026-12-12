@@ -72,7 +72,8 @@ fn conformance_pipeline_section_wiring() {
             register_step_type(
                 name,
                 std::sync::Arc::new(move |_| Ok(Box::new(ProbeStep(owned.clone())))),
-            ).unwrap();
+            )
+            .unwrap();
         }
 
         let result = build(&input["config"]);

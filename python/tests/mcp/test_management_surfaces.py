@@ -183,8 +183,9 @@ def _sys_modules_config(*, events_enabled: bool = True):
 
 
 class TestEndToEndWithRealApcore:
-    def test_unprotected_system_control_warns_on_build(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore import Executor, Registry
+    def test_system_control_requires_approval_even_with_non_strict_policy(self, caplog: pytest.LogCaptureFixture) -> None:
+        from apcore import AllowAllAuthorizer, Executor, NoopAuditSink, Registry
+        from apcore.errors import ApprovalDeniedError
         from apcore_kit.ops import register_sys_modules
 
         from apcore_kit.mcp.apcore_mcp import APCoreMCP
@@ -192,16 +193,22 @@ class TestEndToEndWithRealApcore:
         registry = Registry()
         from apcore.policy import ExecutionPolicy
 
-        executor = Executor(registry=registry, policy=ExecutionPolicy(strict=False))
         register_sys_modules(registry=registry, config=_sys_modules_config())
+        executor = Executor(
+            registry=registry,
+            policy=ExecutionPolicy(strict=False),
+            authorizer=AllowAllAuthorizer(),
+            audit_sink=NoopAuditSink(),
+        )
 
         mcp = APCoreMCP(executor, async_tasks=False)
         with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             server, router, tools, init_options, version = mcp._build_server_components()
 
-        assert "UNPROTECTED MANAGEMENT SURFACE" in caplog.text
+        assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
+        with pytest.raises(ApprovalDeniedError):
+            executor.call("system.control.reload_module", {"module_id": "example.target"})
 
-        # And the capability was still advertised correctly regardless of the warning.
         dumped = init_options.capabilities.model_dump(exclude_none=True)
         ext = dumped["extensions"]["org.apstack/management"]
         assert set(ext["surfaces"]) == {"health", "usage", "manifest", "control"}
@@ -214,14 +221,14 @@ class TestEndToEndWithRealApcore:
         assert "system.control.reload_module" in tool_names
 
     def test_acl_protected_control_surface_does_not_warn(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore import Executor, Registry
-        from apcore_kit.config import ACL, ACLRule
+        from apcore import Executor, NoopAuditSink, Registry
+        from apcore.errors import ACLDeniedError
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
         from apcore_kit.ops import register_sys_modules
 
         from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
         registry = Registry()
-        executor = Executor(registry=registry)
         register_sys_modules(registry=registry, config=_sys_modules_config())
 
         acl = ACL(
@@ -230,13 +237,15 @@ class TestEndToEndWithRealApcore:
             ],
             default_effect="deny",
         )
-        executor.set_acl(acl)
+        executor = Executor(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
 
         mcp = APCoreMCP(executor, async_tasks=False)
         with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):
             mcp._build_server_components()
 
         assert "UNPROTECTED MANAGEMENT SURFACE" not in caplog.text
+        with pytest.raises(ACLDeniedError):
+            executor.call("system.control.reload_module", {"module_id": "example.target"})
 
     def test_no_sys_modules_registered_no_warning_no_extension(self, caplog: pytest.LogCaptureFixture) -> None:
         from apcore import Executor, Registry

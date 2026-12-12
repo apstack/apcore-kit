@@ -13,11 +13,10 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Registry } from "apcore-js";
-import { openGovernedAuditLog } from "../internal/governed-audit.js";
-import { createDiscoveryRegistry } from "../toolkit/index.js";
-import { serve, VERSION, JWTAuthenticator, ElicitationApprovalHandler, type ServeOptions } from "./index.js";
+import type { Registry } from "apcore-js";
+import type { ServeOptions } from "./index.js";
 import { withStdioOutput } from "./server/stdio-output.js";
+import { VERSION } from "../version.js";
 import type { Algorithm } from "jsonwebtoken";
 
 function printUsage(): void {
@@ -58,7 +57,6 @@ Options:
   --jwt-permissive           Permissive mode: allow unauthenticated requests (overrides --jwt-require-auth)
   --acl-file <path>          Kit ACL YAML file (required for HTTP/SSE)
   --audit-file <path>        Durable JSONL audit destination (required for HTTP/SSE)
-  --strategy <name>          Execution strategy: standard, internal, testing, performance, minimal
   --approval <mode>          Approval mode: elicit, auto-approve, always-deny, off (default: off)
   --output-format <type>     Built-in output format: json, csv, jsonl (default: json)
   --exempt-paths <paths>     Comma-separated paths exempt from auth (default: /health,/metrics; /usage requires auth per D11-2 contract)
@@ -106,7 +104,6 @@ export async function main(): Promise<void> {
         "acl-file": { type: "string" },
         "audit-file": { type: "string" },
         approval: { type: "string", default: "off" },
-        strategy: { type: "string" },
         "output-format": { type: "string", default: "json" },
         "exempt-paths": { type: "string" },
         observability: { type: "boolean", default: false },
@@ -129,6 +126,12 @@ export async function main(): Promise<void> {
   }
 
   const launch = async (): Promise<void> => {
+    const core = await import("apcore-js");
+    if (!("Registry" in core)) fail("apcore-mcp requires an apcore-js package that exports Registry.");
+    const { Registry } = core;
+    const { openGovernedAuditLog } = await import("../internal/governed-audit.js");
+    const { createDiscoveryRegistry } = await import("../toolkit/index.js");
+    const { serve, JWTAuthenticator, ElicitationApprovalHandler } = await import("./index.js");
     // Backend-source rule: at least one, both allowed, both requires a prefix.
     // A third route — mcp.openapi.spec configured on the Config Bus alone,
     // with neither CLI flag — also counts (PRD F-054 Acceptance Criterion 1).
@@ -265,17 +268,6 @@ export async function main(): Promise<void> {
       );
     }
 
-    // Validate strategy
-    const strategy = values.strategy as string | undefined;
-    if (strategy) {
-      const validStrategies = ["standard", "internal", "testing", "performance", "minimal"];
-      if (!validStrategies.includes(strategy)) {
-        fail(
-          `--strategy must be one of: ${validStrategies.join(", ")}. Got '${strategy}'.`,
-        );
-      }
-    }
-
     // Validate output-format
     const outputFormat = values["output-format"] as string | undefined;
     const validOutputFormats = ["json", "csv", "jsonl"];
@@ -289,27 +281,7 @@ export async function main(): Promise<void> {
     if (approvalMode === "elicit") {
       approvalHandler = new ElicitationApprovalHandler();
     } else if (approvalMode === "auto-approve" || approvalMode === "always-deny") {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const apcore = await import("apcore-js") as any;
-        if (approvalMode === "auto-approve") {
-          const AutoApprove = apcore.AutoApproveHandler ?? apcore.default?.AutoApproveHandler;
-          if (AutoApprove) {
-            approvalHandler = new AutoApprove();
-          } else {
-            fail("apcore-js does not export AutoApproveHandler.");
-          }
-        } else {
-          const AlwaysDeny = apcore.AlwaysDenyHandler ?? apcore.default?.AlwaysDenyHandler;
-          if (AlwaysDeny) {
-            approvalHandler = new AlwaysDeny();
-          } else {
-            fail("apcore-js does not export AlwaysDenyHandler.");
-          }
-        }
-      } catch {
-        fail(`Failed to import approval handler from apcore-js for mode '${approvalMode}'.`);
-      }
+      approvalHandler = new core.InMemoryGovernedApprovalHandler(approvalMode === "auto-approve" ? "approved" : "rejected");
     }
 
     // Build JWT authenticator.
@@ -351,7 +323,7 @@ export async function main(): Promise<void> {
 
     let governance: ServeOptions["governance"];
     if (networkTransport) {
-      if (approvalMode !== "off" || strategy !== undefined) {
+      if (approvalMode !== "off") {
         fail("MCP HTTP serving uses the fixed governed pipeline. Configure approval on an embedded executor.", 2);
       }
       if (exemptPaths?.some((path) => path !== "/health" && path !== "/metrics")) {
@@ -394,7 +366,6 @@ export async function main(): Promise<void> {
         governance,
         exemptPaths,
         approvalHandler,
-        strategy,
         outputFormat: outputFormat as "json" | "csv" | "jsonl",
         observability: observabilityEnabled,
         async: asyncEnabled,
@@ -421,7 +392,11 @@ function isEntrypoint(): boolean {
 }
 
 if (isEntrypoint()) {
-  main().catch((error) => {
+  main().catch((error: unknown) => {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
+      const peer = /^Cannot find package '([^']+)'/.exec(error.message)?.[1];
+      if (peer) fail(`apcore-mcp requires '${peer}'. Install this peer dependency to use the server.`, 2);
+    }
     console.error("Unexpected error:", error);
     process.exit(2);
   });

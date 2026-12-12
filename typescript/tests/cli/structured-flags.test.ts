@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { Executor, Registry } from "apcore-js";
+import { AllowAllAuthorizer, NoopAuditSink, Executor, Registry } from "apcore-js";
 import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
 import { registerExecCommand } from "../../src/cli/discovery.js";
@@ -36,7 +36,7 @@ async function invoke(args: string[], inputSchema = fixture.schema, generic = fa
   } as never);
   const descriptor = registry.getDefinition(moduleId);
   if (!descriptor) throw new Error("The structured test module is not registered");
-  const executor = Executor.fromRegistry(registry);
+  const executor = Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
   const validate = vi.spyOn(executor, "validate");
   const exit = vi.fn();
   const options = { exit, printResult: false };
@@ -171,7 +171,10 @@ describe("structured generated flags", () => {
     const result = await invoke([], { ...fixture.schema, required: ["maybe_filters"] });
     expect(result.exitCode).toBe(45);
     expect(result.inputs).toEqual([]);
-    expect(result.diagnostics).toContain("'maybe_filters' is required");
+    expect(JSON.parse(result.diagnostics)).toMatchObject({
+      code: "SCHEMA_VALIDATION_ERROR",
+      details: { errors: [expect.objectContaining({ keyword: "required" })] },
+    });
   });
 
   it("rejects null for a required nonnullable field supplied in a JSON file", async () => {
@@ -182,7 +185,10 @@ describe("structured generated flags", () => {
       const result = await invoke(["--input", file]);
       expect(result.exitCode).toBe(45);
       expect(result.inputs).toEqual([]);
-      expect(result.diagnostics).toContain("'filters' does not accept null");
+      expect(JSON.parse(result.diagnostics)).toMatchObject({
+        code: "SCHEMA_VALIDATION_ERROR",
+        details: { errors: [expect.objectContaining({ path: "/filters", keyword: "type" })] },
+      });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

@@ -28,9 +28,6 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
-use apcore_kit::config::acl::{
-    ACLRule, AccessDecision, ApprovalRequirement, AuditEntry, GovernanceProjection, JsonType, ACL,
-};
 use apcore::approval::{
     ApprovalBinding, ApprovalConsumeResult, ApprovalRequest, ApprovalResult, ApprovalVerification,
     GovernedApprovalHandler,
@@ -43,6 +40,9 @@ use apcore::module::{Module, ModuleAnnotations};
 use apcore::pipeline::{PipelineContext, Step};
 use apcore::registry::registry::{ModuleDescriptor, Registry, DEFAULT_MODULE_VERSION};
 use apcore::{build_standard_strategy, ExecutionPolicy, PolicyRule};
+use apcore_kit::config::acl::{
+    ACLRule, AccessDecision, ApprovalRequirement, AuditEntry, GovernanceProjection, JsonType, ACL,
+};
 use apcore_kit::config::ACLAuthorizer;
 
 // ---------------------------------------------------------------------------
@@ -1132,7 +1132,9 @@ async fn a_policy_requires_approval_false_cannot_clear_the_acl_requirement() {
         Some(ExecutionPolicy::new(vec![PolicyRule::new("cli.*")
             .expect("pattern")
             .with_requires_approval(false)
-            .with_reason("platform default: cli modules are unattended")])),
+            .with_reason(
+                "platform default: cli modules are unattended",
+            )])),
     );
 
     let out = exec
@@ -1504,22 +1506,21 @@ async fn a_typo_in_the_gate_still_reaches_the_step_5_approval_gate() {
     // through. Asserted at the gate rather than at the ACL because that is
     // where the consequence lands.
     let (handler, requests) = RecordingHandler::new();
-    let acl =
-        ACL::try_new(
-            vec![
-                with_approval(
-                    with_conditions(
-                        rule(&["*"], &["cli.git_push"], "allow"),
-                        json!({"arguments": {"has_keys": ["force"]}}),
-                    ),
-                    ApprovalRequirement::Required,
+    let acl = ACL::try_new(
+        vec![
+            with_approval(
+                with_conditions(
+                    rule(&["*"], &["cli.git_push"], "allow"),
+                    json!({"arguments": {"has_keys": ["force"]}}),
                 ),
-                rule(&["*"], &["cli.git_push"], "allow"),
-            ],
-            "deny",
-            None,
-        )
-        .expect("construct");
+                ApprovalRequirement::Required,
+            ),
+            rule(&["*"], &["cli.git_push"], "allow"),
+        ],
+        "deny",
+        None,
+    )
+    .expect("construct");
     let exec = governed_executor(acl, Arc::new(handler), None);
 
     let out = exec

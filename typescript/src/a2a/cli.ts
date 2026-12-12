@@ -45,6 +45,8 @@ Options:
   --auth-key <key>           JWT secret key (literal, file path, or APCORE_JWT_SECRET env)
   --auth-issuer <string>     JWT issuer
   --auth-audience <string>   JWT audience
+  --acl-file <path>          Default-deny Kit ACL for an authenticated deployment
+  --audit-file <path>        Durable JSONL audit sink for an authenticated deployment
   --push-notifications       Enable push notifications
   --explorer                 Enable explorer UI
   --cors-origins <origins>   Comma-separated CORS origins
@@ -141,6 +143,8 @@ export function parseCliArgs(args?: string[]): ReturnType<typeof parseArgs> {
       "auth-key": { type: "string" },
       "auth-issuer": { type: "string" },
       "auth-audience": { type: "string" },
+      "acl-file": { type: "string" },
+      "audit-file": { type: "string" },
       "push-notifications": { type: "boolean", default: false },
       explorer: { type: "boolean", default: false },
       "cors-origins": { type: "string" },
@@ -421,13 +425,20 @@ async function runServe(values: CliValues): Promise<void> {
 
   const host = (values.host as string) ?? "127.0.0.1";
   const port = parseInt((values.port as string) ?? "8000", 10);
-
-  // Warn on 0.0.0.0 without auth
-  if (host === "0.0.0.0" && !auth) {
-    console.warn(
-      "Warning: --host 0.0.0.0 binds to all network interfaces without authentication; " +
-        "consider using --host 127.0.0.1 or enabling --auth-type bearer",
-    );
+  const local = host === "127.0.0.1" || host === "::1" || host === "localhost";
+  const aclFile = values["acl-file"] as string | undefined;
+  const auditFile = values["audit-file"] as string | undefined;
+  if ((!local || auth) && (!auth || !aclFile || !auditFile)) {
+    fail("Authenticated A2A requires --auth-type bearer, --acl-file, and --audit-file");
+  }
+  if (Boolean(aclFile) !== Boolean(auditFile)) fail("Configure --acl-file and --audit-file together");
+  let governance;
+  if (aclFile && auditFile) {
+    const { ACL, ACLAuthorizer } = await import("../config/acl.js");
+    const { openGovernedAuditLog } = await import("../internal/governed-audit.js");
+    const acl = ACL.load(aclFile);
+    if (auth && acl.defaultEffect !== "deny") fail("Authenticated A2A requires a default-deny ACL");
+    governance = { authorizer: new ACLAuthorizer(acl), auditSink: openGovernedAuditLog(auditFile) };
   }
 
   const corsOrigins = values["cors-origins"]
@@ -443,6 +454,7 @@ async function runServe(values: CliValues): Promise<void> {
     version: values["version-str"] as string | undefined,
     url: values.url as string | undefined,
     auth,
+    governance,
     explorer: !!values.explorer,
     corsOrigins,
     executionTimeout: parseInt((values["execution-timeout"] as string) ?? "300", 10),

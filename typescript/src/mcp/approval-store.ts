@@ -28,7 +28,7 @@ export interface ApprovalScope {
   readonly callerId: string | null;
   readonly moduleId: string;
   readonly argumentsDigest: string;
-  readonly binding?: ApprovalBinding;
+  readonly binding: ApprovalBinding;
 }
 
 /** Pluggable storage for Phase B approval state. */
@@ -42,8 +42,6 @@ export interface ApprovalStore {
   saveScopedPending?(approvalId: string, verifier: string, scope: ApprovalScope): Promise<void>;
   /** Read only a live record owned by this trusted principal. */
   getScopedResult?(approvalId: string, principal: ApprovalPrincipal | null): Promise<ApprovalRecord | null>;
-  /** Verify an unexpired record and consume an approved verifier atomically before returning it. */
-  consumeScoped?(approvalId: string, verifier: string, scope: ApprovalScope): Promise<ApprovalRecord | null>;
   /** Check the complete binding and verifier without consuming the credential. */
   verifyGoverned?(approvalId: string, verifier: string, binding: ApprovalBinding): Promise<boolean>;
   /** Check the complete binding and atomically consume a single-use credential. */
@@ -62,19 +60,11 @@ export interface ApprovalStore {
   stop?(): void;
 }
 
-type ScopedMethods = "saveScopedPending" | "getScopedResult" | "consumeScoped";
-export type ScopedApprovalStore = ApprovalStore & Required<Pick<ApprovalStore, ScopedMethods>>;
-
-export function supportsScopedApprovalStore(store: ApprovalStore): store is ScopedApprovalStore {
-  return typeof store.saveScopedPending === "function" &&
-    typeof store.getScopedResult === "function" && typeof store.consumeScoped === "function";
-}
-
-type GovernedMethods = "verifyGoverned" | "consumeGoverned";
-export type GovernedApprovalStore = ScopedApprovalStore & Required<Pick<ApprovalStore, GovernedMethods>>;
+type GovernedMethods = "saveScopedPending" | "getScopedResult" | "verifyGoverned" | "consumeGoverned";
+export type GovernedApprovalStore = ApprovalStore & Required<Pick<ApprovalStore, GovernedMethods>>;
 
 export function supportsGovernedApprovalStore(store: ApprovalStore): store is GovernedApprovalStore {
-  return supportsScopedApprovalStore(store) &&
+  return typeof store.saveScopedPending === "function" && typeof store.getScopedResult === "function" &&
     typeof store.verifyGoverned === "function" && typeof store.consumeGoverned === "function";
 }
 
@@ -90,10 +80,6 @@ function samePrincipal(left: ApprovalPrincipal | null, right: ApprovalPrincipal 
     left.type === right.type && left.id === right.id && left.authorityKey === right.authorityKey;
 }
 
-function sameScope(left: ApprovalScope, right: ApprovalScope): boolean {
-  return left.callerId === right.callerId && left.moduleId === right.moduleId &&
-    left.argumentsDigest === right.argumentsDigest && samePrincipal(left.principal, right.principal);
-}
 
 function publicRecord({ status, moduleId, reason, createdAt, resolvedAt }: InternalRecord): ApprovalRecord {
   return { status, moduleId, reason, createdAt, resolvedAt };
@@ -148,10 +134,14 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
 
   async saveScopedPending(approvalId: string, verifier: string, scope: ApprovalScope): Promise<void> {
     if (!/^[0-9a-f]{64}$/.test(verifier)) throw new Error("Invalid approval verifier");
+    if (!scope.binding || scope.binding.resolvedModuleId !== scope.moduleId ||
+        scope.binding.callerId !== scope.callerId || scope.binding.canonicalArgsDigest !== scope.argumentsDigest) {
+      throw new Error("Invalid governed approval binding");
+    }
     const storedScope = {
       ...scope,
       principal: scope.principal === null ? null : { ...scope.principal },
-      ...(scope.binding ? { binding: { ...scope.binding } } : {}),
+      binding: { ...scope.binding },
     };
     this.insertPending(approvalId, scope.moduleId, storedScope, Buffer.from(verifier, "hex"));
   }
@@ -188,15 +178,6 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
   async getScopedResult(approvalId: string, principal: ApprovalPrincipal | null): Promise<ApprovalRecord | null> {
     const record = this.liveRecord(approvalId);
     return record?.scope && samePrincipal(record.scope.principal, principal) ? publicRecord(record) : null;
-  }
-
-  async consumeScoped(approvalId: string, verifier: string, scope: ApprovalScope): Promise<ApprovalRecord | null> {
-    const record = this.liveRecord(approvalId);
-    if (!record?.scope || record.scope.binding || scope.binding || !record.verifier || !/^[0-9a-f]{64}$/.test(verifier) ||
-        !timingSafeEqual(record.verifier, Buffer.from(verifier, "hex")) || !sameScope(record.scope, scope)) return null;
-    // No await between checking the scope and removing the verifier.
-    if (record.status === "approved") delete record.verifier;
-    return publicRecord(record);
   }
 
   async verifyGoverned(approvalId: string, verifier: string, binding: ApprovalBinding): Promise<boolean> {

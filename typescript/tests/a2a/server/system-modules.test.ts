@@ -1,3 +1,4 @@
+import { AllowAllAuthorizer, NoopAuditSink } from "apcore-js";
 /**
  * apcore's `system.*` management namespace — srs FR-AGC-003 (12, 13), FR-AGC-004
  * (11), FR-AGC-007. Resolves `apstack/apcore-a2a` issue #5.
@@ -79,26 +80,26 @@ describe("apcore system.* modules", () => {
     // srs FR-AGC-003 criteria 12 and 13, end to end and with no ACL configured —
     // which is the state of every deployment without an acl/ directory.
     const registry = registryWithAUserModule();
-    const { agentCard } = await create(registry, new Executor({ registry }), { sysModules: true });
+    const { agentCard } = await create(registry, new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }), { sysModules: true });
     expect(systemIds(registry).length).toBeGreaterThan(0);
     expect((agentCard.skills ?? []).map((s) => s.id)).toEqual(["math.add"]);
   });
 
-  it("warns when an explicit non-strict approval policy leaves controls unprotected", async () => {
-    // srs FR-AGC-007 criterion 2. A non-strict policy allows the annotated
-    // controls to execute without an approval handler or an ACL.
+  it("denies approvals for controls even if the configured policy is non-strict", async () => {
     const registry = registryWithAUserModule();
-    const executor = new Executor({ registry, policy: new ExecutionPolicy(null, { strict: false }) });
+    const executor = new Executor({
+      registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
+      policy: new ExecutionPolicy(null, { strict: false }),
+    });
     await registerControlModules(registry, executor);
-    expect(executor.governanceState().unprotectedControlSurface).toBe(true);
+    expect(executor.governanceState().unprotectedControlSurface).toBe(false);
 
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const control = systemIds(registry).find(id => id.startsWith("system.control."));
+    expect(control).toBeDefined();
+    const descriptor = registry.getDefinition(control!);
+    expect(descriptor?.annotations?.requiresApproval).toBe(true);
     const { agentCard } = await create(registry, executor);
-    const said = warn.mock.calls.map((c) => String(c[0])).join("\n");
-    expect(said).toContain("system.control");
-    expect(said).toContain("remain callable");
-    // The warning is a diagnostic and changes nothing.
-    expect((agentCard.skills ?? []).map((s) => s.id)).toEqual(["math.add"]);
+    expect((agentCard.skills ?? []).map(skill => skill.id)).toEqual(["math.add"]);
   });
 
   it("stays quiet when the default approval policy protects the controls", async () => {

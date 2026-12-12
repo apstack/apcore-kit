@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Context,
   DenyAllAuthorizer,
@@ -414,10 +414,15 @@ describe("apcore-kit/ops host layer", () => {
       },
       { intervalSeconds: 0.02 },
     );
-    periodic.start();
-    await new Promise((r) => setTimeout(r, 75));
-    await periodic.stop();
-    await periodic.stop();
+    vi.useFakeTimers();
+    try {
+      periodic.start();
+      await vi.advanceTimersByTimeAsync(60);
+      await periodic.stop();
+      await periodic.stop();
+    } finally {
+      vi.useRealTimers();
+    }
     expect(exported.length).toBeGreaterThanOrEqual(2);
     expect(shutdownCalls).toBe(1);
 

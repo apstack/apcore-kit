@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from apcore import Registry
+from apcore import Context, ModuleAnnotations, Registry
+from apcore.approval import ApprovalBinding, ApprovalRequest
 
-from apcore_kit.mcp.adapters.approval import _CORE_SCOPED_APPROVAL, StorageBackedApprovalHandler
+from apcore_kit.mcp.adapters.approval import StorageBackedApprovalHandler
 from apcore_kit.mcp.approval_store import InMemoryApprovalStore
 from apcore_kit.mcp.server.approval_bridge import APPROVAL_META_TOOL_NAMES, ApprovalBridge
-
-_requires_scoped_core = pytest.mark.skipif(not _CORE_SCOPED_APPROVAL, reason="requires scoped Core approval")
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +82,6 @@ def test_build_meta_tools_has_description() -> None:
 # ---------------------------------------------------------------------------
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_check_returns_pending() -> None:
     bridge, handler, _ = _make_bridge()
@@ -98,7 +96,6 @@ async def test_check_returns_pending() -> None:
     assert pending.approval_id not in content[0]["text"]
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_check_returns_approved() -> None:
     bridge, handler, store = _make_bridge()
@@ -114,7 +111,6 @@ async def test_check_returns_approved() -> None:
     assert "reason" not in body
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_check_returns_rejected_without_provider_text() -> None:
     bridge, handler, store = _make_bridge()
@@ -171,24 +167,12 @@ async def test_check_unknown_meta_tool_name_is_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_request_approval_returns_pending_with_id() -> None:
     store = InMemoryApprovalStore()
     handler = StorageBackedApprovalHandler(store)
 
-    from apcore import Context
-    from apcore.approval import ApprovalRequest
-    from apcore.module import ModuleAnnotations
-
-    ctx = Context.create(data={})
-    request = ApprovalRequest(
-        module_id="test_mod",
-        arguments={"k": "v"},
-        context=ctx,
-        annotations=ModuleAnnotations(),
-        description="needs approval",
-    )
+    request = _make_approval_request("test_mod", {"k": "v"})
     result = await handler.request_approval(request)
     assert result.status == "pending"
     assert result.approval_id is not None and result.audit_id is not None
@@ -198,25 +182,13 @@ async def test_request_approval_returns_pending_with_id() -> None:
     assert record["status"] == "pending"
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_request_approval_calls_notify_callback() -> None:
     store = InMemoryApprovalStore()
     notify = AsyncMock()
     handler = StorageBackedApprovalHandler(store, notify_callback=notify)
 
-    from apcore import Context
-    from apcore.approval import ApprovalRequest
-    from apcore.module import ModuleAnnotations
-
-    ctx = Context.create(data={})
-    request = ApprovalRequest(
-        module_id="notify_mod",
-        arguments={},
-        context=ctx,
-        annotations=ModuleAnnotations(),
-        description="needs approval",
-    )
+    request = _make_approval_request("notify_mod", {})
     result = await handler.request_approval(request)
     notify.assert_awaited_once()
     args = notify.call_args
@@ -224,7 +196,6 @@ async def test_request_approval_calls_notify_callback() -> None:
     assert args[0][0] != result.approval_id
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_request_approval_swallows_notify_exception() -> None:
     """notify_callback errors must not propagate."""
@@ -235,19 +206,7 @@ async def test_request_approval_swallows_notify_exception() -> None:
 
     handler = StorageBackedApprovalHandler(store, notify_callback=bad_notify)
 
-    from apcore import Context
-    from apcore.approval import ApprovalRequest
-    from apcore.module import ModuleAnnotations
-
-    ctx = Context.create(data={})
-    request = ApprovalRequest(
-        module_id="mod",
-        arguments={},
-        context=ctx,
-        annotations=ModuleAnnotations(),
-        description="x",
-    )
-    # Should not raise
+    request = _make_approval_request("mod", {})
     result = await handler.request_approval(request)
     assert result.status == "pending"
 
@@ -270,50 +229,42 @@ class _FailingStore(InMemoryApprovalStore):
     async def get_scoped_result(self, approval_id, principal) -> dict[str, Any] | None:
         raise self._exc
 
-    async def consume_scoped(self, approval_id, scope, verifier) -> dict[str, Any] | None:
-        raise self._exc
 
-
-def _make_approval_request() -> Any:
-    from apcore import Context
-    from apcore.approval import ApprovalRequest
-    from apcore.module import ModuleAnnotations
-
+def _make_approval_request(module_id="mod", arguments=None) -> ApprovalRequest:
+    binding = ApprovalBinding("registry", module_id, "1.2.3", "default", 1, None, None, "a" * 64)
     return ApprovalRequest(
-        module_id="mod",
-        arguments={},
-        context=Context.create(data={}),
-        annotations=ModuleAnnotations(),
-        description="x",
+        module_id=module_id,
+        arguments=arguments or {},
+        context=Context.create(),
+        annotations=ModuleAnnotations(requires_approval=True),
+        description="needs approval",
+        module_version=binding.module_version,
+        canonical_args_digest=binding.canonical_args_digest,
+        binding=binding,
     )
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
-async def test_final_scope_binds_module_version_and_cannot_resume_as_legacy() -> None:
+async def test_final_scope_binds_module_version_and_canonical_arguments() -> None:
     store = InMemoryApprovalStore()
     handler = StorageBackedApprovalHandler(store)
     request = _make_approval_request()
-    fields = vars(request) | {"module_version": "1.2.3", "canonical_args_digest": "a" * 64}
-    final_request = SimpleNamespace(**fields)
-    pending = await handler.request_approval(final_request)
+    assert request.binding is not None
+    pending = await handler.request_approval(request)
     assert pending.status == "pending"
     assert await store.resolve(pending.audit_id, approved=True)
 
-    for changed in (
-        request,
-        SimpleNamespace(**(fields | {"module_version": "1.2.4"})),
-        SimpleNamespace(**(fields | {"canonical_args_digest": "b" * 64})),
+    for binding in (
+        replace(request.binding, module_version="1.2.4"),
+        replace(request.binding, canonical_args_digest="b" * 64),
     ):
-        result = await handler.check_approval_for_call(pending.approval_id, changed)
-        assert result.status == "rejected"
+        assert not (await handler.verify_approval(pending.approval_id, binding, 0)).valid
 
-    assert (await handler.check_approval_for_call(pending.approval_id, final_request)).status == "approved"
-    assert (await handler.check_approval_for_call(pending.approval_id, final_request)).status == "rejected"
-    assert handler.supports_final_scope is True
+    assert (await handler.verify_approval(pending.approval_id, request.binding, 0)).valid
+    assert (await handler.consume_approval(pending.approval_id, request.binding, 0)).consumed
+    assert not (await handler.verify_approval(pending.approval_id, request.binding, 0)).valid
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_request_approval_returns_rejected_when_save_pending_raises() -> None:
     """A store that cannot persist must fail the gate closed, not raise."""
@@ -325,7 +276,6 @@ async def test_request_approval_returns_rejected_when_save_pending_raises() -> N
     assert result.reason == "Storage error"
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_check_approval_returns_rejected_when_get_result_raises() -> None:
     """A store that cannot be read must fail the gate closed, not raise."""
@@ -337,7 +287,6 @@ async def test_check_approval_returns_rejected_when_get_result_raises() -> None:
     assert result.reason == "Storage error"
 
 
-@_requires_scoped_core
 @pytest.mark.asyncio
 async def test_capacity_failures_report_the_capacity_reason() -> None:
     """A capacity rejection is reported distinctly from a generic storage error."""
@@ -381,9 +330,9 @@ def test_explicit_approval_handler_not_overridden_by_store() -> None:
 
 
 @pytest.mark.asyncio
-async def test_legacy_status_method_cannot_authorize() -> None:
+async def test_ordinary_records_are_unavailable_to_the_governed_poller() -> None:
     _, handler, store = _make_bridge()
     record_id = "c5b92219-e067-485a-9752-d09cd362588d"
     await store.save_pending(record_id, "mod", {})
     await store.resolve(record_id, approved=True)
-    assert (await handler.check_approval(record_id)).status == "rejected"
+    assert (await handler.poll_approval(record_id, None)).status == "rejected"

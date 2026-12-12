@@ -60,7 +60,10 @@ pub async fn run_sandbox_subprocess() -> Result<(), anyhow::Error> {
     crate::cli::cli::set_executables(discoverer.executables_snapshot());
 
     // Build executor from the now-populated registry.
-    let executor = apcore::Executor::new_default(std::sync::Arc::new(registry));
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+    let executor = apcore::Executor::in_memory_governed(registry, governance);
     let result = executor.call(&module_id, input_data, None, None).await?;
 
     // Write JSON result to stdout.

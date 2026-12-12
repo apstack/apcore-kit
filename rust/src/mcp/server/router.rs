@@ -203,11 +203,8 @@ pub trait Executor: Send + Sync {
         None
     }
 
-    /// Return the Core executor and strategy in use for a governed projection.
-    fn discovery_executor(
-        &self,
-        _want_trace: bool,
-    ) -> Option<(&apcore::Executor, &apcore::ExecutionStrategy)> {
+    /// Return the Core executor for governed discovery.
+    fn discovery_executor(&self) -> Option<&apcore::Executor> {
         None
     }
 
@@ -504,45 +501,13 @@ pub struct ContentItem {
 
 pub(crate) struct CoreDiscovery<'a> {
     executor: &'a apcore::Executor,
-    unary_strategy: &'a apcore::ExecutionStrategy,
-    has_async_bridge: bool,
     context: apcore::Context<Value>,
 }
 
 impl CoreDiscovery<'_> {
     pub(crate) fn descriptor(&self, module_id: &str) -> Option<apcore::registry::ModuleDescriptor> {
-        let default_strategy = self.executor.strategy();
-        let project = |strategy| {
-            self.executor.get_callable_descriptor_for_strategy(
-                module_id,
-                None,
-                Some(&self.context),
-                strategy,
-            )
-        };
-        if std::ptr::eq(default_strategy, self.unary_strategy) {
-            return project(default_strategy);
-        }
-
-        let registry = self.executor.registry();
-        let module = registry.get(module_id).ok()??;
-        // Core native streams and the async-task bridge both use the default
-        // pipeline. Only the unary call can take the traced override.
-        let descriptor = if module.as_streaming().is_some() {
-            project(default_strategy)
-        } else if self.has_async_bridge {
-            project(default_strategy)
-                .filter(AsyncTaskBridge::is_async_module_descriptor)
-                .or_else(|| {
-                    project(self.unary_strategy).filter(|descriptor| {
-                        !AsyncTaskBridge::is_async_module_descriptor(descriptor)
-                    })
-                })
-        } else {
-            project(self.unary_strategy)
-        }?;
-        let current = registry.get(module_id).ok()??;
-        Arc::ptr_eq(&module, &current).then_some(descriptor)
+        self.executor
+            .get_callable_descriptor(module_id, None, Some(&self.context))
     }
 
     pub(crate) fn documentation(&self, module_id: &str) -> Option<String> {
@@ -649,18 +614,13 @@ impl Drop for CancelGuard {
 
 impl ExecutionRouter {
     pub(crate) fn core_discovery(&self) -> Option<CoreDiscovery<'_>> {
-        let (executor, strategy) = self.executor.as_ref()?.discovery_executor(self.trace)?;
+        let executor = self.executor.as_ref()?.discovery_executor()?;
         let context = AUTH_IDENTITY
             .try_with(Clone::clone)
             .ok()
             .flatten()
             .map_or_else(apcore::Context::anonymous, apcore::Context::new);
-        Some(CoreDiscovery {
-            executor,
-            unary_strategy: strategy,
-            has_async_bridge: self.async_bridge.is_some(),
-            context,
-        })
+        Some(CoreDiscovery { executor, context })
     }
 
     /// Create a stub router for testing.
@@ -860,8 +820,8 @@ impl ExecutionRouter {
         let governed = self
             .executor
             .as_ref()
-            .and_then(|executor| executor.discovery_executor(false))
-            .and_then(|(executor, _)| executor.governed_config());
+            .and_then(|executor| executor.discovery_executor())
+            .and_then(apcore::Executor::governed_config);
         if let Some(config) = governed {
             // Core checks the opaque credential against its final invocation
             // binding and consumes it atomically through the host handler.
@@ -1005,7 +965,7 @@ impl ExecutionRouter {
         if AsyncTaskBridge::is_reserved_id(name) {
             return None;
         }
-        let (executor, _) = self.executor.as_ref()?.discovery_executor(self.trace)?;
+        let executor = self.executor.as_ref()?.discovery_executor()?;
         let registry = executor.registry();
         // This is internal execution metadata. A caller may know and invoke an
         // unlisted ID, in which case Core still makes the actual ACL decision.
@@ -1032,8 +992,8 @@ impl ExecutionRouter {
                 let current = self
                     .executor
                     .as_ref()
-                    .and_then(|executor| executor.discovery_executor(self.trace))
-                    .and_then(|(executor, _)| executor.registry().get(name).ok().flatten());
+                    .and_then(|executor| executor.discovery_executor())
+                    .and_then(|executor| executor.registry().get(name).ok().flatten());
                 binding
                     .registration
                     .as_ref()
@@ -2522,13 +2482,18 @@ impl ExecutionRouter {
                     }
             )
         };
+        let after_failed = step_failed(completion.middleware_after)
+            && !matches!(
+                completion.middleware_after,
+                StreamStepOutcome::Failed {
+                    disposition: apcore::StreamFailureDisposition::Ignored
+                }
+            );
         match completion.reason {
             StreamEndReason::Completed if step_failed(completion.output_validation) => {
                 Some("SCHEMA_VALIDATION_ERROR")
             }
-            StreamEndReason::Completed if step_failed(completion.middleware_after) => {
-                Some("MODULE_EXECUTE_ERROR")
-            }
+            StreamEndReason::Completed if after_failed => Some("MODULE_EXECUTE_ERROR"),
             StreamEndReason::Completed => None,
             StreamEndReason::Cancelled | StreamEndReason::ConsumerClosed => {
                 Some("EXECUTION_CANCELLED")

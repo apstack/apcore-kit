@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from apcore.approval import InMemoryGovernedApprovalHandler
 
 from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -175,14 +176,14 @@ class TestAPCoreMCPInit:
 
     def test_approval_handler_stored(self) -> None:
         """approval_handler is stored on instance (used by Phase B ApprovalBridge)."""
-        handler = MagicMock()
+        handler = InMemoryGovernedApprovalHandler()
         mcp = APCoreMCP(StubRegistry(), approval_handler=handler)
         assert hasattr(mcp, "_approval_handler")
         assert mcp._approval_handler is handler
 
     def test_build_server_components_only_advertises_a_scoped_handler(self) -> None:
         """A status-only or elicitation handler does not expose Phase B polling."""
-        handler = MagicMock()
+        handler = InMemoryGovernedApprovalHandler()
         mcp = APCoreMCP(StubRegistry(), approval_handler=handler, async_tasks=False)
         assert mcp._approval_store is None
         assert mcp._approval_handler is handler
@@ -263,16 +264,16 @@ class TestAPCoreMCPServe:
             mcp.serve(transport="stdio")
             mock_tm.run_stdio.assert_called_once()
 
-    def test_serve_streamable_http(self) -> None:
-        mcp = APCoreMCP(StubRegistry())
+    def test_serve_streamable_http(self, network_mcp_options) -> None:
+        mcp = APCoreMCP(StubRegistry(), **network_mcp_options)
         p1, p2, p3 = _make_serve_patches()
         with p1 as mf, p2, p3 as mt:
             _, mock_tm = _setup_factory_and_tm(mf, mt)
             mcp.serve(transport="streamable-http", host="0.0.0.0", port=9000)
             mock_tm.run_streamable_http.assert_called_once()
 
-    def test_serve_sse(self) -> None:
-        mcp = APCoreMCP(StubRegistry())
+    def test_serve_sse(self, network_mcp_options) -> None:
+        mcp = APCoreMCP(StubRegistry(), **network_mcp_options)
         p1, p2, p3 = _make_serve_patches()
         with p1 as mf, p2, p3 as mt:
             _, mock_tm = _setup_factory_and_tm(mf, mt)
@@ -306,17 +307,17 @@ class TestAPCoreMCPServe:
             assert started == [True]
             assert stopped == [True]
 
-    def test_serve_with_explorer(self) -> None:
-        mcp = APCoreMCP(StubRegistry())
+    def test_serve_with_explorer(self, network_mcp_options) -> None:
+        mcp = APCoreMCP(StubRegistry(), **network_mcp_options)
         p1, p2, p3 = _make_serve_patches()
         with p1 as mf, p2, p3 as mt, patch("apcore_kit.mcp.explorer.create_explorer_mount", return_value=MagicMock()):
             _, mock_tm = _setup_factory_and_tm(mf, mt)
             mcp.serve(transport="streamable-http", explorer=True, allow_execute=True)
             mock_tm.run_streamable_http.assert_called_once()
 
-    def test_serve_with_auth(self) -> None:
+    def test_serve_with_auth(self, network_mcp_options) -> None:
         auth = MagicMock()
-        mcp = APCoreMCP(StubRegistry(), authenticator=auth)
+        mcp = APCoreMCP(StubRegistry(), **(network_mcp_options | {"authenticator": auth}))
         p1, p2, p3 = _make_serve_patches()
         with p1 as mf, p2, p3 as mt:
             _, mock_tm = _setup_factory_and_tm(mf, mt)
@@ -404,8 +405,8 @@ class TestAPCoreMCPAsyncServe:
     """Tests for APCoreMCP.async_serve()."""
 
     @pytest.mark.asyncio
-    async def test_async_serve_yields_app(self) -> None:
-        mcp = APCoreMCP(StubRegistry())
+    async def test_async_serve_yields_app(self, network_mcp_options) -> None:
+        mcp = APCoreMCP(StubRegistry(), **network_mcp_options)
         mock_app = MagicMock()
 
         p1, p2, p3 = _make_serve_patches()
@@ -466,10 +467,10 @@ class TestPyC2OutputFormatterPropagation:
         ), f"output_formatter was not passed to ExecutionRouter: got {captured_formatter[0]!r}"
 
     @pytest.mark.asyncio
-    async def test_async_serve_passes_output_formatter_to_router(self) -> None:
+    async def test_async_serve_passes_output_formatter_to_router(self, network_mcp_options) -> None:
         """APCoreMCP.async_serve() must pass self._output_formatter to ExecutionRouter."""
         mock_formatter = MagicMock(return_value="formatted")
-        mcp = APCoreMCP(StubRegistry(), output_formatter=mock_formatter)
+        mcp = APCoreMCP(StubRegistry(), output_formatter=mock_formatter, **network_mcp_options)
 
         captured_formatter: list[Any] = []
 

@@ -17,16 +17,6 @@ on:
 permissions:
   contents: read
 
-env:
-  PACKAGED_CONSUMER_PEERS: |
-    const { peerDependencies, devDependencies } = require(process.argv[1]);
-    for (const [name, range] of Object.entries(peerDependencies)) {
-      if (name !== 'apcore-js' && name !== 'keytar') console.log(`${name}@${range}`);
-    }
-    for (const name of ['@types/node', '@types/express', '@types/jsonwebtoken', '@types/js-yaml']) {
-      if (devDependencies[name]) console.log(`${name}@${devDependencies[name]}`);
-    }
-
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
@@ -68,7 +58,7 @@ jobs:
           pnpm --dir typescript pack --pack-destination "$temporary"
           cd "$temporary"
           npm init -y
-          peer_specs=$(node -e "$PACKAGED_CONSUMER_PEERS" "$GITHUB_WORKSPACE/typescript/package.json")
+          peer_specs=$(node "$GITHUB_WORKSPACE/typescript/scripts/packaged-peer-specs.mjs" "$GITHUB_WORKSPACE/typescript/package.json" --types)
           mapfile -t peers <<< "$peer_specs"
           npm install --no-audit --no-fund ./apcore-kit-*.tgz "${peers[@]}"
           node --input-type=module <<'JS'
@@ -98,7 +88,7 @@ jobs:
           if (-not $archive) { throw 'No apcore-kit npm archive was built' }
           Set-Location $consumer
           npm init -y
-          $peers = node -e $env:PACKAGED_CONSUMER_PEERS (Join-Path $sdk 'package.json')
+          $peers = node (Join-Path $sdk 'scripts/packaged-peer-specs.mjs') (Join-Path $sdk 'package.json') --types
           npm install --no-audit --no-fund $archive.FullName @peers
           foreach ($command in 'apcore-mcp', 'apcore-a2a', 'apcore-cli') {
             & (Join-Path $consumer "node_modules/.bin/$command.cmd") --help

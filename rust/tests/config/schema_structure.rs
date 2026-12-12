@@ -19,7 +19,12 @@ fn required(schema: &serde_json::Value) -> Vec<String> {
         .as_array()
         .unwrap_or_else(|| panic!("schema has no required array"))
         .iter()
-        .map(|value| value.as_str().expect("required entries are strings").to_string())
+        .map(|value| {
+            value
+                .as_str()
+                .expect("required entries are strings")
+                .to_string()
+        })
         .collect()
 }
 
@@ -28,7 +33,10 @@ fn acl_config_schema_structure() {
     let schema = load("acl-config");
     assert!(required(&schema).iter().any(|key| key == "rules"));
     for key in ["rules", "default_effect", "audit"] {
-        assert!(schema["properties"].get(key).is_some(), "acl-config missing {key}");
+        assert!(
+            schema["properties"].get(key).is_some(),
+            "acl-config missing {key}"
+        );
     }
 }
 
@@ -58,7 +66,10 @@ fn binding_schema_structure() {
 fn module_meta_schema_structure() {
     let schema = load("module-meta");
     for key in ["description", "dependencies", "annotations", "version"] {
-        assert!(schema["properties"].get(key).is_some(), "module-meta missing {key}");
+        assert!(
+            schema["properties"].get(key).is_some(),
+            "module-meta missing {key}"
+        );
     }
 }
 
@@ -90,16 +101,31 @@ fn defaults_schema_namespaces_and_executor_limits() {
 #[test]
 fn system_module_output_schema_structure() {
     let cases = [
-        ("sys-control-update-config", vec!["success", "key", "old_value", "new_value"]),
+        (
+            "sys-control-update-config",
+            vec!["success", "key", "old_value", "new_value"],
+        ),
         ("sys-control-reload-module", vec!["success", "module_id"]),
-        ("sys-control-toggle-feature", vec!["success", "module_id", "enabled"]),
+        (
+            "sys-control-toggle-feature",
+            vec!["success", "module_id", "enabled"],
+        ),
         ("sys-health-summary", vec!["project", "summary", "modules"]),
         (
             "sys-health-module",
-            vec!["module_id", "status", "total_calls", "error_count", "error_rate"],
+            vec![
+                "module_id",
+                "status",
+                "total_calls",
+                "error_count",
+                "error_rate",
+            ],
         ),
         ("sys-manifest-module", vec!["module_id", "description"]),
-        ("sys-manifest-full", vec!["project_name", "module_count", "modules"]),
+        (
+            "sys-manifest-full",
+            vec!["project_name", "module_count", "modules"],
+        ),
     ];
     for (name, expected) in cases {
         let actual = required(&load(name));

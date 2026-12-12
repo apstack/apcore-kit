@@ -1,5 +1,5 @@
-import { Executor, Identity, Middleware, Registry, STREAMING_MARKER } from "apcore-js";
-import { ACL } from "apcore-kit/config";
+import { AllowAllAuthorizer, Executor, Identity, Middleware, NoopAuditSink, Registry, STREAMING_MARKER, type Authorizer } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { Type } from "@sinclair/typebox";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -34,6 +34,10 @@ function downloadModule() {
   };
 }
 
+function createExecutor(registry: Registry, authorizer: Authorizer = new AllowAllAuthorizer()) {
+  return new Executor({ registry, authorizer, auditSink: new NoopAuditSink() });
+}
+
 async function send(executor: Executor, options: AsyncServeOptions) {
   const app = await asyncServe(executor, options);
   const response = await request(app).post("/").set("A2A-Version", "1.0")
@@ -47,17 +51,14 @@ async function send(executor: Executor, options: AsyncServeOptions) {
 }
 
 describe("hosted artifact links", () => {
-  it("does not project links for a strategy with custom steps", async () => {
+  it("invalidates an artifact declaration when its registration is replaced", async () => {
     const registry = new Registry();
     await registry.register(skill, downloadModule());
-    const executor = new Executor({ registry });
+    const executor = createExecutor(registry);
     const identity = new Identity("alice", "user");
     const capture = captureArtifactDeclaration(registry, executor, skill, identity);
     expect(capture?.isCurrent()).toBe(true);
-    executor.currentStrategy.insertBefore("output_validation", {
-      name: "custom", description: "A host extension step", removable: true, replaceable: true,
-      async execute() { return { action: "continue" }; },
-    });
+    await registry.unregister(skill);
     expect(capture?.isCurrent()).toBe(false);
     expect(captureArtifactDeclaration(registry, executor, skill, identity)).toBeNull();
   });
@@ -79,7 +80,7 @@ describe("hosted artifact links", () => {
       outputSchema: { type: "object", properties: { primary: field, secondary: field } },
       execute: () => data,
     });
-    const capture = captureArtifactDeclaration(registry, new Executor({ registry }), skill, new Identity("alice", "user"));
+    const capture = captureArtifactDeclaration(registry, createExecutor(registry), skill, new Identity("alice", "user"));
     expect(capture?.candidates(data)).toEqual(new Map([["secondary", [data.secondary]]]));
   });
 
@@ -92,7 +93,7 @@ describe("hosted artifact links", () => {
         return { ...result, primary: "final", duplicate: "final" };
       }
     }
-    const executor = new Executor({ registry }).use(new FinalOutput());
+    const executor = createExecutor(registry).use(new FinalOutput());
     const resolve = vi.fn(async (_id: string, identity: Identity) => {
       expect(identity.getAttr("claims")).toEqual({ authorized: true });
       return artifact();
@@ -100,10 +101,10 @@ describe("hosted artifact links", () => {
     const task = await send(executor, { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host.toUpperCase()]) });
     expect(task.status.state).toEqual("TASK_STATE_COMPLETED");
     expect(task.artifacts[0].parts).toEqual([
-      { data: { ...output, primary: "final", duplicate: "final" } },
+      { data: output },
       { url, filename: "report.txt", mediaType: "text/plain" },
     ]);
-    expect(resolve).toHaveBeenCalledExactlyOnceWith("final", expect.objectContaining({ id: "alice" }));
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("initial", expect.objectContaining({ id: "alice" }));
   });
 
   it("keeps using a plain JSON annotation after Core compiles the schema on the first invocation", async () => {
@@ -116,7 +117,7 @@ describe("hosted artifact links", () => {
         required: ["primary"],
       },
     });
-    const executor = new Executor({ registry });
+    const executor = createExecutor(registry);
     const resolve = vi.fn(async () => artifact());
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
     const noPolicy = await send(executor, { auth });
@@ -146,7 +147,7 @@ describe("hosted artifact links", () => {
       execute: () => data,
     });
     const resolve = vi.fn(async () => ({ ...artifact(), sizeBytes, mediaType }));
-    const executor = new Executor({ registry });
+    const executor = createExecutor(registry);
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
     // Verify the captured declaration also survives Core's first-use schema compilation.
     const task = await send(executor, { auth, artifactLinks });
@@ -161,6 +162,8 @@ describe("hosted artifact links", () => {
   it.each(["legacy", "over-limit", "ambiguous", "stale"])("withholds a canonical link after %s", async (scenario) => {
     const registry = new Registry();
     const data = { primary: { id: "initial", media_type: "text/plain", size_bytes: 4 } };
+    const finalData = scenario === "legacy" ? { primary: "initial" } : scenario === "over-limit"
+      ? { primary: { ...data.primary, size_bytes: 9 } } : data;
     const module = {
       ...downloadModule(),
       outputSchema: {
@@ -168,14 +171,9 @@ describe("hosted artifact links", () => {
         properties: { primary: { "x-artifact-ref": true, "x-a2a-artifact": true, "x-max-bytes": 8 } },
         ...(scenario === "ambiguous" ? { allOf: [{}] } : {}),
       },
-      execute: () => data,
+      execute: () => finalData,
     };
     await registry.register(skill, module);
-    const finalData = scenario === "legacy" ? { primary: "initial" } : scenario === "over-limit"
-      ? { primary: { ...data.primary, size_bytes: 9 } } : data;
-    class FinalOutput extends Middleware {
-      override after() { return finalData; }
-    }
     const resolve = vi.fn(async () => {
       if (scenario === "stale") {
         await registry.unregister(skill);
@@ -183,10 +181,15 @@ describe("hosted artifact links", () => {
       }
       return { ...artifact(), sizeBytes: scenario === "over-limit" ? 9 : 4 };
     });
-    const task = await send(new Executor({ registry }).use(new FinalOutput()), {
+    const task = await send(createExecutor(registry), {
       auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]),
     });
-    expect(task.artifacts[0].parts).toEqual([{ data: finalData }]);
+    if (scenario === "legacy" || scenario === "over-limit") {
+      expect(task.status.state).toEqual("TASK_STATE_FAILED");
+      expect(task.artifacts ?? []).toEqual([]);
+    } else {
+      expect(task.artifacts[0].parts).toEqual([{ data: finalData }]);
+    }
     expect(resolve).toHaveBeenCalledTimes(scenario === "stale" ? 1 : 0);
   });
 
@@ -201,13 +204,13 @@ describe("hosted artifact links", () => {
       execute: () => data,
     });
     const resolve = vi.fn(async () => denied ? null : artifact());
-    const task = await send(new Executor({ registry }), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
+    const task = await send(createExecutor(registry), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
     const links = denied ? [] : [{ url, filename: "report.txt", mediaType: "text/plain" }];
     expect(task.artifacts[0].parts).toEqual([{ data }, ...links]);
     expect(resolve).toHaveBeenCalledTimes(1);
   });
 
-  it("withholds links for invalid replacements and recovered execution failures", async () => {
+  it("keeps links on the settled success and preserves audited execution failures", async () => {
     const registry = new Registry();
     const resolve = vi.fn(async () => artifact());
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
@@ -215,19 +218,21 @@ describe("hosted artifact links", () => {
     class InvalidFinal extends Middleware {
       override after() { return { ...output, primary: "x" }; }
     }
-    const invalid = await send(new Executor({ registry }).use(new InvalidFinal()), { auth, artifactLinks });
+    const invalid = await send(createExecutor(registry).use(new InvalidFinal()), { auth, artifactLinks });
     expect(invalid.status.state).toEqual("TASK_STATE_COMPLETED");
-    expect(invalid.artifacts[0].parts).toEqual([{ data: { ...output, primary: "x" } }]);
+    expect(invalid.artifacts[0].parts).toEqual([
+      { data: output }, { url, filename: "report.txt", mediaType: "text/plain" },
+    ]);
 
     await registry.unregister(skill);
     await registry.register(skill, { ...downloadModule(), execute() { throw new Error("module failure"); } });
     class Recover extends Middleware {
       override onError() { return { ...output }; }
     }
-    const recovered = await send(new Executor({ registry }).use(new Recover()), { auth, artifactLinks });
-    expect(recovered.status.state).toEqual("TASK_STATE_COMPLETED");
-    expect(recovered.artifacts[0].parts).toEqual([{ data: output }]);
-    expect(resolve).not.toHaveBeenCalled();
+    const recovered = await send(createExecutor(registry).use(new Recover()), { auth, artifactLinks });
+    expect(recovered.status.state).toEqual("TASK_STATE_FAILED");
+    expect(recovered.artifacts ?? []).toEqual([]);
+    expect(resolve).toHaveBeenCalledTimes(1);
   });
 
   it("keeps outputs whose declarations can also apply sensitive annotations as data only", async () => {
@@ -241,7 +246,7 @@ describe("hosted artifact links", () => {
       },
     });
     const resolve = vi.fn(async () => artifact());
-    const task = await send(new Executor({ registry }), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
+    const task = await send(createExecutor(registry), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
     expect(task.status.state).toEqual("TASK_STATE_COMPLETED");
     expect(task.artifacts[0].parts).toEqual([{ data: output }]);
     expect(resolve).not.toHaveBeenCalled();
@@ -251,7 +256,7 @@ describe("hosted artifact links", () => {
     const registry = new Registry();
     await registry.register(skill, downloadModule());
     const resolve = vi.fn(() => new Promise<HostedArtifact>(() => undefined));
-    const task = await send(new Executor({ registry }), {
+    const task = await send(createExecutor(registry), {
       auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]), executionTimeout: 0.15,
     });
     expect(task.status.state).toEqual("TASK_STATE_COMPLETED");
@@ -272,7 +277,7 @@ describe("hosted artifact links", () => {
       if (!Object.keys(override).length) throw new Error("private resolver error");
       return { ...artifact(), ...override };
     });
-    const task = await send(new Executor({ registry }), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host], { maxBytes: 8 }) });
+    const task = await send(createExecutor(registry), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host], { maxBytes: 8 }) });
     expect(task.status.state).toEqual("TASK_STATE_COMPLETED");
     expect(task.artifacts[0].parts).toEqual([{ data: output }]);
     expect(resolve).toHaveBeenCalledTimes(1);
@@ -283,16 +288,16 @@ describe("hosted artifact links", () => {
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
     const registry = new Registry();
     await registry.register(skill, downloadModule());
-    const anonymous = await send(new Executor({ registry }), { artifactLinks });
+    const anonymous = await send(createExecutor(registry), { artifactLinks });
     expect(anonymous.artifacts[0].parts).toEqual([{ data: output }]);
 
-    const denied = await send(new Executor({ registry, acl: new ACL([], "deny") }), { auth, artifactLinks });
+    const denied = await send(createExecutor(registry, new ACLAuthorizer(new ACL([], "deny"))), { auth, artifactLinks });
     expect(denied.status.state).toEqual("TASK_STATE_REJECTED");
     expect(denied.artifacts ?? []).toEqual([]);
 
     await registry.unregister(skill);
     await registry.register(skill, { ...downloadModule(), annotations: { requiresApproval: true } });
-    const approval = await send(new Executor({ registry }), { auth, artifactLinks });
+    const approval = await send(createExecutor(registry), { auth, artifactLinks });
     expect(approval.status.state).toEqual("TASK_STATE_REJECTED");
     expect(approval.artifacts ?? []).toEqual([]);
 
@@ -301,7 +306,7 @@ describe("hosted artifact links", () => {
       ...downloadModule(), [STREAMING_MARKER]: true,
       async *stream() { yield output; },
     });
-    const streamed = await send(new Executor({ registry }), { auth, artifactLinks });
+    const streamed = await send(createExecutor(registry), { auth, artifactLinks });
     expect(streamed.artifacts[0].parts).toEqual([{ data: output }]);
     expect(resolve).not.toHaveBeenCalled();
   });
@@ -315,7 +320,7 @@ describe("hosted artifact links", () => {
       await registry.register(skill, module);
       return artifact();
     });
-    const task = await send(new Executor({ registry }), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
+    const task = await send(createExecutor(registry), { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
     expect(task.status.state).toEqual("TASK_STATE_COMPLETED");
     expect(task.artifacts[0].parts).toEqual([{ data: output }]);
     expect(resolve).toHaveBeenCalledTimes(1);

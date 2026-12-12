@@ -12,7 +12,7 @@ import * as crypto from "node:crypto";
 import { ElicitResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { registerStdioExecution } from "./stdio-output.js";
 import { ApprovalPendingError, CancelToken, InvalidInputError, isStreamingModule } from "apcore-js";
-import { isApprovalResumeToken, supportsScopedCore } from "../adapters/approval.js";
+import { isApprovalResumeToken } from "../adapters/approval.js";
 import { confirmPendingApproval, runApprovalInvocation, type ApprovalReplyCapture } from "../approval-reply.js";
 import type { AuditRecoveryPayload, Executor as CoreExecutor, Module } from "apcore-js";
 import { invocationAuditMetadata, type InvocationAuditMetadata } from "../../internal/audit-metadata.js";
@@ -96,8 +96,10 @@ function authoritativeOutput(receipt: StreamCompletion): Record<string, unknown>
   if (receipt.errorCode === "AUDIT_RESERVATION_FAILED" || receipt.errorCode === "AUDIT_POST_COMMIT_FAILED") {
     throw Object.assign(new Error("Invocation audit failed"), { code: receipt.errorCode, details: null });
   }
+  const after = receipt.middlewareAfter;
+  const observersSettled = stepSucceeded(after) || (after.status === "failed" && after.disposition === "ignored");
   if (receipt.reason === "completed" && receipt.output !== null &&
-      stepSucceeded(receipt.outputValidation) && stepSucceeded(receipt.middlewareAfter)) {
+      stepSucceeded(receipt.outputValidation) && observersSettled) {
     return receipt.output;
   }
 
@@ -526,7 +528,7 @@ export class ExecutionRouter {
       if (Object.hasOwn(args, "_approval_token")) {
         throw new InvalidInputError("Use request metadata for approval resumption");
       }
-      if (resumeToken !== undefined && (!isApprovalResumeToken(resumeToken) || !supportsScopedCore())) {
+      if (resumeToken !== undefined && !isApprovalResumeToken(resumeToken)) {
         throw new InvalidInputError("Invalid or unsupported approval resume metadata");
       }
       const progressToken = extra?._meta?.progressToken;

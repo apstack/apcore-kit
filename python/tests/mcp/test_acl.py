@@ -164,15 +164,13 @@ def test_governed_mcp_preserves_prebuilt_authorizer(use_client):
     backend = APCore(executor=executor) if use_client else executor
     config = MagicMock()
     config.get.side_effect = {"mcp.acl": {"default_effect": "allow"}}.get
-    with (
-        patch("apcore_kit.config.Config.load", return_value=config),
-        patch.object(executor, "set_acl", wraps=executor.set_acl) as set_acl,
-    ):
+    original_authorizer = executor._governed_config.authorizer
+    with patch("apcore_kit.config.Config.load", return_value=config):
         assert APCoreMCP(backend)._executor is backend
         with pytest.raises(ValueError, match="authorizer"):
             APCoreMCP(backend, acl=ACL())
 
-    set_acl.assert_not_called()
+    assert executor._governed_config.authorizer is original_authorizer
 
 
 def test_apcore_mcp_reads_acl_from_config_bus():

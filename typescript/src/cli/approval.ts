@@ -85,7 +85,7 @@ export class GovernedCliApprovalHandler implements GovernedApprovalHandler {
  * - `requestApproval(request) -> ApprovalResult`
  * - `checkApproval(approvalId) -> ApprovalResult`
  *
- * Pass to Executor via `executor.setApprovalHandler(handler)`.
+ * Use `GovernedCliApprovalHandler` when assembling a Core executor.
  */
 export class CliApprovalHandler {
   autoApprove: boolean;

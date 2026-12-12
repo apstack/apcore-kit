@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-
 fn write(dir: &Path, relative: &str, body: &str) -> PathBuf {
     let path = dir.join(relative);
     std::fs::write(&path, body).unwrap();

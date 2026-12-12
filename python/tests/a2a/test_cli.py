@@ -236,6 +236,7 @@ def test_serve_auth_bearer_with_key(tmp_path, monkeypatch):
 @pytest.mark.parametrize("opt_in", [False, True])
 def test_serve_resolves_acl_and_optional_audit_policy(tmp_path, monkeypatch, opt_in):
     from apcore_kit.config import ACLAuthorizer
+    from apcore_kit.ops import GovernedAuditLog
 
     project = tmp_path / "project"
     extensions = project / "extensions"
@@ -245,7 +246,8 @@ def test_serve_resolves_acl_and_optional_audit_policy(tmp_path, monkeypatch, opt
     (project / "apcore.yaml").write_text('version: "1.0"\nproject: {name: Example}\nacl: {root: ./acl}\n')
     (policy_dir / "global_acl.yaml").write_text("default_effect: deny\nrules: []\n")
     monkeypatch.chdir(project)
-    argv = ["apcore-a2a", "serve", "--extensions-dir", str(extensions)]
+    audit_file = tmp_path / "audit.jsonl"
+    argv = ["apcore-a2a", "serve", "--extensions-dir", str(extensions), "--audit-file", str(audit_file)]
     if opt_in:
         argv.append("--audit-fail-open")
     monkeypatch.setattr("sys.argv", argv)
@@ -255,6 +257,8 @@ def test_serve_resolves_acl_and_optional_audit_policy(tmp_path, monkeypatch, opt
         main()
 
     assert isinstance(serve.call_args.kwargs["authorizer"], ACLAuthorizer)
+    assert isinstance(serve.call_args.kwargs["audit_sink"], GovernedAuditLog)
+    assert audit_file.is_file()
     assert serve.call_args.kwargs["audit_failure_policy"] == ("fail_open" if opt_in else "fail_closed")
 
 

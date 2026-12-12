@@ -82,7 +82,10 @@ fn strings<'a>(value: &'a Value, key: &str) -> Result<Vec<&'a str>, ModuleError>
 }
 
 fn invalid(key: &str, reason: &str) -> ModuleError {
-    ModuleError::new(ErrorCode::official("CONFIG_INVALID"), format!("{key} {reason}"))
+    ModuleError::new(
+        ErrorCode::official("CONFIG_INVALID"),
+        format!("{key} {reason}"),
+    )
 }
 
 #[cfg(test)]

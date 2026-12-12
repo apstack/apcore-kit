@@ -27,9 +27,7 @@ use std::sync::Arc;
 
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::pipeline::{ExecutionStrategy, PipelineContext, Step, StepResult};
-use apcore_kit::config::{
-    build_strategy_from_config, register_step_type, unregister_step_type,
-};
+use apcore_kit::config::{build_strategy_from_config, register_step_type, unregister_step_type};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
@@ -184,7 +182,8 @@ fn with_fixture_step_types<T>(tc: &Value, body: impl FnOnce() -> T) -> T {
                     provides: Vec::new(),
                 }))
             }),
-        ).unwrap();
+        )
+        .unwrap();
     }
     let out = body();
     for name in &types {

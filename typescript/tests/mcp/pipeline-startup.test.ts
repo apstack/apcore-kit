@@ -6,6 +6,8 @@ import { asyncServe } from 'apcore-kit/mcp';
 import { ACL } from '../../src/config/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const authenticator = { authenticate: async () => null };
+
 describe('MCP startup pipeline validation with a prebuilt Executor', () => {
   let directory: string;
 
@@ -42,14 +44,14 @@ describe('MCP startup pipeline validation with a prebuilt Executor', () => {
     });
   });
 
-  it('keeps the supplied strategy and emits a structured precedence warning', async () => {
+  it('retains the supplied executor configuration and emits a structured precedence warning', async () => {
     configure('{strategy: standard}');
-    const executor = new Executor({ registry: new Registry(), governed: true });
-    const strategy = executor.currentStrategy;
+    const authorizer = new DenyAllAuthorizer();
+    const executor = new Executor({ registry: new Registry(), authorizer });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const app = await asyncServe(executor);
+    const app = await asyncServe(executor, { authenticator });
     try {
-      expect(executor.currentStrategy).toBe(strategy);
+      expect(executor.governedConfig.authorizer).toBe(authorizer);
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('mcp.pipeline'),
         { code: 'MCP_PIPELINE_PREBUILT_EXECUTOR', configPath: 'mcp.pipeline' },
@@ -67,16 +69,13 @@ describe('MCP startup pipeline validation with a prebuilt Executor', () => {
     const authorizer = new DenyAllAuthorizer();
     const executor = new Executor({ registry: new Registry(), governed: true, authorizer });
     const backend = useClient ? new APCore({ executor }) : executor;
-    const setAcl = vi.spyOn(executor, 'setAcl');
-    const app = await asyncServe(backend);
+    const app = await asyncServe(backend, { authenticator });
     try {
       expect(executor.governedConfig?.authorizer).toBe(authorizer);
-      expect(setAcl).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
 
-    await expect(asyncServe(backend, { acl: new ACL() })).rejects.toThrow(/authorizer/i);
-    expect(setAcl).not.toHaveBeenCalled();
+    await expect(asyncServe(backend, { acl: new ACL(), authenticator })).rejects.toThrow(/authorizer/i);
   });
 });

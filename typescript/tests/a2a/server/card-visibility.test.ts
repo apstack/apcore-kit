@@ -91,7 +91,7 @@ const GATED = [
 ];
 
 describe("Agent Card skill visibility", () => {
-  it("uses governed visibility for both cards even when a legacy ACL is present", async () => {
+  it("uses the governed authorizer for both cards", async () => {
     const core = new Registry();
     const allIds = ["math.public", "math.private", "math.conditional", "math.review"];
     for (const id of allIds) {
@@ -112,7 +112,6 @@ describe("Agent Card skill visibility", () => {
       governed: true,
       authorizer: new ACLAuthorizer(acl),
       auditSink: new InMemoryAuditSink(),
-      acl: new ACL([], "allow"),
     });
     const registry = registryOf(allIds.map((id) => ({ module_id: id, description: id })));
     const card = cardOf(registry);

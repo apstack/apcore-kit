@@ -102,6 +102,30 @@ def make_valid_auth():
     return auth
 
 
+def test_remote_a2a_listener_requires_authorizer_and_authentication() -> None:
+    from apcore_kit.a2a import serve
+
+    registry = Registry()
+    with pytest.raises(ValueError, match="authenticated requests and a Core executor"):
+        serve(registry, host="0.0.0.0")
+    with pytest.raises(ValueError, match="non-permissive Authorizer"):
+        serve(registry, host="0.0.0.0", auth=make_valid_auth(), authorizer=AllowAllAuthorizer())
+
+
+def test_loopback_a2a_listener_assembles_explicit_local_policy(monkeypatch) -> None:
+    from apcore_kit.a2a import serve
+
+    build_app = AsyncMock(return_value=Starlette())
+    run_server = AsyncMock()
+    monkeypatch.setattr("apcore_kit.a2a._serve.async_serve", build_app)
+    monkeypatch.setattr("uvicorn.Server.serve", run_server)
+    serve(Registry())
+    executor = build_app.await_args.args[0]
+    assert isinstance(executor, Executor)
+    assert not executor.remote_governance_ready
+    run_server.assert_awaited_once()
+
+
 # ---------------------------------------------------------------------------
 # async_serve tests
 # ---------------------------------------------------------------------------
@@ -524,7 +548,7 @@ async def test_async_serve_real_registry_executes_send_message(backend: str, mon
 
     registry = _real_registry()
     supplied: Any = registry
-    executor = Executor.from_registry(registry)
+    executor = Executor.from_registry(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     if backend == "executor":
         supplied = executor
     elif backend == "attached_executor":

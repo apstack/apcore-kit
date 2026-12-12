@@ -341,10 +341,13 @@ async fn resolve_backend(
             .await?
         }
     };
-    let executor = match governance {
-        Some(host) => Executor::in_memory_governed(registry.clone(), host),
-        None => Executor::new_default(registry.clone()),
-    };
+    let governance = governance.unwrap_or_else(|| {
+        let mut local = apcore::GovernedConfig::default();
+        local.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        local.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        local
+    });
+    let executor = Executor::in_memory_governed(registry.clone(), governance);
     Ok((Arc::new(executor), Some(registry)))
 }
 

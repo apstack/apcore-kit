@@ -9,9 +9,10 @@ use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::{ModuleDescriptor, Registry};
+use apcore::ApprovalBinding;
 use apcore_kit::mcp::approval_store::{
-    ApprovalPrincipal, ApprovalRecord, ApprovalScope, ApprovalStore, ApprovalVerifier,
-    InMemoryApprovalStore, StoreResult,
+    ApprovalPrincipal, ApprovalRecord, ApprovalStore, ApprovalVerifier, InMemoryApprovalStore,
+    StoreResult,
 };
 use apcore_kit::mcp::{APCoreMCP, ServeOptions};
 use apcore_kit::runtime::{ApCoreEvent, EventEmitter, EventSubscriber};
@@ -54,6 +55,10 @@ impl ApprovalStore for NoisyApprovalStore {
         self.0.supports_scoped_approval()
     }
 
+    fn supports_governed_approval(&self) -> bool {
+        self.0.supports_governed_approval()
+    }
+
     async fn save_pending(&self, id: &str, module: &str, arguments: &Value) -> StoreResult<()> {
         self.0.save_pending(id, module, arguments).await
     }
@@ -66,13 +71,17 @@ impl ApprovalStore for NoisyApprovalStore {
         self.0.resolve(id, approved, reason).await
     }
 
-    async fn save_scoped_pending(
+    async fn save_governed_pending(
         &self,
         id: &str,
         verifier: &ApprovalVerifier,
-        scope: &ApprovalScope,
+        binding: &ApprovalBinding,
+        principal: Option<&ApprovalPrincipal>,
+        authority_key: Option<&str>,
     ) -> StoreResult<()> {
-        self.0.save_scoped_pending(id, verifier, scope).await
+        self.0
+            .save_governed_pending(id, verifier, binding, principal, authority_key)
+            .await
     }
 
     async fn get_scoped_result(
@@ -83,13 +92,22 @@ impl ApprovalStore for NoisyApprovalStore {
         self.0.get_scoped_result(id, principal).await
     }
 
-    async fn consume_scoped(
+    async fn verify_governed(
         &self,
         id: &str,
         verifier: &ApprovalVerifier,
-        scope: &ApprovalScope,
-    ) -> StoreResult<Option<ApprovalRecord>> {
-        self.0.consume_scoped(id, verifier, scope).await
+        binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        self.0.verify_governed(id, verifier, binding).await
+    }
+
+    async fn consume_governed(
+        &self,
+        id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        self.0.consume_governed(id, verifier, binding).await
     }
 
     fn start_sweep(&self) -> Option<tokio::task::JoinHandle<()>> {
@@ -215,7 +233,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         registry.register(module_id, Box::new(module), descriptor)?;
     }
-    let executor = Arc::new(Executor::new_default(registry));
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    let executor = Arc::new(Executor::in_memory_governed(registry, governance));
     if mode == "timeout" {
         executor.update_setting("executor.default_timeout", &json!(20))?;
     }

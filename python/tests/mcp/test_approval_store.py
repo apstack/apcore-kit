@@ -15,7 +15,6 @@ from apcore_kit.mcp.approval_store import (
     ApprovalStore,
     GovernedApprovalStore,
     InMemoryApprovalStore,
-    ScopedApprovalStore,
 )
 
 # ---------------------------------------------------------------------------
@@ -26,43 +25,44 @@ from apcore_kit.mcp.approval_store import (
 def test_in_memory_store_implements_protocol() -> None:
     store = InMemoryApprovalStore()
     assert isinstance(store, ApprovalStore)
-    assert isinstance(store, ScopedApprovalStore)
     assert isinstance(store, GovernedApprovalStore)
 
 
 @pytest.mark.asyncio
 async def test_scoped_approval_has_one_successful_consumer() -> None:
     store = InMemoryApprovalStore()
-    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", "archive-example")
+    binding = ApprovalBinding("catalog", "notebook.archive", "1.0.0", "default", 1, None, "reviewer", "a" * 64)
+    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", binding.canonical_args_digest, binding)
     await store.save_scoped_pending("archive-review", {"note": 1}, scope, "test-verifier")
 
-    pending = await store.consume_scoped("archive-review", scope, "test-verifier")
+    pending = await store.get_scoped_result("archive-review", scope.principal)
     assert pending is not None and pending["status"] == "pending"
+    assert not await store.verify_governed("archive-review", binding, "test-verifier")
     assert await store.resolve("archive-review", approved=True)
-    decisions = await asyncio.gather(
-        store.consume_scoped("archive-review", scope, "test-verifier"),
-        store.consume_scoped("archive-review", scope, "test-verifier"),
+    consumers = await asyncio.gather(
+        store.consume_governed("archive-review", binding, "test-verifier"),
+        store.consume_governed("archive-review", binding, "test-verifier"),
     )
+    assert sum(consumers) == 1
 
-    approved = [decision for decision in decisions if decision is not None]
-    assert len(approved) == 1 and approved[0]["status"] == "approved"
-    assert "verifier" not in approved[0]
-    assert "arguments" not in approved[0]
-    assert (await store.get_scoped_result("archive-review", scope.principal))["status"] == "approved"
-
+    approved = await store.get_scoped_result("archive-review", scope.principal)
+    assert approved is not None and approved["status"] == "approved"
+    assert "verifier" not in approved
+    assert "arguments" not in approved
 
 @pytest.mark.asyncio
 async def test_scoped_approval_checks_deadline_on_read_and_use(monkeypatch) -> None:
     now = 100.0
     monkeypatch.setattr(approval_store, "time", SimpleNamespace(monotonic=lambda: now))
     store = InMemoryApprovalStore(pending_ttl=10.0, resolved_ttl=20.0)
-    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", "archive-example")
+    binding = ApprovalBinding("catalog", "notebook.archive", "1.0.0", "default", 1, None, "reviewer", "a" * 64)
+    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", binding.canonical_args_digest, binding)
     await store.save_scoped_pending("archive-review", {"note": 1}, scope, "test-verifier")
     assert await store.resolve("archive-review", approved=True)
 
     now = 110.0
     assert await store.get_scoped_result("archive-review", scope.principal) is None
-    assert await store.consume_scoped("archive-review", scope, "test-verifier") is None
+    assert not await store.consume_governed("archive-review", binding, "test-verifier")
 
 
 @pytest.mark.asyncio
@@ -76,7 +76,6 @@ async def test_governed_verify_does_not_consume_and_consume_compares_generation(
     changed = replace(binding, registration_generation=2)
     assert not await store.verify_governed("archive-review", changed, "test-verifier")
     assert not await store.consume_governed("archive-review", changed, "test-verifier")
-    assert await store.consume_scoped("archive-review", scope, "test-verifier") is None
     assert await store.verify_governed("archive-review", binding, "test-verifier")
     assert await store.verify_governed("archive-review", binding, "test-verifier")
     consumers = await asyncio.gather(

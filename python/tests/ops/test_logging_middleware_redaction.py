@@ -21,6 +21,8 @@ from apcore import Executor, Registry
 from apcore.context import Context
 from apcore_kit.runtime.middleware import LoggingMiddleware
 from apcore_kit.ops.logging import ContextLogger, ObsLoggingMiddleware
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import NoopAuditSink
 
 SSN = "123-45-6789"
 DIAGNOSIS = "confidential-diagnosis-value"
@@ -49,7 +51,7 @@ class _Lookup:
 def _run(middleware: Any) -> None:
     registry = Registry()
     registry.register("clinic.lookup", _Lookup())
-    executor = Executor(registry, middlewares=[middleware])
+    executor = Executor(registry, middlewares=[middleware], authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
     try:
         assert executor.call("clinic.lookup", {"patient": "p-1", "ssn": SSN})["diagnosis"] == DIAGNOSIS
     finally:
@@ -64,9 +66,8 @@ def test_obs_logging_middleware_redacts_x_sensitive_input_and_output_without_con
     assert SSN not in text, "an x-sensitive INPUT field reached the log unredacted"
     assert DIAGNOSIS not in text, "an x-sensitive OUTPUT field reached the log unredacted"
     records = [json.loads(line) for line in text.splitlines() if line.strip()]
-    started = next(r for r in records if r["message"] == "Module call started")
     completed = next(r for r in records if r["message"] == "Module call completed")
-    assert started["extra"]["inputs"] == {"patient": "p-1", "ssn": MARKER}
+    assert completed["extra"]["inputs"] == {"patient": "p-1", "ssn": MARKER}
     assert completed["extra"]["output"] == {"patient": "p-1", "diagnosis": MARKER}
 
 
@@ -86,9 +87,8 @@ def test_logging_middleware_redacts_x_sensitive_input_and_output() -> None:
     finally:
         logger.removeHandler(handler)
 
-    start = next(r for r in records if "START" in r.getMessage())
     end = next(r for r in records if "END" in r.getMessage())
-    assert start.inputs == {"patient": "p-1", "ssn": MARKER}  # type: ignore[attr-defined]
+    assert end.inputs == {"patient": "p-1", "ssn": MARKER}  # type: ignore[attr-defined]
     assert end.output == {"patient": "p-1", "diagnosis": MARKER}  # type: ignore[attr-defined]
     rendered = repr([vars(r) for r in records])
     assert SSN not in rendered and DIAGNOSIS not in rendered

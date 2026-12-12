@@ -11,8 +11,8 @@ from typing import Any
 from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
 from a2a.types import AgentExtension
 from apcore.approval import GovernedApprovalHandler
-from apcore.audit import AuditFailurePolicy, AuditSink
-from apcore.authorizer import Authorizer
+from apcore.audit import AuditFailurePolicy, AuditSink, NoopAuditSink
+from apcore.authorizer import AllowAllAuthorizer, Authorizer
 from starlette.applications import Starlette
 
 from apcore_kit.a2a._config import resolve_execution_timeout
@@ -34,6 +34,7 @@ def _resolve_registry_and_executor(
     audit_sink: AuditSink | None = None,
     audit_failure_policy: AuditFailurePolicy = "fail_closed",
     approval_handler: GovernedApprovalHandler | None = None,
+    local: bool = False,
 ) -> tuple[Any, Any]:
     """Duck-type resolve a registry and executor from the given object.
 
@@ -63,8 +64,8 @@ def _resolve_registry_and_executor(
         return Executor(
             registry,
             governed=True,
-            authorizer=authorizer,
-            audit_sink=audit_sink,
+            authorizer=authorizer if authorizer is not None or not local else AllowAllAuthorizer(),
+            audit_sink=audit_sink if audit_sink is not None or not local else NoopAuditSink(),
             audit_failure_policy=audit_failure_policy,
             governed_approval_handler=approval_handler,
         )
@@ -253,7 +254,7 @@ async def async_serve(
 def serve(
     registry_or_executor: Any,
     *,
-    host: str = "0.0.0.0",
+    host: str = "127.0.0.1",
     port: int = 8000,
     name: str | None = None,
     description: str | None = None,
@@ -288,7 +289,8 @@ def serve(
         registry_or_executor: An extensions directory path (str/Path), apcore
             Registry, or Executor instance.  A path triggers automatic module
             discovery.
-        host: Bind host (default "0.0.0.0").
+        host: Bind host (default "127.0.0.1"). Remote listeners require
+            authentication and a non-permissive Core Authorizer.
         port: Bind port (default 8000).
         name: Agent name.
         description: Agent description.
@@ -329,22 +331,29 @@ def serve(
 
     # Step 2: Resolve url default
     resolved_url = url or f"http://{host}:{port}"
+    local = host in {"127.0.0.1", "::1", "localhost"}
+    _, executor = _resolve_registry_and_executor(
+        registry_or_executor,
+        authorizer=authorizer,
+        audit_sink=audit_sink,
+        audit_failure_policy=audit_failure_policy,
+        approval_handler=approval_handler,
+        local=local and auth is None,
+    )
+    if not local and (auth is None or getattr(executor, "remote_governance_ready", False) is not True):
+        raise ValueError("Remote A2A requires authenticated requests and a Core executor with a non-permissive Authorizer")
 
     # Step 3: Run async_serve + uvicorn inside an event loop
     async def _main() -> None:
         import uvicorn
 
         app = await async_serve(
-            registry_or_executor,
+            executor,
             name=name,
             description=description,
             version=version,
             url=resolved_url,
             auth=auth,
-            authorizer=authorizer,
-            audit_sink=audit_sink,
-            audit_failure_policy=audit_failure_policy,
-            approval_handler=approval_handler,
             task_store=task_store,
             cors_origins=cors_origins,
             push_notifications=push_notifications,

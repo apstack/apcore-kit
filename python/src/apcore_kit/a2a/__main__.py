@@ -57,6 +57,7 @@ def main() -> None:
     serve_parser.add_argument("--auth-key", default=None)
     serve_parser.add_argument("--auth-issuer", default=None)
     serve_parser.add_argument("--auth-audience", default=None)
+    serve_parser.add_argument("--audit-file", type=Path, help="Durable JSONL audit destination.")
     serve_parser.add_argument(
         "--audit-fail-open",
         action="store_true",
@@ -250,21 +251,15 @@ def _run_serve(args: argparse.Namespace, openapi: object | None = None) -> None:
     # Step 4: Resolve URL
     url = args.url or f"http://{args.host}:{args.port}"
 
-    # Warn when binding to all interfaces without auth
-    if args.host == "0.0.0.0" and auth is None:
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "--host 0.0.0.0 binds to all network interfaces without authentication; "
-            "consider using --host 127.0.0.1 or enabling --auth-type bearer"
-        )
-
     # Step 5: Call serve()
     from apcore_kit.a2a import serve
+    from apcore_kit._governed_audit import GovernedAuditLog
     from apcore_kit.config import ACL, ACLAuthorizer, Config
 
     try:
         acl = ACL.discover(Config.load(validate=False))
+        audit_file = getattr(args, "audit_file", None)
+        sink = GovernedAuditLog.open(audit_file) if audit_file is not None else None
         serve(
             registry,
             host=args.host,
@@ -275,6 +270,7 @@ def _run_serve(args: argparse.Namespace, openapi: object | None = None) -> None:
             url=url,
             auth=auth,
             authorizer=ACLAuthorizer(acl) if acl is not None else None,
+            audit_sink=sink,
             audit_failure_policy="fail_open" if args.audit_fail_open else "fail_closed",
             push_notifications=args.push_notifications,
             explorer=args.explorer,

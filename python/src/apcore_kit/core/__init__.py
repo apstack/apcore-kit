@@ -65,7 +65,6 @@ from apcore import ProgressReporter as ProgressReporter
 from apcore import Registry as Registry
 from apcore import SchemaExporter as SchemaExporter
 from apcore import SchemaValidator as SchemaValidator
-from apcore import ScopedApprovalHandler as ScopedApprovalHandler
 from apcore import ShutdownOptions as ShutdownOptions
 from apcore import StreamCompletion as StreamCompletion
 from apcore import StreamExecution as StreamExecution
@@ -185,7 +184,6 @@ __all__ = [
     "Registry",
     "SchemaExporter",
     "SchemaValidator",
-    "ScopedApprovalHandler",
     "ShutdownOptions",
     "StreamCompletion",
     "StreamExecution",

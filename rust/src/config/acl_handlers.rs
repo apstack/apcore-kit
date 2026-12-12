@@ -1541,7 +1541,6 @@ fn seed_async_condition(key: &str, build: impl FnOnce() -> Arc<dyn ACLConditionH
     map.entry(key.to_string()).or_insert_with(build);
 }
 
-
 /// Whether stock predicates can defer this discovery result to input validation.
 pub(super) fn supports_conditional_visibility(conditions: &Value) -> bool {
     let Some(conditions) = conditions.as_object() else {
@@ -1552,9 +1551,9 @@ pub(super) fn supports_conditional_visibility(conditions: &Value) -> bool {
             return false;
         }
         match key.as_str() {
-            "$or" => value.as_array().is_some_and(|branches| {
-                branches.iter().all(supports_conditional_visibility)
-            }),
+            "$or" => value
+                .as_array()
+                .is_some_and(|branches| branches.iter().all(supports_conditional_visibility)),
             "$not" => supports_conditional_visibility(value),
             _ => true,
         }

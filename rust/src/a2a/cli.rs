@@ -302,8 +302,8 @@ fn configured_governance() -> Result<(GovernedConfig, JWTAuthenticator), UsageEr
             "APCORE_JWT_SECRET must contain at least 32 bytes for HS256".to_owned(),
         ));
     }
-    let mut auth = JWTAuthenticator::new(secret)
-        .with_require_claims(vec!["sub".to_owned(), "exp".to_owned()]);
+    let mut auth =
+        JWTAuthenticator::new(secret).with_require_claims(vec!["sub".to_owned(), "exp".to_owned()]);
     if let Some(issuer) = optional_auth_setting("APCORE_A2A_JWT_ISSUER")? {
         auth = auth.with_issuer(issuer);
     }
@@ -726,8 +726,10 @@ mod tests {
             ("APCORE_A2A_OPENAPI_SPEC".into(), "./from-env.json".into()),
             ("APCORE_A2A_OPENAPI_TIMEOUT".into(), "8".into()),
         ]);
-        let config = crate::a2a::server::factory::a2a_config().unwrap()
-            .load(None, Some(&env)).unwrap();
+        let config = crate::a2a::server::factory::a2a_config()
+            .unwrap()
+            .load(None, Some(&env))
+            .unwrap();
         let section = config.get("apcore-a2a.openapi").cloned();
         let merged = merge(section, &["apcore-a2a"]).expect("the env supplies the backend");
         assert_eq!(merged["spec"], json!("./from-env.json"));

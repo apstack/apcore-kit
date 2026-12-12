@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Executor as CoreExecutor } from "apcore-js";
+import { AllowAllAuthorizer, Executor as CoreExecutor, NoopAuditSink } from "apcore-js";
 import { createDiscoveryRegistry } from "../../toolkit/index.js";
 import { assertDelegatedAccess } from "../access.js";
 import type { Executor } from "../cli.js";
@@ -276,7 +276,7 @@ export async function runSandboxRunner(moduleId: string): Promise<void> {
   // allowlist by design, so the child's view of the path is neither
   // guaranteed nor under the parent's control.
   const registry = await createDiscoveryRegistry([extensionsRoot]);
-  const executor = new CoreExecutor({ registry });
+  const executor = new CoreExecutor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
   try {
     const result = await executor.call(moduleId, inputData);
     process.stdout.write(JSON.stringify(result));

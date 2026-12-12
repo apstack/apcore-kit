@@ -7,8 +7,8 @@ import { inputRequired } from "@modelcontextprotocol/server";
 import { Client as LegacyClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport as LegacyTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { Executor, Identity, Registry } from "apcore-js";
-import { ACL } from "apcore-kit/config";
+import { Executor, Identity, NoopAuditSink, Registry } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { expect, it, vi } from "vitest";
 import { APCoreMCP, type MultiRoundHandler, type MultiRoundOptions } from "../../../src/mcp/index.js";
 import { stdioCoreEnv, stdioNodeArgs } from "../fixtures/stdio-node-args.js";
@@ -30,9 +30,9 @@ async function fixture(multiRound: MultiRoundOptions | undefined, run: (base: UR
     outputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
     execute,
   }, "1.0.0");
-  const executor = new Executor({ registry, acl: new ACL([
+  const executor = new Executor({ registry, auditSink: new NoopAuditSink(), authorizer: new ACLAuthorizer(new ACL([
     { effect: "allow", callers: ["@external"], targets: ["example.echo"], conditions: { roles: ["reader"] } },
-  ], "deny") });
+  ], "deny")) });
   const app = await new APCoreMCP(executor, {
     multiRound,
     async: false,

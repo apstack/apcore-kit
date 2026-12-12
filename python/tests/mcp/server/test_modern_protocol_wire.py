@@ -10,13 +10,32 @@ import anyio
 import httpx
 import pytest
 import uvicorn
-from apcore import FunctionModule, Identity, Registry
+from apcore import Executor, FunctionModule, Identity, Registry
+from apcore.audit import NoopAuditSink
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from mcp_types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY, SERVER_INFO_META_KEY
 
+from apcore_kit.config import ACL, ACLRule
+from apcore_kit.config.authorizer import ACLAuthorizer
 from apcore_kit.mcp import APCoreMCP
+
+
+def governed_backend(registry: Registry, module_id: str) -> Executor:
+    acl = ACL([
+        ACLRule(callers=["@external"], targets=[module_id], effect="allow", conditions={"roles": ["tool-caller"]}),
+    ])
+    return Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+
+
+class FixtureAuthenticator:
+    def __init__(self, identities: set[str]) -> None:
+        self._identities = identities
+
+    async def authenticate(self, headers):
+        name = headers.get("authorization")
+        return Identity(id=name, type="user", roles=("tool-caller",)) if name in self._identities else None
 
 
 async def test_modern_discovery_and_two_independent_streamable_http_requests() -> None:
@@ -28,15 +47,18 @@ async def test_modern_discovery_and_two_independent_streamable_http_requests() -
         calls += 1
         return {"count": 2}
 
-    registry.register("test.count", FunctionModule(count, module_id="test.count"))
+    module_id = "test.count"
+    registry.register(module_id, FunctionModule(count, module_id=module_id))
+    mcp = APCoreMCP(governed_backend(registry, module_id), authenticator=FixtureAuthenticator({"protocol-client"}))
     version = "2026-07-28"
     async with (
-        APCoreMCP(registry).async_serve() as app,
+        mcp.async_serve() as app,
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as http,
     ):
         async def request(method: str, arguments: dict, *, status: int = 200) -> dict:
             headers = {
                 "Accept": "application/json, text/event-stream",
+                "Authorization": "protocol-client",
                 "MCP-Protocol-Version": version,
                 "Mcp-Method": method,
             }
@@ -129,15 +151,12 @@ async def test_live_multi_round_tool_and_resource_with_single_use_authority_boun
         name = {"value": "legacy name"} if params.message == "Name?" else None
         return types.ElicitResult(action="accept", content=name)
 
-    class Auth:
-        async def authenticate(self, headers):
-            name = headers.get("authorization")
-            return Identity(id=name, type="user") if name in {"alice", "bob"} else None
-
     registry = Registry()
-    registry.register("test.greet", FunctionModule(greet, module_id="test.greet", documentation="Greeting docs"))
-    multi_round = MultiRound(tools={"test.greet": ask}, resources={"docs://test.greet": allow_resource})
-    async with live_server(APCoreMCP(registry, authenticator=Auth(), multi_round=multi_round)) as url:
+    module_id = "test.greet"
+    registry.register(module_id, FunctionModule(greet, module_id=module_id, documentation="Greeting docs"))
+    multi_round = MultiRound(tools={module_id: ask}, resources={f"docs://{module_id}": allow_resource})
+    backend = governed_backend(registry, module_id)
+    async with live_server(APCoreMCP(backend, authenticator=FixtureAuthenticator({"alice", "bob"}), multi_round=multi_round)) as url:
         async with (
             httpx.AsyncClient(headers={"Authorization": "alice"}) as alice_http,
             httpx.AsyncClient(headers={"Authorization": "bob"}) as bob_http,

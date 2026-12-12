@@ -445,8 +445,7 @@ impl Sandbox {
         if let Some(acl) = self.acl.as_deref() {
             let gate_ctx = crate::cli::identity::delegated_gate_context();
             let projection = crate::config::GovernanceProjection::from_arguments(&input_data);
-            let decision =
-                acl.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
+            let decision = acl.check_access(None, module_id, Some(&gate_ctx), Some(&projection));
             if decision.access == "deny" {
                 return Err(ModuleExecutionError::AclDenied {
                     module_id: module_id.to_string(),
@@ -862,15 +861,7 @@ mod tests {
 
     #[cfg(feature = "cli-host")]
     #[tokio::test]
-    async fn test_sandbox_execute_denies_when_acl_denies_module_without_spawning() {
-        // BLOCKER: `_sandboxed_execute` builds its own bare Registry +
-        // Executor in the child and never sees the ACL attached to the
-        // `executor` argument, so `--sandbox` was previously a complete
-        // access-control bypass regardless of anything the CLI's dispatch
-        // call site did. `Sandbox::execute` itself must refuse before ever
-        // spawning the subprocess. If this regresses to "spawn anyway", this
-        // test would hang or error out on subprocess machinery instead of
-        // returning promptly with `AclDenied`.
+    async fn test_sandbox_execute_requires_governed_subprocess_even_with_acl() {
         use crate::config::{ACLRule, ACL};
 
         let rule = ACLRule::new(
@@ -884,12 +875,10 @@ mod tests {
         let sandbox = Sandbox::new(true, 5).with_acl(Some(std::sync::Arc::new(acl)));
         let result = sandbox.execute("denied.module", json!({}), &executor).await;
 
-        match result {
-            Err(ModuleExecutionError::AclDenied { module_id }) => {
-                assert_eq!(module_id, "denied.module");
-            }
-            other => panic!("expected AclDenied without spawning a subprocess, got: {other:?}"),
-        }
+        assert!(
+            matches!(result, Err(ModuleExecutionError::ModuleError(error))
+            if error.code == apcore::ErrorCode::GeneralInvalidInput)
+        );
     }
 
     #[cfg(feature = "cli-host")]

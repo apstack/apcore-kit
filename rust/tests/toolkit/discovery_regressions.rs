@@ -153,7 +153,10 @@ async fn default_discoverer_via_registry_raises_config_not_found_on_missing_root
         .register_into(&registry, &roots)
         .await
         .expect_err("missing root should error");
-    assert_eq!(err.code, apcore::errors::ErrorCode::official("CONFIG_NOT_FOUND"));
+    assert_eq!(
+        err.code,
+        apcore::errors::ErrorCode::official("CONFIG_NOT_FOUND")
+    );
 }
 
 #[tokio::test]
@@ -222,15 +225,15 @@ async fn discovered_dependencies_survive_registration() {
     let registry = Registry::new();
     let roots = vec![tmp.path().to_string_lossy().into_owned()];
     let discoverer = DefaultDiscoverer::new().with_factory(Arc::new(|_| Ok(Some(probe_module()))));
-    assert_eq!(discoverer.register_into(&registry, &roots).await.unwrap(), 2);
+    assert_eq!(
+        discoverer.register_into(&registry, &roots).await.unwrap(),
+        2
+    );
 
     let consumer = registry.get_definition("consumer").unwrap().unwrap();
     assert_eq!(consumer.dependencies.len(), 1);
     assert_eq!(consumer.dependencies[0].module_id, "provider");
-    assert_eq!(
-        consumer.dependencies[0].version_constraint,
-        "^1.0.0"
-    );
+    assert_eq!(consumer.dependencies[0].version_constraint, "^1.0.0");
     assert!(consumer.dependencies[0].optional);
 }
 
@@ -275,7 +278,10 @@ async fn discovery_that_derives_an_ephemeral_id_fails() {
     let registry = Registry::new();
     let roots = vec![tmp.path().to_string_lossy().into_owned()];
     let discoverer = DefaultDiscoverer::new().with_factory(Arc::new(|_| Ok(Some(probe_module()))));
-    let error = discoverer.register_into(&registry, &roots).await.unwrap_err();
+    let error = discoverer
+        .register_into(&registry, &roots)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidModuleId);
     assert!(!registry.has("ephemeral.tool"));
 }

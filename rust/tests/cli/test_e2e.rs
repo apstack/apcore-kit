@@ -579,14 +579,9 @@ fn test_e2e_invalid_positional_metadata_only_blocks_the_generated_command() {
 }
 
 #[test]
-fn test_e2e_null_exec_result_writes_zero_bytes_to_stdout() {
-    // `format_exec_result` returns "" for a `Value::Null` result (see
-    // src/output.rs), but a call site that unconditionally does
-    // `println!("{out_str}")` still emits exactly one newline byte for that
-    // case. Python and TypeScript both write zero bytes for a null exec
-    // result, so the documented byte-for-byte stdout equivalence across the
-    // three SDKs requires the same here: this must be an EMPTY stdout, not
-    // "\n".
+fn test_e2e_null_module_output_is_a_structured_failure() {
+    // Governed execution requires an object result before handing output to
+    // the CLI formatter, even when the declared schema accepts null.
     #[cfg(not(windows))]
     let script = "#!/usr/bin/env bash\necho null\n";
     #[cfg(windows)]
@@ -597,18 +592,11 @@ fn test_e2e_null_exec_result_writes_zero_bytes_to_stdout() {
         tmp.path().to_str().expect("utf8 tmp path"),
         "test.script",
     ]);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "test.script must exit 0, stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        out.stdout.is_empty(),
-        "a null exec result must write zero bytes to stdout, got {:?} ({} bytes)",
-        String::from_utf8_lossy(&out.stdout),
-        out.stdout.len()
-    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).expect("JSON CLI error");
+    assert_eq!(error["code"], "MODULE_EXECUTE_ERROR");
+    assert_eq!(error["details"]["module_id"], "test.script");
 }
 
 #[cfg(unix)]

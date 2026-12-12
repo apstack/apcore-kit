@@ -19,7 +19,6 @@ use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::ExecutorSettings;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore::Executor;
 use apcore_kit::runtime::async_task::{AsyncTaskManager, RetryConfig, TaskStatus};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -111,7 +110,7 @@ async fn submit_over_capacity_raises_task_limit_exceeded() {
     registry
         .register_module("test.long_running", Box::new(LongRunningModule))
         .unwrap();
-    let executor = Arc::new(Executor::with_settings(
+    let executor = Arc::new(crate::trusted_executor(
         registry,
         ExecutorSettings::default(),
     ));

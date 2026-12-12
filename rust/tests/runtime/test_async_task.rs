@@ -31,7 +31,7 @@ use std::sync::Arc;
 fn make_executor() -> Arc<Executor> {
     let registry = Arc::new(Registry::default());
     let config = ExecutorSettings::default();
-    Arc::new(Executor::with_settings(registry, config))
+    Arc::new(crate::trusted_executor(registry, config))
 }
 
 /// A module that echoes its input immediately.
@@ -60,7 +60,7 @@ fn make_executor_with_echo(module_id: &str) -> Arc<Executor> {
         .register_module(module_id, Box::new(EchoModule))
         .expect("register EchoModule");
     let config = ExecutorSettings::default();
-    Arc::new(Executor::with_settings(registry, config))
+    Arc::new(crate::trusted_executor(registry, config))
 }
 
 fn _make_ctx() -> Context<Value> {

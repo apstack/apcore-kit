@@ -1,11 +1,12 @@
 import { ErrorCodes } from "apcore-js";
 import type { Executor } from "./cli.js";
-import { InvalidCliInputError, ModuleExecutionError, SchemaValidationError } from "./errors.js";
+import { InvalidCliInputError, ModuleExecutionError, SchemaValidationError, StreamOutputError } from "./errors.js";
 import { getAuditLogger } from "./security/audit.js";
 
 interface StepOutcome {
   readonly status: string;
   readonly reason?: string;
+  readonly disposition?: string;
 }
 
 interface StreamCompletion {
@@ -44,8 +45,10 @@ function stepSucceeded(step: StepOutcome): boolean {
 }
 
 function completionError(receipt: StreamCompletion): Error | null {
+  const after = receipt.middlewareAfter;
+  const observersSettled = stepSucceeded(after) || (after.status === "failed" && after.disposition === "ignored");
   if (receipt.reason === "completed" && receipt.output !== null &&
-      stepSucceeded(receipt.outputValidation) && stepSucceeded(receipt.middlewareAfter)) return null;
+      stepSucceeded(receipt.outputValidation) && observersSettled) return null;
   if (receipt.errorCode !== null && coreErrorCodes.has(receipt.errorCode)) {
     return Object.assign(new Error("Streaming invocation did not complete successfully"), { code: receipt.errorCode });
   }
@@ -67,10 +70,11 @@ export async function executeStrictStream(
     throw new InvalidCliInputError("Strict streaming requires an Executor with stream completion support.");
   }
   let writeOrIterationFailed = false;
+  let outputFailed = false;
   const stdout = process.stdout;
   // A failed write also emits an error event. Keep it from interrupting
   // receipt handling, cleanup, and auditing after the callback rejects.
-  const onOutputError = (): void => { writeOrIterationFailed = true; };
+  const onOutputError = (): void => { outputFailed = true; };
   stdout.on("error", onOutputError);
   try {
     for await (const chunk of stream.chunks) {
@@ -79,6 +83,9 @@ export async function executeStrictStream(
       // before advancing so already-emitted JSONL survives a piped exit.
       await new Promise<void>((resolve, reject) => {
         stdout.write(line, error => error ? reject(error) : resolve());
+      }).catch((error: unknown) => {
+        outputFailed = true;
+        throw error;
       });
     }
   } catch {
@@ -89,7 +96,11 @@ export async function executeStrictStream(
   } finally {
     stdout.off("error", onOutputError);
   }
-  const failure = completionError(await stream.completion);
+  const receipt = await stream.completion;
+  if (outputFailed && (receipt.errorCode === null || receipt.errorCode === ErrorCodes.EXECUTION_CANCELLED)) {
+    throw new StreamOutputError();
+  }
+  const failure = completionError(receipt);
   if (failure) throw failure;
   if (writeOrIterationFailed) throw new ModuleExecutionError("Streaming output failed");
   getAuditLogger()?.logExecution(moduleId, input, "success", 0, Math.round(performance.now() - startTime));

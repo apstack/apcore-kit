@@ -1,17 +1,6 @@
 import { Part } from "@a2a-js/sdk";
 import * as apcore from "apcore-js";
 import {
-  BuiltinACLCheck,
-  BuiltinApprovalGate,
-  BuiltinCallChainGuard,
-  BuiltinContextCreation,
-  BuiltinExecute,
-  BuiltinInputValidation,
-  BuiltinMiddlewareAfter,
-  BuiltinMiddlewareBefore,
-  BuiltinModuleLookup,
-  BuiltinOutputValidation,
-  BuiltinReturnResult,
   Executor,
   Identity,
   jsonSchemaToTypeBox,
@@ -29,11 +18,6 @@ const SCHEMA_APPLICATORS = [
   "$ref", "$dynamicRef", "$recursiveRef", "allOf", "anyOf", "oneOf", "if", "then", "else",
   "dependentSchemas", "dependencies", "patternProperties",
 ];
-const REQUIRED_STEPS = [
-  BuiltinContextCreation, BuiltinModuleLookup, BuiltinACLCheck, BuiltinApprovalGate,
-  BuiltinExecute, BuiltinOutputValidation, BuiltinReturnResult,
-];
-const OPTIONAL_STEPS = [BuiltinCallChainGuard, BuiltinInputValidation, BuiltinMiddlewareBefore, BuiltinMiddlewareAfter];
 const schemaValidator = new SchemaValidator(false);
 
 /** Download metadata issued by a trusted host. Expiry uses Unix seconds. */
@@ -157,28 +141,13 @@ function snapshotIdentity(identity: Identity): Identity {
   });
 }
 
-// A deployment using a previous Core may have no registration-bound schema API.
-interface OutputDeclaration {
-  readonly schema: Record<string, unknown>;
-  readonly streaming: boolean;
-  isCurrent(): boolean;
-}
-
 export function captureArtifactDeclaration(registry: unknown, executor: unknown, skillId: string, identity: Identity | null) {
-  if (!(executor instanceof Executor) || !(registry instanceof Registry) || executor.registry !== registry ||
+  if (!(executor instanceof Executor) || !executor.isGoverned ||
+    !(registry instanceof Registry) || executor.registry !== registry ||
     executor.callWithTrace !== Executor.prototype.callWithTrace || !(identity instanceof Identity) ||
     typeof identity.id !== "string" || !identity.id) return null;
   try {
-    const strategy = executor.currentStrategy;
-    const steps = strategy.steps;
-    const required = steps.filter((step) => !OPTIONAL_STEPS.some((builtin) =>
-      Object.getPrototypeOf(step) === builtin.prototype && step.execute === builtin.prototype.execute));
-    if (required.length !== REQUIRED_STEPS.length || REQUIRED_STEPS.some((builtin, index) =>
-      Object.getPrototypeOf(required[index]) !== builtin.prototype ||
-      required[index].execute !== builtin.prototype.execute)) return null;
-    const stepNames = required.map((step) => step.name);
-    const boundRegistry: Registry & { captureOutputDeclaration?(id: string): OutputDeclaration | null } = registry;
-    const declaration = boundRegistry.captureOutputDeclaration?.(skillId);
+    const declaration = registry.captureOutputDeclaration(skillId);
     if (!declaration || declaration.streaming) return null;
     const fields = linkFields(declaration.schema);
     if (!fields.length) return null;
@@ -208,8 +177,7 @@ export function captureArtifactDeclaration(registry: unknown, executor: unknown,
       return found;
     }
 
-    const isCurrent = () => strategy.steps === steps && declaration.isCurrent();
-    return { executor, strategy, principal, isCurrent, stepNames, candidates };
+    return { executor, principal, isCurrent: () => declaration.isCurrent(), candidates };
   } catch {
     return null;
   }
@@ -217,7 +185,7 @@ export function captureArtifactDeclaration(registry: unknown, executor: unknown,
 
 export type ArtifactDeclaration = NonNullable<ReturnType<typeof captureArtifactDeclaration>>;
 
-/** @internal Project links only for a finalized Core dispatch that performed all required steps. */
+/** @internal Project links only for a finalized governed dispatch under the captured registration. */
 export async function hostedArtifactParts(
   policy: ArtifactLinkPolicy,
   capture: ArtifactDeclaration,
@@ -225,13 +193,7 @@ export async function hostedArtifactParts(
   trace: PipelineTrace,
   isActive: () => boolean,
 ): Promise<Part[]> {
-  let next = 0;
-  for (const step of trace.steps) {
-    if (step.name === "context_creation") next = 0;
-    if (step.name === capture.stepNames[next] && !step.skipped && !step.skipReason && !step.error &&
-      step.result.action === "continue" && step.result.explanation == null) next++;
-  }
-  if (!trace.success || next !== capture.stepNames.length || !capture.isCurrent()) return [];
+  if (!trace.success || trace.strategyName !== "governed" || !capture.isCurrent()) return [];
   try {
     const candidates = capture.candidates(output);
     if (!candidates.size) return [];

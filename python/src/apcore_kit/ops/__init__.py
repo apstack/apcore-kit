@@ -7,6 +7,7 @@ Depends on `apcore` (Core) + optionally `config` / `runtime` — zero `toolkit`,
 
 from __future__ import annotations
 
+from apcore_kit._governed_audit import GovernedAuditLog
 from apcore_kit.ops.audit import AuditEntry, AuditStore, InMemoryAuditStore
 from apcore_kit.ops.errors import (
     OPS_ERROR_CODES,
@@ -29,7 +30,6 @@ from apcore_kit.ops.metrics import (
     MetricsMiddleware,
     render_prometheus_metrics,
 )
-from apcore_kit.ops.usage_modules import UsageModule, UsageSummaryModule
 from apcore_kit.ops.sys_modules import (
     HealthModule,
     HealthSummaryModule,
@@ -37,8 +37,6 @@ from apcore_kit.ops.sys_modules import (
     ManifestModule,
     ManifestSearchModule,
     ReloadModule,
-    UsageModule,
-    UsageSummaryModule,
     register_ops_modules,
     register_sys_modules,
 )
@@ -49,6 +47,7 @@ from apcore_kit.ops.toggle import (
     is_module_disabled,
 )
 from apcore_kit.ops.usage_collector import UsageCollector, UsageMiddleware
+from apcore_kit.ops.usage_modules import UsageModule, UsageSummaryModule
 from apcore_kit.ops.update_config import (
     RESTRICTED_CONFIG_PREFIXES,
     UpdateConfigModule,
@@ -67,6 +66,7 @@ __all__ = [
     "compile_context_log_redaction",
     "ContextLogger",
     "DEFAULT_SENSITIVE_KEYS",
+    "GovernedAuditLog",
     "HealthModule",
     "HealthSummaryModule",
     "InMemoryAuditStore",
@@ -88,7 +88,9 @@ __all__ = [
     "ToggleFeatureModule",
     "ToggleState",
     "UpdateConfigModule",
+    "UsageCollector",
     "UsageExporter",
+    "UsageMiddleware",
     "UsageModule",
     "UsageSummaryModule",
     "audit_payload_extras",

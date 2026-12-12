@@ -51,7 +51,10 @@ fn c1_auto_schema_strict_with_schemaless_typed_handler_is_rejected() {
     let err = loader
         .register_into(&p, &registry, &handlers, false, None)
         .expect_err("auto_schema: strict must not pass vacuously without a typed schema");
-    assert_eq!(err.code, ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED"));
+    assert_eq!(
+        err.code,
+        ErrorCode::official("BINDING_SCHEMA_INFERENCE_FAILED")
+    );
 }
 
 /// protocol-spec §5.12.8 requires the `{file_path}: ` message prefix
@@ -82,7 +85,10 @@ fn c1_strict_incompatible_error_carries_binding_file_path() {
     let err = loader
         .register_into(&p, &registry, &handlers, false, None)
         .expect_err("uniqueItems is not OpenAI-strict compatible");
-    assert_eq!(err.code, ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE"));
+    assert_eq!(
+        err.code,
+        ErrorCode::official("BINDING_STRICT_SCHEMA_INCOMPATIBLE")
+    );
     assert!(
         err.message.starts_with(&format!("{expected_path}: ")),
         "message must carry the `{{file_path}}: ` prefix (§7.2): {}",

@@ -8,11 +8,14 @@ import json
 import httpx
 import pytest
 from apcore import Executor, Identity, ModuleAnnotations, Registry
+from apcore.audit import InMemoryAuditSink, NoopAuditSink
+from apcore.authorizer import AccessDecision, CallbackAuthorizer, VisibilityDecision
 from apcore_kit.config import ACL, ACLRule
 
 from apcore_kit.mcp import APCoreMCP
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession
 from tests.mcp.server.test_versioned_tool_wire import connected_client
+from apcore_kit.config.authorizer import ACLAuthorizer
 
 
 class Report:
@@ -39,11 +42,10 @@ async def test_discovery_is_bound_to_http_identity_and_does_not_weaken_execution
     registry = Registry()
     report = Report()
     registry.register(module_id, report, metadata={"documentation": Report.documentation})
-    audits = []
-    acl = ACL(
-        [ACLRule(callers=["@external"], targets=[module_id], effect="allow", conditions={"roles": ["reporter"]})],
-        audit_logger=audits.append,
-    )
+    audit = InMemoryAuditSink()
+    acl = ACL([
+        ACLRule(callers=["@external"], targets=[module_id], effect="allow", conditions={"roles": ["reporter"]}),
+    ])
 
     class Authenticator:
         def authenticate(self, headers):
@@ -52,7 +54,11 @@ async def test_discovery_is_bound_to_http_identity_and_does_not_weaken_execution
                 "Bearer guest": Identity(id="guest", roles=("guest",)),
             }.get(headers.get("authorization"))
 
-    mcp = APCoreMCP(Executor(registry, acl=acl), authenticator=Authenticator(), async_tasks=False)
+    mcp = APCoreMCP(
+        Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=audit),
+        authenticator=Authenticator(),
+        async_tasks=False,
+    )
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as client:
@@ -77,7 +83,7 @@ async def test_discovery_is_bound_to_http_identity_and_does_not_weaken_execution
         )
         assert "error" in body
         assert Report.documentation not in denied.text
-        assert audits == [] and report.calls == 0
+        assert not audit.records and report.calls == 0
 
         call = {"name": module_id, "arguments": {"count": 3}}
         await reporter.request("tools/list", {})
@@ -85,7 +91,13 @@ async def test_discovery_is_bound_to_http_identity_and_does_not_weaken_execution
         assert denied_call["isError"]
         assert "Input validation error" not in denied_call["content"][0]["text"]
         assert not (await reporter.request("tools/call", call))["isError"]
-        assert len(audits) == 2 and report.calls == 1
+        assert report.calls == 1
+        denied, intent, succeeded = audit.records
+        assert (denied.phase, denied.auth_phase, denied.auth_verdict) == ("outcome", "pre_execute", "deny")
+        assert (denied.execution_state, denied.error_code) == ("not_executed", "ACL_DENIED")
+        assert denied.redacted_inputs is None
+        assert intent.phase == "intent" and intent.attempt_id == succeeded.attempt_id
+        assert (succeeded.phase, succeeded.execution_state, succeeded.outcome) == ("outcome", "executed", "ok")
 
 
 async def test_anonymous_mcp_listing_proves_public_access() -> None:
@@ -94,7 +106,7 @@ async def test_anonymous_mcp_listing_proves_public_access() -> None:
     acl = ACL([ACLRule(callers=["@external"], targets=["fixture.report"], effect="allow", conditions={
         "roles": ["reporter"],
     })])
-    async with connected_client(Executor(registry, acl=acl), async_tasks=False) as session:
+    async with connected_client(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink()), async_tasks=False) as session:
         assert (await session.list_tools()).tools == []
         assert (await session.list_resources()).resources == []
 
@@ -145,19 +157,23 @@ async def test_in_flight_replacement_withholds_unbound_output(streaming: bool) -
     entered = asyncio.Event()
     resume = asyncio.Event()
 
-    class PausedLookup:
-        async def before_step(self, name, state):
-            if name == "module_lookup":
-                entered.set()
-                await resume.wait()
+    async def authorize(request):
+        if request.phase == "post_validation":
+            entered.set()
+            await resume.wait()
+        return AccessDecision(verdict="allow")
 
     module_id = "fixture.report"
     registry = Registry()
     report_class = StreamingReport if streaming else Report
     original = report_class()
     registry.register(module_id, original, version="1.0.0")
-    executor = Executor(registry)
-    executor.current_strategy.add_step_middleware(PausedLookup())
+    audit = InMemoryAuditSink()
+    executor = Executor(
+        registry,
+        authorizer=CallbackAuthorizer(authorize, lambda *_: VisibilityDecision(True, "allowed")),
+        audit_sink=audit,
+    )
     progress: list[str | None] = []
 
     async def record_progress(_progress, _total, message):
@@ -178,11 +194,13 @@ async def test_in_flight_replacement_withholds_unbound_output(streaming: bool) -
             resume.set()
         result = await call
 
-    assert original.calls == 0 and replacement.calls == 1
+    assert original.calls == 0 and replacement.calls == 0
     assert result.is_error
-    assert "registration changed" in result.content[0].text.lower()
     assert result.structured_content is None
     assert progress == []
+    assert audit.records[-1].phase == "outcome"
+    assert audit.records[-1].execution_state == "not_executed"
+    assert audit.records[-1].error_code == "APPROVAL_DENIED"
 
 
 async def test_http_discovery_filters_conditional_and_hidden_and_marks_definite_approval() -> None:
@@ -208,7 +226,7 @@ async def test_http_discovery_filters_conditional_and_hidden_and_marks_definite_
         def authenticate(self, headers):
             return Identity(id="viewer") if headers.get("authorization") == "Bearer viewer" else None
 
-    mcp = APCoreMCP(Executor(registry, acl=acl), authenticator=Authenticator(), async_tasks=False)
+    mcp = APCoreMCP(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink()), authenticator=Authenticator(), async_tasks=False)
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as client:

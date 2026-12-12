@@ -21,6 +21,7 @@ from apcore_kit.mcp.server.factory import MCPServerFactory
 from apcore_kit.mcp.server.router import ExecutionRouter
 from apcore_kit.mcp.server.transport import TransportManager, transport_session_var
 from tests.mcp.conformance_fixtures import load_fixture
+from apcore import AllowAllAuthorizer, NoopAuditSink
 
 
 def _cancellation_case(transport: str) -> dict:
@@ -81,7 +82,7 @@ async def test_stdio_wire_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
     registry.register("test.gated", module)
     factory = MCPServerFactory()
     server = factory.create_server()
-    factory.register_handlers(server, factory.build_tools(registry), ExecutionRouter(Executor(registry=registry)))
+    factory.register_handlers(server, factory.build_tools(registry), ExecutionRouter(Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)))
     init = factory.build_init_options(server, "test", "1")
     send_client, read_server = anyio.create_memory_object_stream[str](10)
     send_server, read_client = anyio.create_memory_object_stream[str](10)
@@ -161,7 +162,7 @@ async def test_http_sessions_isolate_same_request_id_and_cancel_tasks_on_close()
     registry.register("test.gated", module)
     factory = MCPServerFactory()
     server = factory.create_server()
-    factory.register_handlers(server, factory.build_tools(registry), ExecutionRouter(Executor(registry=registry)))
+    factory.register_handlers(server, factory.build_tools(registry), ExecutionRouter(Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)))
     manager = TransportManager()
     bridge = RecordingBridge()
     manager.set_async_task_bridge(bridge)
@@ -250,7 +251,7 @@ async def test_http_manager_shutdown_finishes_session_task_cancellation() -> Non
     module = _GatedModule()
     registry = Registry()
     registry.register("test.gated", module, metadata={"async": True})
-    executor = Executor(registry=registry)
+    executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)
     task_manager = SuspendingTaskManager(executor)
     bridge = AsyncTaskBridge(task_manager)
     factory = MCPServerFactory()
@@ -316,7 +317,7 @@ async def test_authenticated_http_session_rejects_other_principals_before_dispat
     registry.register("test.gated", module)
     factory = MCPServerFactory()
     server = factory.create_server()
-    factory.register_handlers(server, factory.build_tools(registry), ExecutionRouter(Executor(registry=registry)))
+    factory.register_handlers(server, factory.build_tools(registry), ExecutionRouter(Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)))
     manager = TransportManager()
     headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
     init_message = {

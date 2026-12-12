@@ -197,24 +197,18 @@ class TestRegisterListDescribeSmoke:
 class TestApcliExecPolicyFlags:
     """D11-005: apcli exec must expose the same policy gates as build_module_command."""
 
-    def test_apcli_exec_applies_strategy_flag(self):
-        """Passing --strategy direct to apcli exec must route through call_with_trace
-        exactly like build_module_command does when strategy is set."""
+    def test_apcli_exec_applies_trace_without_a_strategy_override(self):
         module_def = _make_module_def("foo.bar")
         registry = MagicMock()
         registry.get_definition.return_value = module_def
         executor = MagicMock()
-        executor.call_with_trace.return_value = ({"result": "ok"}, MagicMock())
+        trace = MagicMock(strategy_name="governed", steps=[], total_duration_ms=0.0, success=True)
+        executor.call_with_trace.return_value = ({"result": "ok"}, trace)
         cli = _build_apcli_with(register_exec_command, registry, executor)
-        result = CliRunner().invoke(
-            cli,
-            ["exec", "foo.bar", "--strategy", "internal", "--yes", "--format", "json"],
-        )
+        result = CliRunner().invoke(cli, ["exec", "foo.bar", "--trace", "--yes", "--format", "json"])
         assert result.exit_code == 0, result.output
         executor.call_with_trace.assert_called_once()
-        _args, _kwargs = executor.call_with_trace.call_args
-        # strategy must be passed through
-        assert _kwargs.get("strategy") == "internal" or (len(_args) >= 3 and _args[2] == "internal")
+        assert "strategy" not in executor.call_with_trace.call_args.kwargs
 
     def test_apcli_exec_dry_run_flag(self):
         """--dry-run must invoke executor.validate and NOT call executor.call."""
@@ -235,15 +229,15 @@ class TestApcliExecPolicyFlags:
         executor.validate.assert_called_once()
         executor.call.assert_not_called()
 
-    def test_apcli_exec_exposes_strategy_option(self):
-        """The exec command must advertise --strategy as a Click option."""
+    def test_apcli_exec_omits_the_removed_strategy_option(self):
+        """A caller can only use the executor’s fixed governed pipeline."""
         registry = MagicMock()
         executor = MagicMock()
         cli = _build_apcli_with(register_exec_command, registry, executor)
         exec_cmd = cli.commands.get("exec")
         assert exec_cmd is not None
         param_names = {p.name for p in exec_cmd.params}
-        assert "strategy" in param_names, "--strategy option must be registered on apcli exec"
+        assert "strategy" not in param_names
 
     def test_apcli_exec_exposes_trace_option(self):
         """The exec command must advertise --trace as a Click option."""

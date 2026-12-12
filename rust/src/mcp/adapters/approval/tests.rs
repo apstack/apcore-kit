@@ -1,4 +1,5 @@
 use super::*;
+use crate::mcp::approval_store::ApprovalStatus;
 use crate::mcp::helpers::ElicitResult;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -14,17 +15,130 @@ fn scoped_request() -> ApprovalRequest {
         vec![],
         Default::default(),
     )));
+    refresh_binding(&mut request);
     request
+}
+
+fn refresh_binding(request: &mut ApprovalRequest) {
+    let identity = request
+        .context
+        .as_ref()
+        .and_then(|context| context.identity.as_ref());
+    request.binding = Some(ApprovalBinding {
+        registry_namespace: "fixture-registry".into(),
+        resolved_module_id: request.module_id.clone(),
+        module_version: request
+            .module_version
+            .clone()
+            .unwrap_or_else(|| "1.0.0".into()),
+        version_slot: "major-1".into(),
+        registration_generation: 1,
+        caller_id: request.caller_id.clone(),
+        identity_projection: identity
+            .map(|who| json!([who.identity_type(), who.id(), who.authority_key()]).to_string()),
+        canonical_args_digest: apcore::canonical_args_digest(&request.arguments).unwrap(),
+        digest_encoding_version: ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION.into(),
+    });
+}
+
+#[tokio::test]
+async fn governed_approval_resumes_delegated_request_with_the_original_binding() {
+    let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
+    let mut request = scoped_request();
+    let actor = request.context.as_ref().unwrap().identity.clone().unwrap();
+    let owner = apcore::Identity::new("owner".into(), "user".into(), vec![], Default::default())
+        .with_authority(Some(vec!["write".into()]), Some("issuer".into()))
+        .unwrap();
+    request.context = Some(apcore::Context::new(
+        owner.delegate(actor, vec!["write".into()]).unwrap(),
+    ));
+    let binding = ApprovalBinding {
+        registry_namespace: "registry".into(),
+        resolved_module_id: request.module_id.clone(),
+        module_version: "1.0.0".into(),
+        version_slot: "stable".into(),
+        registration_generation: 1,
+        caller_id: request.caller_id.clone(),
+        identity_projection: Some(
+            json!(["user", "editor", request.authority_key().unwrap()]).to_string(),
+        ),
+        canonical_args_digest: "digest".into(),
+        digest_encoding_version: ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION.into(),
+    };
+    request.binding = Some(binding.clone());
+    request.module_version = Some(binding.module_version.clone());
+    request.canonical_args_digest = Some(binding.canonical_args_digest.clone());
+
+    let grant = handler.request_approval(&request).await.unwrap();
+    let audit_id = grant.audit_id.as_deref().unwrap();
+    let credential = grant.approval_id.as_deref().unwrap();
+    assert!(store.resolve(audit_id, true, None).await.unwrap());
+    assert!(
+        handler
+            .verify_approval(credential, &binding, 0)
+            .await
+            .unwrap()
+            .valid
+    );
+    assert!(
+        handler
+            .verify_approval(credential, &binding, 0)
+            .await
+            .unwrap()
+            .valid
+    );
+    let mut replacement = binding.clone();
+    replacement.registration_generation += 1;
+    assert!(
+        !handler
+            .verify_approval(credential, &replacement, 0)
+            .await
+            .unwrap()
+            .valid
+    );
+    assert!(
+        !handler
+            .consume_approval(credential, &replacement, 0)
+            .await
+            .unwrap()
+            .consumed
+    );
+    assert!(
+        handler
+            .consume_approval(credential, &binding, 0)
+            .await
+            .unwrap()
+            .consumed
+    );
+    assert!(
+        !handler
+            .verify_approval(credential, &binding, 0)
+            .await
+            .unwrap()
+            .valid
+    );
 }
 
 #[tokio::test]
 async fn storage_approval_notifies_with_a_public_record_id() {
     let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
     let notified = Arc::new(Mutex::new(None));
-    let handler = StorageBackedApprovalHandler::new(store).with_notify({
-        let notified = Arc::clone(&notified);
-        move |id, _, _| *notified.lock().unwrap() = Some(id)
-    });
+    let delivered = Arc::new(Mutex::new(Vec::new()));
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone())
+        .with_notify({
+            let notified = Arc::clone(&notified);
+            move |id, _, _| *notified.lock().unwrap() = Some(id)
+        })
+        .with_credential_delivery({
+            let delivered = Arc::clone(&delivered);
+            move |id, credential| {
+                delivered
+                    .lock()
+                    .unwrap()
+                    .push((id.to_owned(), credential.to_owned()))
+            }
+        });
     let request = scoped_request();
     let result = handler.request_approval(&request).await.unwrap();
     assert_eq!(result.status, "pending");
@@ -37,12 +151,17 @@ async fn storage_approval_notifies_with_a_public_record_id() {
     assert_ne!(audit_id, credential);
     assert_eq!(notified.lock().unwrap().as_deref(), Some(audit_id));
 
+    assert_eq!(
+        *delivered.lock().unwrap(),
+        [(audit_id.to_owned(), credential.to_owned())]
+    );
+
     let identity = request.context.as_ref().unwrap().identity.as_ref();
-    let status = handler.check_scoped_approval(audit_id, identity).await;
+    let status = scoped_approval_status(store.as_ref(), audit_id, identity).await;
     assert_eq!(status.status, "pending");
     assert!(status.approval_id.is_none());
     assert_eq!(status.audit_id.as_deref(), Some(audit_id));
-    let anonymous = handler.check_scoped_approval(audit_id, None).await;
+    let anonymous = scoped_approval_status(store.as_ref(), audit_id, None).await;
     assert_eq!(anonymous.status, "rejected");
     assert!(anonymous.audit_id.is_none());
 }
@@ -63,10 +182,11 @@ async fn delegated_authority_binds_polling_and_one_time_consumption() {
         request.context = Some(apcore::Context::new(
             root.delegate(actor, scope_set).unwrap(),
         ));
+        refresh_binding(&mut request);
         request
     }
     let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
-    let handler = StorageBackedApprovalHandler::new(store.clone());
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
     let original = request("alice", &["read", "write"]);
     let result = handler.request_approval(&original).await.unwrap();
     let audit_id = result.audit_id.as_deref().unwrap();
@@ -78,195 +198,166 @@ async fn delegated_authority_binds_polling_and_one_time_consumption() {
         request("bob", &["read", "write"]),
         request("alice", &["read"]),
     ] {
-        assert_eq!(
-            handler
-                .check_scoped_approval(audit_id, wrong.context.as_ref().unwrap().identity.as_ref())
-                .await
-                .status,
-            "rejected"
-        );
-        assert_eq!(
-            handler
-                .check_approval_for_call(credential, &wrong)
+        let identity = wrong.context.as_ref().unwrap().identity.as_ref();
+        let status = scoped_approval_status(store.as_ref(), audit_id, identity).await;
+        assert_eq!(status.status, "rejected");
+        assert!(
+            !handler
+                .verify_approval(credential, wrong.binding.as_ref().unwrap(), 0)
                 .await
                 .unwrap()
-                .status,
-            "rejected"
+                .valid
         );
     }
-    assert_eq!(
-        handler.check_scoped_approval(audit_id, None).await.status,
-        "rejected"
-    );
-    assert_eq!(
+    let anonymous = scoped_approval_status(store.as_ref(), audit_id, None).await;
+    assert_eq!(anonymous.status, "rejected");
+    let identity = original.context.as_ref().unwrap().identity.as_ref();
+    let status = scoped_approval_status(store.as_ref(), audit_id, identity).await;
+    assert_eq!(status.status, "approved");
+    let binding = original.binding.as_ref().unwrap();
+    assert!(
         handler
-            .check_scoped_approval(
-                audit_id,
-                original.context.as_ref().unwrap().identity.as_ref()
-            )
-            .await
-            .status,
-        "approved"
-    );
-    assert_eq!(
-        handler
-            .check_approval_for_call(credential, &original)
+            .consume_approval(credential, binding, 0)
             .await
             .unwrap()
-            .status,
-        "approved"
+            .consumed
     );
-    assert_eq!(
-        handler
-            .check_approval_for_call(credential, &original)
+    assert!(
+        !handler
+            .consume_approval(credential, binding, 0)
             .await
             .unwrap()
-            .status,
-        "rejected"
+            .consumed
     );
 }
 
 #[tokio::test]
 async fn approved_invocation_consumes_its_credential_once() {
     let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
-    let handler = StorageBackedApprovalHandler::new(store.clone());
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
     let request = scoped_request();
+    let binding = request.binding.as_ref().unwrap();
     let result = handler.request_approval(&request).await.unwrap();
     let audit_id = result.audit_id.as_deref().unwrap();
     let credential = result.approval_id.as_deref().unwrap();
     let pending = handler
-        .check_approval_for_call(credential, &request)
+        .verify_approval(credential, binding, 0)
         .await
         .unwrap();
-    assert_eq!(pending.status, "pending");
-    assert_eq!(pending.approval_id.as_deref(), Some(credential));
+    assert!(!pending.valid);
     assert!(store.resolve(audit_id, true, None).await.unwrap());
 
     let (first, second) = tokio::join!(
-        handler.check_approval_for_call(credential, &request),
-        handler.check_approval_for_call(credential, &request),
+        handler.consume_approval(credential, binding, 0),
+        handler.consume_approval(credential, binding, 0),
     );
-    let mut statuses = [first.unwrap().status, second.unwrap().status];
-    statuses.sort();
-    assert_eq!(statuses, ["approved", "rejected"]);
+    assert_ne!(first.unwrap().consumed, second.unwrap().consumed);
     assert_eq!(
-        handler.check_approval(audit_id).await.unwrap().status,
-        "approved"
+        store.get_result(audit_id).await.unwrap().unwrap().status,
+        ApprovalStatus::Approved
     );
 }
 
 #[tokio::test]
 async fn phase_b_scope_covers_the_invocation_and_does_not_depend_on_object_key_order() {
     let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
-    let handler = StorageBackedApprovalHandler::new(store.clone());
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
     let request = scoped_request();
     let result = handler.request_approval(&request).await.unwrap();
     let audit_id = result.audit_id.as_deref().unwrap();
     let credential = result.approval_id.as_deref().unwrap();
     assert!(store.resolve(audit_id, true, None).await.unwrap());
 
-    let mut other_module = request.clone();
-    other_module.module_id = "sample.preview".into();
-    let mut other_caller = request.clone();
-    other_caller.caller_id = None;
-    let mut other_principal = request.clone();
-    other_principal.context = Some(apcore::Context::new(apcore::Identity::new(
-        "viewer".into(),
-        "user".into(),
-        vec![],
-        Default::default(),
-    )));
-    let mut other_identity_type = request.clone();
-    other_identity_type.context = Some(apcore::Context::new(apcore::Identity::new(
-        "editor".into(),
-        "service".into(),
-        vec![],
-        Default::default(),
-    )));
-    let mut other_arguments = request.clone();
-    other_arguments.arguments["options"]["width"] = json!(24);
-    for other in [
-        other_module,
-        other_caller,
-        other_principal,
-        other_identity_type,
-        other_arguments,
+    let binding = request.binding.as_ref().unwrap();
+    for changed in [
+        ApprovalBinding {
+            registry_namespace: "replacement".into(),
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            resolved_module_id: "sample.preview".into(),
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            module_version: "2.0.0".into(),
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            version_slot: "major-2".into(),
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            registration_generation: 2,
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            caller_id: None,
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            identity_projection: None,
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            canonical_args_digest: "changed".into(),
+            ..binding.clone()
+        },
+        ApprovalBinding {
+            digest_encoding_version: "replacement".into(),
+            ..binding.clone()
+        },
     ] {
-        let result = handler
-            .check_approval_for_call(credential, &other)
+        let decision = handler
+            .verify_approval(credential, &changed, 0)
             .await
             .unwrap();
-        assert_eq!(result.status, "rejected");
-        assert!(result.approval_id.is_none());
+        assert!(!decision.valid);
     }
 
     let mut same = request;
     same.arguments = json!({"options": {"height": 8, "width": 12}, "label": "draft"});
-    let result = handler
-        .check_approval_for_call(credential, &same)
+    refresh_binding(&mut same);
+    let binding = same.binding.as_ref().unwrap();
+    let decision = handler
+        .consume_approval(credential, binding, 0)
         .await
         .unwrap();
-    assert_eq!(result.status, "approved");
-    assert_eq!(result.audit_id.as_deref(), Some(audit_id));
-    assert!(result.approval_id.is_none());
-}
-
-#[tokio::test]
-async fn final_scope_binds_the_module_version_and_digest() {
-    let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
-    let handler = StorageBackedApprovalHandler::new(store.clone());
-    let legacy = scoped_request();
-    let mut request = legacy.clone();
-    request.module_version = Some("1.2.3".into());
-    request.canonical_args_digest = Some("a".repeat(64));
-    let pending = handler.request_approval(&request).await.unwrap();
-    let audit_id = pending.audit_id.as_deref().unwrap();
-    let credential = pending.approval_id.as_deref().unwrap();
-    assert!(handler.supports_final_scope());
-    assert!(store.resolve(audit_id, true, None).await.unwrap());
-
-    let mut changed_version = request.clone();
-    changed_version.module_version = Some("1.2.4".into());
-    let mut changed_args = request.clone();
-    changed_args.canonical_args_digest = Some("b".repeat(64));
-    for changed in [legacy, changed_version, changed_args] {
-        let result = handler
-            .check_approval_for_call(credential, &changed)
-            .await
-            .unwrap();
-        assert_eq!(result.status, "rejected");
-    }
-
-    let result = handler
-        .check_approval_for_call(credential, &request)
-        .await
-        .unwrap();
-    assert_eq!(result.status, "approved");
-    let replay = handler
-        .check_approval_for_call(credential, &request)
-        .await
-        .unwrap();
-    assert_eq!(replay.status, "rejected");
+    assert!(decision.consumed);
+    assert_eq!(decision.approval_correlation_id.as_deref(), Some(audit_id));
 }
 
 #[tokio::test]
 async fn scoped_rejection_keeps_the_operator_note_in_the_store() {
     let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
-    let handler = StorageBackedApprovalHandler::new(store.clone());
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
     let request = scoped_request();
     let pending = handler.request_approval(&request).await.unwrap();
     let id = pending.audit_id.unwrap();
     let note = "Sample internal review note";
     assert!(store.resolve(&id, false, Some(note.into())).await.unwrap());
 
+    let status = scoped_approval_status(
+        store.as_ref(),
+        &id,
+        request.context.as_ref().unwrap().identity.as_ref(),
+    )
+    .await;
+    assert_eq!(status.status, "rejected");
+    assert!(status.reason.is_none());
+    assert!(status.approval_id.is_none());
     let decision = handler
-        .check_approval_for_call(&pending.approval_id.unwrap(), &request)
+        .verify_approval(
+            pending.approval_id.as_deref().unwrap(),
+            request.binding.as_ref().unwrap(),
+            0,
+        )
         .await
         .unwrap();
-    assert_eq!(decision.status, "rejected");
-    assert_eq!(decision.audit_id.as_deref(), Some(id.as_str()));
-    assert!(decision.reason.is_none());
-    assert!(decision.approval_id.is_none());
+    assert!(!decision.valid);
+    assert!(!decision
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains(note)));
     assert_eq!(
         store
             .get_result(&id)
@@ -313,27 +404,21 @@ async fn status_only_store_remains_queryable_and_declines_scoped_approval() {
         matches!(bridge, Err(crate::mcp::apcore_mcp::APCoreMCPError::Config(message))
             if message.contains("requires a scoped approval store"))
     );
-    let handler = StorageBackedApprovalHandler::new(store);
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
     let id = Uuid::new_v4().to_string();
-    let legacy_status = handler.check_approval(&id).await.unwrap();
-    assert_eq!(legacy_status.status, "approved");
-    assert!(legacy_status.approval_id.is_none());
+    assert_eq!(
+        store.get_result(&id).await.unwrap().unwrap().status,
+        ApprovalStatus::Approved
+    );
     let request = scoped_request();
     assert_eq!(
         handler.request_approval(&request).await.unwrap().status,
         "rejected"
     );
-    let credential = format!("{id}.{}", Uuid::new_v4().simple());
     assert_eq!(
-        handler
-            .check_approval_for_call(&credential, &request)
+        scoped_approval_status(store.as_ref(), &id, None)
             .await
-            .unwrap()
             .status,
-        "rejected"
-    );
-    assert_eq!(
-        handler.check_scoped_approval(&id, None).await.status,
         "rejected"
     );
 }
@@ -350,26 +435,32 @@ async fn phase_b_expiry_enforces_both_deadlines_without_a_sweeper() {
                 10,
             ),
         );
-        let handler = StorageBackedApprovalHandler::new(store.clone());
+        let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
         let request = scoped_request();
+        let binding = request.binding.as_ref().unwrap();
         let result = handler.request_approval(&request).await.unwrap();
         let audit_id = result.audit_id.as_deref().unwrap();
         let credential = result.approval_id.as_deref().unwrap();
         assert!(store.resolve(audit_id, true, None).await.unwrap());
         tokio::time::advance(Duration::from_secs(5)).await;
-        assert_eq!(
-            handler
-                .check_approval_for_call(credential, &request)
+        assert!(
+            !handler
+                .verify_approval(credential, binding, 0)
                 .await
                 .unwrap()
-                .status,
-            "rejected"
+                .valid
+        );
+        assert!(
+            !handler
+                .consume_approval(credential, binding, 0)
+                .await
+                .unwrap()
+                .consumed
         );
         assert!(store.get_result(audit_id).await.unwrap().is_none());
     }
 }
 
-/// Create a mock elicit callback that returns the given action.
 fn mock_elicit(action: ElicitAction) -> ElicitCallback {
     Box::new(move |_msg, _schema| {
         let action = action.clone();

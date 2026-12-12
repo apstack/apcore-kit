@@ -1034,7 +1034,7 @@ async fn t_acl_23_preflight_reports_a_failed_acl_check_row() {
     registry
         .register_module("math.add", Box::new(AddModule))
         .expect("registers");
-    let executor = Executor::new_default(std::sync::Arc::new(registry));
+    let executor = crate::trusted_executor(registry, apcore::ExecutorSettings::default());
 
     let permitted = executor
         .validate("math.add", &json!({"a": 1, "b": 2}), None)
@@ -1505,10 +1505,7 @@ fn t_acl_34_a_module_without_an_acl_approval_rule_is_not_gated() {
 #[test]
 fn t_acl_25_testing_strategy_keeps_the_governed_acl_enforced() {
     let project = Project::new();
-    project.write(
-        "acl/global_acl.yaml",
-        "default_effect: deny\nrules: []\n",
-    );
+    project.write("acl/global_acl.yaml", "default_effect: deny\nrules: []\n");
     let ext = math_add_extensions();
     let out = project.run(&[
         "--extensions-dir",
@@ -2109,8 +2106,8 @@ fn t_acl_27c_an_embedder_supplied_acl_is_attached_unchanged() {
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(authorizer);
     governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
-    let _executor = Executor::new_default(std::sync::Arc::new(Registry::new()))
-        .with_governed(governance);
+    let _executor =
+        Executor::new_default(std::sync::Arc::new(Registry::new())).with_governed(governance);
 
     assert!(
         !has_audit_logger(&held),

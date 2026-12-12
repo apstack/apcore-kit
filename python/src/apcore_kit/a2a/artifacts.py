@@ -12,19 +12,6 @@ from urllib.parse import urlsplit
 
 from a2a.types import Part
 from apcore import Executor, Identity, SchemaParseError
-from apcore.builtin_steps import (
-    BuiltinACLCheck,
-    BuiltinApprovalGate,
-    BuiltinCallChainGuard,
-    BuiltinContextCreation,
-    BuiltinExecute,
-    BuiltinInputValidation,
-    BuiltinMiddlewareAfter,
-    BuiltinMiddlewareBefore,
-    BuiltinModuleLookup,
-    BuiltinOutputValidation,
-    BuiltinReturnResult,
-)
 from apcore.registry.registry import GenerationHandle
 from apcore.schema.hardening import validate_schema_dict
 from pydantic import ValidationError
@@ -47,23 +34,6 @@ _SCHEMA_APPLICATORS = frozenset(
 )
 _REFERENCE_ASSERTIONS = frozenset({"x-artifact-ref", "x-media-types", "x-max-bytes"})
 _REFERENCE_FIELDS = frozenset({"type", "title", "description"})
-_GOVERNED_OUTPUT_STEPS = (
-    (BuiltinContextCreation, "context_creation"),
-    (BuiltinModuleLookup, "module_lookup"),
-    (BuiltinACLCheck, "acl_check"),
-    (BuiltinApprovalGate, "approval_gate"),
-    (BuiltinExecute, "execute"),
-    (BuiltinOutputValidation, "output_validation"),
-    (BuiltinReturnResult, "return_result"),
-)
-_OTHER_CORE_STEPS = frozenset(
-    {
-        BuiltinCallChainGuard,
-        BuiltinInputValidation,
-        BuiltinMiddlewareBefore,
-        BuiltinMiddlewareAfter,
-    }
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,22 +190,15 @@ def _link_fields(schema: Any) -> tuple[tuple[str, dict[str, Any] | None], ...]:
 class _ArtifactDeclaration:
     registry: Any
     skill_id: str
-    registration: Any
     schema: dict[str, Any]
     fields: tuple[tuple[str, dict[str, Any] | None], ...]
     identity: Identity
-    generation: GenerationHandle | None = None
+    generation: GenerationHandle
 
     def is_current(self) -> bool:
         try:
-            if self.generation is not None:
-                _, descriptor, handle = self.registry.resolve_slot_snapshot(self.skill_id)
-                return handle == self.generation and descriptor.output_schema == self.schema
-            resolved = self.registry._resolve_registration(self.skill_id, None)
-            if resolved is not self.registration:
-                return False
-            descriptor = self.registry._describe_registration(self.skill_id, resolved, warn_deprecation=False)
-            return descriptor.output_schema == self.schema
+            _, descriptor, handle = self.registry.resolve_slot_snapshot(self.skill_id)
+            return handle == self.generation and descriptor.output_schema == self.schema
         except Exception:
             return False
 
@@ -254,34 +217,12 @@ def _artifact_declaration(
     """Use a stable declaration from the registry the Core executor actually uses."""
     if not isinstance(identity.id, str) or not identity.id:
         return None
-    if not isinstance(executor, Executor) or executor.registry is not registry:
+    if type(executor) is not Executor or executor.registry is not registry:
         return None
     try:
         if getattr(executor.call_async_with_trace, "__func__", None) is not Executor.call_async_with_trace:
             return None
-        generation = None
-        registration = None
-        if executor.is_governed:
-            # A successful call through the unmodified governed executor has passed
-            # both authorization phases and output validation before returning.
-            if type(executor) is not Executor:
-                return None
-            module, descriptor, generation = registry.resolve_slot_snapshot(skill_id)
-        else:
-            steps = executor.current_strategy.steps
-            if any(getattr(step.execute, "__func__", None) is not type(step).execute for step in steps):
-                return None
-            # The bridge's legacy execution path can use mutable custom steps.
-            if (
-                tuple((type(step), step.name) for step in steps if type(step) not in _OTHER_CORE_STEPS)
-                != _GOVERNED_OUTPUT_STEPS
-            ):
-                return None
-            registration = registry._resolve_registration(skill_id, None)
-            if registration is None:
-                return None
-            module = registration.module
-            descriptor = registry._describe_registration(skill_id, registration, warn_deprecation=False)
+        module, descriptor, generation = registry.resolve_slot_snapshot(skill_id)
         if callable(getattr(module, "stream", None)):
             return None
         annotations = descriptor.annotations
@@ -292,28 +233,12 @@ def _artifact_declaration(
         fields = _link_fields(schema)
         if streaming or not fields:
             return None
-        return _ArtifactDeclaration(registry, skill_id, registration, schema, fields, deepcopy(identity), generation)
+        return _ArtifactDeclaration(registry, skill_id, schema, fields, deepcopy(identity), generation)
     except Exception:
         # Older Core or an unprovable declaration keeps ordinary output behavior.
         return None
 
 
-def _validated_output(trace: Any, *, governed: bool = False) -> bool:
-    """Require ordered governance and final validation in the last attempt."""
-    if governed:
-        return trace.strategy_name == "governed" and trace.success
-    required = tuple(name for _, name in _GOVERNED_OUTPUT_STEPS)
-    next_step = 0
-    for step in trace.steps:
-        if step.name == "context_creation":
-            next_step = 0
-        if (
-            next_step < len(required)
-            and step.name == required[next_step]
-            and not step.skipped
-            and not step.skip_reason
-            and step.result.action == "continue"
-            and step.result.explanation is None
-        ):
-            next_step += 1
-    return trace.success and next_step == len(required)
+def _validated_output(trace: Any) -> bool:
+    """Require a successful result from the governed executor."""
+    return trace.strategy_name == "governed" and trace.success

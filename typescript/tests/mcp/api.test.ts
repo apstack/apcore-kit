@@ -1,3 +1,4 @@
+import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for the public API: toOpenaiTools() and serve()
  */
@@ -166,14 +167,14 @@ describe("ErrorCodes", () => {
   });
 });
 
+function networkExecutor() {
+  return new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+}
+const authenticator = { authenticate: async () => null };
+
 describe("asyncServe()", () => {
   it("returns handler and close functions for an executor", async () => {
-    const registry = createMockRegistry({
-      "test.module": createDescriptor("test.module"),
-    });
-    const executor = createMockExecutor(registry);
-
-    const app = await asyncServe(executor, { name: "test-app" });
+    const app = await asyncServe(networkExecutor(), { name: "test-app", authenticator });
 
     expect(typeof app.handler).toBe("function");
     expect(typeof app.close).toBe("function");
@@ -199,12 +200,7 @@ describe("asyncServe()", () => {
   });
 
   it("handler responds to /health with 200", async () => {
-    const registry = createMockRegistry({
-      "test.module": createDescriptor("test.module"),
-    });
-    const executor = createMockExecutor(registry);
-
-    const app = await asyncServe(executor);
+    const app = await asyncServe(networkExecutor(), { authenticator });
 
     // Create mock req/res to test handler
     const { IncomingMessage, ServerResponse } = await import("node:http");

@@ -158,11 +158,22 @@ describe("InMemoryApprovalStore", () => {
 });
 
 describe("scoped approval storage", () => {
+  const binding = {
+    registryNamespace: "test-registry",
+    resolvedModuleId: "test.confirm",
+    moduleVersion: "1.0.0",
+    versionSlot: "1.0.0",
+    registrationGeneration: 3,
+    callerId: null,
+    identityProjection: "identity-projection",
+    canonicalArgsDigest: "a".repeat(64),
+  };
   const scope = {
     principal: { type: "user", id: "operator" },
-    callerId: null,
-    moduleId: "test.confirm",
-    argumentsDigest: "a".repeat(64),
+    callerId: binding.callerId,
+    moduleId: binding.resolvedModuleId,
+    argumentsDigest: binding.canonicalArgsDigest,
+    binding,
   };
   const verifier = "b".repeat(64);
   const id = "00000000-0000-4000-8000-000000000000";
@@ -172,14 +183,14 @@ describe("scoped approval storage", () => {
     await store.saveScopedPending(id, verifier, scope);
     expect(await store.getScopedResult(id, { type: "user", id: "another" })).toBeNull();
     expect(await store.getScopedResult(id, scope.principal)).toMatchObject({ status: "pending" });
-    expect(await store.consumeScoped(id, verifier, scope)).toMatchObject({ status: "pending" });
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
     await store.resolve(id, { approved: true });
-    expect(await store.consumeScoped(id, verifier, { ...scope, argumentsDigest: "c".repeat(64) })).toBeNull();
+    expect(await store.consumeGoverned(id, verifier, { ...binding, canonicalArgsDigest: "c".repeat(64) })).toBe(false);
     const results = await Promise.all([
-      store.consumeScoped(id, verifier, scope),
-      store.consumeScoped(id, verifier, scope),
+      store.consumeGoverned(id, verifier, binding),
+      store.consumeGoverned(id, verifier, binding),
     ]);
-    expect(results).toEqual([expect.objectContaining({ status: "approved" }), null]);
+    expect(results).toEqual([true, false]);
     expect(await store.getScopedResult(id, scope.principal)).toMatchObject({ status: "approved" });
     expect(Object.keys((await store.getResult(id)) ?? {})).not.toContain("verifier");
   });
@@ -191,7 +202,7 @@ describe("scoped approval storage", () => {
       await store.saveScopedPending(id, verifier, scope);
       await store.resolve(id, { approved: true });
       vi.setSystemTime(Date.now() + 26);
-      expect(await store.consumeScoped(id, verifier, scope)).toBeNull();
+      expect(await store.consumeGoverned(id, verifier, binding)).toBe(false);
       expect(await store.getScopedResult(id, scope.principal)).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -200,20 +211,9 @@ describe("scoped approval storage", () => {
 
   it("verifies the full governed binding without consuming it", async () => {
     const store = new InMemoryApprovalStore();
-    const binding = {
-      registryNamespace: "test-registry",
-      resolvedModuleId: scope.moduleId,
-      moduleVersion: "1.0.0",
-      versionSlot: "1.0.0",
-      registrationGeneration: 3,
-      callerId: scope.callerId,
-      identityProjection: "identity-projection",
-      canonicalArgsDigest: scope.argumentsDigest,
-    };
-    await store.saveScopedPending(id, verifier, { ...scope, binding });
+    await store.saveScopedPending(id, verifier, scope);
     expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
     await store.resolve(id, { approved: true });
-    expect(await store.consumeScoped(id, verifier, scope)).toBeNull();
     for (const altered of [
       { ...binding, registryNamespace: "other-registry" },
       { ...binding, resolvedModuleId: "test.other" },

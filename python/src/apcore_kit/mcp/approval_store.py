@@ -24,12 +24,7 @@ logger = logging.getLogger(__name__)
 
 @runtime_checkable
 class ApprovalStore(Protocol):
-    """Pluggable storage for Phase B approval state.
-
-    The bridge writes a pending record on first request and reads it on
-    each poll. External systems (Slack bot, web UI, etc.) call ``resolve()``
-    out-of-band to approve or reject.
-    """
+    """Storage for ordinary approval records and out-of-band resolution."""
 
     async def save_pending(self, approval_id: str, module_id: str, arguments: dict) -> None:
         """Persist a new pending approval record."""
@@ -63,12 +58,12 @@ class ApprovalScope:
     caller_id: str | None
     module_id: str
     arguments_digest: str
-    binding: ApprovalBinding | None = None
+    binding: ApprovalBinding
 
 
 @runtime_checkable
-class ScopedApprovalStore(ApprovalStore, Protocol):
-    """Persistence for owner-scoped polling and one-shot resumption."""
+class GovernedApprovalStore(Protocol):
+    """Persist bound grants for owner-scoped polling, read-only verify and atomic use."""
 
     async def save_scoped_pending(
         self, approval_id: str, arguments: dict[str, Any], scope: ApprovalScope, verifier: str
@@ -80,14 +75,9 @@ class ScopedApprovalStore(ApprovalStore, Protocol):
         """Return a live record's status to its caller."""
         ...
 
-    async def consume_scoped(self, approval_id: str, scope: ApprovalScope, verifier: str) -> dict[str, Any] | None:
-        """Match scope and credential before returning status. Atomically consume approved grants."""
+    async def resolve(self, approval_id: str, *, approved: bool, reason: str | None = None) -> bool:
+        """Resolve a pending grant through an out-of-band approval channel."""
         ...
-
-
-@runtime_checkable
-class GovernedApprovalStore(ScopedApprovalStore, Protocol):
-    """Scoped persistence with a distinct read-only verify and atomic consume."""
 
     async def verify_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
         """Read whether a live approved grant matches the complete binding and verifier."""
@@ -196,18 +186,6 @@ class InMemoryApprovalStore:
             record = self._live_scoped_record(approval_id)
             if record is None or record["scope"].principal != principal:
                 return None
-            return self._project(record)
-
-    async def consume_scoped(self, approval_id: str, scope: ApprovalScope, verifier: str) -> dict[str, Any] | None:
-        with self._lock:
-            record = self._live_scoped_record(approval_id)
-            if scope.binding is not None or record is None or record["scope"] != scope:
-                return None
-            expected = record["verifier"]
-            if expected is None or not hmac.compare_digest(expected, verifier):
-                return None
-            if record["status"] == "approved":
-                record["verifier"] = None
             return self._project(record)
 
     async def verify_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Type } from '@sinclair/typebox';
-import { AllowAllAuthorizer, APCore, CallBudget, CancelToken, Context, Executor, InMemoryAuditSink, ModuleError, Registry } from 'apcore-js';
+import { NoopAuditSink, AllowAllAuthorizer, APCore, CallBudget, CancelToken, Context, Executor, InMemoryAuditSink, ModuleError, Registry } from 'apcore-js';
 import { AsyncTaskManager, InMemoryTaskStore, TaskRetryConfig, TaskStatus, type TaskInfo, type TaskStore } from 'apcore-kit/runtime';
 
 describe('AsyncTaskManager invocation context', () => {
@@ -19,7 +19,7 @@ describe('AsyncTaskManager invocation context', () => {
         return { ready: true };
       },
     });
-    const executor = new Executor({ registry });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
     const manager = new AsyncTaskManager(executor);
     try {
       const first = await manager.submit('background.task', {}, context);

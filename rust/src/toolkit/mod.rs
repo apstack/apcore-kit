@@ -76,13 +76,13 @@ pub use crate::surface_format::types;
 // Re-export primary types at crate root for convenience.
 pub use ai_enhancer::{AIEnhancer, AIEnhancerError, Enhancer};
 pub use binding_loader::{
-    match_binding_pattern, typed_handler, AutoSchemaValue, BindingHandlerFn, BindingLoadError, BindingLoader,
-    TypedBindingHandler, DEFAULT_BINDING_PATTERN,
+    match_binding_pattern, typed_handler, AutoSchemaValue, BindingHandlerFn, BindingLoadError,
+    BindingLoader, TypedBindingHandler, DEFAULT_BINDING_PATTERN,
 };
 pub use conformance::assert_annotations_preserved;
 pub use discovery::{
-    scan_extensions, scan_multi_root, DefaultDiscoverer, DiscoveredFile, DiscoveredModule, Discoverer,
-    ModuleFactory,
+    scan_extensions, scan_multi_root, DefaultDiscoverer, DiscoveredFile, DiscoveredModule,
+    Discoverer, ModuleFactory,
 };
 pub use display::{DisplayResolver, DisplayResolverError};
 pub use errors::{register_toolkit_error_codes, TOOLKIT_ERROR_CODES};
