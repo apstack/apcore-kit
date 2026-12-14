@@ -16,13 +16,13 @@ import apcore
 TARGET = Path(__file__).resolve().parent.parent / "python" / "src" / "apcore_kit" / "core"
 # Core binds `module` after loading the child with that name. Preserve that
 # order so importing the child can't replace the function with a module object.
-COLLISIONS = {"": ("module",)}
+COLLISIONS: dict[str, tuple[str, ...]] = {"": ()}
 
 # The paired Core prerelease still ships compatibility modules. Use the 0.35
 # disposition (migration ledger §3) when generating Kit's slimmer public tree.
 OUTGOING_MODULES = frozenset({
-    "acl", "acl_handlers", "acl_loader", "acl_provider", "async_task", "bindings", "config", "discovery",
-    "events", "extensions", "full", "observability", "pipeline_config", "sys_modules",
+    "acl", "acl_handlers", "acl_loader", "acl_provider", "async_task", "bindings", "builtin_steps", "config", "discovery",
+    "events", "extensions", "full", "middleware", "observability", "pipeline_config", "sys_modules",
     "middleware.circuit_breaker", "middleware.context_namespace", "middleware.error_history_middleware",
     "middleware.logging", "middleware.platform_notify", "middleware.retry",
     "registry.conflicts", "registry.dependencies", "registry.entry_point", "registry.filesystem_discovery",
