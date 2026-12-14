@@ -1,11 +1,6 @@
 /**
  * Cross-language conformance driver for `middleware_hardening.json` — the
- * CircuitBreaker cases split into the Kit runtime corpus.
- *
- * The fixture's `driver_contract.assert_the_wire_code` says the contract is the
- * `CIRCUIT_BREAKER_OPEN` code, not a class name: Rust models these as
- * `ErrorCode` variants. The TypeScript driver therefore asserts the code while
- * also checking the instance the Kit runtime happens to expose.
+ * CircuitBreaker cases driven via Kit 0.3 Step 8 `CircuitBreakerGuard`.
  */
 
 import { readFileSync } from 'node:fs';
@@ -13,13 +8,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import {
-  Context,
-} from 'apcore-js';
+import { FakeClock, type AdmissionView, type PermitOutcomeFacts } from 'apcore-js';
 import { CircuitBreakerOpenError } from '../../src/runtime/errors.js';
 import {
-  CTX_CIRCUIT_STATE,
-  CircuitBreakerMiddleware,
+  CircuitBreakerGuard,
   CircuitBreakerState,
   EventEmitter,
   type ApCoreEvent,
@@ -52,11 +44,59 @@ function caseFor(id: string): HardeningCase {
   return found;
 }
 
-function contextFor(callerId: string): Context {
-  return new Context('0123456789abcdef0123456789abcdef', callerId);
+function viewFor(moduleId: string, callerId: string): AdmissionView {
+  return {
+    partitionId: 'default',
+    moduleId,
+    callerId,
+    attemptId: 'att-1',
+    generation: 1,
+    remainingMs: null,
+  };
 }
 
-describe('Conformance: middleware_hardening.json (CircuitBreaker)', () => {
+const OK_FACTS: PermitOutcomeFacts = {
+  dispatched: true,
+  executionState: 'executed',
+  moduleOutcome: 'ok',
+  commitState: 'not_applicable',
+  auditStatus: 'recorded',
+  errorCode: null,
+  timedOut: false,
+  cancelled: false,
+};
+
+const ERR_FACTS: PermitOutcomeFacts = {
+  dispatched: true,
+  executionState: 'executed',
+  moduleOutcome: 'error',
+  commitState: 'not_applicable',
+  auditStatus: 'recorded',
+  errorCode: 'MODULE_EXECUTE_ERROR',
+  timedOut: false,
+  cancelled: false,
+};
+
+function driveToOpen(
+  breaker: CircuitBreakerGuard,
+  moduleId: string,
+  callerId: string,
+  successes: number,
+  errors: number,
+) {
+  for (let i = 0; i < successes; i += 1) {
+    const p = breaker.acquire(viewFor(moduleId, callerId));
+    p.recordOutcome(OK_FACTS);
+    p.releaseCapacity();
+  }
+  for (let i = 0; i < errors; i += 1) {
+    const p = breaker.acquire(viewFor(moduleId, callerId));
+    p.recordOutcome(ERR_FACTS);
+    p.releaseCapacity();
+  }
+}
+
+describe('Conformance: middleware_hardening.json (CircuitBreakerGuard)', () => {
   it('circuit_breaker_opens_at_threshold', async () => {
     const testCase = caseFor('circuit_breaker_opens_at_threshold');
     const input = testCase.input;
@@ -69,36 +109,26 @@ describe('Conformance: middleware_hardening.json (CircuitBreaker)', () => {
       },
     });
 
-    const breaker = new CircuitBreakerMiddleware({
+    const breaker = new CircuitBreakerGuard({
       openThreshold: input['open_threshold'] as number,
       windowSize: input['window_size'] as number,
-      // The fixture declares 10 samples in the window and 6 errors. Leaving
-      // minSamples at its default would open before the window is measured;
-      // pin it to the fixture's window so the rate assertion is the one under
-      // test.
       minSamples: input['window_size'] as number,
       emitter,
-      clock: () => 0,
+      clock: new FakeClock(0),
     });
     const moduleId = input['module_id'] as string;
     const callerId = input['caller_id'] as string;
-    const ctx = contextFor(callerId);
 
-    const successes = input['successes_in_window'] as number;
-    const errors = input['errors_in_window'] as number;
-    for (let i = 0; i < successes; i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.after(moduleId, {}, {}, ctx);
-    }
-    for (let i = 0; i < errors; i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.onError(moduleId, {}, new Error('upstream failure'), ctx);
-    }
+    driveToOpen(
+      breaker,
+      moduleId,
+      callerId,
+      input['successes_in_window'] as number,
+      input['errors_in_window'] as number,
+    );
 
     expect(breaker.getState(moduleId, callerId)).toBe(CircuitBreakerState.OPEN);
     expect(breaker.getState(moduleId, callerId)).toBe(testCase.expected['circuit_state']);
-    // Event delivery is queued on the Kit EventEmitter; drain it before the
-    // assertion so this is not a check of the queue.
     await emitter.flush();
     expect(events.map((event) => event.eventType)).toContain(testCase.expected['event_emitted']);
   });
@@ -108,82 +138,70 @@ describe('Conformance: middleware_hardening.json (CircuitBreaker)', () => {
     const testCase = caseFor('circuit_breaker_short_circuits_open');
     const input = testCase.input;
 
-    const breaker = new CircuitBreakerMiddleware({
+    const breaker = new CircuitBreakerGuard({
       openThreshold: openCase.input['open_threshold'] as number,
       windowSize: openCase.input['window_size'] as number,
       minSamples: openCase.input['window_size'] as number,
       recoveryWindowMs: input['recovery_window_ms'] as number,
-      clock: () => 0,
+      clock: new FakeClock(0),
     });
     const moduleId = input['module_id'] as string;
     const callerId = input['caller_id'] as string;
-    const ctx = contextFor(callerId);
 
-    // Drive the circuit to OPEN with the fixture's own threshold.
-    for (let i = 0; i < (openCase.input['successes_in_window'] as number); i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.after(moduleId, {}, {}, ctx);
-    }
-    for (let i = 0; i < (openCase.input['errors_in_window'] as number); i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.onError(moduleId, {}, new Error('upstream failure'), ctx);
-    }
+    driveToOpen(
+      breaker,
+      moduleId,
+      callerId,
+      openCase.input['successes_in_window'] as number,
+      openCase.input['errors_in_window'] as number,
+    );
     expect(breaker.getState(moduleId, callerId)).toBe(CircuitBreakerState.OPEN);
 
-    // Well inside the recovery window: the call must be short-circuited before
-    // any module code could run.
-    const error = (() => {
-      try {
-        breaker.before(moduleId, {}, ctx);
-        return null;
-      } catch (thrown) {
-        return thrown;
-      }
-    })();
+    let error: unknown = null;
+    try {
+      breaker.acquire(viewFor(moduleId, callerId));
+    } catch (thrown) {
+      error = thrown;
+    }
 
     expect(testCase.expected['module_reached']).toBe(false);
     expect(error).toBeInstanceOf(CircuitBreakerOpenError);
     expect((error as CircuitBreakerOpenError).code).toBe(testCase.expected['error_code']);
-    expect(ctx.data[CTX_CIRCUIT_STATE]).toBe('OPEN');
   });
 
   it('circuit_breaker_half_open_probe', () => {
     const openCase = caseFor('circuit_breaker_opens_at_threshold');
     const testCase = caseFor('circuit_breaker_half_open_probe');
     const input = testCase.input;
-    let now = 0;
+    const clock = new FakeClock(0);
 
-    const breaker = new CircuitBreakerMiddleware({
+    const breaker = new CircuitBreakerGuard({
       openThreshold: openCase.input['open_threshold'] as number,
       windowSize: openCase.input['window_size'] as number,
       minSamples: openCase.input['window_size'] as number,
       recoveryWindowMs: input['recovery_window_ms'] as number,
-      clock: () => now,
+      clock,
     });
     const moduleId = input['module_id'] as string;
     const callerId = input['caller_id'] as string;
-    const ctx = contextFor(callerId);
 
-    for (let i = 0; i < (openCase.input['successes_in_window'] as number); i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.after(moduleId, {}, {}, ctx);
-    }
-    for (let i = 0; i < (openCase.input['errors_in_window'] as number); i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.onError(moduleId, {}, new Error('upstream failure'), ctx);
-    }
+    driveToOpen(
+      breaker,
+      moduleId,
+      callerId,
+      openCase.input['successes_in_window'] as number,
+      openCase.input['errors_in_window'] as number,
+    );
     expect(breaker.getState(moduleId, callerId)).toBe(CircuitBreakerState.OPEN);
 
-    now = input['ms_since_opened'] as number;
+    clock.advance(input['ms_since_opened'] as number);
     expect(breaker.getState(moduleId, callerId)).toBe(testCase.expected['circuit_state']);
     expect(breaker.getState(moduleId, callerId)).toBe(CircuitBreakerState.HALF_OPEN);
 
-    // Exactly one probe is admitted. A second call while that probe is still in
-    // flight is short-circuited rather than fanning out into the recovering
-    // module.
-    expect(() => breaker.before(moduleId, {}, ctx)).not.toThrow();
-    expect(() => breaker.before(moduleId, {}, ctx)).toThrow(CircuitBreakerOpenError);
+    const probe = breaker.acquire(viewFor(moduleId, callerId));
+    expect(() => breaker.acquire(viewFor(moduleId, callerId))).toThrow(CircuitBreakerOpenError);
     expect(testCase.expected['max_concurrent_probes']).toBe(1);
+    probe.releaseCapacity();
   });
 
   it('circuit_breaker_closes_on_success', async () => {
@@ -191,7 +209,7 @@ describe('Conformance: middleware_hardening.json (CircuitBreaker)', () => {
     const halfOpenCase = caseFor('circuit_breaker_half_open_probe');
     const testCase = caseFor('circuit_breaker_closes_on_success');
     const input = testCase.input;
-    let now = 0;
+    const clock = new FakeClock(0);
     const events: ApCoreEvent[] = [];
     const emitter = new EventEmitter();
     emitter.subscribe({
@@ -201,32 +219,31 @@ describe('Conformance: middleware_hardening.json (CircuitBreaker)', () => {
       },
     });
 
-    const breaker = new CircuitBreakerMiddleware({
+    const breaker = new CircuitBreakerGuard({
       openThreshold: openCase.input['open_threshold'] as number,
       windowSize: openCase.input['window_size'] as number,
       minSamples: openCase.input['window_size'] as number,
       recoveryWindowMs: halfOpenCase.input['recovery_window_ms'] as number,
       emitter,
-      clock: () => now,
+      clock,
     });
     const moduleId = input['module_id'] as string;
     const callerId = input['caller_id'] as string;
-    const ctx = contextFor(callerId);
 
-    for (let i = 0; i < (openCase.input['successes_in_window'] as number); i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.after(moduleId, {}, {}, ctx);
-    }
-    for (let i = 0; i < (openCase.input['errors_in_window'] as number); i += 1) {
-      breaker.before(moduleId, {}, ctx);
-      breaker.onError(moduleId, {}, new Error('upstream failure'), ctx);
-    }
+    driveToOpen(
+      breaker,
+      moduleId,
+      callerId,
+      openCase.input['successes_in_window'] as number,
+      openCase.input['errors_in_window'] as number,
+    );
 
-    now = halfOpenCase.input['ms_since_opened'] as number;
+    clock.advance(halfOpenCase.input['ms_since_opened'] as number);
     expect(breaker.getState(moduleId, callerId)).toBe(CircuitBreakerState.HALF_OPEN);
-    breaker.before(moduleId, {}, ctx);
+    const probe = breaker.acquire(viewFor(moduleId, callerId));
     expect(input['probe_result']).toBe('success');
-    breaker.after(moduleId, {}, {}, ctx);
+    probe.recordOutcome(OK_FACTS);
+    probe.releaseCapacity();
 
     expect(breaker.getState(moduleId, callerId)).toBe(testCase.expected['circuit_state']);
     expect(breaker.getState(moduleId, callerId)).toBe(CircuitBreakerState.CLOSED);

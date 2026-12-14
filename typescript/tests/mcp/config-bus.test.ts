@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { DenyAllAuthorizer, Executor as CoreExecutor, Registry as CoreRegistry } from "apcore-js";
+import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 import type { Executor, Registry } from "../../src/mcp/types.js";
 
 // ---------------------------------------------------------------------------
@@ -68,7 +68,11 @@ import { serve, asyncServe } from "../../src/mcp/index.js";
 const authenticator = { authenticate: async () => null };
 
 function makeNetworkExecutor(): Executor {
-  return new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer() });
+  return new CoreExecutor({
+    registry: new CoreRegistry(),
+    authorizer: new DenyAllAuthorizer(),
+    auditSink: new InMemoryAuditSink(),
+  });
 }
 
 function makeRegistry(): Registry {

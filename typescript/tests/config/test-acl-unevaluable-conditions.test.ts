@@ -1066,6 +1066,35 @@ describe('§7.9.6: policy resolution receives the call site', () => {
 });
 
 describe('§7.9.6: the approval gate passes the call site', () => {
+  async function runThroughPolicy(
+    inputs: Record<string, unknown>,
+    context: Context,
+    policy: ExecutionPolicy,
+  ) {
+    const { AllowAllAuthorizer, Executor, InMemoryApprovalHandler, InMemoryAuditSink, Registry, canonicalArgsDigest } =
+      await import('apcore-js');
+    const registry = new Registry();
+    await registry.register('orders.delete', {
+      description: 'delete order',
+      inputSchema: { type: 'object' },
+      outputSchema: { type: 'object' },
+      execute: () => ({ ok: true }),
+    });
+    const approvalHandler = new InMemoryApprovalHandler('approved');
+    if (typeof inputs['_approval_token'] === 'string') {
+      approvalHandler.verifyApproval = async () => ({ valid: true, status: 'approved', approvalCorrelationId: 'corr-1' });
+      approvalHandler.consumeApproval = async () => ({ consumed: true, status: 'consumed', approvalCorrelationId: 'corr-1' });
+    }
+    const executor = new Executor({
+      registry,
+      authorizer: new AllowAllAuthorizer(),
+      auditSink: new InMemoryAuditSink(),
+      approvalHandler,
+      policy,
+    });
+    await executor.call('orders.delete', inputs, context);
+  }
+
   it('hands the gate\'s arguments and Context to resolve()', async () => {
     const captured: Array<PolicyCallSite | null> = [];
     class RecordingPolicy extends ExecutionPolicy {
@@ -1078,28 +1107,15 @@ describe('§7.9.6: the approval gate passes the call site', () => {
         return super.resolve(moduleId, annos, site);
       }
     }
-    const { BuiltinApprovalGate } = await import('apcore-js');
-    const gate = new BuiltinApprovalGate(null, new RecordingPolicy());
     const context = new Context('trace-gate', 'api.orders');
-    await gate.execute({
-      moduleId: 'orders.delete',
-      inputs: { orderId: 'o-1' },
-      context,
-      module: { annotations: { requiresApproval: false, destructive: false } },
-    } as never);
+    await runThroughPolicy({ orderId: 'o-1' }, context, new RecordingPolicy());
 
     expect(captured).toHaveLength(1);
     expect(captured[0]?.arguments).toEqual({ orderId: 'o-1' });
-    expect(captured[0]?.context).toBe(context);
+    expect(captured[0]?.context?.traceId).toBe('trace-gate');
   });
 
   it('strips _approval_token BEFORE policy resolution, not merely before the module', async () => {
-    // §7.9.6 rule 5. §7.4 already requires the token to be removed "before
-    // passing to subsequent steps", which does not reach this case: policy
-    // resolution happens INSIDE Step 5, ahead of any subsequent step, so an
-    // implementation can satisfy §7.4 literally and still hand the token to
-    // the policy — and from there into the audit trail and the
-    // apcore.policy.override payload.
     const captured: Array<PolicyCallSite | null> = [];
     class RecordingPolicy extends ExecutionPolicy {
       override resolve(
@@ -1111,14 +1127,11 @@ describe('§7.9.6: the approval gate passes the call site', () => {
         return super.resolve(moduleId, annos, site);
       }
     }
-    const { BuiltinApprovalGate } = await import('apcore-js');
-    const gate = new BuiltinApprovalGate(null, new RecordingPolicy());
-    await gate.execute({
-      moduleId: 'orders.delete',
-      inputs: { orderId: 'o-1', _approval_token: 'tok-secret' },
-      context: new Context('trace-token', 'api.orders'),
-      module: { annotations: { requiresApproval: false, destructive: false } },
-    } as never);
+    await runThroughPolicy(
+      { orderId: 'o-1', _approval_token: 'tok-secret' },
+      new Context('trace-token', 'api.orders'),
+      new RecordingPolicy(),
+    );
 
     expect(captured).toHaveLength(1);
     expect(captured[0]?.arguments).toEqual({ orderId: 'o-1' });

@@ -43,7 +43,7 @@ describe('env_prefix_dispatch.json', () => {
         for (const key of Object.keys(process.env)) if (key.startsWith('APCORE')) delete process.env[key];
         Object.assign(process.env, testCase.input.env ?? {});
         vi.resetModules();
-        const { Config: FreshConfig } = await import('../../src/config/legacy-config.js');
+        const { Config: FreshConfig } = await import('../../src/config/config.js');
         let thrown: unknown;
         try {
           for (const registration of testCase.input.namespaces) {

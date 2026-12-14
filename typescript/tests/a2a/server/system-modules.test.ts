@@ -1,4 +1,4 @@
-import { AllowAllAuthorizer, NoopAuditSink } from "apcore-js";
+import { AllowAllAuthorizer, InMemoryAuditSink } from "apcore-js";
 /**
  * apcore's `system.*` management namespace — srs FR-AGC-003 (12, 13), FR-AGC-004
  * (11), FR-AGC-007. Resolves `apstack/apcore-a2a` issue #5.
@@ -80,7 +80,7 @@ describe("apcore system.* modules", () => {
     // srs FR-AGC-003 criteria 12 and 13, end to end and with no ACL configured —
     // which is the state of every deployment without an acl/ directory.
     const registry = registryWithAUserModule();
-    const { agentCard } = await create(registry, new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }), { sysModules: true });
+    const { agentCard } = await create(registry, new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() }), { sysModules: true });
     expect(systemIds(registry).length).toBeGreaterThan(0);
     expect((agentCard.skills ?? []).map((s) => s.id)).toEqual(["math.add"]);
   });
@@ -88,7 +88,7 @@ describe("apcore system.* modules", () => {
   it("denies approvals for controls even if the configured policy is non-strict", async () => {
     const registry = registryWithAUserModule();
     const executor = new Executor({
-      registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
+      registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
       policy: new ExecutionPolicy(null, { strict: false }),
     });
     await registerControlModules(registry, executor);

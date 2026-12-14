@@ -92,15 +92,15 @@ function resolveHostAcl(
       resolver = null;
     }
     const configured = config;
-    const configuredAcl = configured?.get("acl.root");
+    const declaredAcl = configured?.getDeclared("acl.root");
     if (configured && (flagPath === "" ||
-      (flagPath === undefined && (typeof configuredAcl !== "string" || !configuredAcl.trim())))) {
+      (flagPath === undefined && declaredAcl !== undefined && (typeof declaredAcl !== "string" || !declaredAcl.trim())))) {
       throw new ConfigError("ACL root must be a non-empty path");
     }
-    const explicitAcl = Boolean(flagPath || process.env.APCORE_ACL_ROOT?.trim() ||
-      (configuredAcl !== undefined && configuredAcl !== "./acl" && configuredAcl !== "acl"));
+    const envAcl = process.env.APCORE_ACL_ROOT?.trim() || undefined;
+    const explicitAcl = Boolean(flagPath || envAcl || declaredAcl !== undefined);
     const root = configured
-      ? flagPath ?? configured.resolvePath("acl.root") ?? null
+      ? flagPath ?? envAcl ?? (declaredAcl !== undefined ? (configured.resolvePath("acl.root") ?? null) : null)
       : resolver ? resolveAclRoot(resolver, flagPath) : flagPath ?? null;
     if (root !== null) {
       // The resolver is threaded through so `acl.audit.*` (FE-14 §4.8) is read

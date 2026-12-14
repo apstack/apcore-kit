@@ -1,72 +1,58 @@
-/** Drive governed pipeline compilation from a loaded Kit Config. */
+/**
+ * Conformance driver for `pipeline_section_wiring.json` under Kit 0.3 §3.2.
+ *
+ * Declarative `pipeline:` config sections are retired in Kit 0.3 and fail closed
+ * with `CONFIG_INVALID` at `createApp` startup, while configs without a `pipeline`
+ * section assemble cleanly on the fixed governed pipeline.
+ */
 
-import fs from 'node:fs';
-
-import { describe, it, expect } from 'vitest';
-
-import type { PipelineContext, Step, StepResult } from 'apcore-js';
-import {
-  Config,
-  compilePipelineConfig,
-  registerStepType,
-  unregisterStepType,
-  type PipelineConfigInput,
-} from 'apcore-kit/config';
+import fs from "node:fs";
+import { describe, expect, it } from "vitest";
+import { Config } from "../../src/config/index.js";
+import { createApp } from "../../src/app/index.js";
 import { fixturePath } from "./fixtures.js";
 
 interface WiringCase {
   readonly id: string;
-  readonly description: string;
-  readonly input: {
-    readonly register_step_type?: string;
-    readonly config: Record<string, unknown>;
-  };
-  readonly expected: { readonly steps: readonly string[] } |
-    { readonly error_code: string; readonly step: string };
+  readonly config?: Record<string, unknown>;
+  readonly input?: { config?: Record<string, unknown>; yaml?: Record<string, unknown> };
 }
 
-interface Fixture {
-  readonly description: string;
-  readonly test_cases: readonly WiringCase[];
-}
-
-const fixture: Fixture = JSON.parse(
+const fixture = JSON.parse(
   fs.readFileSync(fixturePath("pipeline_section_wiring.json"), "utf-8"),
-);
+) as { test_cases: readonly WiringCase[] };
 
-function probeStep(name: string): Step {
-  return {
-    name,
-    description: 'No-op step registered for the pipeline_section_wiring fixture.',
-    async execute(_ctx: PipelineContext): Promise<StepResult> {
-      return { action: 'continue' };
-    },
-  } as unknown as Step;
-}
+describe("pipeline_section_wiring.json (Kit 0.3 retirement)", () => {
+  it("loads all canonical cases from pipeline_section_wiring.json", () => {
+    expect(fixture.test_cases.length).toBeGreaterThan(0);
+  });
 
-describe('pipeline_section_wiring.json', () => {
-  for (const testCase of fixture.test_cases) {
-    it(testCase.id, () => {
-      const typeName = testCase.input.register_step_type;
-      if (typeName !== undefined) {
-        registerStepType(typeName, () => probeStep(typeName));
-      }
-      try {
-        const config = new Config({ ...testCase.input.config });
-        const build = () => compilePipelineConfig(config.get('pipeline', null) as PipelineConfigInput | null, {
-          governed: true,
-        }).strategy;
-        const expected = testCase.expected;
-        if ('error_code' in expected) {
-          expect(build).toThrow(expect.objectContaining({
-            code: expected.error_code,
-            message: expect.stringContaining(expected.step),
-          }));
-        } else {
-          expect(build().steps.map((step) => step.name)).toEqual(expected.steps);
-        }
-      } finally {
-        if (typeName !== undefined) unregisterStepType(typeName);
+  for (const tc of fixture.test_cases) {
+    it(tc.id, async () => {
+      const raw = tc.config ?? tc.input?.config ?? tc.input?.yaml ?? {};
+      const hasPipeline =
+        Object.prototype.hasOwnProperty.call(raw, "pipeline") ||
+        (typeof raw["apcore"] === "object" &&
+          raw["apcore"] !== null &&
+          Object.prototype.hasOwnProperty.call(raw["apcore"] as Record<string, unknown>, "pipeline"));
+      if (hasPipeline) {
+        await expect(
+          createApp({
+            config: new Config(raw),
+            localZeroConfig: true,
+            auditDisabled: true,
+            registerSysModules: false,
+          }),
+        ).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+      } else {
+        const app = await createApp({
+          config: new Config(raw),
+          localZeroConfig: true,
+          auditDisabled: true,
+          registerSysModules: false,
+        });
+        expect(app.executor.describePipeline().name).toBe("governed");
+        await app.close();
       }
     });
   }

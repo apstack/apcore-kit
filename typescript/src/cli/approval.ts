@@ -6,7 +6,7 @@
 
 import * as readline from "node:readline";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createApprovalResult, type ApprovalRequest, type GovernedApprovalHandler } from "apcore-js";
+import { createApprovalResult, type ApprovalRequest, type ApprovalHandler } from "apcore-js";
 import type { ModuleDescriptor } from "./cli.js";
 import { getAnnotation } from "./annotations.js";
 import { ApprovalDeniedError, ApprovalTimeoutError } from "./errors.js";
@@ -43,7 +43,7 @@ export function withCliApproval<T>(
 }
 
 /** Immediate terminal decisions never issue resumable approval credentials. */
-export class GovernedCliApprovalHandler implements GovernedApprovalHandler {
+export class GovernedCliApprovalHandler implements ApprovalHandler {
   async requestApproval(request: ApprovalRequest) {
     const current = invocationApproval.getStore();
     const chain = request.context.callChain;

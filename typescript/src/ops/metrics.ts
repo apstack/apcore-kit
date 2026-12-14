@@ -5,7 +5,7 @@
  * `toolkit`'s callback-based HTTP listener) and zero external storage dependencies.
  */
 
-import { METRICS_STARTS, Middleware, ModuleError, type Context } from "apcore-js";
+import type { OutcomeObserver } from "apcore-js";
 
 const DEFAULT_BUCKETS: readonly number[] = Object.freeze([
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
@@ -134,49 +134,33 @@ export class MetricsCollector {
   }
 }
 
-export class MetricsMiddleware extends Middleware {
+export class MetricsObserver implements OutcomeObserver {
   private readonly _collector: MetricsCollector;
 
-  constructor(collector: MetricsCollector, priority = 800) {
-    super(priority);
+  constructor(collector: MetricsCollector) {
     this._collector = collector;
   }
 
-  override before(_moduleId: string, _inputs: Record<string, unknown>, context: Context): null {
-    const starts = (METRICS_STARTS.get(context) as number[] | undefined) ?? [];
-    starts.push(performance.now());
-    METRICS_STARTS.set(context, starts);
-    return null;
-  }
-
-  private _popDurationSeconds(context: Context): number {
-    if (context.executionDurationMs !== undefined) return context.executionDurationMs / 1000;
-    const starts = METRICS_STARTS.get(context) as number[] | undefined;
-    const start = starts?.pop();
-    return start !== undefined ? Math.max(0, (performance.now() - start) / 1000) : 0;
-  }
-
-  override after(
-    moduleId: string,
-    _inputs: Record<string, unknown>,
-    _output: Record<string, unknown>,
-    context: Context,
-  ): null {
-    const durationSeconds = this._popDurationSeconds(context);
-    this._collector.recordCall(moduleId, { status: "success", durationSeconds });
-    return null;
-  }
-
-  override onError(
-    moduleId: string,
-    _inputs: Record<string, unknown>,
-    error: Error,
-    context: Context,
-  ): null {
-    const durationSeconds = this._popDurationSeconds(context);
-    const errorCode = error instanceof ModuleError ? error.code : error.name;
-    this._collector.recordCall(moduleId, { status: "error", durationSeconds, errorCode });
-    return null;
+  observe(redactedOutcome: unknown): void {
+    if (!redactedOutcome || typeof redactedOutcome !== "object") return;
+    const snap = redactedOutcome as Record<string, unknown>;
+    const moduleId = typeof snap["moduleId"] === "string" ? snap["moduleId"] : "";
+    if (!moduleId) return;
+    const durationMs = typeof snap["durationMs"] === "number" && Number.isFinite(snap["durationMs"])
+      ? Math.max(0, snap["durationMs"])
+      : 0;
+    const durationSeconds = durationMs / 1000;
+    const errorCode = snap["errorCode"];
+    const isError = snap["moduleOutcome"] !== "ok" || (errorCode !== null && errorCode !== undefined);
+    if (isError) {
+      this._collector.recordCall(moduleId, {
+        status: "error",
+        durationSeconds,
+        errorCode: typeof errorCode === "string" && errorCode.length > 0 ? errorCode : "MODULE_EXECUTE_ERROR",
+      });
+    } else {
+      this._collector.recordCall(moduleId, { status: "success", durationSeconds });
+    }
   }
 }
 

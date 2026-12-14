@@ -2,8 +2,7 @@
  * Time-windowed usage tracking with per-module and per-caller analytics.
  */
 
-import { Middleware } from 'apcore-js';
-import type { Context } from 'apcore-js';
+import type { OutcomeObserver } from 'apcore-js';
 import { escapeLabel } from './metrics.js';
 
 export interface UsageRecord {
@@ -314,54 +313,27 @@ export class UsageCollector {
 }
 
 /**
- * Middleware that records module call usage via UsageCollector.
+ * Step 11 read-only observer recording module call usage via UsageCollector.
  */
-export class UsageMiddleware extends Middleware {
+export class UsageObserver implements OutcomeObserver {
   private readonly _collector: UsageCollector;
 
   constructor(collector: UsageCollector) {
-    super();
     this._collector = collector;
   }
 
-  override before(
-    _moduleId: string,
-    _inputs: Record<string, unknown>,
-    context: Context,
-  ): Record<string, unknown> | null {
-    (context.data as Record<string, unknown>)['_apcore.mw.usage.start'] = performance.now();
-    return null;
-  }
-
-  override after(
-    moduleId: string,
-    _inputs: Record<string, unknown>,
-    _output: Record<string, unknown>,
-    context: Context,
-  ): Record<string, unknown> | null {
-    const latencyMs = this._popElapsedMs(context);
-    const callerId = context.callerId ?? 'unknown';
-    this._collector.record(moduleId, callerId, latencyMs, true);
-    return null;
-  }
-
-  override onError(
-    moduleId: string,
-    _inputs: Record<string, unknown>,
-    _error: Error,
-    context: Context,
-  ): Record<string, unknown> | null {
-    const latencyMs = this._popElapsedMs(context);
-    const callerId = context.callerId ?? 'unknown';
-    this._collector.record(moduleId, callerId, latencyMs, false);
-    return null;
-  }
-
-  private _popElapsedMs(context: Context): number {
-    if (context.executionDurationMs !== undefined) return context.executionDurationMs;
-    const data = context.data as Record<string, unknown>;
-    const startTime = data['_apcore.mw.usage.start'];
-    delete data['_apcore.mw.usage.start'];
-    return typeof startTime === 'number' ? performance.now() - startTime : 0;
+  observe(redactedOutcome: unknown): void {
+    if (!redactedOutcome || typeof redactedOutcome !== 'object') return;
+    const snap = redactedOutcome as Record<string, unknown>;
+    const moduleId = typeof snap['moduleId'] === 'string' ? snap['moduleId'] : '';
+    if (!moduleId) return;
+    const latencyMs = typeof snap['durationMs'] === 'number' && Number.isFinite(snap['durationMs'])
+      ? Math.max(0, snap['durationMs'])
+      : 0;
+    const callerId = typeof snap['callerId'] === 'string' && snap['callerId'].length > 0
+      ? snap['callerId']
+      : 'unknown';
+    const success = snap['moduleOutcome'] === 'ok' && (snap['errorCode'] === null || snap['errorCode'] === undefined);
+    this._collector.record(moduleId, callerId, latencyMs, success);
   }
 }

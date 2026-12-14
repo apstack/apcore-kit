@@ -12,9 +12,9 @@
  * and the matching middleware installed via `executor.use()`.
  */
 
-import { UsageCollector, UsageMiddleware } from "apcore-js/perception";
+import { UsageCollector, UsageObserver } from "apcore-js/perception";
 
-import { MetricsCollector, MetricsMiddleware } from "../../ops/index.js";
+import { MetricsCollector, MetricsObserver } from "../../ops/index.js";
 import type { MetricsExporter } from "./transport.js";
 
 /** Duck-typed collector shapes returned from apcore-js. */
@@ -91,19 +91,23 @@ export async function installObservability(
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const executorAny = executor as any;
-  const useFn = typeof executorAny.use === "function" ? executorAny.use.bind(executorAny) : null;
+  const addObserverFn = typeof executorAny.addOutcomeObserver === "function"
+    ? executorAny.addOutcomeObserver.bind(executorAny)
+    : null;
+
+  if (!addObserverFn) {
+    console.warn(
+      "installObservability: executor lacks addOutcomeObserver(); skipping observer installation",
+    );
+  }
 
   if (wantMetrics && !hasPreMetrics) {
     const collector = new MetricsCollector(obsObj?.buckets);
     stack.metricsCollector = collector;
-    if (useFn) {
-      const mw = new MetricsMiddleware(collector);
-      useFn(mw);
-      stack.middleware.push(mw);
-    } else {
-      console.warn(
-        "[apcore-mcp] Executor does not expose .use() — MetricsMiddleware not installed.",
-      );
+    if (addObserverFn) {
+      const obs = new MetricsObserver(collector);
+      addObserverFn(obs);
+      stack.middleware.push(obs);
     }
   }
 
@@ -113,14 +117,10 @@ export async function installObservability(
       : undefined;
     const collector = new UsageCollector(windowMs !== undefined ? { windowMs } : {});
     stack.usageCollector = collector;
-    if (useFn) {
-      const mw = new UsageMiddleware(collector);
-      useFn(mw);
-      stack.middleware.push(mw);
-    } else {
-      console.warn(
-        "[apcore-mcp] Executor does not expose .use() — UsageMiddleware not installed.",
-      );
+    if (addObserverFn) {
+      const obs = new UsageObserver(collector);
+      addObserverFn(obs);
+      stack.middleware.push(obs);
     }
   }
 

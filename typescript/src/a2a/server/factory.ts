@@ -10,9 +10,9 @@ import {
 import { jsonRpcHandler, agentCardHandler, restHandler } from "@a2a-js/sdk/server/express";
 
 import { ErrorFormatterRegistry } from "apcore-js";
-import { ErrorHistory, ErrorHistoryPerceptionMiddleware as ErrorHistoryMiddleware } from "apcore-js/perception";
+import { ErrorHistory, ErrorHistoryObserver } from "apcore-js/perception";
 import { Config } from "../../config/index.js";
-import { ObsLoggingMiddleware, registerSysModules } from "../../ops/index.js";
+import { LoggingObserver, registerSysModules } from "../../ops/index.js";
 
 import { registerA2aNamespace } from "../config.js";
 import type { ArtifactLinkPolicy } from "../artifact-links.js";
@@ -236,16 +236,16 @@ export class A2AServerFactory {
   ): Promise<{ app: Express; agentCard: AgentCard }> {
     this.registry = registry;
 
-    // Wire apcore system modules + observability middleware onto the executor
-    // when it supports `.use()` (mirrors the Python binding). Duck-typed since
-    // the create() executor type only requires callAsync.
+    // Wire apcore system modules + observability observers onto the executor
+    // when it supports `.addOutcomeObserver()` (mirrors the Python binding).
+    // Duck-typed since the create() executor type only requires callAsync.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const supportsUse = typeof (executor as any).use === "function";
+    const supportsObservers = typeof (executor as any).addOutcomeObserver === "function";
 
     // P1-B: register system.* modules BEFORE building the AgentCard so they are
     // subject to the same visibility rules as every other skill.
-    // Requires sysModules=true and an executor exposing .use().
-    if (opts.sysModules && supportsUse) {
+    // Requires sysModules=true and an executor exposing .addOutcomeObserver().
+    if (opts.sysModules && supportsObservers) {
       try {
         // `sys_modules` is a TOP-LEVEL section of apcore's config, and
         // `registerSysModules` reads `config.get('sys_modules.enabled')` in
@@ -294,16 +294,16 @@ export class A2AServerFactory {
     // P1-A: structured per-call logging (always; low overhead). Error-history
     // tracking only when metrics is on and sys modules are not (which may
     // already install error tracking), matching the Python binding.
-    if (supportsUse) {
+    if (typeof (executor as any).addOutcomeObserver === "function") {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (executor as any).use(new ObsLoggingMiddleware());
+        (executor as any).addOutcomeObserver(new LoggingObserver());
         if (opts.metrics && !opts.sysModules) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (executor as any).use(new ErrorHistoryMiddleware(new ErrorHistory()));
+          (executor as any).addOutcomeObserver(new ErrorHistoryObserver(new ErrorHistory()));
         }
       } catch {
-        // Observability middleware is best-effort.
+        // Observability observer is best-effort.
       }
     }
 

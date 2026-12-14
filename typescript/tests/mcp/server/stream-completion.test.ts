@@ -50,10 +50,10 @@ async function connect(
     registry,
     settings: compileExecutorSettings(config),
     authorizer: new sdk.AllowAllAuthorizer(),
-    auditSink: new sdk.NoopAuditSink(),
+    auditSink: new sdk.InMemoryAuditSink(),
   });
   const executor = throughFacade ? new sdk.APCore({ executor: configuredExecutor }) : configuredExecutor;
-  if (fail === "after") executor.useAfter(() => { throw new Error("private-after-cause"); });
+  if (fail === "after") executor.addOutcomeObserver({ observe() { throw new Error("private-after-cause"); } });
   const target = await connectClient(registry, executor, outputSchema);
   return { ...target, counts: () => ({ calls, streams }) };
 }
@@ -203,7 +203,7 @@ it.each([false, true])("preserves unary output when progress is requested (facad
         auditSink: new core.InMemoryAuditSink(),
       })
     : new core.Executor({ registry, authorizer: new core.AllowAllAuthorizer(), auditSink: new core.InMemoryAuditSink() });
-  executor.useAfter(() => ({ message: "from middleware" }));
+  executor.addOutcomeObserver({ observe() { /* read-only observer cannot rewrite module output */ } });
   const target = await connectClient(registry, executor, outputSchema);
   const progress: unknown[] = [];
   try {

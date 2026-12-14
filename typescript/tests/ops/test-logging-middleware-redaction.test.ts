@@ -13,10 +13,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { NoopAuditSink, Context } from 'apcore-js';
-import { AllowAllAuthorizer, Executor, InMemoryAuditSink, REDACTED_VALUE } from 'apcore-js';
-import { ContextLogger, ObsLoggingMiddleware } from 'apcore-kit/ops';
-import { Registry } from 'apcore-js';
+import { AllowAllAuthorizer, Executor, InMemoryAuditSink, REDACTED_VALUE, Registry } from 'apcore-js';
+import { ContextLogger, LoggingObserver } from 'apcore-kit/ops';
 
 const INPUT_SECRET = 'favourite-colour-VALUE-1234';
 const OUTPUT_SECRET = 'shoe-size-VALUE-5678';
@@ -55,8 +53,8 @@ const INPUTS = { favourite_colour: INPUT_SECRET, visible: 'in-plain' };
 describe('D-131: built-in logging middleware logs the captured (redacted) values', () => {
   it('ObsLoggingMiddleware redacts x-sensitive input and output with no RedactionConfig', async () => {
     const { logger, lines } = captureObsLogger();
-    const executor = new Executor({ registry: await registry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
-    executor.use(new ObsLoggingMiddleware({ logger }));
+    const executor = new Executor({ registry: await registry(), authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+    executor.addOutcomeObserver(new LoggingObserver({ logger }));
 
     await executor.call('demo.sensitive', { ...INPUTS });
 
@@ -77,7 +75,7 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
       governed: true,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      middlewares: [new ObsLoggingMiddleware({ logger })],
+      outcomeObservers: [new LoggingObserver({ logger })],
     });
 
     await executor.call('demo.sensitive', { ...INPUTS });
@@ -92,10 +90,15 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
 
   it('omits raw inputs and outputs outside the capture pipeline', () => {
     const { logger, lines } = captureObsLogger();
-    const middleware = new ObsLoggingMiddleware({ logger });
-    const context = Context.create();
-    middleware.before('demo.sensitive', { ...INPUTS }, context);
-    middleware.after('demo.sensitive', { ...INPUTS }, { shoe_size: OUTPUT_SECRET }, context);
+    const observer = new LoggingObserver({ logger });
+    observer.observe({
+      moduleId: 'demo.sensitive',
+      moduleOutcome: 'ok',
+      errorCode: null,
+      durationMs: 1,
+      redactedInputs: null,
+      redactedOutput: null,
+    });
     expect(lines.join('\n')).not.toContain(INPUT_SECRET);
     expect(lines.join('\n')).not.toContain(OUTPUT_SECRET);
   });

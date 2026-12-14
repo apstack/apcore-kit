@@ -18,7 +18,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Command } from "commander";
-import { APCore, NoopAuditSink } from "apcore-js";
+import { APCore, InMemoryAuditSink } from "apcore-js";
 import { ACL, ACLAuthorizer } from "../../src/config/index.js";
 
 import { registerAclCommand } from "../../src/cli/acl-cmd.js";
@@ -263,16 +263,17 @@ describe("resolveAclRoot — FE-14 §4.1 four-tier chain", () => {
     expect(resolveAclRoot(new ConfigResolver())).toBeNull();
   });
 
-  it("T-ACL-01: a null root loads nothing — no synthesized default-deny ACL", () => {
+  it("T-ACL-01: explicit missing ACL path fails closed (CONFIG_NOT_FOUND)", () => {
     const dir = scratch();
-    expect(loadCliAcl(path.join(dir, "does-not-exist"))).toBeNull();
+    expect(() => loadCliAcl(path.join(dir, "does-not-exist"))).toThrow(/Configured ACL policy not found/);
   });
 
-  it("T-ACL-02: ./acl in cwd is the tier-4 default once it exists", () => {
+  it("T-ACL-02: ./acl in cwd is ignored by default and resolved when discover is enabled", () => {
     const dir = scratch();
     writeFile(path.join(dir, "acl"), "global_acl.yaml", CLEAN_ACL);
     process.chdir(dir);
-    expect(resolveAclRoot(new ConfigResolver())).toBe(DEFAULTS["acl.root"]);
+    expect(resolveAclRoot(new ConfigResolver())).toBeNull();
+    expect(resolveAclRoot(new ConfigResolver(), undefined, { discover: true })).toBe(DEFAULTS["acl.root"]);
   });
 
   it("T-ACL-03: tier 1 (--acl / create_cli acl=) beats acl.root in apcore.yaml", () => {
@@ -310,10 +311,10 @@ describe("resolveAclRoot — FE-14 §4.1 four-tier chain", () => {
 });
 
 describe("loadCliAcl — FE-14 §4.2 directory convention", () => {
-  it("T-ACL-05: a directory with no global_acl.yaml attaches nothing", () => {
+  it("T-ACL-05: an explicitly configured directory with no global_acl.yaml fails closed", () => {
     const dir = scratch();
     fs.mkdirSync(path.join(dir, "acl"));
-    expect(loadCliAcl(path.join(dir, "acl"))).toBeNull();
+    expect(() => loadCliAcl(path.join(dir, "acl"))).toThrow(/Configured ACL policy not found/);
   });
 
   it("T-ACL-02: a directory holding global_acl.yaml loads it", () => {
@@ -398,7 +399,7 @@ describe("invalid ACL documents exit 47 (FE-14 §6, FR-14-09)", () => {
       throw new Error("__EXIT__");
     }) as never);
 
-    expect(() => createCli({ progName: "t" })).toThrow("__EXIT__");
+    expect(() => createCli({ progName: "t", acl: path.join(dir, "acl") })).toThrow("__EXIT__");
     expect(code).toBe(47);
     expect(err.join("")).toMatch(/Invalid ACL configuration in .*global_acl\.yaml/);
   });
@@ -825,7 +826,7 @@ describe("an attached ACL makes existing surfaces live (FE-14 §4.9)", () => {
   /** Real APCore holding `db.migrate` behind a deny rule. */
   async function deniedApp() {
     const acl = new ACL([{ callers: ["*"], targets: ["db.migrate"], effect: "deny" }], "allow");
-    const app = new APCore({ authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
+    const app = new APCore({ authorizer: new ACLAuthorizer(acl), auditSink: new InMemoryAuditSink() });
     await app.registry.register("db.migrate", {
       moduleId: "db.migrate",
       description: "Migrate the test database",
@@ -936,7 +937,7 @@ rules:
     // The discriminating half. If the in-process path let this through, the
     // case above would be proving nothing about the ACL.
     attach(SANDBOX_ACL);
-    const app = new APCore({ authorizer: new ACLAuthorizer(getAttachedAcl()!), auditSink: new NoopAuditSink() });
+    const app = new APCore({ authorizer: new ACLAuthorizer(getAttachedAcl()!), auditSink: new InMemoryAuditSink() });
     await app.registry.register("ops.control", {
       moduleId: "ops.control",
       description: "Run the test control operation",

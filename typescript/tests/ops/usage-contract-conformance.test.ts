@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import { AllowAllAuthorizer, Registry } from 'apcore-js';
 import { createApp } from 'apcore-kit/app';
 import { Config } from 'apcore-kit/config';
-import { UsageCollector, UsageMiddleware } from 'apcore-kit/ops';
+import { UsageCollector, UsageObserver } from 'apcore-kit/ops';
 import { UsageModule, UsageSummaryModule } from 'apcore-kit/ops';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
@@ -97,17 +97,14 @@ function collectorFor(testCase: Case, moduleId: string): UsageCollector {
   }
   for (const record of testCase.records ?? []) {
     if (record.caller_id === null) {
-      // driver_contract.unattributed_caller: a call with NO caller identity
-      // must go through this SDK's usage-recording path. apcore-typescript
-      // substitutes 'unknown' in UsageMiddleware; apcore-rust does it in the
-      // breakdown, because its record() takes Option<&str>.
-      const middleware = new UsageMiddleware(collector);
-      middleware.before(moduleId, {}, noCallerContext as never);
-      if (record.success) {
-        middleware.after(moduleId, {}, {}, noCallerContext as never);
-      } else {
-        middleware.onError(moduleId, {}, new Error('conformance'), noCallerContext as never);
-      }
+      const observer = new UsageObserver(collector);
+      observer.observe({
+        moduleId,
+        callerId: null,
+        durationMs: record.latency_ms ?? 0,
+        moduleOutcome: record.success ? 'ok' : 'error',
+        errorCode: record.success ? null : 'MODULE_EXECUTE_ERROR',
+      });
       continue;
     }
     collector.record(

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Type } from '@sinclair/typebox';
-import { AllowAllAuthorizer, NoopAuditSink, Executor, FunctionModule, Registry } from 'apcore-js';
-import { ContextLogger, ObsLoggingMiddleware } from 'apcore-kit/ops';
+import { AllowAllAuthorizer, InMemoryAuditSink, Executor, FunctionModule, Registry } from 'apcore-js';
+import { ContextLogger, LoggingObserver } from 'apcore-kit/ops';
 
 describe('Logging integration', () => {
   it('ObsLoggingMiddleware captures inputs and outputs', async () => {
@@ -25,8 +25,8 @@ describe('Logging integration', () => {
 
     const executor = new Executor({
       registry,
-      authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
-      middlewares: [new ObsLoggingMiddleware({ logger, logInputs: true, logOutputs: true })],
+      authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
+      outcomeObservers: [new LoggingObserver({ logger, logInputs: true, logOutputs: true })],
     });
 
     await executor.call('test.logging', { input_value: 'test_input' });
@@ -70,8 +70,8 @@ describe('Logging integration', () => {
 
     const executor = new Executor({
       registry,
-      authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
-      middlewares: [new ObsLoggingMiddleware({ logger, logInputs: true })],
+      authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
+      outcomeObservers: [new LoggingObserver({ logger, logInputs: true })],
     });
 
     await executor.call('test.redact', {

@@ -281,7 +281,7 @@ export async function main(): Promise<void> {
     if (approvalMode === "elicit") {
       approvalHandler = new ElicitationApprovalHandler();
     } else if (approvalMode === "auto-approve" || approvalMode === "always-deny") {
-      approvalHandler = new core.InMemoryGovernedApprovalHandler(approvalMode === "auto-approve" ? "approved" : "rejected");
+      approvalHandler = new core.InMemoryApprovalHandler(approvalMode === "auto-approve" ? "approved" : "rejected");
     }
 
     // Build JWT authenticator.

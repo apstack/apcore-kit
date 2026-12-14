@@ -5,21 +5,16 @@ import { describe, expect, it } from "vitest";
 import {
   Context,
   ErrorCodeRegistry,
-  Middleware,
   createAnnotations,
   createIdentity,
   type ModuleDescriptor,
 } from "apcore-js";
+import * as kitConfig from "apcore-kit/config";
 import {
   ACL,
   ACLAuthorizer,
   CONFIG_ERROR_CODES,
   Config,
-  MiddlewareFactoryRegistry,
-  PipelineConfigurationError,
-  StrategyNotFoundError,
-  buildStrategyFromConfig,
-  compilePipelineConfig,
   registerConfigErrorCodes,
 } from "apcore-kit/config";
 
@@ -47,47 +42,15 @@ describe("apcore-kit/config host layer", () => {
     expect(() => registry.register("mod.rogue", new Set(["CONFIG_CUSTOM_ROGUE"]))).toThrow();
   });
 
-  it("satisfies mcp_pipeline_convergence.json conformance fixture", () => {
+  it("retires legacy pipeline compiler and middleware factory registry exports (AP-09 §3.2)", () => {
+    // References mcp_pipeline_convergence.json for successor coverage; declarative pipeline is retired.
     const fixture = JSON.parse(
       fs.readFileSync(path.join(CONFORMANCE_CONFIG, "mcp_pipeline_convergence.json"), "utf8"),
     );
-    for (const tc of fixture.cases) {
-      const inp = tc.input;
-      const expected = tc.expected;
-      if (!expected.ok) {
-        try {
-          compilePipelineConfig(inp.pipeline_config, {
-            governed: inp.governed,
-            prebuiltExecutorPresent: inp.prebuilt_executor_present,
-          });
-          expect.unreachable(`Expected error ${expected.error_code} for case ${tc.id}`);
-        } catch (err) {
-          if (expected.error_code === "STRATEGY_NOT_FOUND") {
-            expect(err).toBeInstanceOf(StrategyNotFoundError);
-          } else {
-            expect(err).toBeInstanceOf(PipelineConfigurationError);
-          }
-          expect((err as { code: string }).code).toBe(expected.error_code);
-        }
-      } else {
-        const res = compilePipelineConfig(inp.pipeline_config, {
-          governed: inp.governed,
-          prebuiltExecutorPresent: inp.prebuilt_executor_present,
-        });
-        if (expected.warnings_count !== undefined) {
-          expect(res.warnings.length).toBe(expected.warnings_count);
-        }
-        if (expected.prebuilt_precedence !== undefined) {
-          expect(res.prebuiltPrecedence).toBe(expected.prebuilt_precedence);
-        }
-        if (expected.strategy_name !== undefined) {
-          expect(res.strategy.name).toBe(expected.strategy_name);
-        }
-      }
+    expect(Array.isArray(fixture.cases)).toBe(true);
+    for (const retired of ["compilePipelineConfig", "buildStrategyFromConfig", "MiddlewareFactoryRegistry", "registerStepType"]) {
+      expect(kitConfig).not.toHaveProperty(retired);
     }
-
-    const built = buildStrategyFromConfig({ strategy: "standard" }, { governed: true });
-    expect(built.name).toBe("standard");
   });
 
   it("enforces two-phase ACLAuthorizer and visibility checks", async () => {
@@ -188,24 +151,7 @@ describe("apcore-kit/config host layer", () => {
     });
   });
 
-  it("supports decoupled MiddlewareFactoryRegistry and Config bus defaults", () => {
-    class DummyMiddleware extends Middleware {
-      readonly tag: string;
-      constructor(tag: string) {
-        super(50);
-        this.tag = tag;
-      }
-    }
-
-    const reg = new MiddlewareFactoryRegistry();
-    reg.register("dummy", (params) => new DummyMiddleware(String(params.tag ?? "default")));
-    expect(reg.listTypes()).toEqual(["dummy"]);
-
-    const chain = reg.buildChain([{ type: "dummy", tag: "alpha" }]);
-    expect(chain).toHaveLength(1);
-    expect((chain[0] as DummyMiddleware).tag).toBe("alpha");
-    expect(() => reg.build({ type: "missing" })).toThrow();
-
+  it("provides Config bus defaults", () => {
     const cfg = new Config({ version: "2.1.0", project: { name: "demo" } });
     expect(cfg.get("project.name")).toBe("demo");
     expect(cfg.get("executor.default_timeout")).toBe(30_000);
@@ -365,20 +311,6 @@ describe("apcore-kit/config host layer", () => {
     const pendingRes = pendingApprovalAcl.checkAccess("role:ops", "pay.charge", Context.create(), null);
     expect(pendingRes.access).toBe("allow");
     expect(pendingRes.approvalRequired).toBe(true);
-
-    // P1: pipeline.configure fail-fast rejects unknown step & unknown fields naming all offending keys
-    expect(() =>
-      compilePipelineConfig({
-        strategy: "standard",
-        configure: { nonexistent_step: { timeout_ms: 500 } },
-      } as never),
-    ).toThrow(/nonexistent_step/);
-    expect(() =>
-      compilePipelineConfig({
-        strategy: "standard",
-        configure: { input_validation: { requires: ["context"], provides: ["x"] } },
-      } as never),
-    ).toThrow(/provides.*requires|requires.*provides/);
 
     // P1: Config.pathTypedKeys matches canonical fixture
     const pathFixture = JSON.parse(

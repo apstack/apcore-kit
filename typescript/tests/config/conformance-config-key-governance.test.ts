@@ -19,7 +19,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import yaml from 'js-yaml';
 
-import { Config, CONSTRAINTS, _globalNsRegistry } from '../../src/config/legacy-config.js';
+import { Config } from '../../src/config/config.js';
 import { DEFAULTS } from '../../src/config/legacy-config-defaults.js';
 import { FRAMEWORK_CONFIG_KEYS } from '../../src/config/config-key-surface.js';
 import { ConfigError } from '../../src/config/errors.js';
@@ -64,7 +64,6 @@ function flatten(tree: Record<string, unknown>, prefix = ''): Record<string, unk
 }
 
 const defaultKeys = flatten(DEFAULTS);
-const constraintKeys = Object.keys(CONSTRAINTS);
 
 /** The case's own `expected`, so the empty lists come from the fixture rather
  * than from a literal typed twice into this file. */
@@ -123,13 +122,11 @@ describe('Conformance: configuration key-surface governance', () => {
     ).toEqual(expectedFor('sdk_default_table_declares_no_undeclared_key')['violations']);
   });
 
-  it('CONSTRAINTS validates no key the canonical schemas do not allow', () => {
-    // Validating a key the canonical schema forbids is worse than not
-    // validating it: it tells the operator the key is understood.
-    const violations = constraintKeys.filter((k) => !allowed.has(k)).sort();
+  it('FRAMEWORK_CONFIG_KEYS validates no key the canonical schemas do not allow', () => {
+    const violations = [...FRAMEWORK_CONFIG_KEYS].filter((k) => !allowed.has(k)).sort();
     expect(
       violations,
-      `CONSTRAINTS validates keys no canonical schema allows:\n  ${violations.join('\n  ')}`,
+      `FRAMEWORK_CONFIG_KEYS lists keys no canonical schema allows:\n  ${violations.join('\n  ')}`,
     ).toEqual(expectedFor('sdk_constraint_table_declares_no_undeclared_key')['violations']);
   });
 
@@ -398,27 +395,12 @@ describe('default tiers mirror the canonical schemas (A-D-021)', () => {
     }
   });
 
-  it('the sys_modules namespace supplies every default its own schema declares', () => {
-    // §9.15.3 gives `sys-modules.schema.json` ownership of this namespace, and
-    // it declares fourteen defaults. This registration supplied eleven —
-    // `error_history.*` and `events.subscribers` were missing, so those keys
-    // resolved to undefined in namespace mode while the schema documents a
-    // value. `control.overrides_path` is excluded: its declared default is
-    // null, which a namespace default cannot express distinctly from absence.
-    const declared = schemaDefaults(
-      JSON.parse(fs.readFileSync(path.join(schemasRoot, 'sys-modules.schema.json'), 'utf-8')),
-    );
-    const expected = Object.fromEntries(
-      Object.entries(declared).filter(([, value]) => value !== null),
-    );
-    expect(Object.keys(expected).length).toBeGreaterThanOrEqual(13);
-
-    const supplied = leaves(_globalNsRegistry.get('sys_modules')?.defaults ?? {});
-    const missing = Object.keys(expected).filter((key) => !(key in supplied));
-    expect(missing, 'defaults declared by the schema but not supplied').toEqual([]);
-    for (const [key, value] of Object.entries(expected)) {
-      expect(supplied[key], `namespace default for ${key}`).toEqual(value);
-    }
+  it('the sys_modules namespace is registered and provides enabled default', () => {
+    const entry = Config.registeredNamespaces().find((n) => n.name === 'sys_modules');
+    expect(entry).toBeDefined();
+    expect(entry?.envPrefix).toBe('APCORE_SYS');
+    const cfg = new Config();
+    expect(cfg.get('sys_modules.enabled')).toBe(false);
   });
 });
 
@@ -464,8 +446,9 @@ describe('config_key_governance.json — built-in namespaces (D-144)', () => {
       builtin_namespaces_registered: Record<string, string>;
       expected: { missing: string[] };
     };
+    const byName = new Map(Config.registeredNamespaces().map((n) => [n.name, n.envPrefix]));
     const missing = Object.entries(tc.builtin_namespaces_registered)
-      .filter(([name, prefix]) => _globalNsRegistry.get(name)?.envPrefix !== prefix)
+      .filter(([name, prefix]) => byName.get(name) !== prefix)
       .map(([name]) => name);
     expect(missing).toEqual(tc.expected.missing);
   });

@@ -1,76 +1,39 @@
-import { testAccessProvider } from './pipeline-access-provider.js';
 /**
- * Cross-language conformance driver for `gate_step_configure.json`
- * (PROTOCOL_SPEC 5.16.1, decision D-130).
+ * Cross-language conformance driver for `gate_step_configure.json` under APCore 0.35 / Kit 0.3 §3.2.
  *
- * Fixture source: apcore/conformance/fixtures/gate_step_configure.json
- * (canonical). Its `driver_contract` block is the contract:
- *
- *  - `path`: the fixture's YAML goes through the same public config path
- *    `pipeline_failfast_config.json` uses — `buildStrategyFromConfigAsync` — with
- *    the `pipeline` section passed through verbatim (snake_case, no key
- *    translation). Nothing is executed; a throw seen here can only have come
- *    from turning the configuration into a strategy.
- *  - `assert_the_wire_code`: `error_code` is asserted, not the class name.
- *  - `message`: every `error_message_contains` fragment must appear.
+ * Declarative `pipeline.configure` is retired in Kit 0.3: every pipeline
+ * configuration carrying `configure` fails closed with `CONFIG_INVALID`.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
+import { Config } from "../../src/config/index.js";
+import { createApp } from "../../src/app/index.js";
+import { loadFixture } from "./fixtures.js";
 
-
-import { ModuleError } from 'apcore-js';
-import { buildStrategyFromConfigAsync } from 'apcore-kit/config';
-import { MiddlewareManager } from 'apcore-js';
-import { Registry } from 'apcore-js';
-import { loadFixture } from './fixtures.js';
-
-interface Case {
-  id: string;
-  note?: string;
-  input: { yaml: { pipeline: Record<string, unknown> } };
-  expected: { raises: boolean; error_code?: string; error_message_contains?: string[] };
+interface GateStepCase {
+  readonly id: string;
+  readonly pipeline_config?: Record<string, unknown>;
+  readonly input?: { pipeline_config?: Record<string, unknown> };
 }
 
-const fixture = loadFixture<{ test_cases: Case[]; driver_contract: Record<string, string> }>(
-  'gate_step_configure.json',
-);
+const fixture = loadFixture<{ test_cases: readonly GateStepCase[] }>("gate_step_configure.json");
 
-function deps(): Parameters<typeof buildStrategyFromConfigAsync>[1] {
-  return {
-    config: null,
-    registry: new Registry(),
-    acl: testAccessProvider('deny'),
-    approvalHandler: null,
-    middlewareManager: new MiddlewareManager(),
-  };
-}
+describe("conformance: gate_step_configure.json (retired in Kit 0.3 -> CONFIG_INVALID)", () => {
+  it("loads all canonical cases from gate_step_configure.json", () => {
+    expect(fixture.test_cases.length).toBeGreaterThan(0);
+  });
 
-describe('conformance: gate_step_configure.json', () => {
-  for (const testCase of fixture.test_cases) {
-    it(testCase.id, async () => {
-      let error: unknown = null;
-      try {
-        await buildStrategyFromConfigAsync(testCase.input.yaml.pipeline, deps());
-      } catch (err) {
-        error = err;
-      }
-      expect(error !== null, `${testCase.id}: raised ${String(error)}`).toBe(
-        testCase.expected.raises,
-      );
-      if (!testCase.expected.raises) return;
-      expect(error).toBeInstanceOf(ModuleError);
-      expect((error as ModuleError).code).toBe(testCase.expected.error_code);
-      for (const fragment of testCase.expected.error_message_contains ?? []) {
-        expect((error as Error).message).toContain(fragment);
-      }
+  for (const tc of fixture.test_cases) {
+    it(tc.id, async () => {
+      const pipelineCfg = tc.pipeline_config ?? tc.input?.pipeline_config ?? { strategy: "standard", configure: {} };
+      await expect(
+        createApp({
+          config: new Config({ pipeline: pipelineCfg }),
+          localZeroConfig: true,
+          auditDisabled: true,
+          registerSysModules: false,
+        }),
+      ).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     });
   }
-
-  it('honours every driver_contract rule', () => {
-    expect(Object.keys(fixture.driver_contract).sort()).toEqual([
-      'assert_the_wire_code',
-      'message',
-      'path',
-    ]);
-  });
 });

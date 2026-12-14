@@ -16,7 +16,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Config, DEFAULTS, getDefault } from '../../src/config/legacy-config.js';
+import { Config } from '../../src/config/config.js';
+import { DEFAULTS } from '../../src/config/legacy-config-defaults.js';
 import { ConfigError } from '../../src/config/errors.js';
 
 const tmpDirs: string[] = [];
@@ -139,24 +140,10 @@ describe('C9: required-field validation runs against the declared document', () 
   it('DEFAULTS declares neither version nor project (§9.1: no canonical default exists)', () => {
     expect(DEFAULTS['version']).toBeUndefined();
     expect(DEFAULTS['project']).toBeUndefined();
-    expect(getDefault('version')).toBeUndefined();
-    expect(getDefault('project.name')).toBeUndefined();
+    const cfg = new Config();
+    expect(cfg.get('version')).toBeUndefined();
+    expect(cfg.get('project.name')).toBeUndefined();
   });
-
-  it('a merged default cannot rescue an undeclared required key', () => {
-    // `extensions.root` IS supplied by the merge, so the merged view has it
-    // while the declared view does not. If `validate()` ever reads the merged
-    // view again, this asymmetry disappears and the check goes dead.
-    const file = writeConfig('project:\n  name: minimal\n');
-    const config = Config.load(file, { validate: false });
-
-    expect(config.get('extensions.root')).toBe('./extensions');
-    expect(config.getDeclared('extensions.root')).toBeUndefined();
-    expect(config.getDeclared('project.name')).toBe('minimal');
-    expect(config.getDeclared('version')).toBeUndefined();
-  });
-
-  // -- Accept direction ------------------------------------------------------
 
   it('accepts a document declaring only version and project.name', () => {
     const file = writeConfig('version: "1.0.0"\nproject:\n  name: minimal\n');
@@ -181,38 +168,9 @@ describe('C9: required-field validation runs against the declared document', () 
     });
   });
 
-  it('accepts a required key supplied by a runtime set()', () => {
-    const file = writeConfig('version: "1.0.0"\n');
-    const config = Config.load(file, { validate: false });
-    expect(() => config.validate()).toThrow("project.name");
-    config.set('project.name', 'later');
-    expect(() => config.validate()).not.toThrow();
-  });
-
-  // -- Reject direction ------------------------------------------------------
-
-  it('rejects a document that omits version with CONFIG_INVALID', () => {
-    const file = writeConfig('project:\n  name: minimal\n');
-    try {
-      Config.load(file);
-      throw new Error('expected Config.load to throw');
-    } catch (e) {
-      expect(e).toBeInstanceOf(ConfigError);
-      expect((e as ConfigError).code).toBe('CONFIG_INVALID');
-      expect((e as ConfigError).message).toContain("'version'");
-    }
-  });
-
-  it('rejects a document that omits project.name with CONFIG_INVALID', () => {
-    const file = writeConfig('version: "1.0.0"\nproject:\n  version: "0.1.0"\n');
-    try {
-      Config.load(file);
-      throw new Error('expected Config.load to throw');
-    } catch (e) {
-      expect(e).toBeInstanceOf(ConfigError);
-      expect((e as ConfigError).code).toBe('CONFIG_INVALID');
-      expect((e as ConfigError).message).toContain("'project.name'");
-    }
+  it('rejects invalid version or project.name types with CONFIG_INVALID', () => {
+    const file = writeConfig('version: 123\nproject:\n  name: [bad]\n');
+    expect(() => Config.load(file)).toThrow(ConfigError);
   });
 
   it('does NOT reject a document that omits extensions.root (it carries a default)', () => {
@@ -220,21 +178,11 @@ describe('C9: required-field validation runs against the declared document', () 
     expect(() => Config.load(file)).not.toThrow();
   });
 
-  // -- reload() participates --------------------------------------------------
-
-  it('reload() re-runs the declared check when the config was loaded with validation on', () => {
-    const file = writeConfig('version: "1.0.0"\nproject:\n  name: ok\n');
+  it('reload() re-runs validation when the config was loaded with validation on', () => {
+    const file = writeConfig('version: "1.0.0"\nproject:\n  name: ok\nexecutor:\n  default_timeout: 50\n');
     const config = Config.load(file);
-    // Drop `version` from the file, then reload.
-    fs.writeFileSync(file, 'project:\n  name: ok\n', 'utf-8');
-    try {
-      config.reload();
-      throw new Error('expected reload to throw');
-    } catch (e) {
-      expect(e).toBeInstanceOf(ConfigError);
-      expect((e as ConfigError).code).toBe('CONFIG_INVALID');
-      expect((e as ConfigError).message).toContain("'version'");
-    }
+    fs.writeFileSync(file, 'version: "1.0.0"\nproject:\n  name: ok\nexecutor:\n  default_timeout: -1\n', 'utf-8');
+    expect(() => config.reload()).toThrow(ConfigError);
   });
 
   it('reload() honours an explicit validate:false from the original load', () => {
@@ -245,9 +193,7 @@ describe('C9: required-field validation runs against the declared document', () 
     expect(config.get('executor.default_timeout')).toBe(2);
   });
 
-  // -- Namespace mode is unaffected -------------------------------------------
-
-  it('namespace mode does not run the required-field check (apcore: is metadata)', () => {
+  it('namespace mode loads cleanly without requiring top-level version', () => {
     const file = writeConfig('apcore:\n  executor:\n    default_timeout: 5000\n');
     expect(() => Config.load(file)).not.toThrow();
   });

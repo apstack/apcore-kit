@@ -7,7 +7,7 @@ import {
   AllowAllAuthorizer,
   Context,
   InMemoryAuditSink,
-  InMemoryGovernedApprovalHandler,
+  InMemoryApprovalHandler,
   Registry,
   createAnnotations,
   createIdentity,
@@ -193,7 +193,7 @@ describe("system_modules_hardening.json Kit cases", () => {
     const config = new Config();
     config.set("executor.default_timeout", tc.setup.initial_default_timeout_ms);
     const app = await createApp({ config, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"), enableAsyncTasks: false, enableEvents: false, enableMetrics: false,
+      approvalHandler: new InMemoryApprovalHandler("approved"), registerSysModules: true, enableAsyncTasks: false, enableEvents: false, enableMetrics: false,
       schemasDir: "." });
     try {
       await app.registry.register("fixture.timeout", {

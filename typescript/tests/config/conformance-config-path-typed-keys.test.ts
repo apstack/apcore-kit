@@ -40,7 +40,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { Config } from '../../src/config/legacy-config.js';
+import { Config } from '../../src/config/config.js';
 import { findFixturesRoot, findSchemasRoot } from './fixtures.js';
 
 // ---------------------------------------------------------------------------
@@ -245,14 +245,14 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
   it('sdk_accessor_matches_declared_set: symmetric difference is empty in BOTH directions', () => {
     // `both_directions_required`: reported as two lists rather than a boolean,
     // so an SDK that drops one key and invents another is named for both.
-    const diff = symmetricDifference([...fixture.path_typed_keys], Config.pathTypedKeys());
+    const diff = symmetricDifference([...fixture.path_typed_keys], [...Config.pathTypedKeys()]);
     const expected = caseFor('sdk_accessor_matches_declared_set').expected;
 
     expect(
       diff,
       `Config.pathTypedKeys() has drifted from §9.2.1.\n` +
         `  declared: ${JSON.stringify([...fixture.path_typed_keys])}\n` +
-        `  SDK     : ${JSON.stringify(Config.pathTypedKeys())}`,
+        `  SDK     : ${JSON.stringify([...Config.pathTypedKeys()])}`,
     ).toEqual({
       missing_from_sdk: expected['missing_from_sdk'],
       extra_in_sdk: expected['extra_in_sdk'],
@@ -263,7 +263,7 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
     // §9.2.1 requirement 1. The consumer is apcore-cli, in another repo: it can
     // only see what the package exports.
     expect(typeof Config.pathTypedKeys).toBe('function');
-    expect(Array.isArray(Config.pathTypedKeys())).toBe(true);
+    expect(Config.pathTypedKeys()).toBeInstanceOf(Set);
   });
 
   it('bindings_pattern_is_not_path_typed: the sibling key with a filename-shaped default', () => {
@@ -273,12 +273,12 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
     // §9.2.1 requirement 4: it is a glob matched WITHIN `bindings.dir`.
     const testCase = caseFor('bindings_pattern_is_not_path_typed');
     const key = testCase.key as string;
-    const isPathTyped = Config.pathTypedKeys().includes(key);
+    const isPathTyped = Config.pathTypedKeys().has(key);
 
     expect({ path_typed: isPathTyped }).toEqual(testCase.expected);
     // Pin the sibling that IS path-typed, so this case cannot pass by the
     // accessor simply being empty.
-    expect(Config.pathTypedKeys()).toContain('bindings.dir');
+    expect(Config.pathTypedKeys().has('bindings.dir')).toBe(true);
   });
 
   it('non_path_string_keys_are_not_path_typed: string-valued keys that are not paths', () => {
@@ -286,7 +286,7 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
     // as path-typed fails here and passes every presence-only assertion.
     const testCase = caseFor('non_path_string_keys_are_not_path_typed');
     const declared = Config.pathTypedKeys();
-    const wrongly = (testCase.keys ?? []).filter((k) => declared.includes(k));
+    const wrongly = (testCase.keys ?? []).filter((k) => declared.has(k));
 
     expect(
       wrongly.length === 0 ? { path_typed: false } : { path_typed: true, keys: wrongly },
@@ -297,7 +297,7 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
   it('id_map_overrides_is_path_typed: the ID map file and the runtime overrides file (D-138)', () => {
     const testCase = caseFor('id_map_overrides_is_path_typed');
     const declared = Config.pathTypedKeys();
-    const missing = (testCase.keys ?? []).filter((k) => !declared.includes(k));
+    const missing = (testCase.keys ?? []).filter((k) => !declared.has(k));
     expect(
       missing.length === 0 ? { path_typed: true } : { path_typed: false, keys: missing },
       `These keys carry filesystem paths but the SDK does not report them: ${missing.join(', ')}`,
@@ -306,7 +306,7 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
 
   it('extensions_roots_elements_are_path_typed: both element forms, one reported key', () => {
     const testCase = caseFor('extensions_roots_elements_are_path_typed');
-    const declared = Config.pathTypedKeys();
+    const declared = [...Config.pathTypedKeys()];
 
     // The observed side is read from the SDK, not from `expected`. It used to
     // take `reported_key` OUT of the expectation and feed it back in as the
@@ -343,7 +343,7 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
       vi.stubEnv(name, value);
     }
 
-    const config = Config.fromDefaults();
+    const config = Config.load();
     const raw = config.get('extensions.roots');
     const rootsFromEnv = Array.isArray(raw) ? raw : null;
 
@@ -358,14 +358,12 @@ describe('Conformance: the closed set of path-typed configuration keys (§9.2.1)
     // The set is a property of the SPECIFICATION, not of a loaded document.
     const testCase = caseFor('accessor_is_stable_across_config_instances');
 
-    const fromDefaults = Config.fromDefaults();
+    const fromDefaults = Config.load();
     const fromDocument = new Config({
       ...REQUIRED_BASE,
       logging: { level: 'DEBUG' },
     });
-    // Neither config declares a path-typed key, so any difference between the
-    // two answers would be the accessor reading the document.
-    expect(fromDocument.getDeclared('schema.root')).toBeUndefined();
+    expect(fromDocument.get('schema.root')).toBe('./schemas');
 
     const setA = [...Config.pathTypedKeys()].sort();
     void fromDefaults;

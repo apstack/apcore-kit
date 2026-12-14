@@ -1,5 +1,6 @@
 import { Registry } from "apcore-js";
-import { EventEmitter, LoggingMiddleware, attachEventEmitter } from "../../../src/runtime/index.js";
+import { ContextLogger, LoggingObserver } from "../../../src/ops/index.js";
+import { EventEmitter, attachEventEmitter } from "../../../src/runtime/index.js";
 import { DisplayResolver } from "../../../src/toolkit/index.js";
 import { serve } from "../../../src/mcp/index.js";
 import { governedStdioExecutor } from "./stdio-governed-executor.js";
@@ -22,7 +23,11 @@ await registry.register("stdio_noise", {
   },
 });
 const executor = governedStdioExecutor(registry, "stdio_noise");
-executor.use(new LoggingMiddleware({ log: (_level, message) => console.log(message) }));
+executor.addOutcomeObserver(
+  new LoggingObserver(
+    new ContextLogger({ output: { write: (line: string) => { console.log(line.trimEnd()); } } }),
+  ),
+);
 const events = new EventEmitter();
 events.subscribe({ onEvent: (event) => { console.log("Core observation subscriber", JSON.stringify(event)); } });
 const detach = attachEventEmitter(events, { executor });

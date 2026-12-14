@@ -8,43 +8,35 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ACL } from '../../src/config/acl.js';
+import { Type } from '@sinclair/typebox';
+import { ACL, ACLAuthorizer } from '../../src/config/acl.js';
 import { type AuditEntry } from '../../src/config/acl-audit.js';
 import type { ACLConditionHandler } from '../../src/config/acl-handlers.js';
-import { Context } from 'apcore-js';
-import { BuiltinACLCheck } from 'apcore-js';
-import type { PipelineContext } from 'apcore-js';
+import { Context, Executor, InMemoryAuditSink, Registry } from 'apcore-js';
 
-function makePipelineContext(
-  callerId: string,
-  moduleId: string,
-): PipelineContext {
-  const ctx = Context.create().child(callerId).child(moduleId);
-  return {
-    moduleId,
-    inputs: {},
-    context: ctx,
-    module: null,
-    validatedInputs: null,
-    output: null,
-    validatedOutput: null,
-    stream: false,
-    outputStream: null,
-    strategy: null,
-    trace: null,
-  } as unknown as PipelineContext;
+function makeGovernedExecutor(acl: ACL): Executor {
+  const registry = new Registry();
+  registry.register('data.export', {
+    description: 'export data',
+    inputSchema: Type.Object({}),
+    outputSchema: Type.Object({ ok: Type.Boolean() }),
+    execute: () => ({ ok: true }),
+  });
+  return new Executor({
+    registry,
+    authorizer: new ACLAuthorizer(acl),
+    auditSink: new InMemoryAuditSink(),
+  });
 }
 
 // ---------------------------------------------------------------------------
-// C1 — async ACL path in the pipeline
+// C1 — async ACL path in the governed pipeline
 // ---------------------------------------------------------------------------
 
-describe('C1: BuiltinACLCheck uses the async ACL path', () => {
+describe('C1: Governed Executor uses the async ACL path via ACLAuthorizer', () => {
   const KEY = 'sync_c1_untrusted_ip';
 
   beforeEach(() => {
-    // Async-only handler: registered ONLY via registerAsyncCondition, so the
-    // sync evaluator cannot see it at all.
     const handler: ACLConditionHandler = {
       evaluate: async (value: unknown, _context: Context): Promise<boolean> => {
         await Promise.resolve();
@@ -74,10 +66,10 @@ describe('C1: BuiltinACLCheck uses the async ACL path', () => {
       'deny',
     );
 
-    const step = new BuiltinACLCheck(acl);
-    const pctx = makePipelineContext('agent.bot', 'data.export');
+    const executor = makeGovernedExecutor(acl);
+    const ctx = Context.create().child('agent.bot');
 
-    await expect(step.execute(pctx)).rejects.toThrow(/denied/i);
+    await expect(executor.call('data.export', {}, ctx)).rejects.toMatchObject({ code: 'ACL_DENIED' });
   });
 
   it('still allows when the async-only condition does not match', async () => {
@@ -100,26 +92,29 @@ describe('C1: BuiltinACLCheck uses the async ACL path', () => {
       'deny',
     );
 
-    const step = new BuiltinACLCheck(acl);
-    const pctx = makePipelineContext('agent.bot', 'data.export');
+    const executor = makeGovernedExecutor(acl);
+    const ctx = Context.create().child('agent.bot');
 
-    await expect(step.execute(pctx)).resolves.toMatchObject({ action: 'continue' });
+    await expect(executor.call('data.export', {}, ctx)).resolves.toEqual({ ok: true });
   });
 
-  it('falls back to the sync check() for ACL providers without asyncCheck', async () => {
-    let seen = 0;
-    const duckTyped = {
-      check: (): boolean => {
-        seen += 1;
-        return false;
-      },
-    } as unknown as ACL;
+  it('evaluates sync-only ACL conditions cleanly through ACLAuthorizer', async () => {
+    const acl = new ACL(
+      [
+        {
+          callers: ['agent.*'],
+          targets: ['data.export'],
+          effect: 'deny',
+          description: 'sync deny',
+        },
+      ],
+      'allow',
+    );
 
-    const step = new BuiltinACLCheck(duckTyped);
-    const pctx = makePipelineContext('agent.bot', 'data.export');
+    const executor = makeGovernedExecutor(acl);
+    const ctx = Context.create().child('agent.bot');
 
-    await expect(step.execute(pctx)).rejects.toThrow(/denied/i);
-    expect(seen).toBe(1);
+    await expect(executor.call('data.export', {}, ctx)).rejects.toMatchObject({ code: 'ACL_DENIED' });
   });
 });
 

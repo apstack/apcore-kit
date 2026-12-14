@@ -1,159 +1,92 @@
 /**
- * Tests for middleware/logging.ts — LoggingMiddleware.
+ * Tests for LoggingObserver (Kit 0.3 replacement for retired runtime LoggingMiddleware).
  */
 
-import { describe, it, expect, vi } from 'vitest';
-import { LoggingMiddleware, type LoggingMiddlewareOptions } from 'apcore-kit/runtime';
-import { Context } from 'apcore-js';
+import { describe, expect, it } from "vitest";
+import * as kitRuntime from "apcore-kit/runtime";
+import { ContextLogger, LoggingObserver } from "apcore-kit/ops";
 
-function makeContext(moduleId: string = 'test.mod'): Context {
-  const ctx = Context.create();
-  return ctx.child(moduleId);
+function makeHarness(opts: { logInputs?: boolean; logOutputs?: boolean } = {}) {
+  const lines: string[] = [];
+  const logger = new ContextLogger({ name: "test", output: { write: (s) => lines.push(s) } });
+  const observer = new LoggingObserver({ logger, ...opts });
+  return { observer, lines };
 }
 
-function makeLogger(): {
-  log: NonNullable<LoggingMiddlewareOptions['log']>;
-  infoCalls: Array<[string, unknown]>;
-  errorCalls: Array<[string, unknown]>;
-} {
-  const infoCalls: Array<[string, unknown]> = [];
-  const errorCalls: Array<[string, unknown]> = [];
-  return {
-    infoCalls,
-    errorCalls,
-    log(level, message, fields) {
-      (level === 'info' ? infoCalls : errorCalls).push([message, fields]);
-    },
-  };
-}
+describe("LoggingObserver (replaces retired LoggingMiddleware)", () => {
+  it("removes LoggingMiddleware from apcore-kit/runtime exports", () => {
+    expect(kitRuntime).not.toHaveProperty("LoggingMiddleware");
+  });
 
-describe('LoggingMiddleware', () => {
-  describe('before', () => {
-    it('logs module start with inputs when logInputs is true', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logInputs: true });
-      const ctx = makeContext('my.module');
-      const result = mw.before('my.module', { key: 'val' }, ctx);
-      expect(result).toBeNull();
-      expect(logger.infoCalls).toHaveLength(1);
-      expect(logger.infoCalls[0][0]).toContain('START my.module');
+  it("logs completed calls at info level with module_id, duration_ms, inputs, and output", () => {
+    const { observer, lines } = makeHarness();
+    observer.observe({
+      attemptId: "att-1",
+      traceId: "trace-1",
+      moduleId: "demo.add",
+      moduleOutcome: "ok",
+      errorCode: null,
+      durationMs: 4,
+      redactedInputs: { a: 1 },
+      redactedOutput: { sum: 2 },
     });
-
-    it('does not log when logInputs is false', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logInputs: false });
-      const ctx = makeContext();
-      mw.before('mod', { key: 'val' }, ctx);
-      expect(logger.infoCalls).toHaveLength(0);
-    });
-
-    it('keeps the invocation start outside shared context data', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log });
-      const ctx = makeContext();
-      mw.before('mod', {}, ctx);
-      expect(ctx.data['_apcore.mw.logging.start_time']).toBeUndefined();
-    });
-
-    it('uses redacted inputs when available', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logInputs: true });
-      const ctx = makeContext();
-      ctx.redactedInputs = { key: '***REDACTED***' };
-      mw.before('mod', { key: 'secret' }, ctx);
-      const extra = logger.infoCalls[0][1] as Record<string, unknown>;
-      expect(extra['inputs']).toEqual({ key: '***REDACTED***' });
+    expect(lines).toHaveLength(1);
+    const parsed = JSON.parse(lines[0]!);
+    expect(parsed.level).toBe("info");
+    expect(parsed.message).toBe("Module call completed");
+    expect(parsed.extra).toMatchObject({
+      module_id: "demo.add",
+      duration_ms: 4,
+      trace_id: "trace-1",
+      attempt_id: "att-1",
+      inputs: { a: 1 },
+      output: { sum: 2 },
     });
   });
 
-  describe('after', () => {
-    it('logs module end with duration when logOutputs is true', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logInputs: false, logOutputs: true });
-      const ctx = makeContext('my.module');
-      mw.before('my.module', {}, ctx);
-      const result = mw.after('my.module', {}, { result: 'ok' }, ctx);
-      expect(result).toBeNull();
-      expect(logger.infoCalls).toHaveLength(1);
-      expect(logger.infoCalls[0][0]).toContain('END my.module');
-      expect(logger.infoCalls[0][0]).toMatch(/\d+\.\d+ms/);
+  it("logs failed calls at error level with error_code and error_message", () => {
+    const { observer, lines } = makeHarness();
+    observer.observe({
+      attemptId: "att-2",
+      traceId: "trace-2",
+      moduleId: "demo.fail",
+      moduleOutcome: "error",
+      errorCode: "MODULE_EXECUTE_ERROR",
+      errorMessage: "kaboom",
+      durationMs: 7,
+      redactedInputs: { a: 1 },
+      redactedOutput: null,
     });
-
-    it('does not log when logOutputs is false', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logOutputs: false });
-      const ctx = makeContext();
-      mw.after('mod', {}, { result: 'ok' }, ctx);
-      expect(logger.infoCalls).toHaveLength(0);
-    });
-
-    it('handles missing start time gracefully', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logOutputs: true });
-      const ctx = makeContext();
-      mw.after('mod', {}, { result: 'ok' }, ctx);
-      expect(logger.infoCalls).toHaveLength(1);
+    expect(lines).toHaveLength(1);
+    const parsed = JSON.parse(lines[0]!);
+    expect(parsed.level).toBe("error");
+    expect(parsed.message).toBe("Module call failed");
+    expect(parsed.extra).toMatchObject({
+      module_id: "demo.fail",
+      error_code: "MODULE_EXECUTE_ERROR",
+      error_message: "kaboom",
     });
   });
 
-  describe('onError', () => {
-    it('logs error with redacted inputs when logErrors is true', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logErrors: true });
-      const ctx = makeContext('my.module');
-      ctx.redactedInputs = { safe: 'data' };
-      const error = new Error('something broke');
-      const result = mw.onError('my.module', { secret: 'val' }, error, ctx);
-      expect(result).toBeNull();
-      expect(logger.errorCalls).toHaveLength(1);
-      expect(logger.errorCalls[0][0]).toContain('ERROR my.module');
-      const extra = logger.errorCalls[0][1] as Record<string, unknown>;
-      expect(extra['inputs']).toEqual({ safe: 'data' });
+  it("honours logInputs=false and logOutputs=false", () => {
+    const { observer, lines } = makeHarness({ logInputs: false, logOutputs: false });
+    observer.observe({
+      moduleId: "demo.quiet",
+      moduleOutcome: "ok",
+      errorCode: null,
+      durationMs: 1,
+      redactedInputs: { a: 1 },
+      redactedOutput: { b: 2 },
     });
-
-    it('does not log when logErrors is false', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logErrors: false });
-      const ctx = makeContext();
-      mw.onError('mod', {}, new Error('fail'), ctx);
-      expect(logger.errorCalls).toHaveLength(0);
-    });
-
-    it('omits inputs rather than logging the raw ones when redactedInputs is null', () => {
-      // PROTOCOL_SPEC 10.6.1 requirement 5 (D-131): never the raw inputs.
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log, logErrors: true });
-      const ctx = makeContext();
-      mw.onError('mod', { raw: 'data' }, new Error('fail'), ctx);
-      const extra = logger.errorCalls[0][1] as Record<string, unknown>;
-      expect('inputs' in extra).toBe(false);
-    });
+    const parsed = JSON.parse(lines[0]!);
+    expect(parsed.extra.inputs).toBeUndefined();
+    expect(parsed.extra.output).toBeUndefined();
   });
 
-  describe('priority', () => {
-    it('has priority 700 (logging range)', () => {
-      const mw = new LoggingMiddleware();
-      expect(mw.priority).toBe(700);
-    });
-  });
-
-  describe('defaults', () => {
-    it('uses default logger when none provided', () => {
-      const mw = new LoggingMiddleware();
-      const ctx = makeContext();
-      // Should not throw
-      expect(() => mw.before('mod', {}, ctx)).not.toThrow();
-    });
-
-    it('enables all logging by default', () => {
-      const logger = makeLogger();
-      const mw = new LoggingMiddleware({ log: logger.log });
-      const ctx = makeContext();
-      mw.before('mod', {}, ctx);
-      mw.after('mod', {}, { r: 1 }, ctx);
-      mw.onError('mod', {}, new Error('e'), ctx);
-      expect(logger.infoCalls).toHaveLength(2);
-      expect(logger.errorCalls).toHaveLength(1);
-    });
+  it("ignores malformed or empty outcome snapshots", () => {
+    const { observer, lines } = makeHarness();
+    observer.observe(null);
+    observer.observe({});
+    expect(lines).toHaveLength(0);
   });
 });

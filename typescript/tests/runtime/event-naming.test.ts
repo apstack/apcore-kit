@@ -2,8 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { Context, Identity, Registry } from "apcore-js";
-import { MetricsCollector, PlatformNotifyMiddleware } from "apcore-kit/ops";
+import { Context, Identity, Registry, ThresholdAlertObserver, type AlertEvent } from "apcore-js";
 import { EventEmitter, attachEventEmitter, type ApCoreEvent } from "apcore-kit/runtime";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -126,9 +125,34 @@ describe("event_naming.json registry cases", () => {
         eventPattern: testCase.subscription_pattern ?? "*",
         onEvent: (event) => { events.push(event); },
       });
-      const metrics = new MetricsCollector([6]);
-      const alerts = new PlatformNotifyMiddleware(emitter, metrics);
-      const context = Context.create();
+      const alerts = new ThresholdAlertObserver({
+        threshold: {
+          errorRateThreshold: 0.1,
+          clearThreshold: 0.05,
+          latencyMsThreshold: 5000.0,
+          minSamples: 100,
+        },
+        windowSize: 100,
+        onAlert: (ev: AlertEvent) => {
+          const eventType =
+            ev.state === "recovered"
+              ? "apcore.health.recovered"
+              : ev.metric === "latency_ms"
+                ? "apcore.health.latency_threshold_exceeded"
+                : "apcore.health.error_threshold_exceeded";
+          emitter.emit({
+            eventType,
+            moduleId: ev.moduleId,
+            timestamp: new Date().toISOString(),
+            severity: ev.state === "recovered" ? "info" : "warn",
+            data: {
+              module_id: ev.moduleId,
+              threshold: ev.threshold,
+              ...(ev.metric === "error_rate" ? { error_rate: ev.value } : { p99_latency_ms: ev.value }),
+            },
+          });
+        },
+      });
       try {
         for (const trigger of testCase.trigger_sequence ?? [testCase.trigger]) {
           const moduleId: string = trigger.target_id;
@@ -136,18 +160,19 @@ describe("event_naming.json registry cases", () => {
             case "platform_notify.error_threshold_crossed": {
               const errors = Math.round((trigger.error_rate ?? 0.15) * 100);
               for (let index = 0; index < 100; index += 1) {
-                metrics.recordCall(moduleId, index < errors ? { status: "error", errorCode: "TEST" } : {});
+                alerts.recordOutcome(moduleId, { isError: index < errors, durationMs: 10 });
               }
-              alerts.onError(moduleId, {}, new Error("probe"), context);
               break;
             }
             case "platform_notify.latency_threshold_crossed":
-              metrics.observeDuration(moduleId, (trigger.p99_latency_ms ?? 6000) / 1000);
-              alerts.after(moduleId, {}, {}, context);
+              for (let index = 0; index < 100; index += 1) {
+                alerts.recordOutcome(moduleId, { isError: false, durationMs: trigger.p99_latency_ms ?? 6000 });
+              }
               break;
             case "platform_notify.recovered":
-              for (let index = 0; index < 500; index += 1) metrics.recordCall(moduleId);
-              alerts.after(moduleId, {}, {}, context);
+              for (let index = 0; index < 100; index += 1) {
+                alerts.recordOutcome(moduleId, { isError: false, durationMs: 10 });
+              }
               break;
             default:
               throw new Error(`Unexpected health trigger ${trigger.action}`);

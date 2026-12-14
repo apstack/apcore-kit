@@ -22,17 +22,12 @@ import { ACL, ACLAuthorizer } from '../../src/config/acl.js';
 import type { ACLRule } from '../../src/config/acl.js';
 import type { AuditEntry } from '../../src/config/acl-audit.js';
 import { ArgumentsHandler, buildGovernanceProjection } from '../../src/config/acl-handlers.js';
-import { createApprovalResult } from 'apcore-js';
+import { createApprovalResult, redactSensitive } from 'apcore-js';
 import type { ApprovalRequest, ApprovalResult } from 'apcore-js';
-import {
-  BuiltinACLCheck,
-  BuiltinApprovalGate,
-  BuiltinModuleLookup,
-} from 'apcore-js';
 import { Context } from 'apcore-js';
 import { ApprovalDeniedError } from 'apcore-js';
 import { ACLRuleError } from 'apcore-kit/config';
-import { AllowAllAuthorizer, Executor, NoopAuditSink } from 'apcore-js';
+import { AllowAllAuthorizer, Executor, InMemoryAuditSink } from 'apcore-js';
 import { createAnnotations } from 'apcore-js';
 import type { ModuleAnnotations } from 'apcore-js';
 import type { PipelineContext } from 'apcore-js';
@@ -321,51 +316,38 @@ describe('§6.1.8 the governance projection', () => {
     expect(projection.keys).toEqual(['force']);
   });
 
-  it('is populated at Step 3, BEFORE Step 4 reads it', async () => {
-    // §6.1.8 rule 1 makes the ordering normative rather than an implementation
-    // detail that happens to hold.
+  it('is evaluated before execution dispatch in the governed pipeline', async () => {
     const registry = new Registry();
     registry.register('cli.git_push', makeModule());
-    const ctx: PipelineContext = {
-      moduleId: 'cli.git_push',
-      inputs: { force: true },
-      context: callerContext(),
-      module: null,
-    };
-    expect(ctx.governanceProjection).toBeUndefined();
-
-    await new BuiltinModuleLookup(registry).execute(ctx);
-    expect(ctx.governanceProjection?.keys).toEqual(['force']);
-
-    // …and the ACL check declares that dependency rather than trusting order.
-    expect(new BuiltinModuleLookup(registry).provides).toContain('governanceProjection');
-    expect(new BuiltinACLCheck(null).requires).toContain('governanceProjection');
+    const acl = new ACL(
+      [
+        rule({
+          callers: ['agent.*'],
+          targets: ['cli.git_push'],
+          effect: 'deny',
+          conditions: { arguments: { has_key: ['force'] } },
+        }),
+        rule({ callers: ['agent.*'], targets: ['cli.git_push'], effect: 'allow' }),
+      ],
+      'deny',
+    );
+    const executor = new Executor({
+      registry,
+      authorizer: new ACLAuthorizer(acl),
+      auditSink: new InMemoryAuditSink(),
+    });
+    await expect(executor.call('cli.git_push', { force: true }, callerContext())).rejects.toMatchObject({
+      code: 'ACL_DENIED',
+    });
+    await expect(executor.call('cli.git_push', {}, callerContext())).resolves.toEqual({ status: 'executed' });
   });
 
-  it('is NOT context.redactedInputs — that field is the logging copy', async () => {
-    const registry = new Registry();
-    // No inputSchema, so redaction has no `x-sensitive` markers to work from;
-    // `redactedInputs` carries the values the key rules leave alone, and is
-    // redacted for logging, not shaped for a decision. Reusing it as the
-    // governance input would put values into the decision path.
-    vi.spyOn(registry, 'isEnabled').mockReturnValue(true);
-    vi.spyOn(registry, 'get').mockReturnValue({
-      outputSchema: PermissiveOutput,
-      annotations: createAnnotations(),
-      description: 'schema-less',
-      execute: () => ({}),
-    });
-    const ctx: PipelineContext = {
-      moduleId: 'cli.git_push',
-      inputs: { token: 'sk-live-do-not-leak-me' },
-      context: callerContext(),
-      module: null,
-    };
-    await new BuiltinModuleLookup(registry).execute(ctx);
-    // PROTOCOL_SPEC 10.6.1 requirement 3: no schema still means the default
-    // rules, never no redaction.
-    expect(ctx.context.redactedInputs).toEqual({ token: '***REDACTED***' });
-    expect(ctx.governanceProjection).toEqual({ keys: ['token'], types: { token: 'string' } });
+  it('is NOT context.redactedInputs — that field is the logging copy', () => {
+    const raw = { token: 'sk-live-do-not-leak-me' };
+    const redacted = redactSensitive(raw, {});
+    const projection = buildGovernanceProjection(raw);
+    expect(redacted).toEqual({ token: '***REDACTED***' });
+    expect(projection).toEqual({ keys: ['token'], types: { token: 'string' } });
   });
 });
 
@@ -588,8 +570,8 @@ describe('§7.4 the approval gate consults the ACL decision', () => {
     return new Executor({
       registry,
       authorizer: acl ? new ACLAuthorizer(acl) : new AllowAllAuthorizer(),
-      auditSink: new NoopAuditSink(),
-      governedApprovalHandler: handler ?? undefined,
+      auditSink: new InMemoryAuditSink(),
+      approvalHandler: handler ?? undefined,
       policy,
     });
   }
@@ -659,8 +641,8 @@ describe('§7.4 the approval gate consults the ACL decision', () => {
         [rule({ callers: ['agent.*'], targets: ['cli.git_push'], effect: 'allow' })],
         'deny',
       )),
-      auditSink: new NoopAuditSink(),
-      governedApprovalHandler: handler,
+      auditSink: new InMemoryAuditSink(),
+      approvalHandler: handler,
     });
     await executor.call('cli.git_push', {}, callerContext());
     // The ACL required nothing; the annotation still gates.
@@ -859,8 +841,8 @@ describe('§6.1.1 rule 5: an unevaluable allow rule leaves its approval requirem
     const executor = new Executor({
       registry,
       authorizer: new ACLAuthorizer(new ACL(gateThenBroadAllow({ arguments: { has_keys: ['force'] } }), 'deny')),
-      auditSink: new NoopAuditSink(),
-      governedApprovalHandler: handler,
+      auditSink: new InMemoryAuditSink(),
+      approvalHandler: handler,
     });
 
     await executor.call('cli.git_push', { remote: 'origin', force: true }, callerContext());
@@ -873,32 +855,41 @@ describe('§6.1.1 rule 5: an unevaluable allow rule leaves its approval requirem
 });
 
 describe('§6.9 row 4: a policy may ADD a requirement and MUST NOT remove the ACL one', () => {
-  function buildGate(policy: ExecutionPolicy | null, handler: RecordingHandler) {
-    return new BuiltinApprovalGate(handler as never, policy, null);
-  }
-
-  function gateCtx(
+  async function runGate(
     aclApprovalRequired: boolean,
+    policy: ExecutionPolicy | null,
+    handler: RecordingHandler,
     annotations: ModuleAnnotations = createAnnotations(),
-  ): PipelineContext {
-    return {
-      moduleId: 'orders.ship',
-      inputs: {},
-      context: callerContext(),
-      module: makeModule(annotations),
-      aclApprovalRequired,
-    };
+  ) {
+    const registry = new Registry();
+    await registry.register('orders.ship', makeModule(annotations));
+    const acl = new ACL(
+      [
+        rule({
+          callers: ['agent.*'],
+          targets: ['orders.ship'],
+          effect: 'allow',
+          ...(aclApprovalRequired ? { approval: 'required' as const } : {}),
+        }),
+      ],
+      'deny',
+    );
+    const executor = new Executor({
+      registry,
+      authorizer: new ACLAuthorizer(acl),
+      auditSink: new InMemoryAuditSink(),
+      approvalHandler: handler,
+      policy,
+    });
+    await executor.call('orders.ship', {}, callerContext());
   }
 
   it('SECURITY: requires_approval: false cannot strip a requirement the ACL set', async () => {
-    // The ACL is CALLER-scoped and an ExecutionPolicy is MODULE-scoped.
-    // Letting a policy written for `orders.*` cancel a requirement an ACL
-    // author attached to one untrusted caller is a privilege escalation.
     const handler = new RecordingHandler('approved');
     const policy = new ExecutionPolicy([
       new PolicyRule('orders.*', { requiresApproval: false, reason: 'bulk exemption' }),
     ]);
-    await buildGate(policy, handler).execute(gateCtx(true));
+    await runGate(true, policy, handler);
     expect(handler.requests).toHaveLength(1);
   });
 
@@ -907,28 +898,23 @@ describe('§6.9 row 4: a policy may ADD a requirement and MUST NOT remove the AC
     const policy = new ExecutionPolicy([
       new PolicyRule('orders.*', { requiresApproval: true, reason: 'ops sign-off' }),
     ]);
-    await buildGate(policy, handler).execute(gateCtx(false));
+    await runGate(false, policy, handler);
     expect(handler.requests).toHaveLength(1);
   });
 
-  it('a policy exemption still clears the module ANNOTATION when the ACL asked nothing', async () => {
-    // Row 4's second sentence: `requires_approval: false` overrides the
-    // module's annotation, never the ACL's decision. Without this the guard
-    // above would have been implemented as "ignore the policy", which is a
-    // different and wrong behaviour.
+  it('a policy exemption clears ExecutionPolicy.resolve while governed assembly keeps declared approval monotonic', async () => {
     const handler = new RecordingHandler('approved');
     const policy = new ExecutionPolicy([
       new PolicyRule('orders.*', { requiresApproval: false, reason: 'bulk exemption' }),
     ]);
-    await buildGate(policy, handler).execute(
-      gateCtx(false, createAnnotations({ requiresApproval: true })),
-    );
-    expect(handler.requests).toHaveLength(0);
+    expect(policy.resolve('orders.ship', createAnnotations({ requiresApproval: true })).needsApproval).toBe(false);
+    await runGate(false, policy, handler, createAnnotations({ requiresApproval: true }));
+    expect(handler.requests).toHaveLength(1);
   });
 
   it('no gate at all when neither source asks', async () => {
     const handler = new RecordingHandler('approved');
-    await buildGate(null, handler).execute(gateCtx(false));
+    await runGate(false, null, handler);
     expect(handler.requests).toHaveLength(0);
   });
 });
@@ -956,7 +942,7 @@ describe('§7.9.5 preflight reports the union, not the policy-effective value', 
         ],
         'deny',
       )),
-      auditSink: new NoopAuditSink(),
+      auditSink: new InMemoryAuditSink(),
       policy,
     });
   }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Context, createIdentity } from 'apcore-js';
-import { ContextLogger, ObsLoggingMiddleware } from 'apcore-kit/ops';
+import { ContextLogger, LoggingObserver } from 'apcore-kit/ops';
 
 function createBufferOutput() {
   const lines: string[] = [];
@@ -147,36 +147,45 @@ describe('ContextLogger', () => {
   });
 });
 
-describe('ObsLoggingMiddleware', () => {
-  it('logs before and after', () => {
+describe('LoggingObserver', () => {
+  it('logs completed outcome with duration', () => {
     const { output, lines } = createBufferOutput();
     const logger = new ContextLogger({ output });
-    const mw = new ObsLoggingMiddleware({ logger });
-    const ctx = Context.create();
+    const obs = new LoggingObserver({ logger });
 
-    mw.before('mod.a', { name: 'Alice' }, ctx);
-    mw.after('mod.a', { name: 'Alice' }, { result: 'ok' }, ctx);
+    obs.observe({
+      moduleId: 'mod.a',
+      moduleOutcome: 'ok',
+      errorCode: null,
+      durationMs: 12,
+      redactedInputs: { name: 'Alice' },
+      redactedOutput: { result: 'ok' },
+    });
 
-    expect(lines).toHaveLength(2);
-    const before = JSON.parse(lines[0]);
-    const after = JSON.parse(lines[1]);
-    expect(before.message).toBe('Module call started');
+    expect(lines).toHaveLength(1);
+    const after = JSON.parse(lines[0]);
     expect(after.message).toBe('Module call completed');
-    expect(after.extra.duration_ms).toBeDefined();
+    expect(after.extra.duration_ms).toBe(12);
   });
 
-  it('logs onError', () => {
+  it('logs failed outcome', () => {
     const { output, lines } = createBufferOutput();
     const logger = new ContextLogger({ output });
-    const mw = new ObsLoggingMiddleware({ logger });
-    const ctx = Context.create();
+    const obs = new LoggingObserver({ logger });
 
-    mw.before('mod.a', {}, ctx);
-    mw.onError('mod.a', {}, new Error('boom'), ctx);
+    obs.observe({
+      moduleId: 'mod.a',
+      moduleOutcome: 'error',
+      errorCode: 'MODULE_EXECUTE_ERROR',
+      errorMessage: 'boom',
+      durationMs: 3,
+      redactedInputs: {},
+      redactedOutput: null,
+    });
 
-    expect(lines).toHaveLength(2);
-    const errorLog = JSON.parse(lines[1]);
+    expect(lines).toHaveLength(1);
+    const errorLog = JSON.parse(lines[0]);
     expect(errorLog.message).toBe('Module call failed');
-    expect(errorLog.extra.error_type).toBe('Error');
+    expect(errorLog.extra.error_code).toBe('MODULE_EXECUTE_ERROR');
   });
 });

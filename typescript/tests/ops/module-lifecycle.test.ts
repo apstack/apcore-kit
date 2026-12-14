@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AllowAllAuthorizer,
   InMemoryAuditSink,
-  InMemoryGovernedApprovalHandler,
+  InMemoryApprovalHandler,
   ModuleLoadError,
   STREAMING_MARKER,
   createAnnotations,
@@ -79,7 +79,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader: () => candidate,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     await app.registry.register(target, counter(events).module);
     const reloading = app.executor.call(reloadControl, { module_id: target, lifecycle: {} });
@@ -117,7 +119,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader: () => { throw new Error("candidate unavailable"); },
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     await app.registry.register(target, current);
     const handle = app.registry.currentGenerationHandle(target);
@@ -141,7 +145,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader: () => counter([]).module,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     app.eventEmitter!.subscribe({
       eventPattern: "apcore.module.reloaded",
@@ -199,7 +205,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader: (moduleId) => moduleId === firstId ? replacement : rejected,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     await app.registry.register(firstId, first);
     await app.registry.register(secondId, second);
@@ -240,7 +248,9 @@ describe("Kit reload lifecycle", () => {
       }),
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     app.eventEmitter!.subscribe({
       eventPattern: "apcore.registry.module_*failed",
@@ -278,7 +288,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader: () => replacement.module,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     await app.registry.register(target, original.module);
     app.eventEmitter!.subscribe({
@@ -343,7 +355,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader: () => replacement.module,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     await app.registry.register(target, original);
     const consuming = (async () => {
@@ -372,7 +386,9 @@ describe("Kit reload lifecycle", () => {
       candidateLoader,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
-      approvalHandler: new InMemoryGovernedApprovalHandler("rejected"),
+      approvalHandler: new InMemoryApprovalHandler("rejected"),
+      registerSysModules: true,
+      enableEvents: true,
     });
     const observed: ApCoreEvent[] = [];
     app.eventEmitter!.subscribe({

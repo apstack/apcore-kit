@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createIdentity, Executor, NoopAuditSink, readArtifact, Registry } from "apcore-js";
+import { createIdentity, Executor, InMemoryAuditSink, readArtifact, Registry } from "apcore-js";
 import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { expect, it } from "vitest";
 import { MCPArtifactStore, asyncServe } from "../../../src/mcp/index.js";
@@ -76,20 +76,20 @@ it.each(["legacy", "canonical", "size-mismatch", "media-mismatch", "over-limit",
         required: ["artifact"],
         ...(scenario === "ambiguous" ? { allOf: [{}] } : {}),
       },
-      execute: () => finalOutput,
+      execute: async () => {
+        if (scenario === "stale") {
+          await registry.unregister(moduleId);
+          await registry.register(moduleId, module);
+        }
+        return finalOutput;
+      },
     };
     await registry.register(moduleId, module);
     const acl = new ACL([{
       callers: ["@external"], targets: [moduleId], effect: "allow", description: "",
       conditions: { roles: ["renderer"] },
     }], "deny");
-    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new NoopAuditSink() });
-    if (scenario === "stale") {
-      executor.useAfter(async () => {
-        await registry.unregister(moduleId);
-        await registry.register(moduleId, module);
-      });
-    }
+    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new InMemoryAuditSink() });
     const app = await asyncServe(executor as never, {
       async: false,
       artifactStore: store,

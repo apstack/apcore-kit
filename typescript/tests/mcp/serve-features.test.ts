@@ -1,4 +1,4 @@
-import { DenyAllAuthorizer, Executor as CoreExecutor, Registry as CoreRegistry } from "apcore-js";
+import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for serve() Features 1, 2, and 4:
  *   F1: tags/prefix filtering passed to buildTools
@@ -458,7 +458,11 @@ describe("serve() output restoration", () => {
 
   it.each(["streamable-http", "sse"] as const)("does not redirect explicit %s bootstrap/output", async (transport) => {
     const stdout = process.stdout.write;
-    const executor = new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer() });
+    const executor = new CoreExecutor({
+      registry: new CoreRegistry(),
+      authorizer: new DenyAllAuthorizer(),
+      auditSink: new InMemoryAuditSink(),
+    });
     await serve(executor, {
       transport, async: false, authenticator: { authenticate: async () => null },
       onStartup: () => { expect(process.stdout.write).toBe(stdout); },

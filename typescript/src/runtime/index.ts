@@ -28,16 +28,10 @@ export type {
 } from "./events.js";
 
 export {
-  CTX_CIRCUIT_STATE,
-  CircuitBreakerMiddleware,
   CircuitBreakerState,
-  LoggingMiddleware,
-  RetryMiddleware,
-  builtinMiddlewareFactories,
 } from "./middleware.js";
 export type {
   CircuitBreakerOptions,
-  LoggingMiddlewareOptions,
   RetryConfig,
 } from "./middleware.js";
 
@@ -56,3 +50,13 @@ export type {
 } from "./reloader.js";
 
 export { CircuitBreakerOpenError, TaskLimitExceededError, TaskStoreError } from "./errors.js";
+
+export {
+  CircuitBreakerGuard,
+  OuterRetryDriver,
+  shouldRetryOutcome,
+} from "./resilience.js";
+export type {
+  CircuitBreakerGuardOptions,
+  OuterRetryConfig,
+} from "./resilience.js";

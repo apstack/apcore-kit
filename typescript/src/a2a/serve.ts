@@ -1,5 +1,5 @@
 import http from "node:http";
-import { AllowAllAuthorizer, Executor, NoopAuditSink, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
+import { BoundEntry, Executor, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
 import type { Express } from "express";
 import { Config } from "../config/index.js";
 import { A2AServerFactory } from "./server/factory.js";
@@ -137,8 +137,10 @@ async function ensureExecutor(
   }
   const executor = new Executor({
     registry: resolved.registry as unknown as CoreRegistry,
-    authorizer: governance?.authorizer ?? (local ? new AllowAllAuthorizer() : null),
-    auditSink: governance?.auditSink ?? (local ? new NoopAuditSink() : null),
+    authorizer: governance?.authorizer ?? null,
+    auditSink: governance?.auditSink ?? null,
+    localZeroConfig: local && !governance?.authorizer,
+    auditDisabled: local && !governance?.auditSink,
   });
   return { registry: resolved.registry, executor: executor as unknown as ExecutorLike };
 }
@@ -156,13 +158,31 @@ async function buildApp(
   local: boolean,
   network: boolean,
 ): Promise<Express> {
+  let effectiveInput = registryOrExecutor;
+  if (registryOrExecutor instanceof BoundEntry) {
+    if (registryOrExecutor.isClosed) {
+      throw new TypeError(`BoundEntry '${registryOrExecutor.scope.entryId}' is closed`);
+    }
+    if (!registryOrExecutor.scope.remote) {
+      throw new TypeError("A2A serving does not permit a local BoundEntry");
+    }
+    effectiveInput = registryOrExecutor.executor;
+  }
   const { registry, executor } = await ensureExecutor(
-    resolveRegistryAndExecutor(registryOrExecutor),
+    resolveRegistryAndExecutor(effectiveInput),
     opts.governance,
     local,
   );
+  if (executor instanceof Executor && !executor.remoteGovernanceReady) {
+    throw new TypeError(
+      "A2A serving requires a remote-governance-ready Executor or BoundEntry (non-permissive Authorizer and real AuditSink with audit enabled)",
+    );
+  }
   if (network && (!opts.auth || !(executor instanceof Executor) || !executor.remoteGovernanceReady)) {
-    throw new TypeError("Remote A2A requires authenticated requests and a Core executor with a non-permissive authorizer");
+    const isPublicBound = registryOrExecutor instanceof BoundEntry && registryOrExecutor.scope.mode === "public";
+    if (!isPublicBound) {
+      throw new TypeError("Remote A2A requires authenticated requests and a Core executor with a non-permissive authorizer");
+    }
   }
 
   // Validate registry has at least one module

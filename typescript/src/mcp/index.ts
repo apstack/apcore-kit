@@ -9,8 +9,8 @@
 
 import { createNodeHandler, type Tool as UITool } from "mcp-embedded-ui";
 import {
-  AllowAllAuthorizer, APCore as CoreClient, Executor as CoreExecutor, NoopAuditSink,
-  type AuditSink, type Authorizer, type GovernedApprovalHandler, type Registry as CoreRegistry,
+  APCore as CoreClient, BoundEntry, Executor as CoreExecutor, ModuleError,
+  type ApprovalHandler, type AuditSink, type Authorizer, type Registry as CoreRegistry,
 } from "apcore-js";
 import type { MCPArtifactStore } from "./artifacts.js";
 import type { MultiRoundOptions } from "./server/multi-round.js";
@@ -23,7 +23,6 @@ import { RegistryListener } from "./server/listener.js";
 import { TransportManager } from "./server/transport.js";
 import { withStdioOutput, type StdioOutputLease } from "./server/stdio-output.js";
 import { loadMcpConfig } from "./config.js";
-import { compilePipelineConfig } from "../config/index.js";
 import { registerMcpFormatter } from "./adapters/mcp-error-formatter.js";
 import type { MetricsExporter } from "./server/transport.js";
 import { installObservability, type ObservabilityFlag } from "./server/observability.js";
@@ -157,7 +156,7 @@ function configuredScopedApproval(
         executor.registry !== backend.registry) {
       throw new Error("Phase B requires a Registry or a governed Core executor");
     }
-    executor.bindGovernedApprovalHandler(handler);
+    executor.bindApprovalHandler(handler);
   }
   return { handler, bridge: new ApprovalBridge(handler, approvalHandler) };
 }
@@ -181,15 +180,26 @@ function requireNetworkAuthentication(
 }
 
 function requireNetworkExecutor(executor: Executor): void {
-  const core: unknown = executor instanceof CoreClient ? executor.executor : executor;
+  const core: unknown =
+    executor instanceof BoundEntry
+      ? executor.executor
+      : executor instanceof CoreClient
+        ? executor.executor
+        : executor;
+  if (executor instanceof BoundEntry && !executor.scope.remote) {
+    throw new Error("Governed network serving does not permit a local BoundEntry");
+  }
   if (!(core instanceof CoreExecutor) || !core.remoteGovernanceReady) {
-    throw new Error("Governed network serving requires an executor with a non-permissive Authorizer");
+    throw new Error(
+      "Governed network serving requires a remote-governance-ready Executor or BoundEntry " +
+      "(non-permissive Authorizer and real AuditSink with audit enabled)",
+    );
   }
 }
 
 interface RegistryGovernance {
   authorizer: Authorizer;
-  auditSink: AuditSink;
+  auditSink?: AuditSink | null;
 }
 
 /**
@@ -219,7 +229,7 @@ export async function resolveExecutor(
     const { ACLAuthorizer } = await import("../config/acl.js");
     governance = {
       authorizer: new ACLAuthorizer(options.acl as never),
-      auditSink: new NoopAuditSink(),
+      auditSink: null,
     };
   }
   let executor: Executor | undefined;
@@ -233,26 +243,26 @@ export async function resolveExecutor(
     const registry = registryOrExecutor as unknown as CoreRegistry;
     executor = new CoreExecutor({
       registry,
-      authorizer: governance?.authorizer ?? (options?.local ? new AllowAllAuthorizer() : null),
-      auditSink: governance?.auditSink ?? (options?.local ? new NoopAuditSink() : null),
-      governedApprovalHandler: options?.approvalHandler as GovernedApprovalHandler | undefined,
+      authorizer: governance?.authorizer ?? null,
+      auditSink: governance?.auditSink ?? null,
+      localZeroConfig: Boolean(options?.local) && !governance?.authorizer,
+      auditDisabled: (governance?.auditSink ?? null) === null,
+      approvalHandler: options?.approvalHandler as ApprovalHandler | undefined,
     }) as unknown as Executor;
   }
 
-  // Apply middleware via executor.use() per instance. Mirrors the Python
-  // bridge's resolve_executor contract.
-  const middleware = options?.middleware ?? [];
-  if (middleware.length > 0) {
+  const observers = options?.middleware ?? [];
+  if (observers.length > 0) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const useFn = (executor as any).use;
-    if (typeof useFn !== "function") {
-      throw new Error(
-        "Executor does not support .use() — 'middleware' option requires apcore-js>=0.18",
-      );
-    }
-    for (const mw of middleware) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (executor as any).use(mw);
+    const addObsFn = (executor as any).addOutcomeObserver;
+    for (const obs of observers) {
+      if (obs && typeof (obs as { observe?: unknown }).observe === "function" && typeof addObsFn === "function") {
+        addObsFn.call(executor, obs);
+      } else {
+        throw new Error(
+          "Legacy Middleware is retired in APCore 0.35; supply Step 11 OutcomeObserver instances instead",
+        );
+      }
     }
   }
 
@@ -485,7 +495,7 @@ async function loadConfigBusOverrides(
   callerMiddleware: unknown[] | undefined,
   callerAcl: unknown | undefined,
   usePrebuiltAuthorizer: boolean,
-  backend: RegistryOrExecutor | undefined,
+  _backend: RegistryOrExecutor | undefined,
 ): Promise<{
   combinedMiddleware: unknown[];
   effectiveAcl: unknown | null;
@@ -499,28 +509,11 @@ async function loadConfigBusOverrides(
   const config = loadMcpConfig();
   const pipeline = config.get<Record<string, unknown>>("mcp.pipeline");
   if (pipeline != null) {
-    // Validate and compile through the shared Kit config seam under mandatory
-    // Governed Assembly Mode: invalid YAML, unknown strategies, and PEP-weakening
-    // step edits fail fast even when a prebuilt Executor is supplied.
-    compilePipelineConfig(pipeline, {
-      governed: true,
-      strategyDeps: { config },
-    });
-    if (backend && ("call" in backend || "callAsync" in backend)) {
-      console.warn(
-        "mcp.pipeline was validated. The supplied executor owns its configuration.",
-        { code: "MCP_PIPELINE_PREBUILT_EXECUTOR", configPath: "mcp.pipeline" },
-      );
-    } else {
-      const changesLayout = Object.entries(pipeline).some(([key, value]) => {
-        if (key === "strategy") return value !== "standard";
-        if (key === "configure") return value != null && Object.keys(value).length > 0;
-        return Array.isArray(value) && value.length > 0;
-      });
-      if (changesLayout) {
-        throw new Error("Registry governance uses the fixed governed pipeline");
-      }
-    }
+    throw new ModuleError(
+      "CONFIG_INVALID",
+      "Retired configuration key 'mcp.pipeline' is not supported in APCore Kit 0.3. " +
+        "Core uses the fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver.",
+    );
   }
   // Load declarative middleware from Config Bus (`mcp.middleware`).
   const mwCfg = config.get("mcp.middleware");

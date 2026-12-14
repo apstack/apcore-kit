@@ -111,7 +111,7 @@ async function preview(options: {
     rules: [{ callers: ["*"], targets: [MODULE_ID], effect: options.effect }] as never,
     defaultEffect: options.effect === "deny" ? "allow" : "deny",
   });
-  const executor = new apcore.Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new apcore.NoopAuditSink() });
+  const executor = new apcore.Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new apcore.InMemoryAuditSink() });
   const context = apcore.Context.create(
     apcore.createIdentity("mcp.caller", "module"),
   );

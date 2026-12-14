@@ -1,4 +1,4 @@
-import { ACL as KitACL } from "../../src/config/index.js";
+import { ACL as KitACL, ACLAuthorizer } from "../../src/config/index.js";
 /**
  * FR-ACL-004 / PROTOCOL_SPEC §6.2.1 tier 2: rules that load cleanly and can
  * protect nothing.
@@ -73,7 +73,11 @@ describe("asyncServe() wires ACL.validateRules() into a startup warning", () => 
     });
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const app = await asyncServe(registry as never, { acl, authenticator: { authenticate: async () => null } });
+    const app = await asyncServe(registry as never, {
+      acl,
+      governance: { authorizer: new ACLAuthorizer(acl), auditSink: new apcore.InMemoryAuditSink() },
+      authenticator: { authenticate: async () => null },
+    });
     try {
       const calls = warnSpy.mock.calls.map((args) => String(args[0]));
       const tier2 = calls.find((c) => c.includes("mcp.acl.rules[0]"));
@@ -94,7 +98,11 @@ describe("asyncServe() wires ACL.validateRules() into a startup warning", () => 
     });
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const app = await asyncServe(registry as never, { acl, authenticator: { authenticate: async () => null } });
+    const app = await asyncServe(registry as never, {
+      acl,
+      governance: { authorizer: new ACLAuthorizer(acl), auditSink: new apcore.InMemoryAuditSink() },
+      authenticator: { authenticate: async () => null },
+    });
     try {
       const calls = warnSpy.mock.calls.map((args) => String(args[0]));
       expect(calls.some((c) => c.includes("mcp.acl.rules"))).toBe(false);

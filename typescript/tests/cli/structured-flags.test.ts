@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { AllowAllAuthorizer, NoopAuditSink, Executor, Registry } from "apcore-js";
+import { AllowAllAuthorizer, InMemoryAuditSink, Executor, Registry } from "apcore-js";
 import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
 import { registerExecCommand } from "../../src/cli/discovery.js";
@@ -36,7 +36,7 @@ async function invoke(args: string[], inputSchema = fixture.schema, generic = fa
   } as never);
   const descriptor = registry.getDefinition(moduleId);
   if (!descriptor) throw new Error("The structured test module is not registered");
-  const executor = Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+  const executor = Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
   const validate = vi.spyOn(executor, "validate");
   const exit = vi.fn();
   const options = { exit, printResult: false };

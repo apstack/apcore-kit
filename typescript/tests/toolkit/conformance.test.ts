@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   AllowAllAuthorizer,
-  InMemoryGovernedApprovalHandler,
-  NoopAuditSink,
+  InMemoryApprovalHandler,
+  InMemoryAuditSink,
   createAnnotations,
   Executor,
   FunctionModule,
@@ -80,13 +80,13 @@ it('enforces a Toolkit-registered approval annotation through the real Executor'
   });
   await assertAnnotationsPreserved(new RegistryWriter(), module, registry);
 
-  const denied = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+  const denied = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
   await expect(denied.call(module.moduleId, {})).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
   expect(handler).not.toHaveBeenCalled();
 
   const approved = new Executor({
-    registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink(),
-    governedApprovalHandler: new InMemoryGovernedApprovalHandler('approved'),
+    registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
+    approvalHandler: new InMemoryApprovalHandler('approved'),
   });
   await expect(approved.call(module.moduleId, {})).resolves.toEqual({ result: 'ok' });
   expect(handler).toHaveBeenCalledTimes(1);

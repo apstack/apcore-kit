@@ -1,4 +1,4 @@
-import { AllowAllAuthorizer, Executor, Identity, Middleware, NoopAuditSink, Registry, STREAMING_MARKER, type Authorizer } from "apcore-js";
+import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, STREAMING_MARKER, type Authorizer } from "apcore-js";
 import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { Type } from "@sinclair/typebox";
 import request from "supertest";
@@ -34,8 +34,13 @@ function downloadModule() {
   };
 }
 
-function createExecutor(registry: Registry, authorizer: Authorizer = new AllowAllAuthorizer()) {
-  return new Executor({ registry, authorizer, auditSink: new NoopAuditSink() });
+function createExecutor(
+  registry: Registry,
+  authorizer: Authorizer = new ACLAuthorizer(
+    new ACL({ rules: [{ callers: ["*"], targets: ["*"], effect: "allow" }], defaultEffect: "deny" }),
+  ),
+) {
+  return new Executor({ registry, authorizer, auditSink: new InMemoryAuditSink() });
 }
 
 async function send(executor: Executor, options: AsyncServeOptions) {
@@ -87,13 +92,12 @@ describe("hosted artifact links", () => {
   it("uses authenticated identity and final validated output, deduplicates and preserves structured data", async () => {
     const registry = new Registry();
     await registry.register(skill, downloadModule());
-    class FinalOutput extends Middleware {
-      override async after(_id: string, _input: unknown, result: Record<string, unknown>, context: { identity: Identity }) {
-        (context.identity.getAttr("claims") as { authorized: boolean }).authorized = false;
-        return { ...result, primary: "final", duplicate: "final" };
-      }
-    }
-    const executor = createExecutor(registry).use(new FinalOutput());
+    const executor = createExecutor(registry);
+    executor.addOutcomeObserver({
+      observe() {
+        // Step 11 OutcomeObserver is read-only and cannot mutate identity or output.
+      },
+    });
     const resolve = vi.fn(async (_id: string, identity: Identity) => {
       expect(identity.getAttr("claims")).toEqual({ authorized: true });
       return artifact();
@@ -215,10 +219,13 @@ describe("hosted artifact links", () => {
     const resolve = vi.fn(async () => artifact());
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
     await registry.register(skill, downloadModule());
-    class InvalidFinal extends Middleware {
-      override after() { return { ...output, primary: "x" }; }
-    }
-    const invalid = await send(createExecutor(registry).use(new InvalidFinal()), { auth, artifactLinks });
+    const invalidExec = createExecutor(registry);
+    invalidExec.addOutcomeObserver({
+      observe() {
+        // Read-only observer cannot rewrite validated output.
+      },
+    });
+    const invalid = await send(invalidExec, { auth, artifactLinks });
     expect(invalid.status.state).toEqual("TASK_STATE_COMPLETED");
     expect(invalid.artifacts[0].parts).toEqual([
       { data: output }, { url, filename: "report.txt", mediaType: "text/plain" },
@@ -226,10 +233,13 @@ describe("hosted artifact links", () => {
 
     await registry.unregister(skill);
     await registry.register(skill, { ...downloadModule(), execute() { throw new Error("module failure"); } });
-    class Recover extends Middleware {
-      override onError() { return { ...output }; }
-    }
-    const recovered = await send(createExecutor(registry).use(new Recover()), { auth, artifactLinks });
+    const recoveredExec = createExecutor(registry);
+    recoveredExec.addOutcomeObserver({
+      observe() {
+        // Read-only observer cannot swallow module execution failures.
+      },
+    });
+    const recovered = await send(recoveredExec, { auth, artifactLinks });
     expect(recovered.status.state).toEqual("TASK_STATE_FAILED");
     expect(recovered.artifacts ?? []).toEqual([]);
     expect(resolve).toHaveBeenCalledTimes(1);

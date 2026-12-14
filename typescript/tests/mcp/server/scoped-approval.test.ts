@@ -76,7 +76,7 @@ async function connect(options: { streaming?: boolean; background?: boolean; tra
     registry,
     authorizer: new core.AllowAllAuthorizer(),
     auditSink: audit,
-    governedApprovalHandler: handler,
+    approvalHandler: handler,
     normalizers: options.finalScope ? [(_moduleId, inputs) => ({ ...inputs, copies: Number(inputs.copies) + 10 })] : [],
   });
   const manager = options.background ? new AsyncTaskManager(executor) : undefined;

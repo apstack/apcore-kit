@@ -45,6 +45,7 @@ export const GLOBAL_ACL_FILENAME = "global_acl.yaml";
 export function resolveAclRoot(
   config: ConfigResolver,
   cliFlag?: string | null,
+  options?: { discover?: boolean },
 ): string | null {
   // Tier 1 — explicit flag / create_cli argument.
   if (typeof cliFlag === "string" && cliFlag !== "") {
@@ -57,9 +58,7 @@ export function resolveAclRoot(
     return env;
   }
 
-  // Tier 3 — `acl.root` in apcore.yaml. `resolveObject` walks the raw yaml
-  // tree, so it reports "absent" distinctly from the tier-4 default that
-  // `resolve()` would fold in.
+  // Tier 3 — `acl.root` in apcore.yaml.
   let fileValue: unknown = null;
   try {
     fileValue = config.resolveObject("acl.root");
@@ -70,16 +69,11 @@ export function resolveAclRoot(
     return fileValue;
   }
 
-  // Tier 4 — the documented default, but only when it actually exists.
-  // Returning "./acl" unconditionally would make every caller re-implement
-  // the existence probe, and the missing-path invariant is exactly what this
-  // tier is about.
-  const fallback = (DEFAULTS["acl.root"] as string | undefined) ?? "./acl";
-  try {
-    return fs.existsSync(fallback) ? fallback : null;
-  } catch {
-    return null;
+  // Tier 4 — `./acl` ONLY when discovery is explicitly enabled (fail-closed if missing).
+  if (options?.discover === true) {
+    return (DEFAULTS["acl.root"] as string | undefined) ?? "./acl";
   }
+  return null;
 }
 
 /**
@@ -240,22 +234,25 @@ export function createAclAuditCallback(includeDenied: boolean): AclAuditCallback
  *   between resolve and load) or `ACLRuleError` (structurally invalid
  *   document). Both map to exit 47; see `exitCodeForError`.
  */
-export function loadCliAcl(root: string, config?: ConfigResolver | null): ACL | null {
+export function loadCliAcl(root: string, config?: ConfigResolver | null): ACL {
   _lastAclSource = null;
 
   let stat: fs.Stats;
   try {
     stat = fs.statSync(root);
   } catch {
-    // Missing path — the hard invariant. No enforcement, no synthesized ACL.
-    return null;
+    const err = new Error(`Configured ACL policy not found: ${root}`) as Error & { code?: string };
+    err.code = "CONFIG_NOT_FOUND";
+    throw err;
   }
 
   let target = root;
   if (stat.isDirectory()) {
     target = path.join(root, GLOBAL_ACL_FILENAME);
     if (!fs.existsSync(target)) {
-      return null;
+      const err = new Error(`Configured ACL policy not found: ${target}`) as Error & { code?: string };
+      err.code = "CONFIG_NOT_FOUND";
+      throw err;
     }
   }
 

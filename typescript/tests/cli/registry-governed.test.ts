@@ -88,7 +88,7 @@ describe("registry-only CLI", () => {
       governed: true,
       authorizer: new ACLAuthorizer(acl),
       auditSink: audit,
-      governedApprovalHandler: {
+      approvalHandler: {
         requestApproval,
         async verifyApproval() { return { valid: false, status: "rejected" }; },
         async consumeApproval() { return { consumed: false, status: "rejected" }; },

@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { createApprovalResult, Executor, InMemoryAuditSink, Registry, type GovernedApprovalHandler } from "apcore-js";
+import { createApprovalResult, Executor, InMemoryAuditSink, Registry, type ApprovalHandler } from "apcore-js";
 import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { GovernedCliApprovalHandler, withCliApproval } from "../../src/cli/approval.js";
 
 /** An ACL-scoped requirement is effective even without a module annotation. */
-async function appWithArgumentScopedRule(approvalHandler: GovernedApprovalHandler = new GovernedCliApprovalHandler()) {
+async function appWithArgumentScopedRule(approvalHandler: ApprovalHandler = new GovernedCliApprovalHandler()) {
   const registry = new Registry();
   await registry.register("git.push", {
     description: "Push the test branch",
@@ -41,7 +41,7 @@ async function appWithArgumentScopedRule(approvalHandler: GovernedApprovalHandle
     governed: true,
     authorizer: new ACLAuthorizer(acl),
     auditSink: new InMemoryAuditSink(),
-    governedApprovalHandler: approvalHandler,
+    approvalHandler: approvalHandler,
   });
 }
 

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { AllowAllAuthorizer, AutoApproveHandler, Context, FakeClock, InMemoryAuditSink, InMemoryGovernedApprovalHandler, Registry, type GovernedApprovalHandler } from "apcore-js";
+import { AllowAllAuthorizer, Context, FakeClock, InMemoryAuditSink, InMemoryApprovalHandler, Registry, type ApprovalHandler } from "apcore-js";
 import { createApp } from "apcore-kit/app";
 import { Config } from "apcore-kit/config";
 import { createDiscoveryRegistry } from "apcore-kit/toolkit";
@@ -34,7 +34,8 @@ async function buildApp() {
     config,
     authorizer: new AllowAllAuthorizer(),
     auditSink: new InMemoryAuditSink(),
-    approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+    approvalHandler: new InMemoryApprovalHandler("approved"),
+    registerSysModules: true,
     enableAsyncTasks: false,
     enableEvents: false,
     enableMetrics: false,
@@ -100,10 +101,11 @@ describe("apcore-kit/app composition", () => {
   it("drains the registry and reports one correlated shutdown event per app", async () => {
     const first = await createApp({
       registerSysModules: false,
+      enableEvents: true,
       authorizer: new AllowAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
     });
-    const second = await createApp({ registry: first.registry, registerSysModules: false });
+    const second = await createApp({ registry: first.registry, registerSysModules: false, enableEvents: true });
     const events: string[][] = [[], []];
     let unloadCount = 0;
     const started = gate();
@@ -155,7 +157,7 @@ describe("apcore-kit/app composition", () => {
   });
 
   it("uses one event flush deadline when several deliveries remain open", async () => {
-    const app = await createApp({ registerSysModules: false });
+    const app = await createApp({ registerSysModules: false, enableEvents: true });
     const first = gate();
     const second = gate();
     const entered = gate();
@@ -183,9 +185,12 @@ describe("apcore-kit/app composition", () => {
     }
   });
 
-  it("requires a two-phase approval handler", async () => {
-    const approvalHandler = new AutoApproveHandler() as unknown as GovernedApprovalHandler;
-    await expect(createApp({ approvalHandler })).rejects.toThrow("GovernedApprovalHandler");
+  it("requires a three-method approval handler", async () => {
+    const legacyTwoMethod = {
+      requestApproval: async () => ({ status: "approved", approvedBy: "auto", reason: null, approvalId: null, metadata: null }),
+      checkApproval: async () => ({ status: "approved", approvedBy: "auto", reason: null, approvalId: null, metadata: null }),
+    } as unknown as ApprovalHandler;
+    await expect(createApp({ approvalHandler: legacyTwoMethod })).rejects.toThrow("ApprovalHandler");
   });
 
   it("redacts config values in Core audit while updating the real setting", async () => {
@@ -195,7 +200,8 @@ describe("apcore-kit/app composition", () => {
       config,
       authorizer: new AllowAllAuthorizer(),
       auditSink,
-      approvalHandler: new InMemoryGovernedApprovalHandler("approved"),
+      approvalHandler: new InMemoryApprovalHandler("approved"),
+      registerSysModules: true,
     });
     try {
       const id = "system.control.update_config";
@@ -214,9 +220,9 @@ describe("apcore-kit/app composition", () => {
     }
   });
 
-  it("validates the pipeline section from the host config", async () => {
+  it("rejects the retired pipeline section from the host config", async () => {
     const config = new Config({ pipeline: "invalid" });
-    await expect(createApp({ config })).rejects.toThrow("pipeline configuration must be an object");
+    await expect(createApp({ config })).rejects.toMatchObject({ code: "CONFIG_INVALID" });
   });
 
   it("uses governed assembly for a configured authorizer and audit sink", async () => {
@@ -272,6 +278,8 @@ it("records governed execution duration in the Kit App usage and metrics collect
   const clock = new FakeClock();
   const app = await createApp({
     registerSysModules: false,
+    enableMetrics: true,
+    enableUsage: true,
     authorizer: new AllowAllAuthorizer(),
     auditSink: new InMemoryAuditSink(),
   });

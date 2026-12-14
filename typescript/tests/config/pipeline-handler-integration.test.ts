@@ -1,38 +1,46 @@
-import { fileURLToPath } from 'node:url';
-import { describe, it, expect, vi } from 'vitest';
-import {
-  AllowAllAuthorizer, Context, ExecutionStrategy, Executor, MiddlewareManager,
-  NoopAuditSink, PipelineEngine, Registry,
-} from 'apcore-js';
-import { buildStrategyFromConfigAsync, Config } from 'apcore-kit/config';
+/**
+ * Governed Executor typed extension integration (normalizers + outcomeObservers + ACLAuthorizer),
+ * replacing legacy MiddlewareManager + declarative pipeline handler wiring.
+ */
 
-describe('explicit Kit pipeline assembly', () => {
-  it('runs a dynamically loaded standalone step while keeping it out of governed calls', async () => {
+import { describe, expect, it } from "vitest";
+import { Type } from "@sinclair/typebox";
+import { Executor, InMemoryAuditSink, Registry, type OutcomeObserver } from "apcore-js";
+import { ACL, ACLAuthorizer } from "../../src/config/index.js";
+
+describe("Governed Executor typed extensions integration", () => {
+  it("runs normalizers, ACLAuthorizer, and outcomeObservers in governed order", async () => {
     const registry = new Registry();
-    const config = new Config();
-    const fixture = fileURLToPath(new URL('./fixtures/pipeline-step-handlers.ts', import.meta.url));
-    const strategy = await buildStrategyFromConfigAsync({
-      steps: [{ name: 'configured_handler', handler: `${fixture}:createStep`, before: 'execute' }],
-    }, { registry, config, acl: null, approvalHandler: null, middlewareManager: new MiddlewareManager() });
-    const step = strategy.steps.find(candidate => candidate.name === 'configured_handler');
-    expect(step).toBeDefined();
-    const standalone = new ExecutionStrategy('custom', [step!]);
-    const [, trace] = await new PipelineEngine().run(standalone, {
-      moduleId: 'demo.target', inputs: {}, context: Context.create(),
+    await registry.register("demo.echo", {
+      description: "echo",
+      inputSchema: Type.Object({ text: Type.String() }),
+      outputSchema: Type.Object({ text: Type.String() }),
+      execute: (inputs: Record<string, unknown>) => ({ text: String(inputs["text"]) }),
     });
-    expect(trace.steps.filter(entry => entry.name === 'configured_handler' && !entry.skipped)).toHaveLength(1);
 
-    const execute = vi.fn(() => ({ ok: true }));
-    await registry.register('demo.target', {
-      description: 'Approval-gated target',
-      annotations: { requiresApproval: true },
-      inputSchema: { type: 'object' },
-      outputSchema: { type: 'object' },
-      execute,
+    const events: string[] = [];
+    const observer: OutcomeObserver = {
+      observe(redactedOutcome: unknown) {
+        const snap = redactedOutcome as { moduleId: string; moduleOutcome: string };
+        events.push(`observe:${snap.moduleId}:${snap.moduleOutcome}`);
+      },
+    };
+    const acl = new ACL({ rules: [{ callers: ["*"], targets: ["demo.*"], effect: "allow" }], defaultEffect: "deny" });
+    const executor = new Executor({
+      registry,
+      authorizer: new ACLAuthorizer(acl),
+      auditSink: new InMemoryAuditSink(),
+      normalizers: [
+        (_moduleId, inputs) => {
+          events.push("normalize");
+          return { text: String(inputs["text"]).trim() };
+        },
+      ],
+      outcomeObservers: [observer],
     });
-    const providers = { registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() };
-    expect(() => new Executor({ ...providers, strategy } as never)).toThrow(/Governed Assembly/);
-    await expect(new Executor(providers).call('demo.target')).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
-    expect(execute).not.toHaveBeenCalled();
+
+    const out = await executor.call("demo.echo", { text: "  hello  " });
+    expect(out).toEqual({ text: "hello" });
+    expect(events).toEqual(["normalize", "observe:demo.echo:ok"]);
   });
 });

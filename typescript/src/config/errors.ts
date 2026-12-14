@@ -3,7 +3,6 @@
  */
 
 import {
-  ConfigurationError,
   ErrorCodeRegistry,
   ModuleError,
   type ErrorOptions,
@@ -212,10 +211,9 @@ export class ACLRuleError extends ModuleError {
   }
 }
 
-export class PipelineConfigurationError extends ConfigurationError {
+export class PipelineConfigurationError extends ModuleError {
   constructor(message: string, details?: Record<string, unknown>) {
-    super(message);
-    if (details !== undefined) Object.assign(this.details, details);
+    super("CONFIG_INVALID", message, details ?? {});
     this.name = "PipelineConfigurationError";
   }
 }

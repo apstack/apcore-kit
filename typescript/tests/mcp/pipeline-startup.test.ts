@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APCore, DenyAllAuthorizer, Executor, Registry } from 'apcore-js';
+import { APCore, DenyAllAuthorizer, Executor, InMemoryAuditSink, Registry } from 'apcore-js';
 import { asyncServe } from 'apcore-kit/mcp';
 import { ACL } from '../../src/config/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,39 +27,17 @@ describe('MCP startup pipeline validation with a prebuilt Executor', () => {
     vi.stubEnv('APCORE_CONFIG_FILE', path);
   }
 
-  it.each(['false', '0', '"standard"', '[]'])('rejects a pipeline with the wrong shape: %s', async (value) => {
-    configure(value);
-    const executor = new Executor({ registry: new Registry(), governed: true });
-    await expect(asyncServe(executor)).rejects.toMatchObject({
-      code: 'PIPELINE_CONFIGURATION_ERROR',
-    });
-  });
-
-  it('rejects edits to mandatory PEP steps before serving', async () => {
-    configure('{remove: [acl_check]}');
-    const executor = new Executor({ registry: new Registry(), governed: true });
-    await expect(asyncServe(executor)).rejects.toMatchObject({
-      code: 'PIPELINE_CONFIGURATION_ERROR',
-      message: expect.stringContaining('acl_check'),
-    });
-  });
-
-  it('retains the supplied executor configuration and emits a structured precedence warning', async () => {
-    configure('{strategy: standard}');
-    const authorizer = new DenyAllAuthorizer();
-    const executor = new Executor({ registry: new Registry(), authorizer });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const app = await asyncServe(executor, { authenticator });
-    try {
-      expect(executor.governedConfig.authorizer).toBe(authorizer);
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('mcp.pipeline'),
-        { code: 'MCP_PIPELINE_PREBUILT_EXECUTOR', configPath: 'mcp.pipeline' },
-      );
-    } finally {
-      await app.close();
-    }
-  });
+  it.each(['false', '0', '"standard"', '[]', '{remove: [acl_check]}', '{strategy: standard}'])(
+    'rejects retired mcp.pipeline configuration with CONFIG_INVALID: %s',
+    async (value) => {
+      configure(value);
+      const executor = new Executor({ registry: new Registry(), governed: true });
+      await expect(asyncServe(executor, { authenticator })).rejects.toMatchObject({
+        code: 'CONFIG_INVALID',
+        message: expect.stringContaining('mcp.pipeline'),
+      });
+    },
+  );
 
   it.each([false, true])('preserves the prebuilt authorizer with a YAML ACL (APCore client: %s)', async (useClient) => {
     const path = join(directory, 'apcore.yaml');
@@ -67,7 +45,7 @@ describe('MCP startup pipeline validation with a prebuilt Executor', () => {
     vi.stubEnv('APCORE_CONFIG_FILE', path);
 
     const authorizer = new DenyAllAuthorizer();
-    const executor = new Executor({ registry: new Registry(), governed: true, authorizer });
+    const executor = new Executor({ registry: new Registry(), governed: true, authorizer, auditSink: new InMemoryAuditSink() });
     const backend = useClient ? new APCore({ executor }) : executor;
     const app = await asyncServe(backend, { authenticator });
     try {

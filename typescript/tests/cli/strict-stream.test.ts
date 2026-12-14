@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NoopAuditSink, AllowAllAuthorizer, Executor, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
+import { InMemoryAuditSink, AllowAllAuthorizer, Executor, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
 import type { AuditFailurePolicy, AuditRecord, AuditSink } from "apcore-js";
 import { describe, expect, it, vi } from "vitest";
 import { buildModuleCommand, createCli } from "../../src/cli/main.js";
@@ -38,8 +38,8 @@ async function setup(
   } as never);
   const executor = auditSink
     ? new Executor({ registry, governed: true, authorizer: new AllowAllAuthorizer(), auditSink, auditFailurePolicy })
-    : Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
-  if (failure === "after") executor.useAfter(() => { throw new Error("private-after-cause"); });
+    : Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+  if (failure === "after") executor.addOutcomeObserver({ observe() { throw new Error("private-after-cause"); } });
   const exit = vi.fn();
   const previousLogger = getAuditLogger();
   const descriptor = registry.getDefinition(moduleId);
@@ -100,6 +100,7 @@ describe.each(["generated", "generic"] as const)("governed audit via %s commands
           ...(code ? { error_code: code } : {}),
           audit_id: record.auditId, attempt_id: record.attemptId, trace_id: record.traceId,
           idempotency_key: null, executed, execution_state: executed ? "executed" : "not_executed",
+          commit_state: "not_applicable",
           audit_status: policy === "fail_open" ? "dropped_fail_open" : executed ? "post_commit_failed" : "reservation_failed",
           module_outcome: executed ? "ok" : "unknown", module_error_code: null, retryable: false,
         });
@@ -285,7 +286,7 @@ it.skipIf(!hasCompletion)("closes a strict stream and records one failed audit w
   try {
     const fixture = `
       import { writeFileSync } from "node:fs";
-      import { AllowAllAuthorizer, Executor, NoopAuditSink, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
+      import { AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
       const [entry, audit, closed] = process.argv.slice(1);
       const { AuditLogger, buildModuleCommand, setAuditLogger } = await import(entry);
       const moduleId = "test.pipe";
@@ -303,7 +304,7 @@ it.skipIf(!hasCompletion)("closes a strict stream and records one failed audit w
         },
       });
       setAuditLogger(new AuditLogger(audit));
-      const cmd = buildModuleCommand(registry.getDefinition(moduleId), Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() }),
+      const cmd = buildModuleCommand(registry.getDefinition(moduleId), Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() }),
         undefined, undefined, undefined, { exit: code => { process.exitCode = code; } });
       await cmd.parseAsync(["--strict-stream"], { from: "user" });
     `;

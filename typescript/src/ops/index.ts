@@ -35,20 +35,19 @@ export {
 } from "./update-config.js";
 export type { ConfigStoreLike, UpdateConfigModuleOptions } from "./update-config.js";
 
-export { PlatformNotifyMiddleware } from "./platform-notify.js";
-export { MetricsCollector, MetricsMiddleware, renderPrometheusMetrics } from "./metrics.js";
+export { MetricsCollector, MetricsObserver, renderPrometheusMetrics } from "./metrics.js";
 export type { UsagePrometheusSource } from "./metrics.js";
 
 export {
   ContextLogger,
   DEFAULT_SENSITIVE_KEYS,
-  ObsLoggingMiddleware,
+  LoggingObserver,
   PROTECTED_LOG_FIELDS,
   RedactionConfig,
 } from "./logging.js";
-export type { ContextLoggerOptions, LogLevel, LogSink, ObsLoggingMiddlewareOptions, RedactionConfigOptions } from "./logging.js";
+export type { ContextLoggerOptions, LogLevel, LogSink, LoggingObserverOptions, RedactionConfigOptions } from "./logging.js";
 
-export { UsageCollector, UsageMiddleware } from "./usage.js";
+export { UsageCollector, UsageObserver } from "./usage.js";
 export type {
   CallerUsageSummary,
   HourlyBucket,

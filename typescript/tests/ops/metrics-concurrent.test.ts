@@ -1,7 +1,7 @@
 import { Type } from '@sinclair/typebox';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APCore, AllowAllAuthorizer, Context, InMemoryAuditSink } from 'apcore-js';
-import { MetricsCollector, MetricsMiddleware } from 'apcore-kit/ops';
+import { MetricsCollector, MetricsObserver } from 'apcore-kit/ops';
 
 function signal(): { ready: Promise<void>; send: () => void } {
   let send!: () => void;
@@ -21,7 +21,7 @@ describe('metrics for concurrent module calls', () => {
       vi.spyOn(performance, 'now').mockImplementation(() => clock);
       const client = new APCore({ authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
       const metrics = new MetricsCollector();
-      client.use(new MetricsMiddleware(metrics));
+      client.addOutcomeObserver(new MetricsObserver(metrics));
       const sibling = { a: { started: signal(), release: signal() }, b: { started: signal(), release: signal() } };
       const schema = Type.Object({});
       for (const name of ['a', 'b'] as const) {

@@ -1,22 +1,13 @@
 /**
  * PROTOCOL_SPEC 10.6.1 "Where the rules apply", requirement 5 (D-131).
  *
- * A logging middleware shipped by the SDK MUST log `context.redactedInputs` /
- * `context.redactedOutput`, never the raw `inputs` / `output` it is handed, and
- * a field marked `x-sensitive` MUST NOT appear unredacted whether or not a
- * redaction configuration was supplied.
- *
- * The field names below are chosen to match NO default `sensitive_keys`
- * pattern, so the only rule that can redact them is `x-sensitive` — the one
- * rule the logger's own key-based pass cannot apply.
+ * LoggingObserver MUST log redacted inputs/outputs provided by Core's capture
+ * point, never raw unredacted arguments.
  */
 
 import { describe, expect, it } from 'vitest';
-
-import { AllowAllAuthorizer, NoopAuditSink, Context } from 'apcore-js';
-import { Executor, REDACTED_VALUE } from 'apcore-js';
-import { LoggingMiddleware, type LoggingMiddlewareOptions } from 'apcore-kit/runtime';
-import { Registry } from 'apcore-js';
+import { AllowAllAuthorizer, Executor, InMemoryAuditSink, REDACTED_VALUE, Registry } from 'apcore-js';
+import { ContextLogger, LoggingObserver } from 'apcore-kit/ops';
 
 const INPUT_SECRET = 'favourite-colour-VALUE-1234';
 const OUTPUT_SECRET = 'shoe-size-VALUE-5678';
@@ -44,21 +35,23 @@ async function registry(): Promise<Registry> {
   return reg;
 }
 
-function captureRuntimeLogger(): {
-  log: NonNullable<LoggingMiddlewareOptions['log']>;
-  lines: string[];
-} {
+function captureLogger(): { logger: ContextLogger; lines: string[] } {
   const lines: string[] = [];
-  return { log: (_level, message, fields) => lines.push(`${message} ${JSON.stringify(fields)}`), lines };
+  const logger = new ContextLogger({ name: 'runtime-test', output: { write: (s: string) => lines.push(s) } });
+  return { logger, lines };
 }
 
 const INPUTS = { favourite_colour: INPUT_SECRET, visible: 'in-plain' };
 
-describe('D-131: built-in logging middleware logs the captured (redacted) values', () => {
+describe('D-131: built-in logging observer logs the captured (redacted) values', () => {
   it('LoggingMiddleware redacts x-sensitive input and output with no RedactionConfig', async () => {
-    const { log, lines } = captureRuntimeLogger();
-    const executor = new Executor({ registry: await registry(), authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
-    executor.use(new LoggingMiddleware({ log }));
+    const { logger, lines } = captureLogger();
+    const executor = new Executor({
+      registry: await registry(),
+      authorizer: new AllowAllAuthorizer(),
+      auditSink: new InMemoryAuditSink(),
+      outcomeObservers: [new LoggingObserver({ logger })],
+    });
 
     await executor.call('demo.sensitive', { ...INPUTS });
 
@@ -70,7 +63,7 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
     expect(text).toContain('out-plain');
   });
 
-  it('LoggingMiddleware.onError logs the redacted inputs', async () => {
+  it('LoggingObserver logs the redacted inputs on module error', async () => {
     const reg = new Registry();
     await reg.register('demo.failing', {
       description: 'fails after input capture',
@@ -83,9 +76,13 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
         throw new Error('boom');
       },
     });
-    const { log, lines } = captureRuntimeLogger();
-    const executor = new Executor({ registry: reg, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
-    executor.use(new LoggingMiddleware({ log }));
+    const { logger, lines } = captureLogger();
+    const executor = new Executor({
+      registry: reg,
+      authorizer: new AllowAllAuthorizer(),
+      auditSink: new InMemoryAuditSink(),
+      outcomeObservers: [new LoggingObserver({ logger })],
+    });
 
     await expect(executor.call('demo.failing', { favourite_colour: INPUT_SECRET })).rejects.toThrow();
 
@@ -94,19 +91,20 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
     expect(text).not.toContain(INPUT_SECRET);
   });
 
-  it('never logs the raw arguments when no captured values exist', () => {
-    // Outside the pipeline nothing filled redactedInputs / redactedOutput, so
-    // the middleware cannot know which fields are x-sensitive. Logging the raw
-    // argument is exactly what requirement 5 forbids.
-    const legacy = captureRuntimeLogger();
-    const legacyMw = new LoggingMiddleware({ log: legacy.log });
-    const ctx2 = Context.create();
-    legacyMw.before('demo.sensitive', { ...INPUTS }, ctx2);
-    legacyMw.after('demo.sensitive', { ...INPUTS }, { shoe_size: OUTPUT_SECRET }, ctx2);
-    legacyMw.onError('demo.sensitive', { ...INPUTS }, new Error('x'), ctx2);
+  it('never logs raw arguments when no redacted capture values exist', () => {
+    const { logger, lines } = captureLogger();
+    const observer = new LoggingObserver({ logger });
+    observer.observe({
+      moduleId: 'demo.sensitive',
+      moduleOutcome: 'ok',
+      errorCode: null,
+      durationMs: 1,
+      redactedInputs: null,
+      redactedOutput: null,
+    });
 
-    const text = legacy.lines.join('\n');
-    expect(legacy.lines.length).toBe(3);
+    const text = lines.join('\n');
+    expect(lines.length).toBe(1);
     expect(text).not.toContain(INPUT_SECRET);
     expect(text).not.toContain(OUTPUT_SECRET);
   });
@@ -120,11 +118,14 @@ describe('D-131: built-in logging middleware logs the captured (redacted) values
       execute: () => ({ password: 'hunter2-VALUE', visible: 'out-plain' }),
     };
     await reg.register('demo.schemaless', module);
-    // Simulate a module whose runtime schema disappeared after registration.
     Reflect.deleteProperty(module, 'outputSchema');
-    const { log, lines } = captureRuntimeLogger();
-    const executor = new Executor({ registry: reg, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
-    executor.use(new LoggingMiddleware({ log }));
+    const { logger, lines } = captureLogger();
+    const executor = new Executor({
+      registry: reg,
+      authorizer: new AllowAllAuthorizer(),
+      auditSink: new InMemoryAuditSink(),
+      outcomeObservers: [new LoggingObserver({ logger })],
+    });
 
     await executor.call('demo.schemaless', { password: 'in-hunter2-VALUE' });
 

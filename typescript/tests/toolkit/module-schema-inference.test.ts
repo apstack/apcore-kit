@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AllowAllAuthorizer, APCore, NoopAuditSink, module } from 'apcore-js';
+import { AllowAllAuthorizer, APCore, InMemoryAuditSink, module } from 'apcore-js';
 import { inferModuleSchemas } from 'apcore-kit/toolkit';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ const coreDeclarations = process.env.APCORE_JS_LOCAL_DIR
 function createClient(): APCore {
   return new APCore({
     authorizer: new AllowAllAuthorizer(),
-    auditSink: new NoopAuditSink(),
+    auditSink: new InMemoryAuditSink(),
   });
 }
 

@@ -238,15 +238,37 @@ function mappedNamespaceOwner(envKey: string): string | undefined {
 
 export class Config {
   private _data: Record<string, unknown>;
+  private readonly _declared: Record<string, unknown>;
   private readonly _namespaces = new Map<string, Record<string, unknown>>();
   private readonly _projectRoot: string;
   private _sourcePath: string | null = null;
   private _reloadOptions: ConfigLoadOptions | null = null;
   private _validateOnLoad = true;
+  private _namespaceMode = false;
 
   constructor(data?: Record<string, unknown>, projectRoot?: string) {
+    this._declared = deepClone(data ?? {});
     this._data = deepMerge(DEFAULT_DATA as Record<string, unknown>, data ?? {});
     this._projectRoot = path.resolve(projectRoot ?? process.cwd());
+  }
+
+  /** Return a value only if it was explicitly declared in the authored document/data (excluding defaults). */
+  getDeclared<T = unknown>(key: string): T | undefined {
+    const read = (root: Record<string, unknown>, dotted: string): unknown => {
+      let cur: unknown = root;
+      for (const part of dotted.split(".")) {
+        if (!isPlainObject(cur) || !(part in cur)) return undefined;
+        cur = cur[part];
+      }
+      return cur;
+    };
+    const direct = read(this._declared, key);
+    if (direct !== undefined) return direct as T;
+    if (this._namespaceMode) {
+      const nsVal = read(this._declared, `apcore.${key}`);
+      if (nsVal !== undefined) return nsVal as T;
+    }
+    return undefined;
   }
 
   /**
@@ -417,6 +439,7 @@ export class Config {
       doc = deepMerge(doc, framework);
     }
     const cfg = new Config(doc, projectRoot);
+    cfg._namespaceMode = isPlainObject(framework);
     cfg._sourcePath = resolvedPath ? path.resolve(resolvedPath) : null;
     if (cfg._sourcePath !== null) {
       cfg._reloadOptions = { ...options, filePath: cfg._sourcePath, projectRoot: cfg.projectRoot };
@@ -586,6 +609,22 @@ export class Config {
       cur = cur[part] as Record<string, unknown>;
     }
     cur[parts[parts.length - 1]!] = deepClone(value);
+    if (
+      this._namespaceMode &&
+      parts[0] !== "apcore" &&
+      parts[0] !== "_config" &&
+      !GLOBAL_NS_REGISTRY.has(parts[0]!) &&
+      isPlainObject(this._data.apcore)
+    ) {
+      let apcoreCur = this._data.apcore as Record<string, unknown>;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i]!;
+        const next = Object.prototype.hasOwnProperty.call(apcoreCur, part) ? apcoreCur[part] : undefined;
+        if (!isPlainObject(next)) apcoreCur[part] = {};
+        apcoreCur = apcoreCur[part] as Record<string, unknown>;
+      }
+      apcoreCur[parts[parts.length - 1]!] = deepClone(value);
+    }
   }
 
   registerNamespace(name: string, defaults: Record<string, unknown> = {}): void {

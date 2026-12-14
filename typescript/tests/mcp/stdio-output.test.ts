@@ -50,7 +50,7 @@ describe("real stdio protocol output isolation", () => {
       const failure = messages.find((message) => message.id === 4);
       expect(failure?.result.isError).toBe(true);
       expect(failure?.error).toBeUndefined();
-      for (const marker of ["Starting MCP server", "startup callback", "shutdown callback", "application console.log", "application stdout.write", "DisplayResolver", "Core observation subscriber", "END stdio_noise", "ERROR stdio_noise", '"traceId"']) {
+      for (const marker of ["Starting MCP server", "startup callback", "shutdown callback", "application console.log", "application stdout.write", "DisplayResolver", "Core observation subscriber", "Module call completed", "Module call failed", '"traceId"']) {
         expect(stderr, marker).toContain(marker);
       }
     } finally {

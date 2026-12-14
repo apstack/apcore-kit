@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Config, discoverConfigFile, userLevelConfigPaths } from '../../src/config/legacy-config.js';
+import { Config } from '../../src/config/config.js';
 
 const MINIMAL_YAML = 'version: "1.0.0"\nproject:\n  name: project-root-test\n';
 
@@ -62,7 +62,7 @@ describe('Config.projectRoot — one case per §9.14 discovery tier', () => {
     process.chdir(projectDir);
     vi.stubEnv('APCORE_CONFIG_FILE', configPath);
 
-    expect(discoverConfigFile()).toBe(configPath);
+    expect(Config.discover().sourcePath).toBe(configPath);
     expect(Config.discover().projectRoot).toBe(elsewhereDir);
     expect(process.cwd()).not.toBe(elsewhereDir);
   });
@@ -81,7 +81,7 @@ describe('Config.projectRoot — one case per §9.14 discovery tier', () => {
       process.chdir(projectDir);
 
       const config = Config.discover();
-      expect(config.sourcePath).toBe(fileName);
+      expect(config.sourcePath).toBe(join(projectDir, fileName));
       expect(config.projectRoot).toBe(process.cwd());
     },
   );
@@ -125,7 +125,7 @@ describe('Config.projectRoot — one case per §9.14 discovery tier', () => {
     write(join(projectDir, 'apcore.yaml'), `${MINIMAL_YAML}schema: {root: ./updated}\n`);
     config.reload();
 
-    expect(config.sourcePath).toBe('apcore.yaml');
+    expect(config.sourcePath).toBe(join(projectDir, 'apcore.yaml'));
     expect(config.projectRoot).toBe(projectDir);
     expect(config.get('schema.root')).toBe('./updated');
   });
@@ -141,15 +141,15 @@ describe('Config.projectRoot — one case per §9.14 discovery tier', () => {
     config.reload();
 
     expect(config.projectRoot).toBe(projectDir);
-    expect(config.resolvePath(config.get('schema.root') as string)).toBe(join(projectDir, 'updated'));
+    expect(config.resolvePath('schema.root')).toBe(join(projectDir, 'updated'));
   });
 
-  it('no config file: fromDefaults and a bare Config root at the CWD', () => {
+  it('no config file: defaults and a bare Config root at the CWD', () => {
     process.chdir(projectDir);
 
-    expect(discoverConfigFile()).toBeNull();
+    expect(Config.discover().sourcePath).toBeNull();
     expect(Config.discover().projectRoot).toBe(process.cwd());
-    expect(Config.fromDefaults().projectRoot).toBe(process.cwd());
+    expect(Config.load().projectRoot).toBe(process.cwd());
     expect(new Config({}).projectRoot).toBe(process.cwd());
   });
 
@@ -158,12 +158,8 @@ describe('Config.projectRoot — one case per §9.14 discovery tier', () => {
     process.chdir(projectDir);
 
     const config = Config.load('apcore.yaml');
-    expect(config.sourcePath).toBe('apcore.yaml');
+    expect(config.sourcePath).toBe(join(projectDir, 'apcore.yaml'));
     expect(config.projectRoot.startsWith('/')).toBe(true);
-  });
-
-  it('userLevelConfigPaths lists tier 6 then tier 7', () => {
-    expect(userLevelConfigPaths()).toEqual([xdgConfigPath(fakeHome), legacyConfigPath(fakeHome)]);
   });
 });
 
@@ -176,13 +172,13 @@ describe('project-root path resolution', () => {
 
     const config = Config.load(join(projectDir, 'config.yaml'));
     expect(config.get('schema.root')).toBe('123');
-    expect(config.resolvePath('123')).toBe(join(projectDir, '123'));
+    expect(config.resolvePath('schema.root')).toBe(join(projectDir, '123'));
   });
 
   it.each(['ids.yaml/', 'ids.yaml/.'])('retains a directory qualifier in %s', (relative) => {
     write(join(projectDir, 'ids.yaml'));
     const config = Config.load(write(join(projectDir, 'config.yaml')));
-    expect(config.resolvePath(relative)).toBe(`${projectDir}/${relative}`);
+    expect(config.resolvePathValue(relative)).toBe(`${projectDir}/${relative}`);
   });
 
   it('rejects a missing yaml_only schema root relative to the config file', () => {
@@ -199,7 +195,6 @@ describe('project-root path resolution', () => {
 
     expect(() => config.reload()).toThrow('executor.default_timeout');
     expect(config.get('executor.default_timeout')).toBe(50);
-    expect(config.getDeclared('executor.default_timeout')).toBe(50);
   });
 
   it('updates the same unqualified apcore key it reads in namespace mode', () => {
@@ -210,7 +205,6 @@ describe('project-root path resolution', () => {
     config.set('executor.default_timeout', 75);
 
     expect(config.get('apcore.executor.default_timeout')).toBe(75);
-    expect(config.getDeclared('apcore.executor.default_timeout')).toBe(75);
     expect(() => config.validate()).not.toThrow();
   });
 
@@ -243,8 +237,8 @@ describe('project-root path resolution', () => {
     const path = kind === 'absolute' ? absolute : relative;
     const config = new Config({ acl: { root: path }, schema: { root: path } });
 
-    expect(config.resolvePath(path)).toBe(absolute);
-    expect(readFileSync(`${config.resolvePath(path)}/probe.schema.yaml`, 'utf8')).toContain('description: physical');
+    expect(config.resolvePathValue(path)).toBe(absolute);
+    expect(readFileSync(`${config.resolvePathValue(path)}/probe.schema.yaml`, 'utf8')).toContain('description: physical');
   });
 
   it('uses the default directories for empty programmatic path values', () => {
@@ -263,6 +257,6 @@ describe('project-root path resolution', () => {
     write(join(projectDir, 'schemas', 'probe.schema.yaml'), 'description: default directory\ninput_schema: {}\noutput_schema: {}\n');
 
     expect(config.get('schema.root')).toBe('');
-    expect(config.resolvePath('./schemas')).toBe(join(projectDir, 'schemas'));
+    expect(config.resolvePathValue('./schemas')).toBe(join(projectDir, 'schemas'));
   });
 });

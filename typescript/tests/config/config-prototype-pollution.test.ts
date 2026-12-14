@@ -16,7 +16,8 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { Config } from '../../src/config/legacy-config.js';
+import { Config } from '../../src/config/config.js';
+import { ConfigError } from '../../src/config/errors.js';
 
 const PROBE = 'apcorePollutionProbe';
 
@@ -31,17 +32,17 @@ afterEach(() => {
 
 describe('config dot-path cannot reach the host object graph', () => {
   it('config_bus.set.security.proto_segment_does_not_pollute_object_prototype', () => {
-    const cfg = new Config({ data: {} });
-    cfg.set(`__proto__.${PROBE}`, 'PWNED');
+    const cfg = new Config({});
+    expect(() => cfg.set(`__proto__.${PROBE}`, 'PWNED')).toThrow(ConfigError);
 
     expect(prototypeIsClean()).toBe(true);
     expect(({} as Record<string, unknown>)[PROBE]).toBeUndefined();
   });
 
   it('config_bus.set.security.constructor_and_prototype_segments_are_refused', () => {
-    const cfg = new Config({ data: {} });
-    cfg.set(`constructor.${PROBE}`, 'x');
-    cfg.set(`prototype.${PROBE}`, 'x');
+    const cfg = new Config({});
+    expect(() => cfg.set(`constructor.${PROBE}`, 'x')).toThrow(ConfigError);
+    expect(() => cfg.set(`prototype.${PROBE}`, 'x')).toThrow(ConfigError);
 
     expect(prototypeIsClean()).toBe(true);
     // The refusal is total: no partial key is written at the root either.
@@ -49,8 +50,8 @@ describe('config dot-path cannot reach the host object graph', () => {
   });
 
   it('config_bus.set.security.refuses_the_whole_path_rather_than_sanitising_it', () => {
-    const cfg = new Config({ data: {} });
-    cfg.set(`__proto__.${PROBE}`, 'PWNED');
+    const cfg = new Config({});
+    expect(() => cfg.set(`__proto__.${PROBE}`, 'PWNED')).toThrow(ConfigError);
 
     // A caller who wrote `__proto__.x` must not silently get `x` at the root.
     expect(cfg.get(PROBE)).toBeUndefined();
@@ -72,7 +73,7 @@ describe('config dot-path cannot reach the host object graph', () => {
     // `__proto__.polluted` — the no-module-call door.
     process.env['APCORE_____PROTO_____POLLUTED'] = 'PWNED';
     try {
-      Config.fromDefaults();
+      Config.load();
       expect('polluted' in {}).toBe(false);
       expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
     } finally {

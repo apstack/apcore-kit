@@ -6,8 +6,8 @@
  */
 
 import {
-  createRedactionRules, DEFAULT_REDACTION_FIELD_PATTERNS, Middleware,
-  type Context, type RedactionRuleOptions, type RedactionRules,
+  createRedactionRules, DEFAULT_REDACTION_FIELD_PATTERNS,
+  type Context, type OutcomeObserver, type RedactionRuleOptions, type RedactionRules,
 } from "apcore-js";
 
 import { readRedactionOptions } from "../config/executor-settings.js";
@@ -232,72 +232,50 @@ export class ContextLogger {
   }
 }
 
-export interface ObsLoggingMiddlewareOptions {
+export interface LoggingObserverOptions {
   logger?: ContextLogger;
   logInputs?: boolean;
   logOutputs?: boolean;
   redactionConfig?: RedactionConfig | null;
-  priority?: number;
 }
 
-export class ObsLoggingMiddleware extends Middleware {
+export class LoggingObserver implements OutcomeObserver {
   private readonly _logger: ContextLogger;
   private readonly _logInputs: boolean;
   private readonly _logOutputs: boolean;
-  private readonly _startedAt = new WeakMap<object, number>();
 
-  constructor(options?: ContextLogger | ObsLoggingMiddlewareOptions, priority = 700) {
+  constructor(options?: ContextLogger | LoggingObserverOptions) {
     const settings = options instanceof ContextLogger ? { logger: options } : options ?? {};
-    super(settings.priority ?? priority);
     const logger = settings.logger ?? new ContextLogger();
     this._logger = settings.redactionConfig ? logger.withRedaction(settings.redactionConfig) : logger;
     this._logInputs = settings.logInputs ?? true;
     this._logOutputs = settings.logOutputs ?? true;
   }
 
-  override before(moduleId: string, _inputs: Record<string, unknown>, context: Context): null {
-    this._startedAt.set(context.cancelToken ?? context, performance.now());
-    const fields: Record<string, unknown> = { module_id: moduleId };
-    if (this._logInputs && context.redactedInputs != null) fields.inputs = context.redactedInputs;
-    this._logger.info("Module call started", fields, context);
-    return null;
-  }
-
-  private _durationMs(context: Context): number {
-    const scope = context.cancelToken ?? context;
-    const start = this._startedAt.get(scope);
-    this._startedAt.delete(scope);
-    return context.executionDurationMs ?? (start === undefined ? 0 : Math.max(0, performance.now() - start));
-  }
-
-  override after(
-    moduleId: string,
-    _inputs: Record<string, unknown>,
-    _output: Record<string, unknown>,
-    context: Context,
-  ): null {
-    const fields: Record<string, unknown> = { module_id: moduleId, duration_ms: this._durationMs(context) };
-    if (this._logInputs && context.executionDurationMs !== undefined && context.redactedInputs != null) {
-      fields.inputs = context.redactedInputs;
-    }
-    if (this._logOutputs && context.redactedOutput != null) fields.output = context.redactedOutput;
-    this._logger.info("Module call completed", fields, context);
-    return null;
-  }
-
-  override onError(
-    moduleId: string,
-    _inputs: Record<string, unknown>,
-    error: Error,
-    context: Context,
-  ): null {
-    this._logger.error("Module call failed", {
+  observe(redactedOutcome: unknown): void {
+    if (!redactedOutcome || typeof redactedOutcome !== "object") return;
+    const snap = redactedOutcome as Record<string, unknown>;
+    const moduleId = typeof snap["moduleId"] === "string" ? snap["moduleId"] : "";
+    if (!moduleId) return;
+    const durationMs = typeof snap["durationMs"] === "number" && Number.isFinite(snap["durationMs"])
+      ? Math.max(0, snap["durationMs"])
+      : 0;
+    const errorCode = snap["errorCode"];
+    const isError = snap["moduleOutcome"] !== "ok" || (errorCode !== null && errorCode !== undefined);
+    const fields: Record<string, unknown> = {
       module_id: moduleId,
-      duration_ms: this._durationMs(context),
-      error_type: error.constructor.name,
-      error_message: String(error),
-      ...(this._logInputs && context.redactedInputs != null ? { inputs: context.redactedInputs } : {}),
-    }, context);
-    return null;
+      duration_ms: durationMs,
+      trace_id: snap["traceId"],
+      attempt_id: snap["attemptId"],
+    };
+    if (this._logInputs && snap["redactedInputs"] != null) fields["inputs"] = snap["redactedInputs"];
+    if (isError) {
+      fields["error_code"] = typeof errorCode === "string" && errorCode.length > 0 ? errorCode : "MODULE_EXECUTE_ERROR";
+      fields["error_message"] = typeof snap["errorMessage"] === "string" ? snap["errorMessage"] : String(fields["error_code"]);
+      this._logger.error("Module call failed", fields);
+    } else {
+      if (this._logOutputs && snap["redactedOutput"] != null) fields["output"] = snap["redactedOutput"];
+      this._logger.info("Module call completed", fields);
+    }
   }
 }

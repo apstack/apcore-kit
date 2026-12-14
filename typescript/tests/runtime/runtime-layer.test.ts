@@ -7,23 +7,23 @@ import {
   Context,
   ErrorCodeRegistry,
   FakeClock,
-  ModuleError,
   Registry,
+  resolveInvocationOutcome,
 } from 'apcore-js';
 import { CircuitBreakerOpenError } from '../../src/runtime/errors.js';
+import * as kitRuntime from "apcore-kit/runtime";
 import {
   AsyncTaskManager,
-  CTX_CIRCUIT_STATE,
-  CircuitBreakerMiddleware,
+  CircuitBreakerGuard,
   CircuitBreakerState,
   EventEmitter,
   ManagedReloader,
+  OuterRetryDriver,
   RUNTIME_ERROR_CODES,
-  RetryMiddleware,
   TaskStatus,
   attachEventEmitter,
-  builtinMiddlewareFactories,
   registerRuntimeErrorCodes,
+  shouldRetryOutcome,
   type ApCoreEvent,
 } from "apcore-kit/runtime";
 
@@ -246,63 +246,90 @@ describe("apcore-kit/runtime host layer", () => {
     expect(registry.get("demo.mod")).toBe(old);
   }, 500);
 
-  it("enforces CircuitBreaker state transitions, RetryMiddleware execution_state guard, and factories", async () => {
-    let now = 1_000;
-    const cb = new CircuitBreakerMiddleware({
+  it("enforces CircuitBreakerGuard state transitions, OuterRetryDriver execution_state guard, and retires legacy factories", async () => {
+    const clock = new FakeClock(1_000);
+    const cb = new CircuitBreakerGuard({
       openThreshold: 0.5,
       recoveryWindowMs: 500,
       windowSize: 4,
       minSamples: 2,
-      clock: () => now,
+      clock,
     });
-    const ctx = new Context("0123456789abcdef0123456789abcdef", "svc-a");
-    cb.before("m.op", {}, ctx);
-    cb.onError("m.op", {}, new Error("fail1"), ctx);
-    cb.before("m.op", {}, ctx);
-    cb.onError("m.op", {}, new Error("fail2"), ctx);
+    const view = { partitionId: "default", moduleId: "m.op", callerId: "svc-a", attemptId: "att-1", generation: 1, remainingMs: null };
+    const errFacts = {
+      dispatched: true,
+      executionState: "executed" as const,
+      moduleOutcome: "error" as const,
+      commitState: "not_applicable" as const,
+      auditStatus: "recorded" as const,
+      errorCode: "MODULE_EXECUTE_ERROR",
+      timedOut: false,
+      cancelled: false,
+    };
+    const p1 = cb.acquire(view);
+    p1.recordOutcome(errFacts);
+    p1.releaseCapacity();
+    const p2 = cb.acquire(view);
+    p2.recordOutcome(errFacts);
+    p2.releaseCapacity();
 
     expect(cb.getState("m.op", "svc-a")).toBe(CircuitBreakerState.OPEN);
-    expect(() => cb.before("m.op", {}, ctx)).toThrow(CircuitBreakerOpenError);
-    expect(ctx.data[CTX_CIRCUIT_STATE]).toBe(CircuitBreakerState.OPEN);
+    expect(() => cb.acquire(view)).toThrow(CircuitBreakerOpenError);
 
-    now += 600;
+    clock.advance(600);
     expect(cb.getState("m.op", "svc-a")).toBe(CircuitBreakerState.HALF_OPEN);
 
-    // RetryMiddleware NEVER retries executed or unknown states even if retryable=true
-    const retry = new RetryMiddleware({ maxRetries: 2, baseDelayMs: 0, jitter: false });
-    const execErr = new ModuleError(
-      "AUDIT_POST_COMMIT_FAILED",
-      "post commit",
-      { execution_state: "executed" },
-      undefined,
-      undefined,
-      true,
-    );
-    expect(await retry.onError("m.op", { a: 1 }, execErr, Context.create())).toBeNull();
+    // OuterRetryDriver NEVER retries executed or unknown states even if transientRetryable=true
+    const execOutcome = resolveInvocationOutcome({
+      invocationId: "inv-1",
+      attemptId: "att-1",
+      traceId: "t-1",
+      executionState: "executed",
+      moduleOutcome: "error",
+      commitState: "not_applicable",
+      auditStatus: "post_commit_failed",
+      errorCode: "AUDIT_POST_COMMIT_FAILED",
+      transientRetryable: true,
+    });
+    expect(shouldRetryOutcome(execOutcome)).toBe(false);
 
-    const unkErr = new ModuleError(
-      "MODULE_TIMEOUT",
-      "timeout",
-      { execution_state: "unknown" },
-      undefined,
-      undefined,
-      true,
-    );
-    expect(await retry.onError("m.op", { a: 1 }, unkErr, Context.create())).toBeNull();
+    const unkOutcome = resolveInvocationOutcome({
+      invocationId: "inv-2",
+      attemptId: "att-2",
+      traceId: "t-2",
+      executionState: "unknown",
+      moduleOutcome: "unknown",
+      commitState: "not_applicable",
+      auditStatus: "recorded",
+      errorCode: "MODULE_TIMEOUT",
+      transientRetryable: true,
+    });
+    expect(shouldRetryOutcome(unkOutcome)).toBe(false);
 
-    const okErr = new ModuleError(
-      "MODULE_UNAVAILABLE",
-      "transient",
-      { execution_state: "not_executed" },
-      undefined,
-      undefined,
-      true,
-    );
-    expect(await retry.onError("m.op", { a: 1 }, okErr, Context.create())).not.toBeNull();
+    const retryableOutcome = resolveInvocationOutcome({
+      invocationId: "inv-3",
+      attemptId: "att-3",
+      traceId: "t-3",
+      executionState: "not_executed",
+      moduleOutcome: "unknown",
+      commitState: "not_applicable",
+      auditStatus: "recorded",
+      errorCode: "CIRCUIT_BREAKER_OPEN",
+      transientRetryable: true,
+    });
+    expect(shouldRetryOutcome(retryableOutcome)).toBe(true);
 
-    const factories = builtinMiddlewareFactories();
-    expect(Object.keys(factories).sort()).toEqual(["circuit_breaker", "logging", "retry"]);
-    expect(factories.circuit_breaker!({ min_samples: 3 })).toBeInstanceOf(CircuitBreakerMiddleware);
+    const driver = new OuterRetryDriver({ maxRetries: 1, baseDelayMs: 0 });
+    let attempts = 0;
+    await driver.run(async () => {
+      attempts += 1;
+      return retryableOutcome;
+    });
+    expect(attempts).toBe(2);
+
+    expect(kitRuntime).not.toHaveProperty("builtinMiddlewareFactories");
+    expect(kitRuntime).not.toHaveProperty("CircuitBreakerMiddleware");
+    expect(kitRuntime).not.toHaveProperty("RetryMiddleware");
   });
 
   it("delivers events, routes DLQ, bridges Core Observers, and runs AsyncTaskManager", async () => {

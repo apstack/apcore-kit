@@ -6,6 +6,8 @@ export function stdioNodeArgs(entry: string, ...args: string[]): string[] {
 }
 
 export function stdioCoreEnv(): Record<string, string> | undefined {
-  const coreDir = process.env.APCORE_JS_LOCAL_DIR;
-  return coreDir ? { APCORE_JS_LOCAL_DIR: coreDir } : undefined;
+  const env: Record<string, string> = {};
+  if (process.env.APCORE_JS_LOCAL_DIR) env.APCORE_JS_LOCAL_DIR = process.env.APCORE_JS_LOCAL_DIR;
+  if (process.env.TMPDIR) env.TMPDIR = process.env.TMPDIR;
+  return Object.keys(env).length > 0 ? env : undefined;
 }

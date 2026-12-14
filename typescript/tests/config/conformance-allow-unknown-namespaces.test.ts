@@ -17,7 +17,7 @@ import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import yaml from 'js-yaml';
 
-import { Config } from '../../src/config/legacy-config.js';
+import { Config } from '../../src/config/config.js';
 import { ConfigError } from '../../src/config/errors.js';
 import { findFixturesRoot } from './fixtures.js';
 

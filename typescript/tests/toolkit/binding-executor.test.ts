@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Type } from '@sinclair/typebox';
 import { BindingLoader } from 'apcore-kit/toolkit';
-import { AllowAllAuthorizer, NoopAuditSink, Registry } from 'apcore-js';
+import { AllowAllAuthorizer, InMemoryAuditSink, Registry } from 'apcore-js';
 import { Executor } from 'apcore-js';
 import { FunctionModule } from 'apcore-js';
 import { Context, createIdentity } from 'apcore-js';
 import type { ObservationEvent } from 'apcore-js';
-import { MetricsCollector, MetricsMiddleware } from 'apcore-kit/ops';
+import { MetricsCollector, MetricsObserver } from 'apcore-kit/ops';
 
 let tmpDir: string;
 let registry: Registry;
@@ -51,7 +51,7 @@ describe('Binding + Registry + Executor', () => {
     await loader.loadBindings(yamlPath, registry);
     expect(registry.has('test.greet')).toBe(true);
 
-    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
     const result = await executor.call('test.greet', { name: 'World' });
     expect(result['greeting']).toBe('Hello, World');
   });
@@ -67,7 +67,7 @@ describe('Binding + Registry + Executor', () => {
     );
 
     await loader.loadBindings(yamlPath, registry);
-    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
 
     // Valid input succeeds
     const result = await executor.call('test.validated', { name: 'Alice' });
@@ -96,7 +96,7 @@ describe('Binding + Registry + Executor', () => {
     expect(registry.has('dir.alpha')).toBe(true);
     expect(registry.has('dir.beta')).toBe(true);
 
-    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
 
     const r1 = await executor.call('dir.alpha', {});
     expect(r1['id']).toBe('alpha');
@@ -122,8 +122,8 @@ describe('Binding + Registry + Executor', () => {
     const executor = new Executor({
       registry,
       authorizer: new AllowAllAuthorizer(),
-      auditSink: new NoopAuditSink(),
-      middlewares: [new MetricsMiddleware(metrics)],
+      auditSink: new InMemoryAuditSink(),
+      outcomeObservers: [new MetricsObserver(metrics)],
     });
 
     executor.addObserver(event => events.push(event));
@@ -148,7 +148,7 @@ describe('Binding + Registry + Executor', () => {
 
     await loader.loadBindings(yamlPath, registry);
 
-    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
     const identity = createIdentity('user123', 'user', ['admin']);
     // Issue #66: executor is NOT a Context.create() parameter. The Executor
     // auto-binds itself on the first call().
@@ -187,7 +187,7 @@ describe('Binding + Registry + Executor', () => {
     expect(registry.has('direct.add')).toBe(true);
     expect(registry.has('binding.multiply')).toBe(true);
 
-    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new NoopAuditSink() });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
 
     const addResult = await executor.call('direct.add', { a: 5, b: 3 });
     expect(addResult['sum']).toBe(8);

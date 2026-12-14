@@ -8,7 +8,7 @@
  */
 
 import * as path from "node:path";
-import { AllowAllAuthorizer, Executor as CoreExecutor, Registry as CoreRegistry, type Authorizer } from "apcore-js";
+import { Executor as CoreExecutor, Registry as CoreRegistry, type Authorizer } from "apcore-js";
 import { Argument, Command, Option } from "commander";
 import { VERSION } from "../version.js";
 import { EXIT_CODES, MaxDepthExceededError, CircularRefError, UnresolvableRefError, SchemaValidationError, ModuleExecutionError, InvalidCliInputError } from "./errors.js";
@@ -663,10 +663,11 @@ export function buildCliProgram(
   if (!executorInjected && registry instanceof CoreRegistry) {
     executor = new CoreExecutor({
       registry,
-      governed: true,
-      authorizer: host && cliAcl ? host.authorize(cliAcl) : new AllowAllAuthorizer(),
-      governedApprovalHandler: new GovernedCliApprovalHandler(),
-      auditSink: auditLogger?.governedSink() ?? { record: () => ({ acknowledged: false }) },
+      authorizer: host && cliAcl ? host.authorize(cliAcl) : null,
+      approvalHandler: new GovernedCliApprovalHandler(),
+      auditSink: auditLogger?.governedSink() ?? null,
+      auditDisabled: auditLogger == null,
+      localZeroConfig: !(host && cliAcl),
     });
   }
   if (executorInjected && executor?.isGoverned && cliAcl) {

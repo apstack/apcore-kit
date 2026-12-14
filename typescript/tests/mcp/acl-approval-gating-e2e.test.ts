@@ -108,8 +108,8 @@ async function buildExecutor(alias?: string) {
     policy: new apcore.ExecutionPolicy([], { gateDestructive: false }),
     registry,
     authorizer: new ACLAuthorizer(acl),
-    auditSink: new apcore.NoopAuditSink(),
-    governedApprovalHandler: handler,
+    auditSink: new apcore.InMemoryAuditSink(),
+    approvalHandler: handler,
   });
 
   return { executor, handler, registry };
@@ -232,7 +232,7 @@ describe("ACL enforcement on apcore:// management resource reads", () => {
     const apcore = await import("apcore-js");
     const registry = new apcore.Registry();
     const acl = new KitACL({ rules: [{ callers: ["*"], targets: ["system.*"], effect }], defaultEffect: "deny" });
-    const executor = new apcore.Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new apcore.NoopAuditSink() });
+    const executor = new apcore.Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new apcore.InMemoryAuditSink() });
     const config = new Config({
       sys_modules: { enabled: true, events: { enabled: true } },
     });

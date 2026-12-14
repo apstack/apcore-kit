@@ -11,7 +11,7 @@ import {
   type ApprovalBinding,
   type ApprovalConsumeResult,
   type ApprovalVerification,
-  type GovernedApprovalHandler,
+  type ApprovalHandler,
 } from "apcore-js";
 import { canIssueApprovalReply, hasGovernedApprovalInvocation, recordPendingApproval } from "../approval-reply.js";
 import { supportsGovernedApprovalStore } from "../approval-store.js";
@@ -64,7 +64,7 @@ const APPROVAL_SCHEMA: Record<string, unknown> = {
   required: ["approve"],
 };
 
-export class ElicitationApprovalHandler implements GovernedApprovalHandler {
+export class ElicitationApprovalHandler implements ApprovalHandler {
   /**
    * Request approval via MCP elicitation.
    *
@@ -224,7 +224,7 @@ export class StorageBackedApprovalHandler {
 
   /** Bind the provider to the server's private foreground response path. */
   forMcpServer(): Pick<StorageBackedApprovalHandler,
-    "checkApprovalForPrincipal" | "supportsAuthorityScope"> & GovernedApprovalHandler {
+    "checkApprovalForPrincipal" | "supportsAuthorityScope"> & ApprovalHandler {
     const isForeground = (request: ApprovalRequest) => canIssueApprovalReply(
       request.moduleId, request.callerId ?? request.context?.callerId ?? null, request.context?.data,
     );

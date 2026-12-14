@@ -10,44 +10,51 @@
 
 import type { Server } from 'node:http';
 import {
+  AssemblyConfigError,
+  BoundEntry,
+  compileBoundEntry,
   ErrorCodes,
   ErrorCodeRegistry,
   Executor,
   InvalidInputError,
+  isDiscardingAuditSink,
   ModuleError,
   Registry,
+  type AdmissionGuard,
+  type ApprovalAuditCoordinator,
+  type ApprovalHandler,
+  type AuditDeclaration,
+  type AuditFailurePolicy,
   type AuditSink,
   type Authorizer,
-  type ExecutionStrategy,
-  type GovernedApprovalHandler,
+  type Clock,
+  type Context,
+  type EntrySpec,
+  type InvocationOutcome,
   type LifecycleOperation,
   type LifecycleReport,
-  type Middleware,
+  type OutcomeObserver,
   type RegistryOptions,
+  type ResourceFactory,
   type ShutdownOptions,
+  type UnitOfWorkFactory,
 } from 'apcore-js';
 import { createNodeLifecycleCallbacks } from '../internal/node-lifecycle.js';
-import { UsageCollector, UsageMiddleware } from '../ops/usage.js';
+import { UsageCollector, UsageObserver } from '../ops/usage.js';
 import {
   ACL,
   ACLAuthorizer,
   Config,
-  MiddlewareFactoryRegistry,
-  PipelineConfigurationError,
-  compilePipelineConfig,
   compileExecutorSettings,
   registerConfigErrorCodes,
   type ACLOptions,
   type ConfigLoadOptions,
-  type MiddlewareConfigEntry,
-  type PipelineConfigInput,
 } from '../config/index.js';
 import {
   AsyncTaskManager,
   EventEmitter,
   ManagedReloader,
   attachEventEmitter,
-  builtinMiddlewareFactories,
   registerRuntimeErrorCodes,
   type AsyncTaskManagerOptions,
   type CandidateLoader,
@@ -57,10 +64,10 @@ import {
 import {
   ContextLogger,
   InMemoryAuditStore,
+  LoggingObserver,
   MetricsCollector,
-  MetricsMiddleware,
+  MetricsObserver,
   NoopUsageExporter,
-  ObsLoggingMiddleware,
   RedactionConfig,
   ToggleState,
   registerOpsErrorCodes,
@@ -111,19 +118,6 @@ async function waitForCompletion(
 }
 
 /**
- * Register all dependency-free runtime middleware factories (`circuit_breaker`,
- * `retry`, `logging`) into a `config` `MiddlewareFactoryRegistry`.
- */
-export function registerBuiltinMiddlewareFactories(
-  registry: MiddlewareFactoryRegistry,
-): MiddlewareFactoryRegistry {
-  for (const [name, factory] of Object.entries(builtinMiddlewareFactories())) {
-    registry.register(name, factory);
-  }
-  return registry;
-}
-
-/**
  * Attach an `EventEmitter` to a Core `Registry` observer hook.
  */
 export function attachRegistryObserver(
@@ -148,20 +142,36 @@ export interface CreateAppOptions {
   config?: Config | ConfigLoadOptions;
   /** Prebuilt `Authorizer` (e.g., `ACL`) or `ACLOptions` to build an `ACL`. */
   authorizer?: Authorizer | ACLOptions | null;
+  /** Prebuilt `ACL` instance (mutually exclusive with `authorizer`, explicit `acl.root`, `discoverAcl`). */
+  acl?: ACL | null;
+  /** Explicitly opt into `./acl` discovery (fails closed if missing). Default: `false`. */
+  discoverAcl?: boolean;
+  /** Declarative audit mode (`'omitted'`, `'disabled'`, `'required'`, `'best_effort'`). */
+  audit?: AuditDeclaration;
   /** Prebuilt `Registry` or `RegistryOptions`. */
   registry?: Registry | RegistryOptions;
-  /** Snapshot-bound approval handler for the governed executor. */
-  approvalHandler?: GovernedApprovalHandler;
+  /** Snapshot-bound unified three-method ApprovalHandler for the governed executor. */
+  approvalHandler?: ApprovalHandler;
   /** Optional `AuditSink` passed to `Executor`. */
   auditSink?: AuditSink;
-  /** Optional `MiddlewareFactoryRegistry`; builtin runtime factories are registered automatically. */
-  middlewareFactoryRegistry?: MiddlewareFactoryRegistry;
-  /** Declarative middleware entries compiled through `MiddlewareFactoryRegistry`. */
-  middlewareConfig?: readonly MiddlewareConfigEntry[];
-  /** Additional middleware instances appended to the `Executor`. */
-  middlewares?: readonly Middleware[];
-  /** Declarative pipeline config compiled via `compilePipelineConfig`. */
-  pipelineConfig?: PipelineConfigInput | null;
+  /** Audit failure policy (`'fail_closed'` or `'fail_open'`). */
+  auditFailurePolicy?: AuditFailurePolicy;
+  /** Step 8 pure-memory AdmissionGuards (e.g. CircuitBreakerGuard). */
+  admissionGuards?: readonly AdmissionGuard[];
+  /** Step 9 managed ResourceFactories. */
+  resourceFactories?: readonly ResourceFactory[];
+  /** Step 9 optional UnitOfWorkFactory (non-streaming unary calls only). */
+  unitOfWorkFactory?: UnitOfWorkFactory;
+  /** Step 11 read-only OutcomeObservers. */
+  outcomeObservers?: readonly OutcomeObserver[];
+  /** Optional ApprovalAuditCoordinator for required pending approval audit gate. */
+  approvalAuditCoordinator?: ApprovalAuditCoordinator;
+  /** Optional monotonic Clock (e.g. FakeClock). */
+  clock?: Clock;
+  /** Enable zero-config local mode (no ACL/config/audit I/O). */
+  localZeroConfig?: boolean;
+  /** Explicitly disable audit writes (valid only in local/public explicit policies). */
+  auditDisabled?: boolean;
   /** Enable `AsyncTaskManager` (default: `true`). */
   enableAsyncTasks?: boolean;
   /** Options forwarded to `AsyncTaskManager`. */
@@ -207,9 +217,6 @@ export interface APCoreAppComponents {
   readonly authorizer: Authorizer | null;
   readonly registry: Registry;
   readonly executor: Executor;
-  readonly strategy: ExecutionStrategy | null;
-  readonly pipelineWarnings: readonly string[];
-  readonly middlewareFactoryRegistry: MiddlewareFactoryRegistry;
   readonly eventEmitter: EventEmitter | null;
   readonly asyncTaskManager: AsyncTaskManager | null;
   readonly reloader: ManagedReloader | null;
@@ -234,9 +241,6 @@ export class APCoreApp {
   readonly authorizer: Authorizer | null;
   readonly registry: Registry;
   readonly executor: Executor;
-  readonly strategy: ExecutionStrategy | null;
-  readonly pipelineWarnings: readonly string[];
-  readonly middlewareFactoryRegistry: MiddlewareFactoryRegistry;
   readonly eventEmitter: EventEmitter | null;
   readonly asyncTaskManager: AsyncTaskManager | null;
   readonly reloader: ManagedReloader | null;
@@ -255,6 +259,7 @@ export class APCoreApp {
   private _shutdownOperation: LifecycleOperation | undefined;
   private _eventFlushTimeoutMs = 5_000;
   private _closeOperation: Promise<void> | undefined;
+  private _extensionsFrozen = false;
 
   constructor(components: APCoreAppComponents, detachObservers: Array<() => void>) {
     this.errorCodeRegistry = components.errorCodeRegistry;
@@ -262,9 +267,6 @@ export class APCoreApp {
     this.authorizer = components.authorizer;
     this.registry = components.registry;
     this.executor = components.executor;
-    this.strategy = components.strategy;
-    this.pipelineWarnings = components.pipelineWarnings;
-    this.middlewareFactoryRegistry = components.middlewareFactoryRegistry;
     this.eventEmitter = components.eventEmitter;
     this.asyncTaskManager = components.asyncTaskManager;
     this.reloader = components.reloader;
@@ -279,6 +281,228 @@ export class APCoreApp {
     this.sysModules = components.sysModules;
     this.prometheusServer = components.prometheusServer;
     this._detachObservers = detachObservers;
+  }
+
+  private _validateExtensionGraph(): void {
+    const cfg = (this.executor as unknown as { governedConfig: Record<string, unknown> }).governedConfig as {
+      resourceFactories?: ResourceFactory[];
+      unitOfWorkFactory?: UnitOfWorkFactory | null;
+    };
+    const factories = [...(cfg.resourceFactories ?? [])];
+    const uow = cfg.unitOfWorkFactory ?? null;
+    const seen = new Map<string, ResourceFactory>();
+    const depsMap = new Map<string, string[]>();
+    for (const fac of factories) {
+      const kname = fac.injectKey.name;
+      if (seen.has(kname)) {
+        throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${kname}' registered in app.use()`);
+      }
+      seen.set(kname, fac);
+      depsMap.set(kname, (fac.dependsOn ?? []).map((d) => d.name));
+    }
+    if (uow !== null) {
+      const uname = uow.injectKey.name;
+      if (seen.has(uname)) {
+        throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${uname}' for UnitOfWorkFactory in app.use()`);
+      }
+      for (const dep of uow.dependsOn ?? []) {
+        if (dep.name === uname) {
+          throw new ModuleError('CONFIG_INVALID', `Cyclic dependency on InjectKey '${dep.name}' for UnitOfWorkFactory`);
+        }
+      }
+    }
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const ordered: ResourceFactory[] = [];
+    const dfs = (name: string): void => {
+      if (visiting.has(name)) {
+        throw new ModuleError('CONFIG_INVALID', `Cyclic ResourceFactory dependency detected involving '${name}'`);
+      }
+      if (visited.has(name) || !seen.has(name)) return;
+      visiting.add(name);
+      for (const dep of depsMap.get(name) ?? []) {
+        if (seen.has(dep)) dfs(dep);
+      }
+      visiting.delete(name);
+      visited.add(name);
+      ordered.push(seen.get(name)!);
+    };
+    for (const name of seen.keys()) dfs(name);
+    cfg.resourceFactories = ordered;
+  }
+
+  private _freezeExtensions(): void {
+    if (this._extensionsFrozen) return;
+    const cfg = (this.executor as unknown as { governedConfig: Record<string, unknown> }).governedConfig as {
+      resourceFactories?: readonly ResourceFactory[];
+      unitOfWorkFactory?: UnitOfWorkFactory | null;
+    };
+    const known = new Set((cfg.resourceFactories ?? []).map((f) => f.injectKey.name));
+    for (const fac of cfg.resourceFactories ?? []) {
+      for (const dep of fac.dependsOn ?? []) {
+        if (!known.has(dep.name)) {
+          throw new ModuleError('CONFIG_INVALID', `Missing ResourceFactory dependency '${dep.name}'`);
+        }
+      }
+    }
+    if (cfg.unitOfWorkFactory) {
+      for (const dep of cfg.unitOfWorkFactory.dependsOn ?? []) {
+        if (!known.has(dep.name)) {
+          throw new ModuleError('CONFIG_INVALID', `Missing UnitOfWorkFactory dependency '${dep.name}'`);
+        }
+      }
+    }
+    this._extensionsFrozen = true;
+  }
+
+  /**
+   * Register and compile a typed extension into its fixed Core Executor slot (WR-09).
+   * Rejects legacy Middleware, duplicate committers, duplicate/cyclic InjectKeys,
+   * unknown objects, and post-execution mutation.
+   */
+  use(extension: unknown): this {
+    if (this._extensionsFrozen) {
+      throw new ModuleError('CONFIG_INVALID', 'Cannot register extensions via app.use() after execution or binding has started');
+    }
+    if (extension === null || extension === undefined) {
+      throw new ModuleError('CONFIG_INVALID', 'Unsupported null/undefined extension for app.use()');
+    }
+    const obj = extension as Record<string, unknown>;
+    if (
+      typeof obj['beforeCall'] === 'function' ||
+      typeof obj['afterCall'] === 'function' ||
+      typeof obj['onError'] === 'function' ||
+      typeof obj['before_call'] === 'function' ||
+      typeof obj['after_call'] === 'function' ||
+      typeof obj['on_error'] === 'function'
+    ) {
+      throw new ModuleError(
+        'CONFIG_INVALID',
+        'Legacy Middleware is retired in 0.3; use typed Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory, or OutcomeObserver with app.use()',
+      );
+    }
+    const cfg = (this.executor as unknown as { governedConfig: Record<string, unknown> }).governedConfig as {
+      normalizers: Array<(moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>>;
+      admissionGuards?: AdmissionGuard[];
+      resourceFactories?: ResourceFactory[];
+      unitOfWorkFactory?: UnitOfWorkFactory | null;
+      outcomeObservers?: OutcomeObserver[];
+    };
+    if (obj['injectKey'] !== undefined && typeof obj['begin'] === 'function') {
+      if (cfg.unitOfWorkFactory != null) {
+        throw new ModuleError('CONFIG_INVALID', 'Duplicate UnitOfWorkFactory registered via app.use(); at most one committer is allowed');
+      }
+      const prev = cfg.unitOfWorkFactory;
+      cfg.unitOfWorkFactory = extension as UnitOfWorkFactory;
+      try {
+        this._validateExtensionGraph();
+      } catch (err) {
+        cfg.unitOfWorkFactory = prev;
+        throw err;
+      }
+      return this;
+    }
+    if (obj['injectKey'] !== undefined && typeof obj['open'] === 'function') {
+      const prev = [...(cfg.resourceFactories ?? [])];
+      cfg.resourceFactories = [...prev, extension as ResourceFactory];
+      try {
+        this._validateExtensionGraph();
+      } catch (err) {
+        cfg.resourceFactories = prev;
+        throw err;
+      }
+      return this;
+    }
+    if (typeof obj['acquire'] === 'function') {
+      cfg.admissionGuards = [...(cfg.admissionGuards ?? []), extension as AdmissionGuard];
+      return this;
+    }
+    if (typeof obj['observe'] === 'function') {
+      cfg.outcomeObservers = [...(cfg.outcomeObservers ?? []), extension as OutcomeObserver];
+      return this;
+    }
+    if (typeof obj['normalize'] === 'function') {
+      const norm = obj['normalize'] as (moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>;
+      cfg.normalizers = [...(cfg.normalizers ?? []), (mid, inp, ctx) => norm.call(extension, mid, inp, ctx)];
+      return this;
+    }
+    if (typeof extension === 'function') {
+      cfg.normalizers = [...(cfg.normalizers ?? []), extension as (moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>];
+      return this;
+    }
+    throw new ModuleError(
+      'CONFIG_INVALID',
+      'Unsupported extension for app.use(); expected Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory, or OutcomeObserver',
+    );
+  }
+
+  /** Structured 0.35 invocation returning a five-dimension InvocationOutcome. */
+  async invoke(
+    moduleId: string,
+    inputs: Record<string, unknown> = {},
+    context?: Context,
+    versionHint?: string | null,
+    options?: { invocationId?: string },
+  ): Promise<InvocationOutcome<Record<string, unknown>>> {
+    this._freezeExtensions();
+    return this.executor.invoke(moduleId, inputs, context, versionHint, options);
+  }
+
+  /** Compile an explicit per-entry Core BoundEntry validating real runtime components. */
+  bind(
+    entrySpec: EntrySpec,
+    opts: {
+      auditSink?: AuditSink | null;
+      authorizer?: Authorizer | null;
+      hostVerifier?: Authorizer | null;
+      identitySource?: unknown;
+      approvalHandler?: ApprovalHandler | null;
+      approvalAuditCoordinator?: ApprovalAuditCoordinator | null;
+      admissionGuards?: readonly AdmissionGuard[];
+      resourceFactories?: readonly ResourceFactory[];
+      unitOfWorkFactory?: UnitOfWorkFactory;
+      outcomeObservers?: readonly OutcomeObserver[];
+      clock?: Clock | null;
+    } = {},
+  ): BoundEntry {
+    this._freezeExtensions();
+    const mode = entrySpec.mode ?? 'local';
+    const effectiveAuthorizer =
+      opts.authorizer !== undefined
+        ? opts.authorizer
+        : mode === 'public'
+          ? null
+          : this.authorizer;
+    return compileBoundEntry(
+      this.registry,
+      entrySpec,
+      Executor as unknown as new (o: Record<string, unknown>) => never,
+      {
+        auditSink: opts.auditSink ?? null,
+        authorizer: effectiveAuthorizer,
+        hostVerifier: opts.hostVerifier ?? null,
+        identitySource: opts.identitySource,
+        approvalHandler: opts.approvalHandler ?? null,
+        approvalAuditCoordinator: opts.approvalAuditCoordinator ?? null,
+        admissionGuards: opts.admissionGuards,
+        resourceFactories: opts.resourceFactories,
+        unitOfWorkFactory: opts.unitOfWorkFactory,
+        outcomeObservers: opts.outcomeObservers,
+        clock: opts.clock ?? null,
+      },
+    );
+  }
+
+  /** Zero-config local application (PG-01): zero ACL probing, zero auto sysModules, audit_status='disabled'. */
+  static async local(options: Pick<
+    CreateAppOptions,
+    'registry' | 'admissionGuards' | 'resourceFactories' | 'unitOfWorkFactory' | 'outcomeObservers' | 'clock'
+  > = {}): Promise<APCoreApp> {
+    return createApp({
+      ...options,
+      localZeroConfig: true,
+      auditDisabled: true,
+    });
   }
 
   /**
@@ -433,7 +657,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     typeof approvalHandler.verifyApproval !== 'function' ||
     typeof approvalHandler.consumeApproval !== 'function'
   )) {
-    throw new TypeError('App approvalHandler must implement GovernedApprovalHandler');
+    throw new TypeError('App approvalHandler must implement ApprovalHandler (requestApproval, verifyApproval, consumeApproval)');
   }
 
   // 1. Mint OfficialLayerTokens via Core's trusted authority bootstrap and
@@ -463,24 +687,120 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     }
   }
 
-  // 2. Config & Authorizer (ACL)
+  // 2. Audit truth table (PG-05)
+  if (isDiscardingAuditSink(options.auditSink)) {
+    throw new AssemblyConfigError(
+      'Discarding audit sinks (including NoopAuditSink) are not valid audit sinks',
+      'audit_sink',
+    );
+  }
+  const sinkPresent = options.auditSink != null;
+  let effectiveAuditDecl: AuditDeclaration;
+  if (options.audit !== undefined) {
+    if (options.auditDisabled === true && options.audit !== 'disabled') {
+      throw new AssemblyConfigError('Conflicting audit and auditDisabled options', 'audit');
+    }
+    if (options.auditDisabled === false && options.audit === 'disabled') {
+      throw new AssemblyConfigError("Conflicting audit='disabled' and auditDisabled=false", 'audit');
+    }
+    effectiveAuditDecl = options.audit;
+  } else if (options.auditDisabled === true) {
+    effectiveAuditDecl = 'disabled';
+  } else if (options.auditDisabled === false) {
+    effectiveAuditDecl = options.auditFailurePolicy === 'fail_open' ? 'best_effort' : 'required';
+  } else {
+    effectiveAuditDecl = 'omitted';
+  }
+
+  let effectiveAuditDisabled: boolean;
+  let effectiveAuditFailurePolicy: AuditFailurePolicy = options.auditFailurePolicy ?? 'fail_closed';
+  if (effectiveAuditDecl === 'omitted') {
+    effectiveAuditDisabled = !sinkPresent;
+  } else if (effectiveAuditDecl === 'disabled') {
+    if (sinkPresent) {
+      throw new AssemblyConfigError(
+        "audit='disabled' conflicts with an explicitly configured auditSink",
+        'audit',
+      );
+    }
+    effectiveAuditDisabled = true;
+  } else if (effectiveAuditDecl === 'required') {
+    if (!sinkPresent) {
+      throw new AssemblyConfigError(
+        "audit='required' requires a real (non-discarding) auditSink",
+        'audit_sink',
+      );
+    }
+    effectiveAuditDisabled = false;
+  } else if (effectiveAuditDecl === 'best_effort') {
+    if (!sinkPresent) {
+      throw new AssemblyConfigError(
+        "audit='best_effort' requires a real (non-discarding) auditSink",
+        'audit_sink',
+      );
+    }
+    effectiveAuditDisabled = false;
+    effectiveAuditFailurePolicy = 'fail_open';
+  } else {
+    throw new AssemblyConfigError(`Unknown audit declaration: ${String(effectiveAuditDecl)}`, 'audit');
+  }
+
+  // 3. Config & Authorizer / ACL source resolution (PG-01, PG-04, AP-02)
   const config =
     options.config instanceof Config
       ? options.config
-      : Config.load(options.config ?? {});
+      : options.config !== undefined
+        ? Config.load(options.config)
+        : new Config({});
+
+  const declaredAclRoot = config.getDeclared<string>('acl.root');
+  const explicitAclRoot =
+    typeof declaredAclRoot === 'string' && declaredAclRoot.trim() !== '' ? declaredAclRoot : null;
+
+  const declaredAuthSources: string[] = [];
+  if (options.authorizer !== undefined && options.authorizer !== null) declaredAuthSources.push('provider');
+  if (options.acl !== undefined && options.acl !== null) declaredAuthSources.push('acl');
+  if (explicitAclRoot !== null) declaredAuthSources.push('root');
+  if (options.discoverAcl === true) declaredAuthSources.push('discovery');
+
+  if (declaredAuthSources.length > 1) {
+    throw new AssemblyConfigError(
+      `Conflicting authorization sources: ${declaredAuthSources.join(', ')}`,
+      'authorizer',
+    );
+  }
 
   let authorizer: Authorizer | null = null;
-  if (options.authorizer === null) {
-    authorizer = null;
-  } else if (options.authorizer !== undefined) {
+  if (options.authorizer !== undefined && options.authorizer !== null) {
     authorizer = isAuthorizer(options.authorizer)
       ? options.authorizer
       : new ACLAuthorizer(new ACL(options.authorizer));
-  } else {
-    authorizer = new ACLAuthorizer(new ACL({ defaultEffect: 'deny' }));
+  } else if (options.acl !== undefined && options.acl !== null) {
+    authorizer = new ACLAuthorizer(options.acl);
+  } else if (explicitAclRoot !== null) {
+    const discovered = ACL.discover(config);
+    if (discovered === null) {
+      throw new AssemblyConfigError(
+        `Configured acl.root '${explicitAclRoot}' does not contain a valid ACL policy file`,
+        'acl.root',
+      );
+    }
+    authorizer = new ACLAuthorizer(discovered);
+  } else if (options.discoverAcl === true) {
+    const discovered = ACL.discover(config);
+    if (discovered === null) {
+      throw new AssemblyConfigError(
+        'Explicit ACL discovery enabled (discoverAcl=true) but no valid ACL policy found',
+        'discoverAcl',
+      );
+    }
+    authorizer = new ACLAuthorizer(discovered);
   }
 
-  // 3. Registry
+  const effectiveLocalZeroConfig =
+    options.localZeroConfig !== undefined ? options.localZeroConfig : authorizer === null;
+
+  // 4. Registry
   const registry =
     options.registry instanceof Registry
       ? options.registry
@@ -489,27 +809,37 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
         lifecycleCallbacks: options.registry?.lifecycleCallbacks ?? createNodeLifecycleCallbacks(),
       });
 
-  // 4. MiddlewareFactoryRegistry (config) <- builtinMiddlewareFactories (runtime)
-  const middlewareFactoryRegistry =
-    options.middlewareFactoryRegistry ?? new MiddlewareFactoryRegistry();
-  registerBuiltinMiddlewareFactories(middlewareFactoryRegistry);
-
-  const middlewares: Middleware[] = [];
-  if (options.middlewareConfig && options.middlewareConfig.length > 0) {
-    middlewares.push(...middlewareFactoryRegistry.buildChain(options.middlewareConfig));
+  // 5. Reject retired runtime pipeline / middleware config keys with CONFIG_INVALID (§3.2).
+  // Only a key the host actually declared is retired. Namespace defaults must
+  // not trigger the check, and an explicit empty array or null is still a
+  // declaration: a user who wrote the key at all is using the retired surface.
+  for (const [retiredKey, replacement] of [
+    ['mcp.pipeline', 'Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver'],
+    ['mcp.middleware', 'typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers'],
+    ['pipeline', 'Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver'],
+    ['middleware', 'typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers'],
+  ] as const) {
+    if (config.getDeclared(retiredKey) !== undefined) {
+      throw new ModuleError(
+        'CONFIG_INVALID',
+        `Retired configuration key '${retiredKey}' is not supported in APCore Kit 0.3. Use ${replacement} instead.`,
+      );
+    }
   }
 
-  // 5. Ops observability collectors & middlewares
-  const enableMetrics = options.enableMetrics ?? true;
+  // 6. Ops observability collectors & Step 11 OutcomeObservers (opt-in; zero-arg local defaults off)
+  const allObservers: OutcomeObserver[] = [...(options.outcomeObservers ?? [])];
+  const enableMetrics = options.enableMetrics ?? false;
   const metricsCollector = enableMetrics ? new MetricsCollector() : null;
   if (metricsCollector) {
-    middlewares.push(new MetricsMiddleware(metricsCollector));
+    allObservers.push(new MetricsObserver(metricsCollector));
   }
 
-  const enableUsage = options.enableUsage ?? true;
+  const declaredUsage = config.getDeclared<boolean>('sys_modules.usage.enabled') === true;
+  const enableUsage = options.enableUsage ?? declaredUsage;
   const usageCollector = enableUsage ? new UsageCollector() : null;
   if (usageCollector) {
-    middlewares.push(new UsageMiddleware(usageCollector));
+    allObservers.push(new UsageObserver(usageCollector));
   }
 
   const contextLogger = options.enableContextLogging
@@ -519,34 +849,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
       })
     : null;
   if (contextLogger) {
-    middlewares.push(new ObsLoggingMiddleware(contextLogger));
-  }
-
-  if (options.middlewares && options.middlewares.length > 0) {
-    middlewares.push(...options.middlewares);
-  }
-
-  // 6. Optional declarative pipeline compilation (config)
-  let strategy: ExecutionStrategy | null = null;
-  let pipelineWarnings: readonly string[] = [];
-  const rawPipeline =
-    options.pipelineConfig !== undefined
-      ? options.pipelineConfig
-      : ((config.get('mcp.pipeline', null) ?? config.get('pipeline', null)) as PipelineConfigInput | null);
-
-  if (rawPipeline !== null) {
-    const compiled = compilePipelineConfig(rawPipeline, {
-      governed: true,
-    });
-    const hasStepEdits = Object.entries(rawPipeline).some(([key, value]) => {
-      if (key === 'strategy' || value == null) return false;
-      return typeof value === 'object' ? Object.keys(value).length > 0 : Boolean(value);
-    });
-    if ((rawPipeline.strategy ?? 'standard') !== 'standard' || hasStepEdits) {
-      throw new PipelineConfigurationError('App uses the fixed governed pipeline; configure middleware or a Core Authorizer instead');
-    }
-    strategy = compiled.strategy;
-    pipelineWarnings = compiled.warnings;
+    allObservers.push(new LoggingObserver(contextLogger));
   }
 
   // Validate settings at startup. Governed calls capture a fresh snapshot.
@@ -554,16 +857,23 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   const executor = new Executor({
     registry,
     settingsProvider: () => compileExecutorSettings(config),
-    governed: true,
     authorizer: authorizer ?? undefined,
-    governedApprovalHandler: approvalHandler,
+    approvalHandler,
     auditSink: options.auditSink,
-    middlewares,
+    auditFailurePolicy: effectiveAuditFailurePolicy,
+    admissionGuards: options.admissionGuards,
+    resourceFactories: options.resourceFactories,
+    unitOfWorkFactory: options.unitOfWorkFactory,
+    outcomeObservers: allObservers,
+    approvalAuditCoordinator: options.approvalAuditCoordinator,
+    clock: options.clock,
+    localZeroConfig: effectiveLocalZeroConfig,
+    auditDisabled: effectiveAuditDisabled,
   });
 
   // 8. Runtime EventEmitter attached via Core Observer hooks
   const detachObservers: Array<() => void> = [];
-  const enableEvents = options.enableEvents ?? true;
+  const enableEvents = options.enableEvents ?? false;
   const eventEmitter = enableEvents
     ? new EventEmitter(createNodeLifecycleCallbacks())
     : null;
@@ -577,7 +887,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   }
 
   // 9. Runtime AsyncTaskManager & ManagedReloader
-  const enableAsyncTasks = options.enableAsyncTasks ?? true;
+  const enableAsyncTasks = options.enableAsyncTasks ?? false;
   const asyncTaskManager = enableAsyncTasks
     ? new AsyncTaskManager(executor, options.asyncTaskOptions)
     : null;
@@ -591,8 +901,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   const toggleState = options.toggleState ?? new ToggleState();
   const usageExporter = options.usageExporter ?? new NoopUsageExporter();
 
+  const declaredSysModules = config.getDeclared<boolean>('sys_modules.enabled') === true;
   let sysModules: string[] = [];
-  if (options.registerSysModules ?? true) {
+  if (options.registerSysModules ?? declaredSysModules) {
     sysModules = await registerSysModules(registry, {
       config,
       authorizer: authorizer ?? undefined,
@@ -629,9 +940,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
       authorizer,
       registry,
       executor,
-      strategy,
-      pipelineWarnings,
-      middlewareFactoryRegistry,
       eventEmitter,
       asyncTaskManager,
       reloader,
