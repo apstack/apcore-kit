@@ -21,7 +21,7 @@ from apcore_kit.runtime.errors import TaskLimitExceededError
 from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
 from apcore_kit.mcp.server.factory import MCPServerFactory
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -314,7 +314,7 @@ async def test_preview_meta_tool_returns_predicted_changes() -> None:
 
     registry = Registry()
     registry.register("demo.preview", _PreviewableModule())
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     mgr = AsyncTaskManager(executor)
     bridge = AsyncTaskBridge(mgr)
 
@@ -467,7 +467,7 @@ async def test_submit_tool_accepts_null_and_empty_arguments(value: object) -> No
 
 @pytest.mark.asyncio
 async def test_scoped_background_task_rechecks_owner_and_current_access() -> None:
-    from apcore import Executor, NoopAuditSink, Registry
+    from apcore import Executor, InMemoryAuditSink, Registry
     from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
     class Module:
@@ -488,9 +488,8 @@ async def test_scoped_background_task_rechecks_owner_and_current_access() -> Non
     different = Identity("other", scopes=["run"], issuer="issuer").delegate(actor, ["run"])
     with Executor(
         registry,
-        governed=True,
         authorizer=ACLAuthorizer(acl),
-        audit_sink=NoopAuditSink(),
+        audit_sink=InMemoryAuditSink(),
     ) as executor:
         bridge = AsyncTaskBridge.with_limits(executor)
         try:

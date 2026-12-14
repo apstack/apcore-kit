@@ -1,28 +1,28 @@
-"""PROTOCOL_SPEC §10.6.1 requirement 5 (D-131) — built-in logging middleware logs
-the captured values.
+"""PROTOCOL_SPEC §10.6.1 requirement 5 (D-131) — built-in LoggingObserver logs
+the captured redacted values.
 
 Every case drives a REAL executor call on a module whose input AND output
 schemas mark a field ``x-sensitive``, with no ``RedactionConfig`` supplied, and
 asserts the emitted log record. The field names are deliberately outside the
 default ``obs.redaction.sensitive_keys`` list, so the logger's own key-based pass
-cannot hide a middleware that logs the raw value.
+cannot hide an observer that logs the raw value.
 """
 
 from __future__ import annotations
 
 import io
 import json
-import logging
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from apcore import Executor, Registry
-from apcore.context import Context
-from apcore_kit.runtime.middleware import LoggingMiddleware
-from apcore_kit.ops.logging import ContextLogger, ObsLoggingMiddleware
+from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.context import Context
+import apcore_kit.ops as kit_ops
+import apcore_kit.runtime as kit_runtime
+from apcore_kit.ops.logging import ContextLogger, LoggingObserver
 
 SSN = "123-45-6789"
 DIAGNOSIS = "confidential-diagnosis-value"
@@ -48,10 +48,15 @@ class _Lookup:
         return {"patient": inputs["patient"], "diagnosis": DIAGNOSIS}
 
 
-def _run(middleware: Any) -> None:
+def _run(observer: Any) -> None:
     registry = Registry()
     registry.register("clinic.lookup", _Lookup())
-    executor = Executor(registry, middlewares=[middleware], authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(
+        registry,
+        outcome_observers=[observer],
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+    )
     try:
         assert executor.call("clinic.lookup", {"patient": "p-1", "ssn": SSN})["diagnosis"] == DIAGNOSIS
     finally:
@@ -60,7 +65,7 @@ def _run(middleware: Any) -> None:
 
 def test_obs_logging_middleware_redacts_x_sensitive_input_and_output_without_config() -> None:
     buf = io.StringIO()
-    _run(ObsLoggingMiddleware(logger=ContextLogger(name="d131", output=buf)))
+    _run(LoggingObserver(logger=ContextLogger(name="d131", output=buf)))
 
     text = buf.getvalue()
     assert SSN not in text, "an x-sensitive INPUT field reached the log unredacted"
@@ -71,36 +76,23 @@ def test_obs_logging_middleware_redacts_x_sensitive_input_and_output_without_con
     assert completed["extra"]["output"] == {"patient": "p-1", "diagnosis": MARKER}
 
 
-def test_logging_middleware_redacts_x_sensitive_input_and_output() -> None:
-    logger = logging.getLogger("apcore.test.d131")
-    records: list[logging.LogRecord] = []
-
-    class _Collect(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            records.append(record)
-
-    handler = _Collect()
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
-    try:
-        _run(LoggingMiddleware(logger=logger))
-    finally:
-        logger.removeHandler(handler)
-
-    end = next(r for r in records if "END" in r.getMessage())
-    assert end.inputs == {"patient": "p-1", "ssn": MARKER}  # type: ignore[attr-defined]
-    assert end.output == {"patient": "p-1", "diagnosis": MARKER}  # type: ignore[attr-defined]
-    rendered = repr([vars(r) for r in records])
-    assert SSN not in rendered and DIAGNOSIS not in rendered
+def test_retired_logging_middlewares_are_absent() -> None:
+    assert not hasattr(kit_ops, "ObsLoggingMiddleware")
+    assert not hasattr(kit_runtime, "LoggingMiddleware")
 
 
-def test_obs_logging_middleware_never_falls_back_to_raw_values() -> None:
-    """Outside the pipeline nothing is captured, so nothing is logged — not the raw value."""
+def test_logging_observer_never_logs_unredacted_raw_keys() -> None:
+    """LoggingObserver only reads redacted_inputs/redacted_output, never raw inputs/output."""
     buf = io.StringIO()
-    mw = ObsLoggingMiddleware(logger=ContextLogger(name="d131", output=buf))
-    ctx = Context.create()
-    mw.before("clinic.lookup", {"ssn": SSN}, ctx)
-    mw.after("clinic.lookup", {"ssn": SSN}, {"diagnosis": DIAGNOSIS}, ctx)
+    obs = LoggingObserver(logger=ContextLogger(name="d131", output=buf))
+    obs.observe(
+        {
+            "module_id": "clinic.lookup",
+            "module_outcome": "ok",
+            "inputs": {"ssn": SSN},
+            "output": {"diagnosis": DIAGNOSIS},
+        }
+    )
 
     text = buf.getvalue()
     assert SSN not in text and DIAGNOSIS not in text

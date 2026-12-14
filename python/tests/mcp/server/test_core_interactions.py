@@ -13,7 +13,7 @@ from apcore_kit.mcp.server.factory import MCPServerFactory
 from apcore_kit.mcp.server.router import ExecutionRouter
 from apcore_kit.mcp.server.transport import TransportManager
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 pytestmark = pytest.mark.skipif(
     not hasattr(Context, "with_progress_reporter") or not hasattr(Context, "with_elicitation_handler"),
@@ -71,7 +71,7 @@ async def test_core_progress_and_elicitation_on_mcp_wire(
 
     registry = Registry()
     registry.register("test.interaction", Tool())
-    router = ExecutionRouter(Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink()))
+    router = ExecutionRouter(Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()))
     factory = MCPServerFactory()
     server = factory.create_server()
     factory.register_handlers(server, factory.build_tools(registry), router)

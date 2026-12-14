@@ -85,6 +85,8 @@ def create_cli(
     builtin_group_name: str = "apcli",
     acl: str | Any | None = None,
     *,
+    discover_acl: bool = False,
+    bound_entry: Any | None = None,
     _login_only: bool = False,
     host_config: bool = True,
     print_result: bool = True,
@@ -191,8 +193,11 @@ def create_cli(
              is an instruction and is always honoured. Also settable from the
              CLI via ``--acl PATH`` (standalone mode only).
     """
-    if not host_config and (registry is None or app is not None or acl is not None or _login_only):
+    if not host_config and (registry is None or app is not None or bound_entry is not None or acl is not None or _login_only):
         raise ValueError("host_config=False requires an injected registry and executor-owned governance")
+
+    if bound_entry is not None and (app is not None or registry is not None or executor is not None):
+        raise ValueError("bound_entry is mutually exclusive with app/registry/executor")
 
     if app is not None and (registry is not None or executor is not None):
         raise ValueError("app is mutually exclusive with registry/executor")
@@ -201,8 +206,11 @@ def create_cli(
     # discovery may assign `registry` to a freshly constructed Registry. This
     # drives both the auto-detect default (embedded → apcli hidden) and the
     # gating of the --extensions-dir/--commands-dir/--binding root flags.
-    registry_injected = registry is not None or app is not None
+    registry_injected = registry is not None or app is not None or bound_entry is not None
 
+    if bound_entry is not None:
+        registry = bound_entry.registry
+        executor = bound_entry.executor
     if app is not None:
         registry = app.registry
         executor = app.executor
@@ -364,7 +372,6 @@ def create_cli(
             exit_with(EXIT_CONFIG_NOT_FOUND)
 
     # The CLI owns governance only for executors it assembles.
-    from apcore.audit import NoopAuditSink
     from apcore.authorizer import AllowAllAuthorizer
     from apcore.executor import Executor
 
@@ -388,7 +395,9 @@ def create_cli(
     handler = CliApprovalHandler(timeout=approval_timeout)
     resolved_acl, acl_source = (None, None)
     if config is not None:
-        resolved_acl, acl_source = _resolve_cli_acl(config, acl, executor_injected=executor_injected)
+        resolved_acl, acl_source = _resolve_cli_acl(
+            config, acl, executor_injected=executor_injected, discover_acl=discover_acl
+        )
         set_cli_acl(None)
 
     if not executor_injected:
@@ -398,15 +407,14 @@ def create_cli(
 
             authorizer = ACLAuthorizer(resolved_acl)
         try:
-            audit_sink = audit_logger.governed_sink() if audit_logger is not None else None
-            if not host_config:
-                audit_sink = NoopAuditSink()
+            audit_sink = audit_logger.governed_sink() if (audit_logger is not None and host_config) else None
             executor = Executor(
                 registry,
-                governed=True,
                 authorizer=authorizer,
-                governed_approval_handler=handler,
+                approval_handler=handler,
                 audit_sink=audit_sink,
+                audit_disabled=audit_sink is None,
+                local_zero_config=resolved_acl is None,
             )
         except Exception as e:
             click.echo(f"Error: Failed to initialize governed executor: {e}", err=True)
@@ -798,35 +806,27 @@ def _resolve_cli_acl(
     acl: str | Any | None,
     *,
     executor_injected: bool,
+    discover_acl: bool = False,
 ) -> tuple[Any | None, str | None]:
-    """Resolve and load the CLI's ACL (FE-14 §4.1 / §4.2).
+    """Resolve and load the CLI's ACL (FE-14 §4.1 / §4.2, fail-closed on explicit roots).
 
-    Returns ``(acl, source_path)``. Both are ``None`` when nothing is
-    configured — a missing root is "no enforcement", never a synthesized
-    default-deny ACL.
+    Returns ``(acl, source_path)``. Both are ``None`` ONLY when no ACL source
+    was declared and discovery is disabled.
 
-    Exits ``47`` when a configured ACL file cannot be read or is structurally
-    invalid: the ACL could not be *read*, which is a configuration fault, not
-    a denial, so ``77`` stays reserved for an actual access decision.
+    Exits ``47`` when an explicitly configured ACL path (or enabled discovery)
+    cannot be found or is structurally invalid.
     """
     from apcore_kit.config.errors import ACLRuleError, ConfigNotFoundError
 
-    # A pre-built ACL instance is an instruction: attach it verbatim. This is
-    # ahead of the §4.8 audit wiring on purpose — an embedder-supplied ACL is
-    # **never** rebuilt, whatever `acl.audit.enabled` says, so it keeps its own
-    # audit_logger (or its deliberate absence) and its `reload()`.
     if acl is not None and not isinstance(acl, str):
         return acl, getattr(acl, "_yaml_path", None)
 
     cli_flag = acl if isinstance(acl, str) and acl else None
 
-    # An embedded host that constructed its own Executor owns its own
-    # governance; silently attaching a CLI-discovered ACL over the host's
-    # configuration would change enforcement behind the host's back.
-    if cli_flag is None and executor_injected:
+    if cli_flag is None and not discover_acl and executor_injected:
         return None, None
 
-    root = resolve_acl_root(config, cli_flag)
+    root = resolve_acl_root(config, cli_flag, discover=discover_acl)
     if root is None:
         return None, None
 
@@ -840,8 +840,6 @@ def _resolve_cli_acl(
     except ACLRuleError as e:
         click.echo(f"Error: Invalid ACL configuration in {source or root}: {e}", err=True)
         exit_with(EXIT_CONFIG_NOT_FOUND)
-    if loaded is None:
-        return None, None
     return loaded, source
 
 

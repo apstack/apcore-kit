@@ -9,74 +9,35 @@ from importlib import import_module as _import_module
 from apcore import __version__ as __version__
 from apcore import APCore as APCore
 from apcore import APCoreOptions as APCoreOptions
-from apcore import ObservationEvent as ObservationEvent
-from apcore import Observer as Observer
-from apcore import ObserverRegistry as ObserverRegistry
-from apcore import InMemoryRefResolver as InMemoryRefResolver
-from apcore import OFFICIAL_LAYER_IDS as OFFICIAL_LAYER_IDS
-from apcore import OFFICIAL_LAYER_RESERVED_CODES as OFFICIAL_LAYER_RESERVED_CODES
-from apcore import OfficialLayerAuthority as OfficialLayerAuthority
-from apcore import OfficialLayerToken as OfficialLayerToken
-from apcore import AsyncBoundModule as AsyncBoundModule
+from apcore import AccessHint as AccessHint
+from apcore import AdmissionGuard as AdmissionGuard
+from apcore import AdmissionPermit as AdmissionPermit
+from apcore import AdmissionView as AdmissionView
+from apcore import AllowAllAuthorizer as AllowAllAuthorizer
+from apcore import APPROVAL_BINDING_FORMAT_V2 as APPROVAL_BINDING_FORMAT_V2
+from apcore import ApprovalAuditCoordinator as ApprovalAuditCoordinator
+from apcore import ApprovalAuditGateState as ApprovalAuditGateState
+from apcore import ApprovalBinding as ApprovalBinding
+from apcore import ApprovalConsumeResult as ApprovalConsumeResult
+from apcore import ApprovalConsumptionState as ApprovalConsumptionState
+from apcore import ApprovalDecisionState as ApprovalDecisionState
 from apcore import ApprovalDeniedError as ApprovalDeniedError
+from apcore import ApprovalError as ApprovalError
 from apcore import ApprovalHandler as ApprovalHandler
 from apcore import ApprovalPendingError as ApprovalPendingError
 from apcore import ApprovalRequest as ApprovalRequest
 from apcore import ApprovalResult as ApprovalResult
+from apcore import ApprovalScope as ApprovalScope
+from apcore import ApprovalTimeoutError as ApprovalTimeoutError
+from apcore import ApprovalVerification as ApprovalVerification
 from apcore import ArtifactContent as ArtifactContent
 from apcore import ArtifactRef as ArtifactRef
 from apcore import ArtifactStore as ArtifactStore
-from apcore import AutoApproveHandler as AutoApproveHandler
-from apcore import BoundModule as BoundModule
-from apcore import read_artifact as read_artifact
-from apcore import CallBudget as CallBudget
-from apcore import CallBudgetExceededError as CallBudgetExceededError
-from apcore import CallBudgetSnapshot as CallBudgetSnapshot
-from apcore import CancelToken as CancelToken
-from apcore import AccessHint as AccessHint
-from apcore import CallableDefinition as CallableDefinition
-from apcore import CapabilityPage as CapabilityPage
-from apcore import CapabilitySearchProvider as CapabilitySearchProvider
-from apcore import ModuleSummary as ModuleSummary
-from apcore import Context as Context
-from apcore import ElicitationHandler as ElicitationHandler
-from apcore import ElicitationResult as ElicitationResult
-from apcore import ErrorCodes as ErrorCodes
-from apcore import ExecutionPolicy as ExecutionPolicy
-from apcore import PolicyDeniedError as PolicyDeniedError
-from apcore import PolicyEvaluationError as PolicyEvaluationError
-from apcore import PolicyEvaluationRequest as PolicyEvaluationRequest
-from apcore import PolicyEvaluator as PolicyEvaluator
-from apcore import PolicyVerdict as PolicyVerdict
-from apcore import ExecutionStrategy as ExecutionStrategy
-from apcore import Executor as Executor
-from apcore import ExecutorSettings as ExecutorSettings
-from apcore import Identity as Identity
-from apcore import InputRequiredError as InputRequiredError
-from apcore import InputResume as InputResume
-from apcore import Middleware as Middleware
-from apcore import Module as Module
-from apcore import ModuleAnnotations as ModuleAnnotations
-from apcore import ModuleError as ModuleError
-from apcore import PipelineEngine as PipelineEngine
-from apcore import PreflightResult as PreflightResult
-from apcore import PreviewResult as PreviewResult
-from apcore import ProgressReporter as ProgressReporter
-from apcore import Registry as Registry
-from apcore import SchemaExporter as SchemaExporter
-from apcore import SchemaValidator as SchemaValidator
-from apcore import ShutdownOptions as ShutdownOptions
-from apcore import StreamCompletion as StreamCompletion
-from apcore import StreamExecution as StreamExecution
-from apcore import StreamingModule as StreamingModule
-from apcore import TraceContext as TraceContext
-from apcore import UnregisterOptions as UnregisterOptions
-from apcore import AllowAllAuthorizer as AllowAllAuthorizer
-from apcore import ApprovalBinding as ApprovalBinding
-from apcore import ApprovalConsumeResult as ApprovalConsumeResult
-from apcore import ApprovalVerification as ApprovalVerification
+from apcore import AssemblyConfigError as AssemblyConfigError
+from apcore import AsyncBoundModule as AsyncBoundModule
 from apcore import AuditAck as AuditAck
 from apcore import AuditFailurePolicy as AuditFailurePolicy
+from apcore import AuditGateConfirmResult as AuditGateConfirmResult
 from apcore import AuditOutcome as AuditOutcome
 from apcore import AuditPhase as AuditPhase
 from apcore import AuditPostCommitError as AuditPostCommitError
@@ -85,117 +46,161 @@ from apcore import AuditRecoveryPayload as AuditRecoveryPayload
 from apcore import AuditReservationError as AuditReservationError
 from apcore import AuditSink as AuditSink
 from apcore import AuditStatus as AuditStatus
+from apcore import AuthorityScope as AuthorityScope
 from apcore import AuthorizationDecision as AuthorizationDecision
 from apcore import AuthorizationPhase as AuthorizationPhase
 from apcore import AuthorizationRequest as AuthorizationRequest
 from apcore import Authorizer as Authorizer
 from apcore import AuthorizerVisibilityDecision as AuthorizerVisibilityDecision
+from apcore import BoundEntry as BoundEntry
+from apcore import BoundModule as BoundModule
+from apcore import CallBudget as CallBudget
+from apcore import CallBudgetExceededError as CallBudgetExceededError
+from apcore import CallBudgetSnapshot as CallBudgetSnapshot
+from apcore import CallableDefinition as CallableDefinition
 from apcore import CallbackAuthorizer as CallbackAuthorizer
 from apcore import CancelReason as CancelReason
+from apcore import CancelToken as CancelToken
+from apcore import CapabilityDeclaration as CapabilityDeclaration
+from apcore import CapabilityPage as CapabilityPage
+from apcore import CapabilitySearchProvider as CapabilitySearchProvider
 from apcore import Clock as Clock
+from apcore import CloseReason as CloseReason
+from apcore import CommitResult as CommitResult
+from apcore import CommitResultState as CommitResultState
+from apcore import CommitState as CommitState
+from apcore import Context as Context
 from apcore import DecisionVerdict as DecisionVerdict
 from apcore import DenyAllAuthorizer as DenyAllAuthorizer
+from apcore import ElicitationHandler as ElicitationHandler
+from apcore import ElicitationResult as ElicitationResult
+from apcore import EntryAccessMode as EntryAccessMode
+from apcore import EntryScope as EntryScope
+from apcore import EntrySpec as EntrySpec
+from apcore import ErrorCodes as ErrorCodes
+from apcore import ExecutionPolicy as ExecutionPolicy
 from apcore import ExecutionState as ExecutionState
+from apcore import Executor as Executor
+from apcore import ExecutorSettings as ExecutorSettings
 from apcore import FakeClock as FakeClock
 from apcore import GenerationHandle as GenerationHandle
-from apcore import GovernedApprovalHandler as GovernedApprovalHandler
+from apcore import GovernanceState as GovernanceState
 from apcore import GovernedConfig as GovernedConfig
+from apcore import Identity as Identity
+from apcore import InMemoryApprovalHandler as InMemoryApprovalHandler
 from apcore import InMemoryAuditSink as InMemoryAuditSink
-from apcore import InMemoryGovernedApprovalHandler as InMemoryGovernedApprovalHandler
+from apcore import InMemoryRefResolver as InMemoryRefResolver
+from apcore import InjectKey as InjectKey
+from apcore import InputRequiredError as InputRequiredError
+from apcore import InputResume as InputResume
+from apcore import InvocationOutcome as InvocationOutcome
 from apcore import InvocationSnapshot as InvocationSnapshot
+from apcore import InvocationStatus as InvocationStatus
+from apcore import LifecycleError as LifecycleError
+from apcore import LifecycleModuleReport as LifecycleModuleReport
+from apcore import LifecycleOperation as LifecycleOperation
+from apcore import LifecycleReport as LifecycleReport
+from apcore import Module as Module
+from apcore import ModuleAnnotations as ModuleAnnotations
+from apcore import ModuleError as ModuleError
 from apcore import ModuleOutcome as ModuleOutcome
-from apcore import NoopAuditSink as NoopAuditSink
+from apcore import ModuleSummary as ModuleSummary
+from apcore import Normalizer as Normalizer
+from apcore import OFFICIAL_LAYER_IDS as OFFICIAL_LAYER_IDS
+from apcore import OFFICIAL_LAYER_RESERVED_CODES as OFFICIAL_LAYER_RESERVED_CODES
+from apcore import ObservationEvent as ObservationEvent
+from apcore import Observer as Observer
+from apcore import ObserverRegistry as ObserverRegistry
+from apcore import OfficialLayerAuthority as OfficialLayerAuthority
+from apcore import OfficialLayerToken as OfficialLayerToken
+from apcore import OutcomeApproval as OutcomeApproval
+from apcore import OutcomeApprovalStatus as OutcomeApprovalStatus
+from apcore import OutcomeError as OutcomeError
+from apcore import OutcomeRecovery as OutcomeRecovery
+from apcore import PermitOutcomeFacts as PermitOutcomeFacts
+from apcore import PipelineTrace as PipelineTrace
+from apcore import PolicyDeniedError as PolicyDeniedError
+from apcore import PolicyEvaluationError as PolicyEvaluationError
+from apcore import PolicyEvaluationRequest as PolicyEvaluationRequest
+from apcore import PolicyEvaluator as PolicyEvaluator
+from apcore import PolicyRule as PolicyRule
+from apcore import PolicyVerdict as PolicyVerdict
+from apcore import PreflightResult as PreflightResult
+from apcore import PreviewResult as PreviewResult
+from apcore import ProgressReporter as ProgressReporter
+from apcore import PublicOpenWorldGrant as PublicOpenWorldGrant
+from apcore import RETRYABLE_CANDIDATE_CODES as RETRYABLE_CANDIDATE_CODES
+from apcore import RecoveryAction as RecoveryAction
+from apcore import Registry as Registry
 from apcore import ReloadReservation as ReloadReservation
+from apcore import ResourceFactory as ResourceFactory
+from apcore import ResourceLease as ResourceLease
+from apcore import ResourceScope as ResourceScope
+from apcore import RollbackResult as RollbackResult
+from apcore import RollbackResultState as RollbackResultState
+from apcore import SchemaExporter as SchemaExporter
+from apcore import SchemaValidator as SchemaValidator
+from apcore import ScopedApprovalBinding as ScopedApprovalBinding
+from apcore import ScopedApprovalStore as ScopedApprovalStore
+from apcore import ScopedBorrowGuard as ScopedBorrowGuard
+from apcore import ScopedViewClosedError as ScopedViewClosedError
+from apcore import ShutdownOptions as ShutdownOptions
 from apcore import StaticAllowlistAuthorizer as StaticAllowlistAuthorizer
+from apcore import StepResult as StepResult
+from apcore import StepTrace as StepTrace
+from apcore import StrategyInfo as StrategyInfo
+from apcore import StreamCompletion as StreamCompletion
+from apcore import StreamExecution as StreamExecution
+from apcore import StreamingModule as StreamingModule
 from apcore import SystemClock as SystemClock
+from apcore import TraceContext as TraceContext
+from apcore import UnitOfWork as UnitOfWork
+from apcore import UnitOfWorkFactory as UnitOfWorkFactory
+from apcore import UnregisterOptions as UnregisterOptions
 from apcore import VisibilityHint as VisibilityHint
+from apcore import capability as capability
+from apcore import compile_entry_scope as compile_entry_scope
 from apcore import deadline_race_error_code as deadline_race_error_code
-from apcore import safe_check_visibility as safe_check_visibility
-from apcore import call as call
-from apcore import call_async as call_async
-from apcore import close as close
-from apcore import redact_sensitive as redact_sensitive
 from apcore import prepare_input_resume as prepare_input_resume
-from apcore import register as register
-from apcore import stream as stream
+from apcore import project_safe_outcome_for_model as project_safe_outcome_for_model
+from apcore import read_artifact as read_artifact
+from apcore import redact_sensitive as redact_sensitive
+from apcore import resolve_invocation_outcome as resolve_invocation_outcome
+from apcore import safe_check_visibility as safe_check_visibility
 from apcore import to_strict_schema as to_strict_schema
-from apcore import validate as validate
-from apcore import module as _core_module
-
-_import_module(".module", __name__)
-module = _core_module
 
 __all__ = [
     "APCore",
     "APCoreOptions",
-    "ObservationEvent",
-    "Observer",
-    "ObserverRegistry",
-    "InMemoryRefResolver",
-    "OFFICIAL_LAYER_IDS",
-    "OFFICIAL_LAYER_RESERVED_CODES",
-    "OfficialLayerAuthority",
-    "OfficialLayerToken",
-    "AsyncBoundModule",
+    "AccessHint",
+    "AdmissionGuard",
+    "AdmissionPermit",
+    "AdmissionView",
+    "AllowAllAuthorizer",
+    "APPROVAL_BINDING_FORMAT_V2",
+    "ApprovalAuditCoordinator",
+    "ApprovalAuditGateState",
+    "ApprovalBinding",
+    "ApprovalConsumeResult",
+    "ApprovalConsumptionState",
+    "ApprovalDecisionState",
     "ApprovalDeniedError",
+    "ApprovalError",
     "ApprovalHandler",
     "ApprovalPendingError",
     "ApprovalRequest",
     "ApprovalResult",
+    "ApprovalScope",
+    "ApprovalTimeoutError",
+    "ApprovalVerification",
     "ArtifactContent",
     "ArtifactRef",
     "ArtifactStore",
-    "AutoApproveHandler",
-    "BoundModule",
-    "read_artifact",
-    "CallBudget",
-    "CallBudgetExceededError",
-    "CallBudgetSnapshot",
-    "CancelToken",
-    "AccessHint",
-    "CallableDefinition",
-    "CapabilityPage",
-    "CapabilitySearchProvider",
-    "ModuleSummary",
-    "Context",
-    "ElicitationHandler",
-    "ElicitationResult",
-    "ErrorCodes",
-    "ExecutionPolicy",
-    "PolicyDeniedError",
-    "PolicyEvaluationError",
-    "PolicyEvaluationRequest",
-    "PolicyEvaluator",
-    "PolicyVerdict",
-    "ExecutionStrategy",
-    "Executor",
-    "ExecutorSettings",
-    "Identity",
-    "InputRequiredError",
-    "InputResume",
-    "Middleware",
-    "Module",
-    "ModuleAnnotations",
-    "ModuleError",
-    "PipelineEngine",
-    "PreflightResult",
-    "PreviewResult",
-    "ProgressReporter",
-    "Registry",
-    "SchemaExporter",
-    "SchemaValidator",
-    "ShutdownOptions",
-    "StreamCompletion",
-    "StreamExecution",
-    "StreamingModule",
-    "TraceContext",
-    "UnregisterOptions",
-    "AllowAllAuthorizer",
-    "ApprovalBinding",
-    "ApprovalConsumeResult",
-    "ApprovalVerification",
+    "AssemblyConfigError",
+    "AsyncBoundModule",
     "AuditAck",
     "AuditFailurePolicy",
+    "AuditGateConfirmResult",
     "AuditOutcome",
     "AuditPhase",
     "AuditPostCommitError",
@@ -204,41 +209,127 @@ __all__ = [
     "AuditReservationError",
     "AuditSink",
     "AuditStatus",
+    "AuthorityScope",
     "AuthorizationDecision",
     "AuthorizationPhase",
     "AuthorizationRequest",
     "Authorizer",
     "AuthorizerVisibilityDecision",
+    "BoundEntry",
+    "BoundModule",
+    "CallBudget",
+    "CallBudgetExceededError",
+    "CallBudgetSnapshot",
+    "CallableDefinition",
     "CallbackAuthorizer",
     "CancelReason",
+    "CancelToken",
+    "CapabilityDeclaration",
+    "CapabilityPage",
+    "CapabilitySearchProvider",
     "Clock",
+    "CloseReason",
+    "CommitResult",
+    "CommitResultState",
+    "CommitState",
+    "Context",
     "DecisionVerdict",
     "DenyAllAuthorizer",
+    "ElicitationHandler",
+    "ElicitationResult",
+    "EntryAccessMode",
+    "EntryScope",
+    "EntrySpec",
+    "ErrorCodes",
+    "ExecutionPolicy",
     "ExecutionState",
+    "Executor",
+    "ExecutorSettings",
     "FakeClock",
     "GenerationHandle",
-    "GovernedApprovalHandler",
+    "GovernanceState",
     "GovernedConfig",
+    "Identity",
+    "InMemoryApprovalHandler",
     "InMemoryAuditSink",
-    "InMemoryGovernedApprovalHandler",
+    "InMemoryRefResolver",
+    "InjectKey",
+    "InputRequiredError",
+    "InputResume",
+    "InvocationOutcome",
     "InvocationSnapshot",
+    "InvocationStatus",
+    "LifecycleError",
+    "LifecycleModuleReport",
+    "LifecycleOperation",
+    "LifecycleReport",
+    "Module",
+    "ModuleAnnotations",
+    "ModuleError",
     "ModuleOutcome",
-    "NoopAuditSink",
+    "ModuleSummary",
+    "Normalizer",
+    "OFFICIAL_LAYER_IDS",
+    "OFFICIAL_LAYER_RESERVED_CODES",
+    "ObservationEvent",
+    "Observer",
+    "ObserverRegistry",
+    "OfficialLayerAuthority",
+    "OfficialLayerToken",
+    "OutcomeApproval",
+    "OutcomeApprovalStatus",
+    "OutcomeError",
+    "OutcomeRecovery",
+    "PermitOutcomeFacts",
+    "PipelineTrace",
+    "PolicyDeniedError",
+    "PolicyEvaluationError",
+    "PolicyEvaluationRequest",
+    "PolicyEvaluator",
+    "PolicyRule",
+    "PolicyVerdict",
+    "PreflightResult",
+    "PreviewResult",
+    "ProgressReporter",
+    "PublicOpenWorldGrant",
+    "RETRYABLE_CANDIDATE_CODES",
+    "RecoveryAction",
+    "Registry",
     "ReloadReservation",
+    "ResourceFactory",
+    "ResourceLease",
+    "ResourceScope",
+    "RollbackResult",
+    "RollbackResultState",
+    "SchemaExporter",
+    "SchemaValidator",
+    "ScopedApprovalBinding",
+    "ScopedApprovalStore",
+    "ScopedBorrowGuard",
+    "ScopedViewClosedError",
+    "ShutdownOptions",
     "StaticAllowlistAuthorizer",
+    "StepResult",
+    "StepTrace",
+    "StrategyInfo",
+    "StreamCompletion",
+    "StreamExecution",
+    "StreamingModule",
     "SystemClock",
+    "TraceContext",
+    "UnitOfWork",
+    "UnitOfWorkFactory",
+    "UnregisterOptions",
     "VisibilityHint",
+    "capability",
+    "compile_entry_scope",
     "deadline_race_error_code",
-    "safe_check_visibility",
-    "call",
-    "call_async",
-    "close",
-    "module",
-    "redact_sensitive",
     "prepare_input_resume",
-    "register",
-    "stream",
+    "project_safe_outcome_for_model",
+    "read_artifact",
+    "redact_sensitive",
+    "resolve_invocation_outcome",
+    "safe_check_visibility",
     "to_strict_schema",
-    "validate",
     "__version__",
 ]

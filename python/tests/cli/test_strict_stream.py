@@ -14,11 +14,10 @@ from typing import Any
 
 import click
 import pytest
-from apcore import Context, Executor, ModuleAnnotations, ModuleExecuteError, Registry
+from apcore import Context, Executor, ModuleAnnotations, ModuleExecuteError, Observer, Registry
 from apcore.audit import AuditAck, AuditFailurePolicy, AuditRecord, InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.cancel import ExecutionCancelledError
-from apcore.middleware import Middleware
 from click.testing import CliRunner
 from pydantic import BaseModel
 
@@ -70,7 +69,7 @@ def audit_log(tmp_path: Path) -> Iterator[Path]:
 
 
 def _setup(
-    module: _Module, *, generic: bool = False, legacy: bool = False, middleware: Middleware | None = None,
+    module: _Module, *, generic: bool = False, legacy: bool = False, observer: Observer | None = None,
     sink: InMemoryAuditSink | None = None, failure_policy: AuditFailurePolicy = "fail_closed", error_stream: str | None = None,
 ) -> tuple[click.Command, list[str]]:
     class LegacyExecutor(Executor):
@@ -83,8 +82,8 @@ def _setup(
         registry, authorizer=AllowAllAuthorizer(), audit_sink=sink if sink is not None else InMemoryAuditSink(),
         audit_failure_policy=failure_policy,
     )
-    if middleware is not None:
-        executor.use(middleware)
+    if observer is not None:
+        executor.add_outcome_observer(observer)
     if generic:
         group = click.Group("apcli")
         register_exec_command(group, registry, executor, error_stream=error_stream)
@@ -122,6 +121,7 @@ def test_governed_invocation_audit_on_cli(generic, mode, policy, dropped_phase, 
         **({"error_code": error_code} if error_code else {}),
         "audit_status": status,
         "execution_state": "executed" if executed else "not_executed",
+        "commit_state": "not_applicable",
         "executed": executed,
         "audit_id": record.audit_id,
         "attempt_id": record.attempt_id,
@@ -263,7 +263,8 @@ def test_strict_jsonl_exit_and_audit_follow_completion(audit_log: Path, generic:
     module = _Module(value)
     cli, args = _setup(module, generic=generic)
     result = CliRunner().invoke(cli, [*args, "--strict-stream"])
-    assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}, {"value": value}]
+    expected_chunks = [{"value": 1}, {"value": 2}] if value == 2 else [{"value": 1}]
+    assert [json.loads(line) for line in result.stdout.splitlines()] == expected_chunks
     records = [json.loads(line) for line in audit_log.read_text().splitlines()]
     assert len(records) == 1
     if value == 2:
@@ -294,7 +295,7 @@ def test_stream_preserves_emitted_lines_and_reports_invalid_final_output(audit_l
     cli, args = _setup(module)
     result = CliRunner().invoke(cli, [*args, "--stream"])
     assert result.exit_code == EXIT_SCHEMA_VALIDATION_ERROR, result.output
-    assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}, {"value": "not an integer"}]
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}]
     assert json.loads(audit_log.read_text())["status"] == "error"
     assert module.entries == 1
 
@@ -312,12 +313,12 @@ def test_strict_rejects_modes_without_completion_before_execution(unsupported: l
 
 @pytest.mark.skipif(not _HAS_COMPLETION, reason="run with the A2 wheel for the completion path")
 def test_ignored_after_observer_preserves_successful_strict_stream(audit_log: Path) -> None:
-    class FailingAfter(Middleware):
-        def after(self, module_id: str, inputs: dict[str, Any], output: dict[str, Any], context: Context) -> None:
-            raise ModuleExecuteError(module_id, "private diagnostic")
+    class FailingAfter(Observer):
+        def observe(self, redacted_outcome: dict[str, Any]) -> None:
+            raise ModuleExecuteError(redacted_outcome["module_id"], "private diagnostic")
 
     module = _Module(2)
-    cli, args = _setup(module, middleware=FailingAfter())
+    cli, args = _setup(module, observer=FailingAfter())
     result = CliRunner().invoke(cli, [*args, "--strict-stream"])
     assert result.exit_code == 0, result.output
     assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}, {"value": 2}]

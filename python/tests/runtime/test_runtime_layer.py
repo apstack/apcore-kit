@@ -14,25 +14,28 @@ from apcore.cancel import CancelToken
 from apcore.clock import FakeClock
 from apcore.context import Context
 from apcore.errors import ErrorCodeRegistry, ModuleError
+from apcore.outcome import InvocationOutcome, OutcomeError
+from apcore.resources import AdmissionView, PermitOutcomeFacts
+import apcore_kit.runtime as kit_runtime
 from apcore_kit.runtime import CircuitBreakerOpenError
 from apcore.registry.registry import Registry
 from apcore_kit.runtime import (
     ApCoreEvent,
     AsyncTaskManager,
-    CTX_CIRCUIT_STATE,
-    CircuitBreakerMiddleware,
+    CircuitBreakerGuard,
     CircuitBreakerState,
     EventEmitter,
     EventRetryConfig,
     ManagedReloader,
+    OuterRetryConfig,
+    OuterRetryDriver,
     RUNTIME_ERROR_CODES,
     ReloadTimeoutPolicy,
     RetryConfig,
-    RetryMiddleware,
     TaskStatus,
     attach_event_emitter,
-    builtin_middleware_factories,
     register_runtime_error_codes,
+    should_retry_outcome,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -163,102 +166,182 @@ async def test_managed_reloader_conformance_fixture() -> None:
 
 
 def test_cancelled_probe_releases_the_next_probe() -> None:
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    breaker = CircuitBreakerMiddleware(min_samples=1, recovery_window_ms=10, clock=lambda: now)
-    failing = Context.create()
-    breaker.before("test.probe", {}, failing)
-    breaker.on_error("test.probe", {}, RuntimeError("temporary failure"), failing)
+    clock = FakeClock(0)
+    breaker = CircuitBreakerGuard(min_samples=1, recovery_window_ms=10, clock=clock)
+    view = AdmissionView(
+        partition_id="default", module_id="test.probe", caller_id=None, attempt_id="a1", generation=1, remaining_ms=None
+    )
+    p1 = breaker.acquire(view)
+    p1.record_outcome(
+        PermitOutcomeFacts(
+            dispatched=True,
+            execution_state="executed",
+            module_outcome="error",
+            commit_state="not_applicable",
+            audit_status="recorded",
+            error_code="MODULE_EXECUTE_ERROR",
+        )
+    )
+    p1.release_capacity()
 
-    now += timedelta(milliseconds=10)
-    token = CancelToken()
-    probe = Context.create(cancel_token=token)
-    breaker.before("test.probe", {}, probe)
-    token.cancel("caller_cancelled")
+    clock.advance(10)
+    probe_permit = breaker.acquire(view)
+    probe_permit.record_outcome(
+        PermitOutcomeFacts(
+            dispatched=False,
+            execution_state="not_executed",
+            module_outcome="cancelled",
+            commit_state="not_applicable",
+            audit_status="recorded",
+            error_code="EXECUTION_CANCELLED",
+        )
+    )
+    probe_permit.release_capacity()
 
-    next_probe = Context.create()
-    breaker.before("test.probe", {}, next_probe)
-    breaker.after("test.probe", {}, {"healthy": True}, next_probe)
+    next_permit = breaker.acquire(view)
+    next_permit.record_outcome(
+        PermitOutcomeFacts(
+            dispatched=True,
+            execution_state="executed",
+            module_outcome="ok",
+            commit_state="not_applicable",
+            audit_status="recorded",
+        )
+    )
+    next_permit.release_capacity()
     assert breaker.get_state("test.probe") == CircuitBreakerState.CLOSED
 
 
 @pytest.mark.asyncio
 async def test_execution_scope_releases_an_unsettled_probe() -> None:
-    from contextlib import AsyncExitStack
+    clock = FakeClock(0)
+    breaker = CircuitBreakerGuard(min_samples=1, recovery_window_ms=10, clock=clock)
+    view = AdmissionView(
+        partition_id="default", module_id="test.probe", caller_id=None, attempt_id="a1", generation=1, remaining_ms=None
+    )
+    p = breaker.acquire(view)
+    p.record_outcome(
+        PermitOutcomeFacts(
+            dispatched=True,
+            execution_state="executed",
+            module_outcome="error",
+            commit_state="not_applicable",
+            audit_status="recorded",
+            error_code="MODULE_EXECUTE_ERROR",
+        )
+    )
+    p.release_capacity()
+    clock.advance(10)
 
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    breaker = CircuitBreakerMiddleware(min_samples=1, recovery_window_ms=10, clock=lambda: now)
-    breaker.on_error("test.probe", {}, RuntimeError("temporary failure"), Context.create())
-    now += timedelta(milliseconds=10)
+    first_probe = breaker.acquire(view)
+    with pytest.raises(CircuitBreakerOpenError):
+        breaker.acquire(view)
+    first_probe.release_capacity()
 
-    first_probe = Context.create()
-    async with AsyncExitStack() as scope:
-        first_probe._execution_scope = scope
-        breaker.before("test.probe", {}, first_probe)
-        with pytest.raises(CircuitBreakerOpenError):
-            breaker.before("test.probe", {}, Context.create())
-
-    next_probe = Context.create()
-    breaker.before("test.probe", {}, next_probe)
-    breaker.after("test.probe", {}, {"healthy": True}, next_probe)
+    next_probe = breaker.acquire(view)
+    next_probe.record_outcome(
+        PermitOutcomeFacts(
+            dispatched=True,
+            execution_state="executed",
+            module_outcome="ok",
+            commit_state="not_applicable",
+            audit_status="recorded",
+        )
+    )
+    next_probe.release_capacity()
     assert breaker.get_state("test.probe") is CircuitBreakerState.CLOSED
 
 
 def test_circuit_breaker_and_retry_execution_state_guard() -> None:
-    now = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
-    cb = CircuitBreakerMiddleware(
+    clock = FakeClock(0)
+    cb = CircuitBreakerGuard(
         open_threshold=0.5,
         recovery_window_ms=1000,
         window_size=4,
         min_samples=2,
-        clock=lambda: now[0],
+        clock=clock,
     )
-    ctx = Context.create()
-    ctx.caller_id = "svc-a"
-    cb.before("m.op", {}, ctx)
-    cb.on_error("m.op", {}, RuntimeError("err1"), ctx)
-    cb.before("m.op", {}, ctx)
-    cb.on_error("m.op", {}, RuntimeError("err2"), ctx)
+    view = AdmissionView(
+        partition_id="default", module_id="m.op", caller_id="svc-a", attempt_id="a1", generation=1, remaining_ms=None
+    )
+    err_facts = PermitOutcomeFacts(
+        dispatched=True,
+        execution_state="executed",
+        module_outcome="error",
+        commit_state="not_applicable",
+        audit_status="recorded",
+        error_code="MODULE_EXECUTE_ERROR",
+    )
+    for _ in range(2):
+        permit = cb.acquire(view)
+        permit.record_outcome(err_facts)
+        permit.release_capacity()
 
     assert cb.get_state("m.op", "svc-a") == CircuitBreakerState.OPEN
     with pytest.raises(CircuitBreakerOpenError):
-        cb.before("m.op", {}, ctx)
-    assert ctx.data[CTX_CIRCUIT_STATE] == "OPEN"
+        cb.acquire(view)
 
-    now[0] = now[0] + timedelta(milliseconds=1500)
+    clock.advance(1500)
     assert cb.get_state("m.op", "svc-a") == CircuitBreakerState.HALF_OPEN
 
-    # RetryMiddleware MUST NOT retry executed / unknown states even if retryable=True
-    retry_mw = RetryMiddleware(RetryConfig(max_retries=2, base_delay_ms=0, jitter=False))
-
-    executed_err = ModuleError(
-        code="AUDIT_POST_COMMIT_FAILED",
-        message="post commit failed",
+    # OuterRetryDriver / should_retry_outcome MUST NOT retry executed / unknown states even if retryable=True
+    executed_outcome = InvocationOutcome(
+        invocation_id="inv-1",
+        attempt_id="a1",
+        trace_id="0" * 32,
+        idempotency_key=None,
+        audit_id="aud-1",
+        status="failed",
+        execution_state="executed",
+        executed=True,
+        module_outcome="error",
+        commit_state="not_applicable",
+        module_error_code="AUDIT_POST_COMMIT_FAILED",
+        audit_status="recorded",
         retryable=True,
-        details={"execution_state": "executed"},
+        error=OutcomeError(code="AUDIT_POST_COMMIT_FAILED", message="post commit failed"),
     )
-    assert retry_mw.on_error("m.op", {"a": 1}, executed_err, Context.create()) is None
+    assert should_retry_outcome(executed_outcome) is False
 
-    unknown_err = ModuleError(
-        code="MODULE_TIMEOUT",
-        message="timeout",
+    unknown_outcome = InvocationOutcome(
+        invocation_id="inv-2",
+        attempt_id="a2",
+        trace_id="0" * 32,
+        idempotency_key=None,
+        audit_id="aud-2",
+        status="failed",
+        execution_state="unknown",
+        executed=None,
+        module_outcome="unknown",
+        commit_state="not_applicable",
+        module_error_code="MODULE_TIMEOUT",
+        audit_status="recorded",
         retryable=True,
-        details={"execution_state": "unknown"},
+        error=OutcomeError(code="MODULE_TIMEOUT", message="timeout"),
     )
-    assert retry_mw.on_error("m.op", {"a": 1}, unknown_err, Context.create()) is None
+    assert should_retry_outcome(unknown_outcome) is False
 
-    not_executed_err = ModuleError(
-        code="MODULE_UNAVAILABLE",
-        message="transient",
+    not_executed_outcome = InvocationOutcome(
+        invocation_id="inv-3",
+        attempt_id="a3",
+        trace_id="0" * 32,
+        idempotency_key=None,
+        audit_id="aud-3",
+        status="failed",
+        execution_state="not_executed",
+        executed=False,
+        module_outcome="error",
+        commit_state="not_applicable",
+        module_error_code="CIRCUIT_BREAKER_OPEN",
+        audit_status="recorded",
         retryable=True,
-        details={"execution_state": "not_executed"},
+        error=OutcomeError(code="CIRCUIT_BREAKER_OPEN", message="transient"),
     )
-    sig = retry_mw.on_error("m.op", {"a": 1}, not_executed_err, Context.create())
-    assert sig is not None
+    assert should_retry_outcome(not_executed_outcome) is True
 
-    # Dependency-free factories
-    factories = builtin_middleware_factories()
-    assert set(factories.keys()) == {"circuit_breaker", "retry", "logging"}
-    assert isinstance(factories["circuit_breaker"]({"min_samples": 3}), CircuitBreakerMiddleware)
+    # Retired middleware exports are absent
+    for name in ("CircuitBreakerMiddleware", "RetryMiddleware", "LoggingMiddleware", "builtin_middleware_factories"):
+        assert not hasattr(kit_runtime, name)
 
 
 def test_event_emitter_delivery_dlq_and_observer_bridge() -> None:

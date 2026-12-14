@@ -21,7 +21,7 @@ from apcore.context import Context
 from apcore.errors import ModuleError
 from apcore.executor import Executor
 from apcore.registry import Registry
-from apcore import AllowAllAuthorizer, NoopAuditSink
+from apcore import AllowAllAuthorizer, InMemoryAuditSink
 
 
 # === Helper modules ===
@@ -84,7 +84,7 @@ def registry() -> Registry:
 
 @pytest.fixture
 def executor(registry: Registry) -> Executor:
-    return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)
+    return Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=registry)
 
 
 @pytest.fixture
@@ -409,13 +409,13 @@ class TestShutdown:
     def executor(self) -> Executor:
         reg = Registry()
         reg.register("slow_module", SlowAsyncModule())
-        return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
+        return Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=reg)
 
     @pytest.mark.asyncio
     async def test_shutdown_cancels_all_tasks(self) -> None:
         reg = Registry()
         reg.register("slow_module", SlowAsyncModule())
-        executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
+        executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=reg)
         mgr = AsyncTaskManager(executor=executor, max_concurrent=2)
         for _ in range(3):
             await mgr.submit("slow_module", {})
@@ -611,7 +611,7 @@ class TestRetryLifecycle:
     def failing_executor(self) -> Executor:
         reg = Registry()
         reg.register("test.failing", FailingModule())
-        return Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
+        return Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=reg)
 
     @pytest.mark.asyncio
     async def test_no_retry_policy_goes_straight_to_failed(self, failing_executor: Executor) -> None:
@@ -727,7 +727,7 @@ class TestRetryLifecycle:
         registry = Registry()
         registry.register("test.outcome", module)
         audit = InMemoryAuditSink()
-        executor = Executor(registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=audit)
+        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=audit)
         manager = AsyncTaskManager(executor)
 
         try:
@@ -790,7 +790,7 @@ class TestReaper:
         """TC-019: active tasks are not removed by the reaper."""
         reg = Registry()
         reg.register("test.slow", SlowAsyncModule())
-        exec_ = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=reg)
+        exec_ = Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=reg)
         mgr = AsyncTaskManager(exec_)
         task_id = await mgr.submit("test.slow", {"delay": 10.0})
         await asyncio.sleep(0.05)

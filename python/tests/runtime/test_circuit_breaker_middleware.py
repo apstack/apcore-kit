@@ -383,25 +383,6 @@ def test_missing_caller_id_buckets_under_empty_string() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Priority and base-class integration
-# ---------------------------------------------------------------------------
-
-
-def test_circuit_breaker_middleware_priority_ordering() -> None:
-    from apcore.middleware.manager import MiddlewareManager
-
-    cb_high = CircuitBreakerMiddleware(priority=900)
-    cb_low = CircuitBreakerMiddleware(priority=10)
-
-    mgr = MiddlewareManager()
-    mgr.add(cb_low)
-    mgr.add(cb_high)
-    snap = mgr.snapshot()
-    assert snap[0] is cb_high
-    assert snap[1] is cb_low
-
-
-# ---------------------------------------------------------------------------
 # CircuitBreakerOpenError properties
 # ---------------------------------------------------------------------------
 

@@ -21,7 +21,7 @@ from apcore.approval import (
     ApprovalRequest,
     ApprovalResult,
     ApprovalVerification,
-    GovernedApprovalHandler,
+    ApprovalHandler,
 )
 from apcore.errors import ApprovalPendingError
 
@@ -49,7 +49,7 @@ _APPROVAL_SCHEMA: dict[str, Any] = {
 }
 
 
-class ElicitationApprovalHandler(GovernedApprovalHandler):
+class ElicitationApprovalHandler(ApprovalHandler):
     """Bridges MCP elicitation to apcore's approval system.
 
     Uses the MCP elicit callback (injected into Context.data) to present
@@ -183,15 +183,15 @@ def _scope_for(request: ApprovalRequest) -> ApprovalScope:
     )
 
 
-class _ScopedMCPApprovalHandler(GovernedApprovalHandler, Protocol):
+class _ScopedMCPApprovalHandler(ApprovalHandler, Protocol):
     async def poll_approval(self, approval_id: str, principal: ApprovalPrincipal) -> ApprovalResult: ...
 
 
 def _implements_mcp_scoped_approval(handler: object) -> TypeGuard[_ScopedMCPApprovalHandler]:
-    return isinstance(handler, GovernedApprovalHandler) and callable(getattr(handler, "poll_approval", None))
+    return isinstance(handler, ApprovalHandler) and callable(getattr(handler, "poll_approval", None))
 
 
-class StorageBackedApprovalHandler(GovernedApprovalHandler):
+class StorageBackedApprovalHandler(ApprovalHandler):
     """Store a scoped approval with a public record ID and a separate private credential.
 
     Out-of-band notification receives the public ID, module ID and original
@@ -334,7 +334,7 @@ class _MCPScopedApprovalGate:
     def __init__(self, handler: _ScopedMCPApprovalHandler) -> None:
         self._handler = handler
 
-    def _governed_handler(self, binding: ApprovalBinding) -> GovernedApprovalHandler | None:
+    def _governed_handler(self, binding: ApprovalBinding) -> ApprovalHandler | None:
         delivery = _approval_delivery.get()
         if (
             delivery is not None

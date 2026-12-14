@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.approval import InMemoryApprovalHandler
 
 from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
@@ -176,14 +176,14 @@ class TestAPCoreMCPInit:
 
     def test_approval_handler_stored(self) -> None:
         """approval_handler is stored on instance (used by Phase B ApprovalBridge)."""
-        handler = InMemoryGovernedApprovalHandler()
+        handler = InMemoryApprovalHandler()
         mcp = APCoreMCP(StubRegistry(), approval_handler=handler)
         assert hasattr(mcp, "_approval_handler")
         assert mcp._approval_handler is handler
 
     def test_build_server_components_only_advertises_a_scoped_handler(self) -> None:
         """A status-only or elicitation handler does not expose Phase B polling."""
-        handler = InMemoryGovernedApprovalHandler()
+        handler = InMemoryApprovalHandler()
         mcp = APCoreMCP(StubRegistry(), approval_handler=handler, async_tasks=False)
         assert mcp._approval_store is None
         assert mcp._approval_handler is handler

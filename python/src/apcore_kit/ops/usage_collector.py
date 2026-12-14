@@ -9,8 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from apcore.context_keys import USAGE_STARTS
-from apcore.middleware import Middleware
+from apcore.resources import Observer
 
 __all__ = [
     "CallerUsageSummary",
@@ -19,7 +18,7 @@ __all__ = [
     "ModuleUsageDetail",
     "ModuleUsageSummary",
     "UsageCollector",
-    "UsageMiddleware",
+    "UsageObserver",
     "UsageRecord",
 ]
 
@@ -383,57 +382,22 @@ class UsageCollector:
         return "\n".join(lines) + "\n"
 
 
-def _usage_data(context: Any) -> dict[str, Any]:
-    """Return per-invocation middleware storage, or ``context.data`` for direct hooks."""
-    invocation_data = getattr(context, "_invocation_data", None)
-    return invocation_data if isinstance(invocation_data, dict) else context.data
-
-
-class UsageMiddleware(Middleware):
-    """Middleware that records module call usage via UsageCollector."""
+class UsageObserver(Observer):
+    """Step 11 read-only observer recording module call usage via UsageCollector."""
 
     def __init__(self, collector: UsageCollector) -> None:
         self._collector = collector
 
-    def before(self, module_id: str, inputs: dict[str, Any], context: Any) -> dict[str, Any] | None:
-        """Store the invocation start time."""
-        _usage_data(context).setdefault(USAGE_STARTS.name, []).append(time.time())
-        return None
-
-    def after(
-        self,
-        module_id: str,
-        inputs: dict[str, Any],
-        output: dict[str, Any],
-        context: Any,
-    ) -> dict[str, Any] | None:
-        """Record successful call usage."""
-        latency_ms = self._pop_elapsed_ms(context)
-        caller_id = context.caller_id or "unknown"
-        self._collector.record(module_id, caller_id, latency_ms, success=True)
-        return None
-
-    def on_error(
-        self,
-        module_id: str,
-        inputs: dict[str, Any],
-        error: Exception,
-        context: Any,
-    ) -> dict[str, Any] | None:
-        """Record failed call usage."""
-        latency_ms = self._pop_elapsed_ms(context)
-        caller_id = context.caller_id or "unknown"
-        self._collector.record(module_id, caller_id, latency_ms, success=False)
-        return None
-
-    @staticmethod
-    def _pop_elapsed_ms(context: Any) -> float:
-        """Pop start time and return elapsed milliseconds."""
-        duration_ms = getattr(context, "execution_duration_ms", None)
-        if duration_ms is not None:
-            return float(duration_ms)
-        starts = _usage_data(context).get(USAGE_STARTS.name, [])
-        if not starts:
-            return 0.0
-        start_time = starts.pop()
-        return (time.time() - start_time) * 1000.0
+    def observe(self, redacted_outcome: Any) -> None:
+        if not isinstance(redacted_outcome, dict):
+            return
+        module_id = str(redacted_outcome.get("module_id", ""))
+        if not module_id:
+            return
+        latency_ms = float(redacted_outcome.get("duration_ms") or 0.0)
+        caller_id = str(redacted_outcome.get("caller_id") or "unknown")
+        success = (
+            redacted_outcome.get("module_outcome") == "ok"
+            and redacted_outcome.get("error_code") is None
+        )
+        self._collector.record(module_id, caller_id, latency_ms, success=success)

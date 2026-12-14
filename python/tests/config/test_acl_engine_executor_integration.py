@@ -25,7 +25,7 @@ import pytest
 
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 from apcore_kit.config.acl_handlers import AsyncACLConditionHandler, SyncACLConditionHandler
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 from apcore.client import APCore, APCoreOptions
 from apcore.errors import ACLDeniedError
 from apcore.registry import Registry
@@ -89,7 +89,7 @@ def _executor(acl: ACL) -> APCore:
     registry = Registry()
     registry.register(MODULE_ID, _Module())
     return APCore.in_memory(
-        APCoreOptions(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+        APCoreOptions(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     )
 
 

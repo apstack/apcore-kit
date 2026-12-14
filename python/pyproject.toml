@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "apcore-kit"
-version = "0.3.0rc0"
+version = "0.3.0"
 description = "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -12,7 +12,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "apstack", email = "team@apstack.org" }]
 dependencies = [
-    "apcore>=0.35.0rc0,<0.36",
+    "apcore>=0.35.0,<0.36",
 ]
 
 [project.optional-dependencies]

@@ -7,9 +7,9 @@ from typing import Any
 
 from apcore import APCore
 from apcore import Executor as CoreExecutor
-from apcore.approval import GovernedApprovalHandler
-from apcore.audit import AuditSink, NoopAuditSink
-from apcore.authorizer import AllowAllAuthorizer, Authorizer
+from apcore.approval import ApprovalHandler
+from apcore.audit import AuditSink
+from apcore.authorizer import Authorizer
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class RegistryGovernance:
     """Authorizer and fail-closed audit sink for a registry-backed server."""
 
     authorizer: Authorizer
-    audit_sink: AuditSink
+    audit_sink: AuditSink | None = None
 
 
 def governance_from_acl(acl: Any, audit_sink: Any = None) -> RegistryGovernance:
@@ -28,13 +28,11 @@ def governance_from_acl(acl: Any, audit_sink: Any = None) -> RegistryGovernance:
     paired with an audit sink so the surface keeps Core's unbypassable PEP
     while the rule engine itself stays in ``apcore-kit/config``.
     """
-    from apcore.audit import NoopAuditSink
-
     from apcore_kit.config import ACLAuthorizer
 
     return RegistryGovernance(
         authorizer=ACLAuthorizer(acl),
-        audit_sink=audit_sink if audit_sink is not None else NoopAuditSink(),
+        audit_sink=audit_sink,
     )
 
 
@@ -72,8 +70,8 @@ def resolve_executor(
             ``ACLAuthorizer`` and executed through Governed Assembly Mode.
         governance: Authorizer and audit sink for a governed registry backend.
     """
-    if approval_handler is not None and not isinstance(approval_handler, GovernedApprovalHandler):
-        raise TypeError("approval_handler must implement GovernedApprovalHandler")
+    if approval_handler is not None and not isinstance(approval_handler, ApprovalHandler):
+        raise TypeError("approval_handler must implement ApprovalHandler")
     if acl is not None and has_governed_executor(registry_or_executor):
         raise ValueError("Configure the authorizer on the prebuilt governed executor")
     if acl is not None and governance is None:
@@ -88,20 +86,29 @@ def resolve_executor(
             core_executor = executor.executor if isinstance(executor, APCore) else executor
             if not isinstance(core_executor, CoreExecutor):
                 raise ValueError("Configure approval on the supplied executor")
-            core_executor.bind_governed_approval_handler(approval_handler)
+            core_executor.bind_approval_handler(approval_handler)
     else:
-        config = governance or RegistryGovernance(AllowAllAuthorizer(), NoopAuditSink())
-        executor = CoreExecutor(
-            registry_or_executor,
-            authorizer=config.authorizer,
-            audit_sink=config.audit_sink,
-            governed_approval_handler=approval_handler,
-        )
+        if governance is not None:
+            executor = CoreExecutor(
+                registry_or_executor,
+                authorizer=governance.authorizer,
+                audit_sink=governance.audit_sink,
+                audit_disabled=governance.audit_sink is None,
+                approval_handler=approval_handler,
+            )
+        else:
+            executor = CoreExecutor(
+                registry_or_executor,
+                local_zero_config=True,
+                audit_disabled=True,
+                approval_handler=approval_handler,
+            )
 
     if middleware:
-        if not hasattr(executor, "use"):
-            raise RuntimeError("Executor does not support .use() — middleware parameter requires apcore>=0.18")
-        for mw in middleware:
-            executor.use(mw)
+        for obs in middleware:
+            if callable(getattr(obs, "observe", None)) and hasattr(executor, "add_outcome_observer"):
+                executor.add_outcome_observer(obs)
+            else:
+                raise RuntimeError("Legacy Middleware is retired in APCore 0.35; supply Step 11 OutcomeObserver instances instead")
 
     return executor

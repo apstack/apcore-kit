@@ -163,11 +163,11 @@ class TestElicitationApprovalHandler:
         assert result.status == "approved"
 
     async def test_isinstance_check_passes(self) -> None:
-        """ElicitationApprovalHandler passes isinstance check against GovernedApprovalHandler protocol."""
-        from apcore.approval import GovernedApprovalHandler
+        """ElicitationApprovalHandler passes isinstance check against ApprovalHandler protocol."""
+        from apcore.approval import ApprovalHandler
 
         handler = ElicitationApprovalHandler()
-        assert isinstance(handler, GovernedApprovalHandler)
+        assert isinstance(handler, ApprovalHandler)
 
 
 @pytest.mark.asyncio

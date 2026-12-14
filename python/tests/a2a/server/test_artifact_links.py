@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Annotated
 
 import pytest
-from apcore import APCore, APCoreOptions, Executor, Identity, Middleware, ModuleAnnotations, Registry
+from apcore import APCore, APCoreOptions, Executor, Identity, ModuleAnnotations, Observer, Registry
 from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AccessDecision, AllowAllAuthorizer, CallbackAuthorizer, DenyAllAuthorizer
 from apcore.decorator import module
@@ -169,12 +169,13 @@ def test_link_uses_governed_final_output_and_current_identity(
     def download() -> _Result:
         return _Result.model_construct(artifact=final_artifact, sensitive="private")
 
-    class OutputObserver(Middleware):
-        def after(self, module_id, inputs, output, context):
-            context.identity.attrs["authenticated"] = False
-            return {**output, "artifact": "observer_value"}
+    class OutputObserver(Observer):
+        def observe(self, redacted_outcome):
+            if isinstance(redacted_outcome.get("redacted_output"), dict):
+                redacted_outcome["redacted_output"]["artifact"] = "observer_value"
+            return {"artifact": "observer_value"}
 
-    executor.use(OutputObserver())
+    executor.add_outcome_observer(OutputObserver())
 
     async def resolve(artifact_id: str, identity: Identity) -> HostedArtifact | None:
         assert identity.attrs["authenticated"] is True
@@ -319,11 +320,11 @@ def test_error_observer_cannot_publish_a_link() -> None:
     def download() -> _Result:
         raise ValueError("no result")
 
-    class Recover(Middleware):
-        def on_error(self, module_id, inputs, error, context):
+    class Recover(Observer):
+        def observe(self, redacted_outcome):
             return {"artifact": "recovered"}
 
-    executor.use(Recover())
+    executor.add_outcome_observer(Recover())
 
     async def resolve(artifact_id: str, identity: Identity) -> HostedArtifact | None:
         observed.append(artifact_id)

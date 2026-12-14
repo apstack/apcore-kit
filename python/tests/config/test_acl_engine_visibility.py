@@ -8,7 +8,7 @@ from apcore import Context, Executor, Identity, ModuleAnnotations, Registry
 from apcore.audit import InMemoryAuditSink
 from apcore.errors import ACLDeniedError
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 
 class Module:
@@ -62,7 +62,7 @@ async def test_discovery_uses_registered_compound_condition_identity(
     registry.register("demo.visible", Module())
     acl = ACL([ACLRule(["@external"], ["demo.visible"], "allow", conditions=conditions)])
     context = Context.create(identity=Identity("reader", roles=("staff",)))
-    with Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink()) as executor:
+    with Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
         with pytest.raises(ACLDeniedError):
             await executor.call_async("demo.visible", {}, context)
         assert calls == ["evaluated"]
@@ -82,7 +82,7 @@ def test_governed_discovery_resolves_system_caller_for_argument_scoped_rule() ->
         ],
         audit_logger=audits.append,
     )
-    with Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
+    with Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
         system = Context.create(identity=Identity("scheduler", type="system"))
         (item,) = executor.list_callable(system).items
         assert item.module_id == "demo.visible"
@@ -112,6 +112,6 @@ def test_governed_discovery_never_executes_custom_argument_rule_conditions(monke
             ),
         ]
     )
-    with Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
+    with Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
         assert not executor.list_callable(Context.create()).items
         assert not evaluated

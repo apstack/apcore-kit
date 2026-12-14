@@ -160,10 +160,11 @@ class TestResolveAclRoot:
         """T-ACL-01: no ./acl directory -> nothing resolves."""
         assert resolve_acl_root(ConfigResolver()) is None
 
-    def test_tier4_existing_default_resolves(self, workdir):
-        """T-ACL-02: ./acl present -> the default root is the answer."""
+    def test_tier4_ambient_default_ignored_unless_discover_enabled(self, workdir):
+        """P0-02: ambient ./acl on disk is ignored unless discover=True."""
         _write_acl_dir(workdir)
-        assert resolve_acl_root(ConfigResolver()) == "./acl"
+        assert resolve_acl_root(ConfigResolver()) is None
+        assert resolve_acl_root(ConfigResolver(), discover=True) == "./acl"
 
     def test_tier1_cli_flag_beats_yaml(self, workdir):
         """T-ACL-03: --acl wins over acl.root in apcore.yaml."""
@@ -192,7 +193,8 @@ class TestResolveAclRoot:
     def test_empty_env_falls_through(self, workdir, monkeypatch):
         monkeypatch.setenv(ACL_ROOT_ENV_VAR, "")
         _write_acl_dir(workdir)
-        assert resolve_acl_root(ConfigResolver()) == "./acl"
+        assert resolve_acl_root(ConfigResolver()) is None
+        assert resolve_acl_root(ConfigResolver(), discover=True) == "./acl"
 
     def test_never_raises_for_nonexistent_explicit_root(self, workdir):
         assert resolve_acl_root(ConfigResolver(), "./nope") == "./nope"
@@ -204,16 +206,22 @@ class TestResolveAclRoot:
 
 
 class TestLoadCliAcl:
-    def test_missing_path_attaches_nothing(self, workdir):
-        """Hard invariant: a missing path MUST NOT synthesize an empty ACL."""
-        assert acl_file_for_root("./nope") is None
-        assert load_cli_acl("./nope") is None
+    def test_missing_path_fails_closed(self, workdir):
+        """P0-02: an explicit missing ACL path MUST fail closed with ConfigNotFoundError."""
+        from apcore_kit.config.errors import ConfigNotFoundError
 
-    def test_directory_without_global_acl_attaches_nothing(self, workdir):
-        """T-ACL-05: directory present, conventional file absent -> no-op."""
+        assert acl_file_for_root("./nope") is None
+        with pytest.raises(ConfigNotFoundError):
+            load_cli_acl("./nope")
+
+    def test_directory_without_global_acl_fails_closed(self, workdir):
+        """P0-02: explicit ACL directory missing global_acl.yaml MUST fail closed."""
+        from apcore_kit.config.errors import ConfigNotFoundError
+
         (workdir / "acl").mkdir()
         assert acl_file_for_root("./acl") is None
-        assert load_cli_acl("./acl") is None
+        with pytest.raises(ConfigNotFoundError):
+            load_cli_acl("./acl")
 
     def test_directory_with_global_acl_loads(self, workdir):
         _write_acl_dir(workdir)
@@ -332,11 +340,26 @@ class TestFactoryWiring:
         create_cli(extensions_dir=str(workdir / "extensions"))
         assert is_acl_attached() is False
 
-    def test_acl_dir_is_attached(self, workdir):
-        """T-ACL-02: ./acl/global_acl.yaml present -> attached."""
+    def test_ambient_acl_dir_ignored_unless_discover_enabled(self, workdir):
+        """P0-02: ./acl on disk is ignored unless discover_acl=True, and fails if missing with discover_acl=True."""
         _write_acl_dir(workdir)
         create_cli(extensions_dir=str(workdir / "extensions"))
+        assert is_acl_attached() is False
+
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         assert is_acl_attached() is True
+
+    def test_explicit_missing_acl_exits_47_without_executing_module(self, workdir):
+        """P0-02: explicit missing acl= path fails startup with exit 47."""
+        with pytest.raises(SystemExit) as exc:
+            create_cli(extensions_dir=str(workdir / "extensions"), acl=str(workdir / "missing.yaml"))
+        assert exc.value.code == 47
+
+    def test_discover_acl_without_policy_exits_47(self, workdir):
+        """P0-02: explicit discover_acl=True without ./acl policy fails startup with exit 47."""
+        with pytest.raises(SystemExit) as exc:
+            create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
+        assert exc.value.code == 47
 
     def test_acl_kwarg_path_attaches(self, workdir):
         path = workdir / "custom.yaml"
@@ -483,7 +506,8 @@ class TestFactoryWiring:
 class TestStrategyExit:
     @pytest.mark.parametrize("strategy", ["internal", "testing", "minimal", "standard", "performance"])
     def test_rejects_strategy_override_before_dispatch(self, strategy):
-        from apcore import Registry, module
+        from apcore import Registry
+        from apcore.decorator import module
 
         calls = []
         registry = Registry()
@@ -571,7 +595,7 @@ class TestAuditWiring:
         callback and not just the loader being able to.
         """
         _write_acl_dir(workdir)
-        create_cli(extensions_dir=str(workdir / "extensions"))
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         set_audit_logger(AuditLogger(path=audit_path))
 
         acl = get_cli_acl()
@@ -616,7 +640,7 @@ class TestAuditWiring:
         """T-ACL-27: the deny entry is absent; the allow entry is written."""
         _write_acl_dir(workdir)
         _write_audit_config(workdir, include_denied=False)
-        create_cli(extensions_dir=str(workdir / "extensions"))
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         set_audit_logger(AuditLogger(path=audit_path))
 
         acl = get_cli_acl()
@@ -657,7 +681,7 @@ class TestAuditWiring:
             return result
 
         with patch.object(_ACL, "load", _spy):
-            create_cli(extensions_dir=str(workdir / "extensions"))
+            create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         loaded = captured["acl"]
         set_audit_logger(AuditLogger(path=audit_path))
 
@@ -693,7 +717,7 @@ class TestAuditWiring:
         literal `"deny"`; this one is the only case that catches it.
         """
         _write_acl_dir(workdir, _ALLOW_DEFAULT_ACL)
-        create_cli(extensions_dir=str(workdir / "extensions"))
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         set_audit_logger(AuditLogger(path=audit_path))
 
         acl = get_cli_acl()

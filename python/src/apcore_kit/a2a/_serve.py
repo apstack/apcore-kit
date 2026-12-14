@@ -10,9 +10,9 @@ from typing import Any
 
 from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
 from a2a.types import AgentExtension
-from apcore.approval import GovernedApprovalHandler
-from apcore.audit import AuditFailurePolicy, AuditSink, NoopAuditSink
-from apcore.authorizer import AllowAllAuthorizer, Authorizer
+from apcore.approval import ApprovalHandler
+from apcore.audit import AuditFailurePolicy, AuditSink
+from apcore.authorizer import Authorizer
 from starlette.applications import Starlette
 
 from apcore_kit.a2a._config import resolve_execution_timeout
@@ -33,7 +33,7 @@ def _resolve_registry_and_executor(
     authorizer: Authorizer | None = None,
     audit_sink: AuditSink | None = None,
     audit_failure_policy: AuditFailurePolicy = "fail_closed",
-    approval_handler: GovernedApprovalHandler | None = None,
+    approval_handler: ApprovalHandler | None = None,
     local: bool = False,
 ) -> tuple[Any, Any]:
     """Duck-type resolve a registry and executor from the given object.
@@ -59,15 +59,16 @@ def _resolve_registry_and_executor(
 
         if audit_failure_policy not in ("fail_closed", "fail_open"):
             raise ValueError("audit_failure_policy must be fail_closed or fail_open")
-        if approval_handler is not None and not isinstance(approval_handler, GovernedApprovalHandler):
-            raise TypeError("approval_handler must implement GovernedApprovalHandler")
+        if approval_handler is not None and not isinstance(approval_handler, ApprovalHandler):
+            raise TypeError("approval_handler must implement ApprovalHandler")
         return Executor(
             registry,
-            governed=True,
-            authorizer=authorizer if authorizer is not None or not local else AllowAllAuthorizer(),
-            audit_sink=audit_sink if audit_sink is not None or not local else NoopAuditSink(),
+            authorizer=authorizer,
+            audit_sink=audit_sink,
             audit_failure_policy=audit_failure_policy,
-            governed_approval_handler=approval_handler,
+            approval_handler=approval_handler,
+            local_zero_config=local and authorizer is None,
+            audit_disabled=local and audit_sink is None,
         )
 
     def validate_owned_governance() -> None:
@@ -78,6 +79,14 @@ def _resolve_registry_and_executor(
             or approval_handler is not None
         ):
             raise TypeError("Configure governance on the supplied Executor")
+
+    from apcore.entry import BoundEntry
+
+    if isinstance(registry_or_executor, BoundEntry):
+        if registry_or_executor.is_closed:
+            raise ValueError(f"BoundEntry '{registry_or_executor.scope.entry_id}' is closed")
+        validate_owned_governance()
+        return registry_or_executor.registry, registry_or_executor.executor
 
     if isinstance(registry_or_executor, str | Path):
         from apcore_kit.toolkit import create_discovery_registry
@@ -128,7 +137,7 @@ async def async_serve(
     authorizer: Authorizer | None = None,
     audit_sink: AuditSink | None = None,
     audit_failure_policy: AuditFailurePolicy = "fail_closed",
-    approval_handler: GovernedApprovalHandler | None = None,
+    approval_handler: ApprovalHandler | None = None,
     task_store: Any | None = None,
     cors_origins: list[str] | None = None,
     push_notifications: bool = False,
@@ -186,6 +195,12 @@ async def async_serve(
     )
 
     # Step 1: Resolve registry and executor
+    from apcore.entry import BoundEntry
+    from apcore.executor import Executor as _CoreExecutor
+
+    if isinstance(registry_or_executor, BoundEntry) and not registry_or_executor.scope.remote:
+        raise ValueError("A2A serving does not permit a local BoundEntry")
+
     registry, executor = _resolve_registry_and_executor(
         registry_or_executor,
         authorizer=authorizer,
@@ -221,6 +236,13 @@ async def async_serve(
     missing_store = [m for m in _TASK_STORE_REQUIRED if not hasattr(task_store, m)]
     if missing_store:
         raise TypeError(f"task_store missing required methods: {missing_store}")
+
+    # Step 5b: Enforce remote governance invariants before building ASGI app (AP-03 / PG-06)
+    if isinstance(executor, _CoreExecutor) and not executor.remote_governance_ready:
+        raise ValueError(
+            "A2A ASGI serving requires a remote-governance-ready Executor or BoundEntry "
+            "(non-permissive Authorizer and real AuditSink with audit enabled)"
+        )
 
     # Step 6: Build the ASGI app via A2AServerFactory
     factory = A2AServerFactory()
@@ -264,7 +286,7 @@ def serve(
     authorizer: Authorizer | None = None,
     audit_sink: AuditSink | None = None,
     audit_failure_policy: AuditFailurePolicy = "fail_closed",
-    approval_handler: GovernedApprovalHandler | None = None,
+    approval_handler: ApprovalHandler | None = None,
     task_store: Any | None = None,
     cors_origins: list[str] | None = None,
     push_notifications: bool = False,

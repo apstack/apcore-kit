@@ -597,8 +597,8 @@ class A2AServerFactory:
 
         # P1-B: register system.* modules BEFORE building the AgentCard so they
         # are subject to the same visibility rules as every other skill.
-        # Requires sys_modules=True and an executor that accepts .use() middleware.
-        if sys_modules and hasattr(executor, "use"):
+        # Requires sys_modules=True and a governed executor.
+        if sys_modules and hasattr(executor, "add_outcome_observer"):
             try:
                 from apcore_kit.config import Config
                 from apcore_kit.ops import register_sys_modules
@@ -688,17 +688,17 @@ class A2AServerFactory:
         )
 
         # Explicitly enabled operations may attach host observability.
-        if (metrics or sys_modules) and hasattr(executor, "use"):
+        if (metrics or sys_modules) and hasattr(executor, "add_outcome_observer"):
             try:
-                from apcore_kit.ops import ObsLoggingMiddleware
+                from apcore_kit.ops import LoggingObserver
 
-                executor.use(ObsLoggingMiddleware())
+                executor.add_outcome_observer(LoggingObserver())
                 if metrics and not sys_modules:
-                    from apcore.perception import ErrorHistory, ErrorHistoryMiddleware
+                    from apcore.perception import ErrorHistory, ErrorHistoryObserver
 
-                    executor.use(ErrorHistoryMiddleware(ErrorHistory()))
+                    executor.add_outcome_observer(ErrorHistoryObserver(ErrorHistory()))
             except Exception:
-                logger.debug("Could not add observability middleware", exc_info=True)
+                logger.debug("Could not add observability observer", exc_info=True)
 
         # Build push config store
         push_config_store = InMemoryPushNotificationConfigStore() if push_notifications else None

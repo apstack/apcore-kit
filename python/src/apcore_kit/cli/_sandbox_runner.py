@@ -25,14 +25,13 @@ def main() -> None:
     input_data = json.loads(sys.stdin.read())
     extensions_root = os.environ.get("APCORE_EXTENSIONS_ROOT", "./extensions")
 
-    from apcore.audit import NoopAuditSink
     from apcore.authorizer import AllowAllAuthorizer
     from apcore.executor import Executor
 
     from apcore_kit.toolkit import create_discovery_registry
 
     registry = create_discovery_registry([extensions_root])
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_disabled=True)
     result = executor.call(module_id, input_data)
     json.dump(result, sys.stdout)
 

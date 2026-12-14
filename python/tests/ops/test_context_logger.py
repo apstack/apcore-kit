@@ -1,4 +1,4 @@
-"""Tests for ContextLogger and ObsLoggingMiddleware."""
+"""Tests for ContextLogger and LoggingObserver."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import json
 
 
 from apcore.context import Context
-from apcore.middleware import Middleware
-from apcore_kit.ops.logging import ContextLogger, ObsLoggingMiddleware
+from apcore.resources import Observer
+from apcore_kit.ops.logging import ContextLogger, LoggingObserver
 
 
 # --- ContextLogger Creation Tests ---
@@ -198,144 +198,131 @@ class TestContextLoggerOutput:
 # --- ObsLoggingMiddleware Tests ---
 
 
-class TestObsLoggingMiddleware:
-    """Test ObsLoggingMiddleware lifecycle and stack-based timing."""
+class TestLoggingObserver:
+    """Test LoggingObserver Step 11 outcome logging."""
 
-    def test_is_middleware_subclass(self):
-        """ObsLoggingMiddleware is a Middleware subclass."""
-        assert issubclass(ObsLoggingMiddleware, Middleware)
+    def test_is_observer_subclass(self):
+        """LoggingObserver is an Observer subclass."""
+        assert issubclass(LoggingObserver, Observer)
 
-    def test_before_pushes_start_and_logs(self):
-        """before() pushes start time to stack and logs 'Module call started'."""
+    def test_observe_logs_completion_with_duration(self):
+        """observe() logs 'Module call completed' with duration_ms on ok outcome."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger)
-        ctx = Context.create()
-        mw.before("mod.a", {"x": 1}, ctx)
-        assert len(ctx.data["_apcore.mw.logging.starts"]) == 1
-        data = json.loads(buf.getvalue())
-        assert "Module call started" in data["message"]
-
-    def test_after_pops_and_logs_completion(self):
-        """after() pops start time, logs 'Module call completed' with duration."""
-        buf = io.StringIO()
-        logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger)
-        ctx = Context.create()
-        mw.before("mod.a", {}, ctx)
-        buf.truncate(0)
-        buf.seek(0)
-        mw.after("mod.a", {}, {"result": "ok"}, ctx)
-        assert len(ctx.data["_apcore.mw.logging.starts"]) == 0
+        obs = LoggingObserver(logger=logger)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "duration_ms": 12.5,
+                "redacted_inputs": {},
+                "redacted_output": {"result": "ok"},
+            }
+        )
         data = json.loads(buf.getvalue())
         assert "Module call completed" in data["message"]
-        assert "duration_ms" in data["extra"]
+        assert data["extra"]["duration_ms"] == 12.5
 
-    def test_on_error_pops_and_logs_failure(self):
-        """on_error() pops start time, logs 'Module call failed', returns None."""
+    def test_observe_logs_failure_on_error(self):
+        """observe() logs 'Module call failed' with error_code on error outcome."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger)
-        ctx = Context.create()
-        mw.before("mod.a", {}, ctx)
-        buf.truncate(0)
-        buf.seek(0)
-        result = mw.on_error("mod.a", {}, RuntimeError("fail"), ctx)
+        obs = LoggingObserver(logger=logger)
+        result = obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "error",
+                "error_code": "MODULE_EXECUTE_ERROR",
+                "error_message": "fail",
+                "duration_ms": 3.0,
+            }
+        )
         assert result is None
-        assert len(ctx.data["_apcore.mw.logging.starts"]) == 0
         data = json.loads(buf.getvalue())
         assert "Module call failed" in data["message"]
-        assert data["extra"]["error_type"] == "RuntimeError"
+        assert data["extra"]["error_code"] == "MODULE_EXECUTE_ERROR"
 
     def test_log_inputs_true(self):
-        """log_inputs=True includes inputs in before log."""
+        """log_inputs=True includes redacted_inputs in log."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger, log_inputs=True)
-        ctx = Context.create()
-        ctx.redacted_inputs = {
-            "name": "Alice"
-        }  # D-131: the middleware logs the captured value, as the pipeline's capture point sets it
-        mw.before("mod.a", {"name": "Alice"}, ctx)
+        obs = LoggingObserver(logger=logger, log_inputs=True)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "redacted_inputs": {"name": "Alice"},
+            }
+        )
         data = json.loads(buf.getvalue())
-        assert "inputs" in data["extra"]
+        assert data["extra"]["inputs"] == {"name": "Alice"}
 
     def test_log_inputs_false(self):
         """log_inputs=False omits inputs."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger, log_inputs=False)
-        ctx = Context.create()
-        mw.before("mod.a", {"name": "Alice"}, ctx)
+        obs = LoggingObserver(logger=logger, log_inputs=False)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "redacted_inputs": {"name": "Alice"},
+            }
+        )
         data = json.loads(buf.getvalue())
         assert "inputs" not in data["extra"]
 
     def test_log_outputs_true(self):
-        """log_outputs=True includes output in after log."""
+        """log_outputs=True includes redacted_output in log."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger, log_outputs=True)
-        ctx = Context.create()
-        mw.before("mod.a", {}, ctx)
-        buf.truncate(0)
-        buf.seek(0)
-        ctx.redacted_output = {
-            "message": "hello"
-        }  # D-131: the middleware logs the captured value, as the pipeline's capture point sets it
-        mw.after("mod.a", {}, {"message": "hello"}, ctx)
+        obs = LoggingObserver(logger=logger, log_outputs=True)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "redacted_output": {"message": "hello"},
+            }
+        )
         data = json.loads(buf.getvalue())
-        assert "output" in data["extra"]
+        assert data["extra"]["output"] == {"message": "hello"}
 
     def test_log_outputs_false(self):
         """log_outputs=False omits output."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger, log_outputs=False)
-        ctx = Context.create()
-        mw.before("mod.a", {}, ctx)
-        buf.truncate(0)
-        buf.seek(0)
-        mw.after("mod.a", {}, {"message": "hello"}, ctx)
+        obs = LoggingObserver(logger=logger, log_outputs=False)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "redacted_output": {"message": "hello"},
+            }
+        )
         data = json.loads(buf.getvalue())
         assert "output" not in data["extra"]
 
-    def test_stack_based_nested_calls(self):
-        """Stack-based timing works for nested calls."""
+    def test_multiple_observations_log_each_call(self):
+        """Observing nested calls emits one structured record per outcome."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger)
-        ctx = Context.create()
-        mw.before("mod.a", {}, ctx)
-        mw.before("mod.b", {}, ctx)
-        assert len(ctx.data["_apcore.mw.logging.starts"]) == 2
-        mw.after("mod.b", {}, {"r": 1}, ctx)
-        assert len(ctx.data["_apcore.mw.logging.starts"]) == 1
-        mw.after("mod.a", {}, {"r": 2}, ctx)
-        assert len(ctx.data["_apcore.mw.logging.starts"]) == 0
-        # Should have 4 log entries (2 before + 2 after)
+        obs = LoggingObserver(logger=logger)
+        obs.observe({"module_id": "mod.b", "module_outcome": "ok", "redacted_output": {"r": 1}})
+        obs.observe({"module_id": "mod.a", "module_outcome": "ok", "redacted_output": {"r": 2}})
         lines = [line for line in buf.getvalue().strip().split("\n") if line]
-        assert len(lines) == 4
+        assert len(lines) == 2
 
     def test_auto_creates_logger(self):
         """Auto-creates ContextLogger when logger=None."""
-        mw = ObsLoggingMiddleware(logger=None)
-        assert mw._logger is not None
-        assert isinstance(mw._logger, ContextLogger)
+        obs = LoggingObserver(logger=None)
+        assert obs._logger is not None
+        assert isinstance(obs._logger, ContextLogger)
 
-    def test_after_without_before_returns_none(self):
-        """after() returns None without crashing when before() was never called."""
+    def test_observe_ignores_non_dict_or_missing_module_id(self):
+        """observe() safely ignores invalid payloads without crashing."""
         buf = io.StringIO()
         logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger)
-        ctx = Context.create()
-        result = mw.after("mod.a", {}, {"r": 1}, ctx)
-        assert result is None
-
-    def test_on_error_without_before_returns_none(self):
-        """on_error() returns None without crashing when before() was never called."""
-        buf = io.StringIO()
-        logger = ContextLogger(name="obs", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger)
-        ctx = Context.create()
-        result = mw.on_error("mod.a", {}, RuntimeError("fail"), ctx)
-        assert result is None
+        obs = LoggingObserver(logger=logger)
+        assert obs.observe(None) is None
+        assert obs.observe({"module_outcome": "ok"}) is None
+        assert buf.getvalue() == ""

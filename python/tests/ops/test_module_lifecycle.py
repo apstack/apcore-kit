@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
-from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.approval import InMemoryApprovalHandler
 from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.errors import InvalidInputError, ModuleError, ModuleLoadError, ReloadFailedError
@@ -61,8 +61,10 @@ def _app(loader, *, approval_handler=None):
     return create_app(
         candidate_loader=loader,
         authorizer=AllowAllAuthorizer(),
-        approval_handler=approval_handler or InMemoryGovernedApprovalHandler(),
+        approval_handler=approval_handler or InMemoryApprovalHandler(),
         audit_sink=InMemoryAuditSink(),
+        enable_events=True,
+        enable_sys_modules=True,
         enable_toolkit=False,
     )
 
@@ -281,7 +283,7 @@ async def test_reload_approval_denial_preserves_generation_without_lifecycle_eve
         lifecycle_calls.append("load")
         return _Counter(lifecycle_calls)
 
-    app = _app(load, approval_handler=InMemoryGovernedApprovalHandler(default_decision="rejected"))
+    app = _app(load, approval_handler=InMemoryApprovalHandler(default_decision="rejected"))
     app.event_emitter.subscribe(Subscriber())
     old = _Counter(lifecycle_calls)
     old.count = 1

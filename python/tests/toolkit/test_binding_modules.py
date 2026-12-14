@@ -11,7 +11,7 @@ import yaml
 from apcore_kit.toolkit.binding_loader import BindingLoader
 from apcore.executor import Executor
 from apcore.registry import Registry
-from apcore import AllowAllAuthorizer, NoopAuditSink
+from apcore import AllowAllAuthorizer, InMemoryAuditSink
 
 
 @pytest.fixture
@@ -69,7 +69,7 @@ class TestBindingModules:
         loader = BindingLoader()
         loader.load_bindings(binding_path, registry)
 
-        executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink(), registry=registry)
+        executor = Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=registry)
         result = executor.call("test.multiply", {"a": 6, "b": 7})
         assert result == {"product": 42}
 

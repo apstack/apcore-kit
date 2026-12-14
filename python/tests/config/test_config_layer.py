@@ -9,23 +9,17 @@ import pytest
 
 from apcore.authorizer import AuthorizationRequest, Authorizer
 from apcore.context import Context, Identity
-from apcore.errors import ErrorCodeCollisionError, ErrorCodeRegistry
-from apcore_kit.config.errors import ConfigError
-from apcore.middleware.base import Middleware
+from apcore.errors import ErrorCodeCollisionError, ErrorCodeRegistry, InvalidInputError
 from apcore.module import ModuleAnnotations
 from apcore.registry.types import ModuleDescriptor
+import apcore_kit.config as kit_config
+from apcore_kit.app import create_app
 from apcore_kit.config import (
     ACL,
     ACLAuthorizer,
     ACLRule,
     CONFIG_ERROR_CODES,
     Config,
-    MiddlewareFactoryRegistry,
-    PipelineCompileOptions,
-    PipelineConfigurationError,
-    StrategyNotFoundError,
-    build_strategy_from_config,
-    compile_pipeline_config,
     register_config_error_codes,
 )
 
@@ -52,37 +46,22 @@ def test_official_layer_error_codes_config() -> None:
 
 
 def test_mcp_pipeline_convergence_fixture() -> None:
+    """AP-09 §3.2: legacy pipeline compilation APIs are retired; mcp.pipeline fails with CONFIG_INVALID."""
+    for name in ("compile_pipeline_config", "build_strategy_from_config", "PipelineCompileOptions"):
+        assert not hasattr(kit_config, name)
+
     fixture = json.loads((CONFORMANCE_CONFIG / "mcp_pipeline_convergence.json").read_text())
+    assert fixture["cases"]
     for case in fixture["cases"]:
-        inp = case["input"]
-        opts = PipelineCompileOptions(
-            governed=inp["governed"],
-            prebuilt_executor_present=inp["prebuilt_executor_present"],
-        )
-        expected = case["expected"]
-
-        if not expected["ok"]:
-            expected_exc = (
-                StrategyNotFoundError
-                if expected["error_code"] == "STRATEGY_NOT_FOUND"
-                else PipelineConfigurationError
-            )
-            with pytest.raises(expected_exc) as exc_info:
-                compile_pipeline_config(inp["pipeline_config"], options=opts)
-            assert exc_info.value.code == expected["error_code"]
-        else:
-            res = compile_pipeline_config(inp["pipeline_config"], options=opts)
-            assert res.strategy is not None
-            if "warnings_count" in expected:
-                assert len(res.warnings) == expected["warnings_count"]
-            if "prebuilt_precedence" in expected:
-                assert res.prebuilt_precedence is expected["prebuilt_precedence"]
-            if "strategy_name" in expected:
-                assert res.strategy.name == expected["strategy_name"]
-
-    # Convenience helper works for valid config
-    strategy = build_strategy_from_config({"strategy": "standard"}, governed=True)
-    assert strategy.name == "standard"
+        pipeline_cfg = case["input"]["pipeline_config"]
+        if pipeline_cfg is None:
+            continue
+        cfg = Config()
+        cfg.set("mcp.pipeline", pipeline_cfg)
+        with pytest.raises(InvalidInputError) as exc_info:
+            create_app(config=cfg, local_zero_config=True, audit_disabled=True)
+        assert exc_info.value.code == "CONFIG_INVALID"
+        assert "mcp.pipeline" in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -176,23 +155,14 @@ async def test_acl_authorizer_two_phase_and_visibility() -> None:
     assert authorizer.check_visibility("admin.purge", admin_desc, guest_ctx).visible is False
 
 
-def test_middleware_factory_registry_decoupled() -> None:
-    class _DummyMiddleware(Middleware):
-        def __init__(self, tag: str) -> None:
-            super().__init__(priority=50)
-            self.tag = tag
-
-    reg = MiddlewareFactoryRegistry()
-    reg.register("dummy", lambda cfg: _DummyMiddleware(str(cfg.get("tag", "default"))))
-    assert reg.list_types() == ("dummy",)
-
-    built = reg.build_chain([{"type": "dummy", "tag": "alpha"}])
-    assert len(built) == 1
-    assert isinstance(built[0], _DummyMiddleware)
-    assert built[0].tag == "alpha"
-
-    with pytest.raises(ConfigError):
-        reg.build({"type": "unknown_type"})
+def test_middleware_factory_registry_retired() -> None:
+    assert not hasattr(kit_config, "MiddlewareFactoryRegistry")
+    cfg = Config()
+    cfg.set("middleware", [{"type": "dummy", "tag": "alpha"}])
+    with pytest.raises(InvalidInputError) as exc_info:
+        create_app(config=cfg, local_zero_config=True, audit_disabled=True)
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "middleware" in str(exc_info.value)
 
 
 def test_config_bus_in_memory_defaults() -> None:
@@ -335,25 +305,10 @@ async def test_acl_authorizer_excludes_resume_credential_from_argument_condition
     assert decision.verdict == "deny"
 
 
-def test_pipeline_configure_failfast_and_inplace_remove() -> None:
-    # Valid non-PEP remove must return a non-None ExecutionStrategy
-    res = compile_pipeline_config(
-        {"strategy": "standard", "remove": ["middleware_after"]},
-        options=PipelineCompileOptions(governed=True),
-    )
-    assert res.strategy is not None
-    assert "middleware_after" not in [s.name for s in res.strategy.steps]
-
-    # Unknown step in configure raises PIPELINE_CONFIGURATION_ERROR
-    with pytest.raises(PipelineConfigurationError, match="nonexistent_step"):
-        compile_pipeline_config({"strategy": "standard", "configure": {"nonexistent_step": {"timeout_ms": 500}}})
-
-    # Rewriting requires/provides raises naming BOTH offending keys
-    with pytest.raises(PipelineConfigurationError) as exc_info:
-        compile_pipeline_config(
-            {
-                "strategy": "standard",
-                "configure": {"input_validation": {"requires": ["context"], "provides": ["validated_inputs"]}},
-            }
-        )
-    assert "requires" in str(exc_info.value) and "provides" in str(exc_info.value)
+def test_pipeline_section_fails_closed_with_config_invalid() -> None:
+    cfg = Config()
+    cfg.set("pipeline", {"strategy": "standard", "remove": ["middleware_after"]})
+    with pytest.raises(InvalidInputError) as exc_info:
+        create_app(config=cfg, local_zero_config=True, audit_disabled=True)
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "pipeline" in str(exc_info.value)

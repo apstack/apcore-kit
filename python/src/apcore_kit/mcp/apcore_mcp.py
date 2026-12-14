@@ -64,7 +64,7 @@ def _load_config_bus_overrides(
     config_acl: object | None = None
     scalars: dict[str, object] = {}
     try:
-        from apcore_kit.config import Config, build_strategy_from_config
+        from apcore_kit.config import Config
     except ImportError as exc:
         logger.debug("Config Bus not available, skipping: %s", exc)
         return {
@@ -83,26 +83,27 @@ def _load_config_bus_overrides(
     if load_pipeline:
         pipeline_config = config.get("mcp.pipeline")
         if pipeline_config is not None:
-            # Governed Assembly Mode is mandatory for MCP: invalid YAML, unknown
-            # strategies, and PEP-weakening step edits always fail fast here.
-            build_strategy_from_config(
-                pipeline_config,
-                registry=registry,
-                governed=True,
-                config=config,
-            )
-            if pipeline_config.get("strategy", "standard") != "standard" or any(
-                value for key, value in pipeline_config.items() if key != "strategy"
-            ):
-                from apcore_kit.config import PipelineConfigurationError
+            from apcore.errors import InvalidInputError
 
-                raise PipelineConfigurationError("MCP uses the fixed governed pipeline")
+            raise InvalidInputError(
+                code="CONFIG_INVALID",
+                message=(
+                    "Retired configuration key 'mcp.pipeline' is not supported in APCore Kit 0.3. "
+                    "MCP uses the Core fixed 11-step governed pipeline."
+                ),
+            )
 
     mw_config = config.get("mcp.middleware")
-    if mw_config and isinstance(mw_config, list):
-        from apcore_kit.mcp.middleware_builder import build_middleware_from_config
+    if mw_config is not None and mw_config != []:
+        from apcore.errors import InvalidInputError
 
-        config_middleware = build_middleware_from_config(mw_config)
+        raise InvalidInputError(
+            code="CONFIG_INVALID",
+            message=(
+                "Retired configuration key 'mcp.middleware' is not supported in APCore Kit 0.3. "
+                "Use typed AdmissionGuard / ResourceFactory / OutcomeObserver extensions instead."
+            ),
+        )
 
     acl_config = config.get("mcp.acl") if load_acl else None
     if acl_config:
@@ -518,12 +519,13 @@ class APCoreMCP:
             pass
 
         # Resolve backend: str/Path → Registry with discover(), otherwise pass through
+        self._bound_entry: Any = None
         if extensions_dir_or_backend is None:
             if not openapi_config:
                 raise ValueError(
                     "extensions_dir_or_backend is required unless mcp.openapi.spec is "
                     "configured on the Config Bus (PRD F-054). Pass a path, a "
-                    "Registry/Executor, or set mcp.openapi.spec."
+                    "Registry/Executor/BoundEntry, or set mcp.openapi.spec."
                 )
             from apcore_kit.mcp.openapi_backend import build_openapi_backend_from_config
 
@@ -537,7 +539,15 @@ class APCoreMCP:
 
                 build_openapi_backend_from_config(openapi_config, registry=backend, has_other_backend_source=True)
         else:
-            backend = extensions_dir_or_backend
+            from apcore.entry import BoundEntry
+
+            if isinstance(extensions_dir_or_backend, BoundEntry):
+                if extensions_dir_or_backend.is_closed:
+                    raise ValueError(f"BoundEntry '{extensions_dir_or_backend.scope.entry_id}' is closed")
+                self._bound_entry = extensions_dir_or_backend
+                backend = extensions_dir_or_backend.executor
+            else:
+                backend = extensions_dir_or_backend
             if openapi_config:
                 from apcore_kit.mcp.openapi_backend import build_openapi_backend_from_config
 
@@ -599,9 +609,9 @@ class APCoreMCP:
         self._usage_collector: Any = None
         resolved_metrics: MetricsExporter | None
         if observability or metrics_collector is True:
-            from apcore.perception import UsageCollector, UsageMiddleware
+            from apcore.perception import UsageCollector, UsageObserver
 
-            from apcore_kit.ops import MetricsCollector, MetricsMiddleware
+            from apcore_kit.ops import MetricsCollector, MetricsObserver
 
             mc: MetricsExporter
             if metrics_collector is True or metrics_collector is None or metrics_collector is False:
@@ -610,14 +620,11 @@ class APCoreMCP:
                 # Narrow: ``metrics_collector`` is a MetricsExporter instance.
                 mc = metrics_collector
             resolved_metrics = mc
-            if hasattr(self._executor, "use"):
-                # ``MetricsMiddleware`` accepts the concrete ``MetricsCollector``;
-                # we typed the kwarg as the broader ``MetricsExporter`` protocol
-                # for back-compat with user-supplied exporters.
-                self._executor.use(MetricsMiddleware(mc))  # type: ignore[arg-type]
+            if hasattr(self._executor, "add_outcome_observer"):
+                self._executor.add_outcome_observer(MetricsObserver(mc))  # type: ignore[arg-type]
                 if observability:
                     uc = UsageCollector()
-                    self._executor.use(UsageMiddleware(uc))
+                    self._executor.add_outcome_observer(UsageObserver(uc))
                     self._usage_collector = uc
         elif metrics_collector is True or metrics_collector is False:
             # ``True`` is handled above (observability branch); ``False`` is a
@@ -673,11 +680,17 @@ class APCoreMCP:
         return self._version or __version__
 
     def _check_network_governance(self, *, listener_host: str | None = None) -> None:
+        if self._bound_entry is not None and not self._bound_entry.scope.remote:
+            raise ValueError("MCP network serving does not permit a local BoundEntry")
         executor = self._executor.executor if isinstance(self._executor, APCore) else self._executor
         if getattr(executor, "remote_governance_ready", False) is not True:
-            raise ValueError("MCP network serving requires an executor with a non-permissive Authorizer")
+            raise ValueError(
+                "MCP network serving requires a remote-governance-ready Executor or BoundEntry "
+                "(non-permissive Authorizer and real AuditSink with audit enabled)"
+            )
         remote_listener = listener_host is not None and listener_host not in {"127.0.0.1", "::1", "localhost"}
-        if (self._owns_executor or remote_listener) and (self._authenticator is None or not self._require_auth):
+        is_public_bound = self._bound_entry is not None and self._bound_entry.scope.mode == "public"
+        if not is_public_bound and (self._owns_executor or remote_listener) and (self._authenticator is None or not self._require_auth):
             raise ValueError("Governed network serving requires an authenticator and mandatory authentication")
         if self._exempt_paths and self._exempt_paths - {"/health", "/metrics"}:
             raise ValueError("Governed network exemptions are limited to /health and /metrics")

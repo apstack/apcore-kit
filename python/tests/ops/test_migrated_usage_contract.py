@@ -25,7 +25,7 @@ from apcore import ModuleAnnotations, Registry
 from apcore_kit.app import create_app
 from apcore_kit.config import Config
 from apcore.errors import ModuleError
-from apcore_kit.ops import UsageCollector, UsageMiddleware
+from apcore_kit.ops import UsageCollector, UsageObserver
 from apcore_kit.ops import UsageModule, UsageSummaryModule
 from tests._kit_fixtures import case_ids, load_fixture, schemas_dir
 
@@ -106,13 +106,16 @@ class _NoCallerContext:
 
 
 def _record_through_middleware(collector: UsageCollector, module_id: str, success: bool) -> None:
-    middleware = UsageMiddleware(collector)
-    context = _NoCallerContext()
-    middleware.before(module_id, {}, context)
-    if success:
-        middleware.after(module_id, {}, {}, context)
-    else:
-        middleware.on_error(module_id, {}, RuntimeError("conformance"), context)
+    observer = UsageObserver(collector)
+    observer.observe(
+        {
+            "module_id": module_id,
+            "caller_id": None,
+            "duration_ms": 0.0,
+            "module_outcome": "ok" if success else "error",
+            "error_code": None if success else "MODULE_EXECUTE_ERROR",
+        }
+    )
 
 
 def _run(case: dict[str, Any]) -> dict[str, Any]:

@@ -10,7 +10,8 @@ import sys
 
 import click
 import pytest
-from apcore import Executor, Registry, module
+from apcore import Executor, Registry
+from apcore.decorator import module
 from click.testing import CliRunner
 
 from apcore_kit.cli.cli import LazyModuleGroup, build_module_command, set_audit_logger
@@ -18,7 +19,7 @@ from apcore_kit.cli.discovery import register_discovery_commands
 
 from .shell_test_utils import register_shell_commands
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 # ---------------------------------------------------------------------------
 # Real apcore module definitions
@@ -73,7 +74,7 @@ def real_registry():
 @pytest.fixture
 def real_executor(real_registry):
     """Create a real apcore Executor."""
-    return Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    return Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
 
 
 @pytest.fixture
@@ -345,7 +346,7 @@ class TestRealSchemaFlags:
 
     def test_math_add_has_a_and_b_flags(self, real_cli, real_registry):
         module_def = real_registry.get_definition("math.add")
-        executor = Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+        executor = Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
         cmd = build_module_command(module_def, executor)
 
         param_names = [p.name for p in cmd.params]
@@ -354,7 +355,7 @@ class TestRealSchemaFlags:
 
     def test_text_upper_has_text_flag(self, real_cli, real_registry):
         module_def = real_registry.get_definition("text.upper")
-        executor = Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+        executor = Executor(real_registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
         cmd = build_module_command(module_def, executor)
 
         param_names = [p.name for p in cmd.params]

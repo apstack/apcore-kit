@@ -35,14 +35,8 @@ from apcore_kit.runtime.events import (
     attach_event_emitter,
 )
 from apcore_kit.runtime.middleware import (
-    CTX_CIRCUIT_STATE,
-    RETRY_COUNT_BASE,
-    CircuitBreakerMiddleware,
     CircuitBreakerState,
-    LoggingMiddleware,
     RetryConfig,
-    RetryMiddleware,
-    builtin_middleware_factories,
 )
 from apcore_kit.runtime.reloader import (
     CandidateLoader,
@@ -52,16 +46,23 @@ from apcore_kit.runtime.reloader import (
     ReloadResult,
     ReloadTimeoutPolicy,
 )
+from apcore_kit.runtime.resilience import (
+    CircuitBreakerGuard,
+    CircuitBreakerPermit,
+    OuterRetryConfig,
+    OuterRetryDriver,
+    should_retry_outcome,
+)
 
 __all__ = [
     "ApCoreEvent",
     "AsyncRetryConfig",
     "AsyncTaskManager",
     "BackoffStrategy",
-    "CTX_CIRCUIT_STATE",
     "CandidateLoader",
-    "CircuitBreakerMiddleware",
+    "CircuitBreakerGuard",
     "CircuitBreakerOpenError",
+    "CircuitBreakerPermit",
     "CircuitBreakerState",
     "CircuitOpenError",
     "EventEmitter",
@@ -69,10 +70,10 @@ __all__ = [
     "EventSubscriber",
     "ExecutorProtocol",
     "InMemoryTaskStore",
-    "LoggingMiddleware",
     "ManagedReloader",
     "ModuleReloader",
-    "RETRY_COUNT_BASE",
+    "OuterRetryConfig",
+    "OuterRetryDriver",
     "RUNTIME_ERROR_CODES",
     "RUNTIME_ERROR_RECOVERY_METADATA",
     "ReaperHandle",
@@ -80,7 +81,6 @@ __all__ = [
     "ReloadResult",
     "ReloadTimeoutPolicy",
     "RetryConfig",
-    "RetryMiddleware",
     "RetryPolicy",
     "TaskInfo",
     "TaskLimitExceededError",
@@ -88,6 +88,6 @@ __all__ = [
     "TaskStore",
     "TaskStoreError",
     "attach_event_emitter",
-    "builtin_middleware_factories",
     "register_runtime_error_codes",
+    "should_retry_outcome",
 ]

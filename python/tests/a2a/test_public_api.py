@@ -102,6 +102,14 @@ def make_valid_auth():
     return auth
 
 
+def _remote_gov() -> dict[str, Any]:
+    """Explicit non-permissive Authorizer + real AuditSink for governed A2A ASGI serving."""
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
+    acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+    return {"authorizer": ACLAuthorizer(acl), "audit_sink": InMemoryAuditSink()}
+
+
 def test_remote_a2a_listener_requires_authorizer_and_authentication() -> None:
     from apcore_kit.a2a import serve
 
@@ -136,7 +144,7 @@ async def test_async_serve_returns_starlette():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     assert isinstance(app, Starlette)
 
 
@@ -205,7 +213,7 @@ async def test_async_serve_default_task_store_is_in_memory():
 
     serve_module.A2AServerFactory = CapturingFactory  # type: ignore[attr-defined]
     try:
-        await async_serve(registry)
+        await async_serve(registry, **_remote_gov())
     finally:
         serve_module.A2AServerFactory = original_factory_class  # type: ignore[attr-defined]
 
@@ -221,7 +229,7 @@ async def test_async_serve_name_resolution_kwarg():
     config = {"project": {"name": "registry-name", "version": "2.0.0"}}
     registry = make_mock_registry(config=config)
 
-    app = await async_serve(registry, name="kwarg-name")
+    app = await async_serve(registry, name="kwarg-name", **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -238,7 +246,7 @@ async def test_async_serve_name_resolution_registry_config():
     config = {"project": {"name": "config-agent", "version": "3.0.0"}}
     registry = make_mock_registry(config=config)
 
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -253,7 +261,7 @@ async def test_async_serve_name_resolution_fallback():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(config={})
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -268,7 +276,7 @@ async def test_async_serve_version_fallback():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(config={})
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -283,7 +291,7 @@ async def test_async_serve_description_fallback():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry(config={})
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -298,7 +306,7 @@ async def test_async_serve_url_default():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -314,7 +322,7 @@ async def test_async_serve_url_kwarg():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry, url="https://myagent.example.com")
+    app = await async_serve(registry, url="https://myagent.example.com", **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -329,7 +337,7 @@ async def test_async_serve_with_auth():
 
     registry = make_mock_registry()
     auth = make_valid_auth()
-    app = await async_serve(registry, auth=auth)
+    app = await async_serve(registry, auth=auth, **_remote_gov())
     assert isinstance(app, Starlette)
 
 
@@ -339,7 +347,7 @@ async def test_async_serve_with_custom_task_store():
 
     registry = make_mock_registry()
     store = InMemoryTaskStore()
-    app = await async_serve(registry, task_store=store)
+    app = await async_serve(registry, task_store=store, **_remote_gov())
     assert isinstance(app, Starlette)
 
 
@@ -348,7 +356,7 @@ async def test_async_serve_starlette_app_has_routes():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/.well-known/agent.json")
     assert resp.status_code == 200
@@ -359,7 +367,7 @@ async def test_async_serve_starlette_app_has_health_route():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry)
+    app = await async_serve(registry, **_remote_gov())
     client = TestClient(app)
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -379,7 +387,7 @@ async def test_async_serve_push_notifications_flag():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry, push_notifications=True)
+    app = await async_serve(registry, push_notifications=True, **_remote_gov())
     assert isinstance(app, Starlette)
 
 
@@ -388,7 +396,7 @@ async def test_async_serve_cors_origins():
     from apcore_kit.a2a import async_serve
 
     registry = make_mock_registry()
-    app = await async_serve(registry, cors_origins=["https://example.com"])
+    app = await async_serve(registry, cors_origins=["https://example.com"], **_remote_gov())
     assert isinstance(app, Starlette)
 
 
@@ -456,7 +464,7 @@ async def test_async_serve_with_path_string(tmp_path):
         '        return {"text": inputs.get("text", "")}\n'
     )
 
-    app = await async_serve(str(ext_dir), authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    app = await async_serve(str(ext_dir), **_remote_gov())
     assert isinstance(app, Starlette)
 
     # Verify the discovered module appears in the agent card
@@ -494,7 +502,7 @@ async def test_async_serve_with_pathlib_path(tmp_path):
         '        return {"pong": True}\n'
     )
 
-    app = await async_serve(Path(ext_dir))
+    app = await async_serve(Path(ext_dir), **_remote_gov())
     assert isinstance(app, Starlette)
 
 
@@ -548,12 +556,13 @@ async def test_async_serve_real_registry_executes_send_message(backend: str, mon
 
     registry = _real_registry()
     supplied: Any = registry
-    executor = Executor.from_registry(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    gov = _remote_gov()
+    executor = Executor.from_registry(registry, **gov)
     if backend == "executor":
         supplied = executor
     elif backend == "attached_executor":
         monkeypatch.setattr(registry, "executor", executor, raising=False)
-    governance = {"authorizer": AllowAllAuthorizer(), "audit_sink": InMemoryAuditSink()} if backend == "registry" else {}
+    governance = gov if backend == "registry" else {}
     app = await async_serve(supplied, name="Echo", url="http://test", **governance)
     request = {
         "jsonrpc": "2.0",
@@ -578,8 +587,20 @@ async def test_async_serve_real_registry_executes_send_message(backend: str, mon
 
 async def test_async_serve_bare_registry_without_authorizer_hides_skills() -> None:
     from apcore_kit.a2a import async_serve
+    from apcore_kit.config import ACL, ACLAuthorizer
 
-    app = await async_serve(_real_registry(), name="Echo", url="http://test")
+    # Bare registry without remote governance is rejected at startup (AP-03 / PG-06)
+    with pytest.raises(ValueError, match="remote-governance-ready"):
+        await async_serve(_real_registry(), name="Echo", url="http://test")
+
+    # With a deny-all non-permissive authorizer + real audit sink, skills are hidden
+    app = await async_serve(
+        _real_registry(),
+        name="Echo",
+        url="http://test",
+        authorizer=ACLAuthorizer(ACL(rules=[], default_effect="deny")),
+        audit_sink=InMemoryAuditSink(),
+    )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.get("/.well-known/agent-card.json")
     assert response.status_code == 200

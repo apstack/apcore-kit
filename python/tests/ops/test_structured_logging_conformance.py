@@ -8,7 +8,7 @@ from typing import Any
 
 from apcore.context import Context
 from apcore.trace_context import TraceParent
-from apcore_kit.ops import ObsLoggingMiddleware, RedactionConfig
+from apcore_kit.ops import LoggingObserver, RedactionConfig
 from tests._kit_fixtures import load_fixture
 
 _CASES = {case["id"]: case for case in load_fixture("structured_logging.json")["test_cases"]}
@@ -53,13 +53,16 @@ def _assert_redaction_case(case_id: str) -> None:
     )
     ctx = _context_for(entry)
     logger = ContextLogger.from_context(ctx, name="test", output=buf, output_format="json")
-    mw = ObsLoggingMiddleware(logger=logger, log_inputs=True, redaction_config=config)
-
-    # D-131: the middleware logs the value the capture point wrote, never the
-    # raw inputs it is handed — so the log entry's inputs go where the pipeline
-    # puts them (no schema here, so the captured value equals the input).
-    ctx.redacted_inputs = dict(entry["inputs"])
-    mw.before(entry["module_id"], dict(entry["inputs"]), ctx)
+    obs = LoggingObserver(logger=logger, log_inputs=True, redaction_config=config)
+    obs.observe(
+        {
+            "module_id": entry["module_id"],
+            "trace_id": entry["trace_id"],
+            "caller_id": entry["caller_id"],
+            "module_outcome": "ok",
+            "redacted_inputs": dict(entry["inputs"]),
+        }
+    )
 
     record = json.loads(buf.getvalue().strip())
     assert record["extra"]["inputs"] == expected["logged_inputs"], (
@@ -96,14 +99,14 @@ class TestRedactionFieldPatternMatch:
         from apcore_kit.ops.logging import ContextLogger
 
         logger = ContextLogger(name="test", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger, log_inputs=True, redaction_config=config)
-
-        ctx = Context.create()
-        ctx.redacted_inputs = {
-            "name": "alice",
-            "age": "30",
-        }  # D-131: the middleware logs the captured value, as the pipeline's capture point sets it
-        mw.before("mod.a", {"name": "alice", "age": "30"}, ctx)
+        obs = LoggingObserver(logger=logger, log_inputs=True, redaction_config=config)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "redacted_inputs": {"name": "alice", "age": "30"},
+            }
+        )
 
         log_entry = json.loads(buf.getvalue().strip())
         assert log_entry["extra"]["inputs"]["name"] == "alice"
@@ -129,13 +132,14 @@ class TestRedactionValuePatternMatch:
         from apcore_kit.ops.logging import ContextLogger
 
         logger = ContextLogger(name="test", output=buf)
-        mw = ObsLoggingMiddleware(logger=logger, log_inputs=True, redaction_config=config)
-
-        ctx = Context.create()
-        ctx.redacted_inputs = {
-            "token": "not-an-sk-token"
-        }  # D-131: the middleware logs the captured value, as the pipeline's capture point sets it
-        mw.before("mod.a", {"token": "not-an-sk-token"}, ctx)
+        obs = LoggingObserver(logger=logger, log_inputs=True, redaction_config=config)
+        obs.observe(
+            {
+                "module_id": "mod.a",
+                "module_outcome": "ok",
+                "redacted_inputs": {"token": "not-an-sk-token"},
+            }
+        )
 
         log_entry = json.loads(buf.getvalue().strip())
         assert log_entry["extra"]["inputs"]["token"] == "not-an-sk-token"

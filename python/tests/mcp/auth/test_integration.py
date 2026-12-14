@@ -26,7 +26,7 @@ from apcore_kit.mcp.server.router import ExecutionRouter
 
 from tests._paths import PYTHON_ROOT
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 SECRET = "integration-test-secret-32bytes!"
 EXTENSIONS_DIR = str(PYTHON_ROOT / "examples" / "mcp" / "extensions")
@@ -52,7 +52,7 @@ def registry() -> Registry:
 
 @pytest.fixture
 def executor(registry: Registry) -> Executor:
-    return Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    return Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
 
 
 @pytest.fixture

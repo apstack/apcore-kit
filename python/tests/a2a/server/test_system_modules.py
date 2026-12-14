@@ -22,7 +22,7 @@ from apcore.executor import Executor
 
 from apcore_kit.a2a.server.factory import A2AServerFactory
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def _create(registry: Registry, executor: Executor, **kwargs):
 def test_sys_modules_true_actually_registers_the_system_modules(registry_with_a_user_module):
     """The bug this pins: the flag was a silent no-op in every deployment."""
     registry = registry_with_a_user_module
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     _create(registry, executor, sys_modules=True)
     registered = sorted(m for m in registry.list() if m.startswith("system."))
     assert registered, "sys_modules=True must register apcore's system.* modules"
@@ -61,7 +61,7 @@ def test_sys_modules_true_actually_registers_the_system_modules(registry_with_a_
 
 def test_sys_modules_false_registers_nothing(registry_with_a_user_module):
     registry = registry_with_a_user_module
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     _create(registry, executor, sys_modules=False)
     assert [m for m in registry.list() if m.startswith("system.")] == []
 
@@ -70,7 +70,7 @@ def test_registered_system_modules_stay_off_the_public_card(registry_with_a_user
     """srs FR-AGC-003 criteria 12 and 13, end to end and with no ACL configured —
     which is the state of every deployment without an `acl/` directory."""
     registry = registry_with_a_user_module
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     _, card = _create(registry, executor, sys_modules=True)
     assert [m for m in registry.list() if m.startswith("system.")], "precondition"
     assert [skill.id for skill in card.skills] == ["math.add"]
@@ -80,7 +80,7 @@ def test_no_warning_when_no_control_surface_is_registered(registry_with_a_user_m
     """srs FR-AGC-007 criterion 3. The read modules alone are not a control
     surface, so the single opt-in must stay quiet."""
     registry = registry_with_a_user_module
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
         _create(registry, executor, sys_modules=True)
     assert "system.control" not in caplog.text
@@ -108,7 +108,7 @@ def test_warns_when_a_control_module_has_no_declared_approval(registry_with_a_us
         pytest.fail("A control without a host authorizer must fail closed")
 
     registry.register_internal("system.control.fixture", control.apcore_module)
-    executor = Executor(registry, audit_sink=NoopAuditSink())
+    executor = Executor(registry, audit_sink=InMemoryAuditSink())
     assert executor.governance_state().unprotected_control_surface
 
     with caplog.at_level(logging.WARNING, logger="apcore_kit.a2a.server.factory"):
@@ -137,7 +137,7 @@ def test_annotated_control_requires_approval_even_when_policy_is_non_strict(regi
     executor = Executor(
         registry,
         authorizer=StaticAllowlistAuthorizer([(None, target), (None, "math.add")]),
-        audit_sink=NoopAuditSink(),
+        audit_sink=InMemoryAuditSink(),
         policy=ExecutionPolicy(strict=False),
     )
     assert executor.governance_state().all_control_modules_require_approval

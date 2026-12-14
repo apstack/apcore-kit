@@ -5,7 +5,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from apcore_kit.runtime.events import ApCoreEvent, EventEmitter
-from apcore.middleware.base import Middleware
 from apcore_kit.ops.platform_notify import PlatformNotifyMiddleware
 from apcore_kit.ops.metrics import MetricsCollector
 
@@ -37,7 +36,7 @@ class TestPlatformNotifyMiddleware:
             error_rate_threshold=0.2,
             latency_p99_threshold_ms=3000.0,
         )
-        assert isinstance(mw, Middleware)
+        assert hasattr(mw, "before") and hasattr(mw, "after") and hasattr(mw, "on_error")
 
     def test_on_error_emits_error_threshold_exceeded(self) -> None:
         emitter = MagicMock(spec=EventEmitter)

@@ -22,12 +22,12 @@ from apcore_kit.ops.logging import (
     DEFAULT_SENSITIVE_KEYS,
     compile_context_log_redaction,
     ContextLogger,
-    ObsLoggingMiddleware,
+    LoggingObserver,
     RedactionConfig,
 )
 from apcore_kit.ops.metrics import (
     MetricsCollector,
-    MetricsMiddleware,
+    MetricsObserver,
     render_prometheus_metrics,
 )
 from apcore_kit.ops.sys_modules import (
@@ -46,7 +46,7 @@ from apcore_kit.ops.toggle import (
     check_module_disabled,
     is_module_disabled,
 )
-from apcore_kit.ops.usage_collector import UsageCollector, UsageMiddleware
+from apcore_kit.ops.usage_collector import UsageCollector, UsageObserver
 from apcore_kit.ops.usage_modules import UsageModule, UsageSummaryModule
 from apcore_kit.ops.update_config import (
     RESTRICTED_CONFIG_PREFIXES,
@@ -70,15 +70,15 @@ __all__ = [
     "HealthModule",
     "HealthSummaryModule",
     "InMemoryAuditStore",
+    "LoggingObserver",
     "ManifestFullModule",
     "ManifestModule",
     "ManifestSearchModule",
     "MetricsCollector",
-    "MetricsMiddleware",
+    "MetricsObserver",
     "NoopUsageExporter",
     "OPS_ERROR_CODES",
     "OPS_ERROR_RECOVERY_METADATA",
-    "ObsLoggingMiddleware",
     "PeriodicUsageExporter",
     "RESTRICTED_CONFIG_PREFIXES",
     "RedactionConfig",
@@ -90,7 +90,7 @@ __all__ = [
     "UpdateConfigModule",
     "UsageCollector",
     "UsageExporter",
-    "UsageMiddleware",
+    "UsageObserver",
     "UsageModule",
     "UsageSummaryModule",
     "audit_payload_extras",

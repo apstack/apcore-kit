@@ -217,7 +217,8 @@ class TestExtraCommandsRuntime:
 
 class TestInjectedApprovalProvider:
     def test_injected_executor_keeps_its_approval_configuration(self):
-        from apcore import AllowAllAuthorizer, Executor, NoopAuditSink, Registry, module
+        from apcore import AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry
+        from apcore.decorator import module
         from click.testing import CliRunner
 
         starts = []
@@ -228,7 +229,7 @@ class TestInjectedApprovalProvider:
             starts.append("gated")
             return {"ok": True}
 
-        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
         cli = create_cli(registry=registry, executor=executor, apcli=True)
         result = CliRunner().invoke(cli, ["apcli", "exec", "demo.gated", "--yes"])
         assert result.exit_code == 46, result.output

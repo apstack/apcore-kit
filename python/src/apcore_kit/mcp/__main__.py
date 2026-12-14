@@ -394,14 +394,14 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         approval_handler = ElicitationApprovalHandler()
         logger.info("Approval handler: elicit (MCP elicitation)")
     elif args.approval == "auto-approve":
-        from apcore.approval import InMemoryGovernedApprovalHandler
+        from apcore.approval import InMemoryApprovalHandler
 
-        approval_handler = InMemoryGovernedApprovalHandler(default_decision="approved")
+        approval_handler = InMemoryApprovalHandler(default_decision="approved")
         logger.info("Approval handler: auto-approve (dev/testing)")
     elif args.approval == "always-deny":
-        from apcore.approval import InMemoryGovernedApprovalHandler
+        from apcore.approval import InMemoryApprovalHandler
 
-        approval_handler = InMemoryGovernedApprovalHandler(default_decision="rejected")
+        approval_handler = InMemoryApprovalHandler(default_decision="rejected")
         logger.info("Approval handler: always-deny (enforcement)")
 
     # Launch the MCP server

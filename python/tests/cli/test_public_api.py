@@ -127,7 +127,6 @@ def test_embedded_cli_projects_and_dispatches_without_host_layers(tmp_path):
         registry.register("fixture.echo", Echo())
         executor = Executor(
             registry,
-            governed=True,
             authorizer=AllowAllAuthorizer(),
             audit_sink=RejectOutcome(),
             audit_failure_policy="fail_open",

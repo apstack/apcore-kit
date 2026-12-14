@@ -16,7 +16,7 @@ from apcore_kit.toolkit import SchemaLoader
 
 from apcore_kit.mcp.server.async_task_bridge import AsyncTaskBridge
 from apcore_kit.config.authorizer import ACLAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 # Sentinels chosen so that a plain substring search over the serialised envelope
 # is a sufficient leak assertion: neither string can arise from any value the
@@ -92,7 +92,7 @@ async def _preview(effect: str, inputs: dict[str, Any]) -> tuple[dict[str, Any],
         rules=[ACLRule(callers=["*"], targets=[MODULE_ID], effect=effect)],
         default_effect="allow" if effect == "deny" else "deny",
     )
-    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     bridge = AsyncTaskBridge(AsyncTaskManager(executor))
 
     content, is_error, _ = await bridge.handle_meta_tool(

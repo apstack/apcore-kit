@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from apcore_kit.app.app import APCoreApp, create_app, register_builtin_middleware_factories
+from apcore_kit.app.app import APCoreApp, create_app
 
 __all__ = [
     "APCoreApp",
     "create_app",
-    "register_builtin_middleware_factories",
 ]

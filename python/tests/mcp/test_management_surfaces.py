@@ -184,7 +184,7 @@ def _sys_modules_config(*, events_enabled: bool = True):
 
 class TestEndToEndWithRealApcore:
     def test_system_control_requires_approval_even_with_non_strict_policy(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore import AllowAllAuthorizer, Executor, NoopAuditSink, Registry
+        from apcore import AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry
         from apcore.errors import ApprovalDeniedError
         from apcore_kit.ops import register_sys_modules
 
@@ -198,7 +198,7 @@ class TestEndToEndWithRealApcore:
             registry=registry,
             policy=ExecutionPolicy(strict=False),
             authorizer=AllowAllAuthorizer(),
-            audit_sink=NoopAuditSink(),
+            audit_sink=InMemoryAuditSink(),
         )
 
         mcp = APCoreMCP(executor, async_tasks=False)
@@ -221,7 +221,7 @@ class TestEndToEndWithRealApcore:
         assert "system.control.reload_module" in tool_names
 
     def test_acl_protected_control_surface_does_not_warn(self, caplog: pytest.LogCaptureFixture) -> None:
-        from apcore import Executor, NoopAuditSink, Registry
+        from apcore import Executor, InMemoryAuditSink, Registry
         from apcore.errors import ACLDeniedError
         from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
         from apcore_kit.ops import register_sys_modules
@@ -237,7 +237,7 @@ class TestEndToEndWithRealApcore:
             ],
             default_effect="deny",
         )
-        executor = Executor(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+        executor = Executor(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
 
         mcp = APCoreMCP(executor, async_tasks=False)
         with caplog.at_level(logging.WARNING, logger="apcore_kit.mcp.apcore_mcp"):

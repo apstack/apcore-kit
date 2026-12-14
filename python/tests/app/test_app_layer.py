@@ -7,7 +7,7 @@ from textwrap import dedent
 
 import pytest
 
-from apcore.approval import AutoApproveHandler, InMemoryGovernedApprovalHandler
+from apcore.approval import ApprovalRequest, ApprovalResult, InMemoryApprovalHandler
 from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.decorator import module
@@ -18,7 +18,7 @@ from apcore.registry import Registry
 from apcore.utils.redaction import REDACTED_VALUE
 
 from apcore_kit.app import create_app
-from apcore_kit.config import ACL, Config, PipelineConfigurationError
+from apcore_kit.config import ACL, Config
 from apcore_kit.runtime import ApCoreEvent
 from apcore_kit.toolkit import create_discovery_registry
 from apcore_kit.toolkit.errors import BindingInvalidTargetError
@@ -117,7 +117,7 @@ def test_apps_isolate_their_filtered_event_subscribers() -> None:
 def test_configured_acl_selects_governed_assembly() -> None:
     app = create_app(
         acl=ACL(rules=[], default_effect="deny"),
-        approval_handler=InMemoryGovernedApprovalHandler(),
+        approval_handler=InMemoryApprovalHandler(),
         audit_sink=InMemoryAuditSink(),
         enable_runtime=False,
         enable_ops=False,
@@ -133,10 +133,11 @@ def test_configured_acl_selects_governed_assembly() -> None:
         app.close()
 
 
-def test_app_validates_pipeline_section_from_host_config() -> None:
+def test_app_rejects_retired_pipeline_section_from_host_config() -> None:
     config = Config({"pipeline": "invalid"})
-    with pytest.raises(PipelineConfigurationError, match="must be a mapping"):
+    with pytest.raises(InvalidInputError, match="pipeline") as exc_info:
         create_app(config=config, enable_runtime=False, enable_ops=False, enable_toolkit=False)
+    assert exc_info.value.code == "CONFIG_INVALID"
 
 
 def test_app_rejects_an_invalid_execution_timeout_during_assembly() -> None:
@@ -146,8 +147,15 @@ def test_app_rejects_an_invalid_execution_timeout_during_assembly() -> None:
 
 
 def test_app_requires_a_two_phase_approval_handler() -> None:
-    with pytest.raises(TypeError, match="GovernedApprovalHandler"):
-        create_app(approval_handler=AutoApproveHandler())  # type: ignore[arg-type]
+    class _LegacyTwoMethodHandler:
+        async def request_approval(self, request: ApprovalRequest) -> ApprovalResult:
+            return ApprovalResult(status="approved")
+
+        async def check_approval(self, approval_id: str) -> ApprovalResult:
+            return ApprovalResult(status="approved")
+
+    with pytest.raises(TypeError, match="ApprovalHandler"):
+        create_app(approval_handler=_LegacyTwoMethodHandler())  # type: ignore[arg-type]
 
 
 def test_app_loads_a_configured_acl_root(tmp_path) -> None:
@@ -168,7 +176,10 @@ def test_app_loads_a_configured_acl_root(tmp_path) -> None:
 def test_app_reports_configured_project_metadata_in_health_summary(version) -> None:
     project = {"name": "fixture", "version": version}
     app = create_app(
-        config=Config({"project": project}), authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(),
+        config=Config({"project": project}),
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+        enable_sys_modules=True,
     )
     try:
         health = app.call("system.health.summary", {})
@@ -181,7 +192,12 @@ def test_app_reports_configured_project_metadata_in_health_summary(version) -> N
 def test_app_validates_the_usage_bucketing_strategy_on_startup() -> None:
     config = Config.from_defaults()
     config.set("sys_modules.usage.bucketing_strategy", "hourly")
-    app = create_app(config=config, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    app = create_app(
+        config=config,
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+        enable_sys_modules=True,
+    )
     try:
         assert "system.usage.summary" in app.sys_module_ids
         assert app.call("system.usage.summary", {})["total_calls"] == 0
@@ -191,7 +207,7 @@ def test_app_validates_the_usage_bucketing_strategy_on_startup() -> None:
     config.set("sys_modules.usage.bucketing_strategy", "invalid")
     registry = Registry()
     with pytest.raises(ConfigError, match=r"sys_modules\.usage\.bucketing_strategy must be 'hourly'"):
-        create_app(config=config, registry=registry)
+        create_app(config=config, registry=registry, enable_sys_modules=True)
     assert registry.list() == []
 
 
@@ -208,13 +224,13 @@ def test_app_distinguishes_a_config_default_from_an_explicit_ops_disable(monkeyp
             (default_config, True), (environment_config, False),
             (authored_config, False), (programmatic_config, False),
         ):
-            app = create_app(config=config, enable_toolkit=False)
+            app = create_app(config=config, enable_sys_modules=True, enable_toolkit=False)
             stack.callback(app.close)
             assert ("system.health.summary" in app.sys_module_ids) is enabled
 
 
 def test_app_applies_host_redaction_to_audit_and_context_logging(caplog) -> None:
-    from apcore_kit.ops import ObsLoggingMiddleware
+    from apcore_kit.ops import LoggingObserver
 
     audit = InMemoryAuditSink()
     app = create_app(
@@ -222,9 +238,10 @@ def test_app_applies_host_redaction_to_audit_and_context_logging(caplog) -> None
         authorizer=AllowAllAuthorizer(),
         audit_sink=audit,
         enable_sys_modules=False,
+        enable_context_logger=True,
         enable_toolkit=False,
     )
-    app.executor.use(ObsLoggingMiddleware(app.context_logger))
+    app.executor.add_outcome_observer(LoggingObserver(app.context_logger))
 
     @module(id="test.echo", registry=app.registry)
     def echo(value: str) -> str:
@@ -359,8 +376,8 @@ async def test_app_shutdown_without_events_reports_not_applicable() -> None:
 async def test_apps_sharing_a_registry_emit_their_own_terminal_shutdown_event() -> None:
     from apcore.errors import InvalidInputError
 
-    first = create_app(enable_sys_modules=False)
-    second = create_app(registry=first.registry, enable_sys_modules=False)
+    first = create_app(enable_events=True, enable_sys_modules=False)
+    second = create_app(registry=first.registry, enable_events=True, enable_sys_modules=False)
     emitted: list[list[str]] = [[], []]
 
     def subscribe(app, received):

@@ -11,7 +11,7 @@ import httpx
 import pytest
 import uvicorn
 from apcore import Executor, FunctionModule, Identity, Registry
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
@@ -26,7 +26,7 @@ def governed_backend(registry: Registry, module_id: str) -> Executor:
     acl = ACL([
         ACLRule(callers=["@external"], targets=[module_id], effect="allow", conditions={"roles": ["tool-caller"]}),
     ])
-    return Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+    return Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
 
 
 class FixtureAuthenticator:

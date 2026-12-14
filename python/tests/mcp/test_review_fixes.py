@@ -21,25 +21,26 @@ import pytest
 
 class TestConfigBusStrategyFix:
     @pytest.mark.parametrize(
-        ("declaration", "error_code"),
+        "declaration",
         [
-            ({"strategy": "minimal"}, "PIPELINE_CONFIGURATION_ERROR"),
-            ({"strategy": "bogus"}, "STRATEGY_NOT_FOUND"),
-            ({"strategy": object()}, "PIPELINE_CONFIGURATION_ERROR"),
-            ({"remove": ["acl_check"]}, "PIPELINE_CONFIGURATION_ERROR"),
+            {"strategy": "minimal"},
+            {"strategy": "bogus"},
+            {"strategy": object()},
+            {"remove": ["acl_check"]},
         ],
     )
-    def test_rejects_alternate_pipeline(self, declaration: dict[str, Any], error_code: str) -> None:
+    def test_rejects_alternate_pipeline(self, declaration: dict[str, Any]) -> None:
         from apcore import Registry
-        from apcore.errors import ModuleError
+        from apcore.errors import InvalidInputError
         from apcore_kit.config import Config
         from apcore_kit.mcp import _load_config_bus_overrides
 
         config = Config({"mcp": {"pipeline": declaration}})
         with patch("apcore_kit.config.Config.load", return_value=config):
-            with pytest.raises(ModuleError) as rejection:
+            with pytest.raises(InvalidInputError) as rejection:
                 _load_config_bus_overrides(registry=Registry(), load_pipeline=True)
-        assert rejection.value.code == error_code
+        assert rejection.value.code == "CONFIG_INVALID"
+        assert "mcp.pipeline" in str(rejection.value)
 
 
 # ---------------------------------------------------------------------------

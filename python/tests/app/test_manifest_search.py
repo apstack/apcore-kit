@@ -28,7 +28,7 @@ async def test_manifest_search_preserves_originating_visibility() -> None:
         ACLRule(["@external"], ["demo.visible"], "allow", conditions={"max_call_depth": 1}),
         ACLRule(["system.manifest.search"], ["demo.private"], "allow"),
     ])
-    app = create_app(registry=registry, acl=acl, audit_sink=InMemoryAuditSink())
+    app = create_app(registry=registry, acl=acl, audit_sink=InMemoryAuditSink(), enable_sys_modules=True)
     try:
         result = await app.call_async("system.manifest.search", {"prefix": "demo."})
         assert [item["module_id"] for item in result["items"]] == ["demo.visible"]
@@ -39,7 +39,7 @@ async def test_manifest_search_preserves_originating_visibility() -> None:
 
 @pytest.mark.asyncio
 async def test_manifest_search_rejects_null_wire_options() -> None:
-    app = create_app(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    app = create_app(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), enable_sys_modules=True)
     try:
         for name in ("query", "prefix", "tags", "readonly", "limit", "cursor", "include_approval_required"):
             with pytest.raises(SchemaValidationError):

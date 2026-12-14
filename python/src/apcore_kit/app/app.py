@@ -18,30 +18,31 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from apcore.approval import GovernedApprovalHandler
+from apcore.approval import ApprovalHandler
+from apcore.audit import is_discarding_audit_sink
 from apcore.client import APCore
 from apcore.context import Context
-from apcore.errors import ErrorCodeRegistry, InvalidInputError, OfficialLayerAuthority
+from apcore.entry import (
+    AssemblyConfigError,
+    AuditDeclaration,
+    BoundEntry,
+    EntrySpec,
+    compile_bound_entry,
+    compile_entry_scope,
+)
+from apcore.errors import ErrorCodeRegistry, InvalidInputError, ModuleError, OfficialLayerAuthority
 from apcore.executor import Executor
-from apcore.lifecycle import LifecycleError, LifecycleOperation, LifecycleReport, ShutdownOptions
-from apcore_kit.ops import UsageCollector, UsageMiddleware
+from apcore.lifecycle import LifecycleOperation, LifecycleReport, ShutdownOptions
+from apcore.outcome import InvocationOutcome
+from apcore_kit.ops import UsageCollector, UsageObserver
 from apcore.registry import Registry
 
 __all__ = [
     "APCoreApp",
     "create_app",
-    "register_builtin_middleware_factories",
 ]
 
 logger = logging.getLogger(__name__)
-
-
-def register_builtin_middleware_factories(registry: Any) -> Any:
-    """Register `runtime` dependency-free middleware factory callbacks into `config.MiddlewareFactoryRegistry`."""
-    from apcore_kit.runtime import builtin_middleware_factories
-
-    registry.register_many(builtin_middleware_factories())
-    return registry
 
 
 @dataclass
@@ -54,7 +55,6 @@ class APCoreApp:
     config: Any | None = None
     acl: Any | None = None
     authorizer: Any | None = None
-    middleware_factory_registry: Any | None = None
     task_manager: Any | None = None
     reloader: Any | None = None
     event_emitter: Any | None = None
@@ -69,10 +69,168 @@ class APCoreApp:
     _shutdown_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
     _shutdown_operation: LifecycleOperation | None = field(default=None, init=False, repr=False)
     _event_flush_timeout_ms: int = field(default=5000, init=False, repr=False)
+    _extensions_frozen: bool = field(default=False, init=False, repr=False)
     _core_client: APCore = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._core_client = APCore(registry=self.registry, executor=self.executor)
+
+    def _validate_extension_graph(self) -> None:
+        cfg = self.executor._governed_config
+        factories = list(cfg.resource_factories)
+        uow = cfg.unit_of_work_factory
+        seen: dict[str, Any] = {}
+        deps_map: dict[str, list[str]] = {}
+        for fac in factories:
+            k = fac.inject_key
+            kname = k.name if hasattr(k, "name") else str(k)
+            if kname in seen:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message=f"Duplicate InjectKey {kname!r} registered in app.use()",
+                    retryable=False,
+                )
+            seen[kname] = fac
+            deps_map[kname] = [d.name if hasattr(d, "name") else str(d) for d in getattr(fac, "depends_on", ())]
+        if uow is not None:
+            uk = uow.inject_key
+            uname = uk.name if hasattr(uk, "name") else str(uk)
+            if uname in seen:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message=f"Duplicate InjectKey {uname!r} for UnitOfWorkFactory in app.use()",
+                    retryable=False,
+                )
+            uow_deps = [d.name if hasattr(d, "name") else str(d) for d in getattr(uow, "depends_on", ())]
+            for dep in uow_deps:
+                if dep == uname:
+                    raise ModuleError(
+                        code="CONFIG_INVALID",
+                        message=f"Cyclic dependency on InjectKey {dep!r} for UnitOfWorkFactory",
+                        retryable=False,
+                    )
+        # Detect cycles in ResourceFactory depends_on (DFS)
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        ordered: list[Any] = []
+
+        def dfs(name: str) -> None:
+            if name in visiting:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message=f"Cyclic ResourceFactory dependency detected involving {name!r}",
+                    retryable=False,
+                )
+            if name in visited or name not in seen:
+                return
+            visiting.add(name)
+            for dep in deps_map.get(name, ()):
+                if dep in seen:
+                    dfs(dep)
+            visiting.remove(name)
+            visited.add(name)
+            ordered.append(seen[name])
+
+        for name in list(seen.keys()):
+            dfs(name)
+        cfg.resource_factories = tuple(ordered)
+
+    def _freeze_extensions(self) -> None:
+        if self._extensions_frozen:
+            return
+        cfg = self.executor._governed_config
+        known = {
+            (f.inject_key.name if hasattr(f.inject_key, "name") else str(f.inject_key))
+            for f in cfg.resource_factories
+        }
+        for fac in cfg.resource_factories:
+            for dep in getattr(fac, "depends_on", ()):
+                dname = dep.name if hasattr(dep, "name") else str(dep)
+                if dname not in known:
+                    raise ModuleError(
+                        code="CONFIG_INVALID",
+                        message=f"Missing ResourceFactory dependency {dname!r}",
+                        retryable=False,
+                    )
+        if cfg.unit_of_work_factory is not None:
+            for dep in getattr(cfg.unit_of_work_factory, "depends_on", ()):
+                dname = dep.name if hasattr(dep, "name") else str(dep)
+                if dname not in known:
+                    raise ModuleError(
+                        code="CONFIG_INVALID",
+                        message=f"Missing UnitOfWorkFactory dependency {dname!r}",
+                        retryable=False,
+                    )
+        self._extensions_frozen = True
+
+    def use(self, extension: Any) -> APCoreApp:
+        """Register and compile a typed extension into its fixed Core Executor slot (WR-09).
+
+        Accepts Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory,
+        or OutcomeObserver. Rejects legacy Middleware, duplicate committers,
+        cyclic/duplicate InjectKeys, unknown objects, and post-execution mutation.
+        """
+        if self._extensions_frozen:
+            raise ModuleError(
+                code="CONFIG_INVALID",
+                message="Cannot register extensions via app.use() after execution or binding has started",
+                retryable=False,
+            )
+        if any(callable(getattr(extension, attr, None)) for attr in ("before_call", "after_call", "on_error")):
+            raise ModuleError(
+                code="CONFIG_INVALID",
+                message=(
+                    "Legacy Middleware is retired in 0.3; use typed Normalizer, AdmissionGuard, "
+                    "ResourceFactory, UnitOfWorkFactory, or OutcomeObserver with app.use()"
+                ),
+                retryable=False,
+            )
+        cfg = self.executor._governed_config
+        if hasattr(extension, "inject_key") and callable(getattr(extension, "begin", None)):
+            if cfg.unit_of_work_factory is not None:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message="Duplicate UnitOfWorkFactory registered via app.use(); at most one committer is allowed",
+                    retryable=False,
+                )
+            prev = cfg.unit_of_work_factory
+            cfg.unit_of_work_factory = extension
+            try:
+                self._validate_extension_graph()
+            except Exception:
+                cfg.unit_of_work_factory = prev
+                raise
+            return self
+        if hasattr(extension, "inject_key") and callable(getattr(extension, "open", None)):
+            prev_facs = cfg.resource_factories
+            cfg.resource_factories = (*prev_facs, extension)
+            try:
+                self._validate_extension_graph()
+            except Exception:
+                cfg.resource_factories = prev_facs
+                raise
+            return self
+        if callable(getattr(extension, "acquire", None)):
+            cfg.admission_guards = (*cfg.admission_guards, extension)
+            return self
+        if callable(getattr(extension, "observe", None)):
+            cfg.outcome_observers = (*cfg.outcome_observers, extension)
+            return self
+        if callable(getattr(extension, "normalize", None)):
+            norm_fn = extension.normalize
+            cfg.normalizers = (*cfg.normalizers, norm_fn)
+            return self
+        if callable(extension):
+            cfg.normalizers = (*cfg.normalizers, extension)
+            return self
+        raise ModuleError(
+            code="CONFIG_INVALID",
+            message=(
+                f"Unsupported extension type {type(extension).__name__!r} for app.use(); "
+                "expected Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory, or OutcomeObserver"
+            ),
+            retryable=False,
+        )
 
     def call(
         self,
@@ -81,6 +239,7 @@ class APCoreApp:
         context: Context | None = None,
     ) -> Any:
         """Synchronously invoke *module_id* through the composed Core ``Executor``."""
+        self._freeze_extensions()
         return self.executor.call(module_id, inputs or {}, context=context)
 
     async def call_async(
@@ -90,7 +249,87 @@ class APCoreApp:
         context: Context | None = None,
     ) -> Any:
         """Asynchronously invoke *module_id* through the composed Core ``Executor``."""
+        self._freeze_extensions()
         return await self.executor.call_async(module_id, inputs or {}, context=context)
+
+    async def invoke(
+        self,
+        module_id: str,
+        inputs: dict[str, Any] | None = None,
+        context: Context | None = None,
+        version_hint: str | None = None,
+        *,
+        invocation_id: str | None = None,
+    ) -> InvocationOutcome[Any]:
+        """Structured 0.35 invocation returning a five-dimension InvocationOutcome."""
+        self._freeze_extensions()
+        return await self._core_client.invoke(
+            module_id,
+            inputs or {},
+            context=context,
+            version_hint=version_hint,
+            invocation_id=invocation_id,
+        )
+
+    def bind(
+        self,
+        entry_spec: EntrySpec,
+        *,
+        audit_sink: Any | None = None,
+        authorizer: Any | None = None,
+        host_verifier: Any | None = None,
+        identity_source: Any | None = None,
+        approval_handler: ApprovalHandler | None = None,
+        approval_audit_coordinator: Any | None = None,
+        admission_guards: Sequence[Any] | None = None,
+        resource_factories: Sequence[Any] | None = None,
+        unit_of_work_factory: Any | None = None,
+        outcome_observers: Sequence[Any] | None = None,
+        clock: Any | None = None,
+    ) -> BoundEntry:
+        """Compile an explicit per-entry Core BoundEntry validating real runtime components."""
+        self._freeze_extensions()
+        effective_auth = (
+            authorizer
+            if authorizer is not None
+            else (None if entry_spec.mode == "public" else self.authorizer)
+        )
+        return compile_bound_entry(
+            self.registry,
+            entry_spec,
+            audit_sink=audit_sink,
+            authorizer=effective_auth,
+            host_verifier=host_verifier,
+            identity_source=identity_source,
+            approval_handler=approval_handler,
+            approval_audit_coordinator=approval_audit_coordinator,
+            admission_guards=admission_guards,
+            resource_factories=resource_factories,
+            unit_of_work_factory=unit_of_work_factory,
+            outcome_observers=outcome_observers,
+            clock=clock,
+        )
+
+    @classmethod
+    def local(
+        cls,
+        *,
+        registry: Registry | None = None,
+        admission_guards: Sequence[Any] | None = None,
+        resource_factories: Sequence[Any] | None = None,
+        unit_of_work_factory: Any | None = None,
+        outcome_observers: Sequence[Any] | None = None,
+        clock: Any | None = None,
+    ) -> APCoreApp:
+        """Create a zero-config local application (PG-01): zero ACL/config/audit I/O, no auto sys_modules."""
+        return create_app(
+            registry=registry,
+            admission_guards=admission_guards,
+            resource_factories=resource_factories,
+            unit_of_work_factory=unit_of_work_factory,
+            outcome_observers=outcome_observers,
+            clock=clock,
+        )
 
     def render_prometheus_metrics(self) -> str:
         """Render Prometheus text exposition from ``metrics_collector``, or empty string if disabled."""
@@ -130,25 +369,21 @@ class APCoreApp:
             if timeout is not None:
                 self._event_flush_timeout_ms = timeout
             emitter = None if self._closed else self.event_emitter
-            operation = LifecycleOperation(
-                "shutdown",
+            operation = LifecycleOperation.compose(
+                source,
+                finalize=lambda report: self._finalize_shutdown(report, emitter),
                 event_flush="pending" if emitter is not None else "not_applicable",
                 registry=self.registry,
                 is_delivery_thread=emitter._is_delivery_thread if emitter is not None else None,
             )
-            operation._attach_source(source)
             self._shutdown_operation = operation
-            operation._start(lambda: self._finish_shutdown(operation, source, emitter), "event_flush")
             return operation
 
     async def shutdown(self, *, options: ShutdownOptions | None = None) -> LifecycleReport:
         """Drain modules and finish releasing host resources."""
         return await self.start_shutdown(options=options).wait()
 
-    def _finish_shutdown(self, operation: LifecycleOperation, source: LifecycleOperation, emitter: Any) -> None:
-        report = source._join_blocking()
-        failure = source._failure
-        error = report.error
+    def _finalize_shutdown(self, report: LifecycleReport, emitter: Any) -> Any:
         event_flush = "not_applicable"
         try:
             if emitter is not None:
@@ -167,17 +402,13 @@ class APCoreApp:
                     },
                 ))
                 event_flush = "completed" if emitter._shutdown_lifecycle(self._event_flush_timeout_ms) else "timeout"
-        except Exception as exc:
-            event_flush = "timeout"
-            error = error or LifecycleError._from_exception(exc, "event_flush")
-            failure = failure or exc
         finally:
             with self._shutdown_lock:
                 already_closed = self._closed
                 self._closed = True
             if not already_closed:
                 self._release_resources()
-        operation._complete(error=error, failure=failure, event_flush=event_flush)
+        return event_flush
 
     def _release_resources(self) -> None:
         for detach in self._detach_observers:
@@ -210,20 +441,22 @@ def create_app(
     config: Any | None = None,
     config_path: str | Path | None = None,
     acl: Any | None = None,
+    discover_acl: bool = False,
     authorizer: Any | None = None,
-    approval_handler: GovernedApprovalHandler | None = None,
+    approval_handler: ApprovalHandler | None = None,
+    audit: AuditDeclaration | None = None,
     audit_sink: Any | None = None,
-    audit_failure_policy: str = "fail_closed",
-    enable_config: bool = True,
-    enable_runtime: bool = True,
-    enable_ops: bool = True,
-    enable_toolkit: bool = True,
-    enable_sys_modules: bool = True,
-    enable_metrics: bool = True,
-    enable_events: bool = True,
-    enable_task_manager: bool = True,
-    enable_context_logger: bool = True,
-    enable_usage: bool = False,
+    audit_failure_policy: str | None = None,
+    enable_config: bool | None = None,
+    enable_runtime: bool | None = None,
+    enable_ops: bool | None = None,
+    enable_toolkit: bool | None = None,
+    enable_sys_modules: bool | None = None,
+    enable_metrics: bool = False,
+    enable_events: bool = False,
+    enable_task_manager: bool = False,
+    enable_context_logger: bool = False,
+    enable_usage: bool | None = None,
     usage_exporter: Any | None = None,
     candidate_loader: Callable[[str, str | None], Any] | None = None,
     reloader_timeout_ms: int = 5_000,
@@ -235,21 +468,68 @@ def create_app(
     prometheus_path: str = "/metrics",
     error_code_registry: ErrorCodeRegistry | None = None,
     error_code_authority: OfficialLayerAuthority | None = None,
-    middlewares: Sequence[Any] | None = None,
-    pipeline_config: dict[str, Any] | None = None,
+    admission_guards: Sequence[Any] | None = None,
+    resource_factories: Sequence[Any] | None = None,
+    unit_of_work_factory: Any | None = None,
+    outcome_observers: Sequence[Any] | None = None,
+    approval_audit_coordinator: Any | None = None,
+    clock: Any | None = None,
+    local_zero_config: bool | None = None,
+    audit_disabled: bool | None = None,
 ) -> APCoreApp:
-    """Assemble a full-stack host application from Core + enabled Kit layers.
+    """Assemble a host application from Core + explicitly requested Kit layers.
 
-    - Mints ``OfficialLayerToken`` capabilities from ``ErrorCodeRegistry.with_authority()``
-      and registers error codes for every enabled official layer.
-    - Registers ``runtime``'s dependency-free middleware factory callbacks into
-      ``config.MiddlewareFactoryRegistry`` without coupling ``config`` and ``runtime``.
-    - Composes ``ops.render_prometheus_metrics`` into ``toolkit.create_prometheus_server``
-      when ``prometheus_port`` is provided, without coupling ``ops`` and ``toolkit``.
-    - Uses Core governed assembly with snapshot-bound ``approval_handler`` approvals.
+    Zero-argument ``create_app()`` is equivalent to ``APCoreApp.local()`` (PG-01):
+    zero ACL probing, zero config file I/O, zero automatic system modules,
+    ``audit_status='disabled'``, and direct execution of registered capabilities.
+    Additional governance and Kit layers are enabled only through explicit arguments.
     """
-    if approval_handler is not None and not isinstance(approval_handler, GovernedApprovalHandler):
-        raise TypeError("App approval_handler must implement GovernedApprovalHandler")
+    if approval_handler is not None and not isinstance(approval_handler, ApprovalHandler):
+        raise TypeError("App approval_handler must implement ApprovalHandler (request_approval, verify_approval, consume_approval)")
+
+    # Honor explicit sys_modules / usage declarations in a supplied Config while
+    # keeping zero-arg create_app() completely free of system modules (PG-01).
+    _declared_sys = (
+        bool(config._get_configured("sys_modules.enabled", False))
+        if config is not None and callable(getattr(config, "_get_configured", None))
+        else False
+    )
+    _declared_usage = (
+        bool(config._get_configured("sys_modules.usage.enabled", False))
+        if config is not None and callable(getattr(config, "_get_configured", None))
+        else False
+    )
+    effective_sys_modules = enable_sys_modules if enable_sys_modules is not None else _declared_sys
+    effective_usage = enable_usage if enable_usage is not None else _declared_usage
+
+    # Resolve layer activation from explicit flags and supplied layer inputs
+    use_config = (
+        enable_config
+        if enable_config is not None
+        else (config is not None or config_path is not None or acl is not None or discover_acl)
+    )
+    use_runtime = (
+        enable_runtime
+        if enable_runtime is not None
+        else (enable_events or enable_task_manager or candidate_loader is not None)
+    )
+    use_ops = (
+        enable_ops
+        if enable_ops is not None
+        else (
+            effective_sys_modules
+            or enable_metrics
+            or effective_usage
+            or enable_context_logger
+            or usage_exporter is not None
+            or prometheus_port is not None
+        )
+    )
+    use_toolkit = (
+        enable_toolkit
+        if enable_toolkit is not None
+        else (bool(binding_paths) or prometheus_port is not None)
+    )
 
     # 1. Core Registry & Trusted ErrorCodeRegistry authority
     reg = registry if registry is not None else Registry()
@@ -259,20 +539,67 @@ def create_app(
     else:
         err_reg, authority = ErrorCodeRegistry.with_authority()
 
-    # 2. Config layer
+    # 2. Audit truth table (PG-05)
+    if is_discarding_audit_sink(audit_sink):
+        raise AssemblyConfigError(
+            "Discarding audit sinks (including NoopAuditSink) are not valid audit sinks",
+            field_name="audit_sink",
+        )
+    effective_audit_decl: AuditDeclaration
+    if audit is not None:
+        if audit_disabled is True and audit != "disabled":
+            raise AssemblyConfigError("Conflicting audit and audit_disabled arguments", field_name="audit")
+        if audit_disabled is False and audit == "disabled":
+            raise AssemblyConfigError("Conflicting audit='disabled' and audit_disabled=False", field_name="audit")
+        effective_audit_decl = audit
+    elif audit_disabled is True:
+        effective_audit_decl = "disabled"
+    elif audit_disabled is False:
+        effective_audit_decl = "best_effort" if audit_failure_policy == "fail_open" else "required"
+    else:
+        effective_audit_decl = "omitted"
+
+    sink_present = audit_sink is not None
+    if effective_audit_decl == "omitted":
+        effective_audit_disabled = not sink_present
+        effective_audit_policy = audit_failure_policy or "fail_closed"
+    elif effective_audit_decl == "disabled":
+        if sink_present:
+            raise AssemblyConfigError(
+                "audit='disabled' conflicts with an explicitly configured audit_sink",
+                field_name="audit",
+            )
+        effective_audit_disabled = True
+        effective_audit_policy = audit_failure_policy or "fail_closed"
+    elif effective_audit_decl == "required":
+        if not sink_present:
+            raise AssemblyConfigError(
+                "audit='required' requires a real (non-discarding) audit_sink",
+                field_name="audit_sink",
+            )
+        effective_audit_disabled = False
+        effective_audit_policy = audit_failure_policy or "fail_closed"
+    elif effective_audit_decl == "best_effort":
+        if not sink_present:
+            raise AssemblyConfigError(
+                "audit='best_effort' requires a real (non-discarding) audit_sink",
+                field_name="audit_sink",
+            )
+        effective_audit_disabled = False
+        effective_audit_policy = "fail_open"
+    else:
+        raise AssemblyConfigError(f"Unknown audit declaration: {effective_audit_decl!r}", field_name="audit")
+
+    # 3. Config & ACL source resolution (PG-04 & AP-02 fail-closed)
     cfg = config
     acl_obj = acl
     effective_authorizer = authorizer
-    mw_factory_registry: Any | None = None
+    explicit_acl_root: str | None = None
 
-    if enable_config:
+    if use_config:
         from apcore_kit.config import (
             ACL,
             Config,
-            MiddlewareFactoryRegistry,
-            PipelineCompileOptions,
-            PipelineConfigurationError,
-            compile_pipeline_config,
             register_config_error_codes,
         )
 
@@ -284,28 +611,88 @@ def create_app(
             else:
                 cfg = Config()
 
-        if effective_authorizer is None and acl_obj is None:
-            acl_obj = ACL.discover(cfg)
-        mw_factory_registry = MiddlewareFactoryRegistry()
-
-        raw_pipeline = pipeline_config
-        if raw_pipeline is None and cfg is not None:
-            raw_pipeline = cfg.get("mcp.pipeline")
-            if raw_pipeline is None:
-                raw_pipeline = cfg.get("pipeline")
-        if raw_pipeline is not None:
-            compile_pipeline_config(raw_pipeline, options=PipelineCompileOptions(governed=True), config=cfg)
-            if raw_pipeline.get("strategy", "standard") != "standard" or any(
-                value for key, value in raw_pipeline.items() if key != "strategy"
+        # 0.35 / 0.3 §3.2: Retired runtime pipeline/middleware config keys MUST fail closed with CONFIG_INVALID.
+        # Only a key the host actually declared is retired. The SDK's own
+        # namespace defaults must never trigger the check, and an explicit
+        # empty array or null is still a declaration: a user who wrote the key
+        # at all is using the retired surface.
+        if cfg is not None:
+            missing = object()
+            for retired_key, replacement in (
+                ("mcp.pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"),
+                ("mcp.middleware", "typed extensions: admission_guards (CircuitBreakerGuard), OuterRetryDriver, resource_factories, outcome_observers"),
+                ("pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"),
+                ("middleware", "typed extensions: admission_guards (CircuitBreakerGuard), OuterRetryDriver, resource_factories, outcome_observers"),
             ):
-                raise PipelineConfigurationError(
-                    "App uses the fixed governed pipeline; configure middleware or a Core Authorizer instead"
-                )
+                if callable(getattr(cfg, "_get_configured", None)):
+                    declared = cfg._get_configured(retired_key, missing)
+                else:
+                    declared = cfg.get(retired_key, missing)
+                if declared is not missing:
+                    raise InvalidInputError(
+                        code="CONFIG_INVALID",
+                        message=(
+                            f"Retired configuration key '{retired_key}' is not supported in APCore Kit 0.3. "
+                            f"Use {replacement} instead."
+                        ),
+                    )
+            configured_root = (
+                cfg._get_configured("acl.root", None)
+                if callable(getattr(cfg, "_get_configured", None))
+                else None
+            )
+            if isinstance(configured_root, str) and configured_root.strip():
+                explicit_acl_root = configured_root
+
+    # PG-04: Detect conflicting authorization sources (provider, acl, explicit acl.root, discover_acl)
+    declared_auth_sources: list[str] = []
+    if effective_authorizer is not None:
+        declared_auth_sources.append("provider")
+    if acl_obj is not None:
+        declared_auth_sources.append("acl")
+    if explicit_acl_root is not None:
+        declared_auth_sources.append("root")
+    if discover_acl:
+        declared_auth_sources.append("discovery")
+
+    if len(declared_auth_sources) > 1:
+        raise AssemblyConfigError(
+            f"Conflicting authorization sources: {', '.join(declared_auth_sources)}",
+            field_name="authorizer",
+        )
+
+    if explicit_acl_root is not None:
+        from apcore_kit.config import ACL
+
+        discovered = ACL.discover(cfg)
+        if discovered is None:
+            raise AssemblyConfigError(
+                f"Configured acl.root '{explicit_acl_root}' does not contain a valid ACL policy file",
+                field_name="acl.root",
+            )
+        acl_obj = discovered
+    elif discover_acl:
+        from apcore_kit.config import ACL, Config
+
+        disc_cfg = cfg if cfg is not None else Config()
+        discovered = ACL.discover(disc_cfg)
+        if discovered is None:
+            raise AssemblyConfigError(
+                "Explicit ACL discovery enabled (discover_acl=True) but no valid ACL policy found",
+                field_name="discover_acl",
+            )
+        acl_obj = discovered
 
     if effective_authorizer is None and acl_obj is not None:
         from apcore_kit.config import ACLAuthorizer
 
         effective_authorizer = ACLAuthorizer(acl_obj)
+
+    effective_local_zero_config = (
+        local_zero_config
+        if local_zero_config is not None
+        else (effective_authorizer is None)
+    )
 
     settings_provider = None
     startup_redaction = None
@@ -315,10 +702,10 @@ def create_app(
         settings_provider = partial(compile_executor_settings, cfg)
         startup_redaction = settings_provider().audit_redaction
 
-    # 3. Runtime layer
+    # 4. Runtime layer
     event_emitter: Any | None = None
     reloader: Any | None = None
-    if enable_runtime:
+    if use_runtime:
         from apcore_kit.runtime import (
             EventEmitter,
             ManagedReloader,
@@ -326,9 +713,6 @@ def create_app(
         )
 
         register_runtime_error_codes(err_reg, authority.issue("runtime"))
-
-        if mw_factory_registry is not None:
-            register_builtin_middleware_factories(mw_factory_registry)
 
         configured_events = (
             cfg._get_configured("sys_modules.events.enabled", True)
@@ -345,19 +729,19 @@ def create_app(
                 timeout_policy=reloader_timeout_policy,
             )
 
-    # 4. Ops layer (metrics, logger, usage, sys_modules)
+    # 5. Ops layer (metrics, logger, usage, sys_modules)
     metrics_collector: Any | None = None
     context_logger: Any | None = None
     usage_collector: UsageCollector | None = None
     active_usage_exporter: Any | None = usage_exporter
-    all_middlewares: list[Any] = list(middlewares or ())
+    all_observers: list[Any] = list(outcome_observers or ())
     toggle_state: Any | None = None
 
-    if enable_ops:
+    if use_ops:
         from apcore_kit.ops import (
             ContextLogger,
             MetricsCollector,
-            MetricsMiddleware,
+            MetricsObserver,
             NoopUsageExporter,
             ToggleState,
             register_ops_error_codes,
@@ -368,7 +752,7 @@ def create_app(
 
         if enable_metrics:
             metrics_collector = MetricsCollector()
-            all_middlewares.append(MetricsMiddleware(metrics_collector))
+            all_observers.append(MetricsObserver(metrics_collector))
 
         if enable_context_logger:
             from apcore_kit.ops import RedactionConfig
@@ -382,16 +766,16 @@ def create_app(
                 ) if startup_redaction is not None else None
             )
 
-        if enable_usage or active_usage_exporter is not None:
+        if effective_usage or active_usage_exporter is not None:
             from apcore_kit.ops.sys_modules import _usage_retention_hours
 
             usage_collector = UsageCollector(retention_hours=_usage_retention_hours(cfg))
-            all_middlewares.append(UsageMiddleware(usage_collector))
+            all_observers.append(UsageObserver(usage_collector))
             if active_usage_exporter is None:
                 active_usage_exporter = NoopUsageExporter()
 
-    # 5. Toolkit layer (error codes + optional bindings)
-    if enable_toolkit:
+    # 6. Toolkit layer (error codes + optional bindings)
+    if use_toolkit:
         from apcore_kit.toolkit import BindingLoader, register_toolkit_error_codes
 
         register_toolkit_error_codes(err_reg, authority.issue("toolkit"))
@@ -405,25 +789,31 @@ def create_app(
                 else:
                     loader.load_and_register(p, reg, config=cfg)
 
-    # 6. Core Executor
+    # 7. Core Executor
     executor = Executor(
         reg,
-        middlewares=all_middlewares or None,
         authorizer=effective_authorizer,
         settings_provider=settings_provider,
         sync_bridge_timeout_ms=cfg.get("apcore-python.executor.sync_bridge_timeout") if cfg is not None else None,
-        governed_approval_handler=approval_handler,
+        approval_handler=approval_handler,
         audit_sink=audit_sink,
-        audit_failure_policy=audit_failure_policy,
-        governed=True,
+        audit_failure_policy=effective_audit_policy,
+        clock=clock,
+        local_zero_config=effective_local_zero_config,
+        audit_disabled=effective_audit_disabled,
+        admission_guards=list(admission_guards) if admission_guards else None,
+        resource_factories=list(resource_factories) if resource_factories else None,
+        unit_of_work_factory=unit_of_work_factory,
+        outcome_observers=all_observers or None,
+        approval_audit_coordinator=approval_audit_coordinator,
     )
 
-    # 7. Attach runtime EventEmitter & AsyncTaskManager
+    # 8. Attach runtime EventEmitter & AsyncTaskManager
     detach_callbacks: list[Callable[[], None]] = []
     if metrics_collector is not None:
         detach_callbacks.append(metrics_collector.attach_registry(reg))
     task_manager: Any | None = None
-    if enable_runtime:
+    if use_runtime:
         from apcore_kit.runtime import AsyncTaskManager, attach_event_emitter
 
         if event_emitter is not None:
@@ -431,9 +821,9 @@ def create_app(
         if enable_task_manager:
             task_manager = AsyncTaskManager(executor=executor)
 
-    # 8. Register ops sys_modules (after reloader & event_emitter exist)
+    # 9. Register ops sys_modules (after reloader & event_emitter exist)
     sys_module_ids: list[str] = []
-    if enable_ops and enable_sys_modules:
+    if use_ops and effective_sys_modules:
         from apcore_kit.ops import register_sys_modules
 
         sys_module_ids = register_sys_modules(
@@ -447,10 +837,10 @@ def create_app(
             emitter=event_emitter,
         )
 
-    # 9. Compose ops Prometheus renderer callback into toolkit callback-based HTTP server
+    # 10. Compose ops Prometheus renderer callback into toolkit callback-based HTTP server
     prometheus_server: ThreadingHTTPServer | None = None
     if prometheus_port is not None:
-        if not enable_ops or not enable_toolkit:
+        if not use_ops or not use_toolkit:
             raise ValueError("prometheus_port requires both enable_ops=True and enable_toolkit=True")
         from apcore_kit.ops import render_prometheus_metrics
         from apcore_kit.toolkit import create_prometheus_server
@@ -473,7 +863,6 @@ def create_app(
         config=cfg,
         acl=acl_obj,
         authorizer=effective_authorizer,
-        middleware_factory_registry=mw_factory_registry,
         task_manager=task_manager,
         reloader=reloader,
         event_emitter=event_emitter,

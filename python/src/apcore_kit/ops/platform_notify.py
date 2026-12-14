@@ -7,12 +7,11 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-from apcore.middleware.base import Context, Middleware
 from apcore_kit.ops.metrics import MetricsCollector
 from apcore_kit.runtime import ApCoreEvent, EventEmitter
 
 
-class PlatformNotifyMiddleware(Middleware):
+class PlatformNotifyMiddleware:
     """Monitors error rates and latency, emits threshold events with hysteresis.
 
     Emits ``error_threshold_exceeded`` when a module's error rate crosses the

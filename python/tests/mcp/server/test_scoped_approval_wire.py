@@ -16,7 +16,7 @@ from apcore import (
     ModuleAnnotations,
     Registry,
 )
-from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.approval import InMemoryApprovalHandler
 from apcore.audit import AuditAck, InMemoryAuditSink
 from apcore.authorizer import AccessDecision, CallbackAuthorizer
 from mcp.server.lowlevel import Server
@@ -62,7 +62,7 @@ class StreamingReport(Report):
 
 
 def test_phase_b_preserves_a_supplied_executors_existing_handler() -> None:
-    executor = Executor(Registry(), governed_approval_handler=InMemoryGovernedApprovalHandler())
+    executor = Executor(Registry(), approval_handler=InMemoryApprovalHandler())
 
     with pytest.raises(ValueError, match="already has an approval handler"):
         APCoreMCP(executor, approval_store=InMemoryApprovalStore())
@@ -189,8 +189,16 @@ async def test_streamable_http_poll_and_resume_are_bound_to_the_authenticated_id
     report = Report()
     registry.register(_TOOL, report)
     store = InMemoryApprovalStore()
+    from apcore.audit import InMemoryAuditSink
+    from apcore_kit.mcp._utils import governance_from_acl
+
     acl = ACL(rules=[ACLRule(callers=["*"], targets=[_TOOL], effect="allow")], default_effect="deny")
-    mcp = APCoreMCP(registry, approval_store=store, authenticator=Authenticator(), acl=acl)
+    mcp = APCoreMCP(
+        registry,
+        approval_store=store,
+        authenticator=Authenticator(),
+        governance=governance_from_acl(acl, audit_sink=InMemoryAuditSink()),
+    )
     with caplog.at_level("DEBUG"):
         async with mcp.async_serve() as app, httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost",
@@ -237,7 +245,7 @@ async def test_delegated_jwt_binds_session_and_pending_approval(tool_type) -> No
 
     audit = AuditSink()
     store = InMemoryApprovalStore()
-    executor = Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=audit)
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=audit)
     mcp = APCoreMCP(executor, approval_store=store, authenticator=delegated_authenticator(mcp_auth))
 
     def credentials(subject: str, scope: str) -> str:

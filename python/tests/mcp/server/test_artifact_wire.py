@@ -54,7 +54,7 @@ async def test_tool_link_and_binary_read_require_the_registered_authority(artifa
         [ACLRule(callers=["@external"], targets=["media.preview"], effect="allow", conditions={"scopes": ["render"]})],
         default_effect="deny",
     )
-    executor = Executor(registry, governed=True, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     mcp = APCoreMCP(executor, authenticator=Authenticator(), artifact_store=store, async_tasks=False)
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",

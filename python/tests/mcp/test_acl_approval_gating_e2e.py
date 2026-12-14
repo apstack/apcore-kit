@@ -30,7 +30,7 @@ import anyio
 import pytest
 from apcore import Executor, Registry
 from apcore_kit.config import ACL, ACLRule
-from apcore.approval import ApprovalRequest, ApprovalResult, InMemoryGovernedApprovalHandler
+from apcore.approval import ApprovalRequest, ApprovalResult, InMemoryApprovalHandler
 from mcp import ClientSession
 from mcp import types as mcp_types
 from mcp.server.lowlevel import Server
@@ -41,7 +41,7 @@ from apcore_kit.mcp.server.factory import MCPServerFactory
 from apcore_kit.mcp.server.router import ExecutionRouter
 from apcore_kit.mcp.server.transport import TransportManager
 from apcore_kit.config.authorizer import ACLAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 
 class _Inputs(BaseModel):
@@ -67,7 +67,7 @@ class _DeleteModule:
         return {"deleted": inputs["path"]}
 
 
-class _RecordingApprovalHandler(InMemoryGovernedApprovalHandler):
+class _RecordingApprovalHandler(InMemoryApprovalHandler):
     """Approves everything, but records what it was asked about."""
 
     def __init__(self) -> None:
@@ -102,7 +102,7 @@ def _build_executor() -> tuple[Executor, _RecordingApprovalHandler]:
     )
 
     handler = _RecordingApprovalHandler()
-    executor = Executor(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink(), governed_approval_handler=handler)
+    executor = Executor(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink(), approval_handler=handler)
     return executor, handler
 
 
@@ -209,7 +209,7 @@ def _system_server(acl_effect: str) -> Server:
         rules=[ACLRule(callers=["*"], targets=["system.*"], effect=acl_effect)],
         default_effect="deny",
     )
-    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
 
     server = Server("acl-resource-read-test")
     MCPServerFactory().register_resource_handlers(server, registry, ExecutionRouter(executor))

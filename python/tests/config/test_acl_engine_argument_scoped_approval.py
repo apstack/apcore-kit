@@ -28,19 +28,17 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from apcore_kit.config.acl import ACL, AccessDecision, ACLRule, AuditEntry
-from apcore.approval import ApprovalRequest, ApprovalResult, InMemoryGovernedApprovalHandler
-from apcore.builtin_steps import BuiltinACLCheck, BuiltinModuleLookup, build_standard_strategy
+from apcore.approval import ApprovalRequest, ApprovalResult, InMemoryApprovalHandler
 from apcore.context import Context, Identity
 from apcore_kit.config import GovernanceProjection
 from apcore.errors import ACLDeniedError, ApprovalDeniedError
 from apcore_kit.config.errors import ACLRuleError
 from apcore.executor import Executor
 from apcore.module import ModuleAnnotations
-from apcore.pipeline import BaseStep, PipelineContext, PipelineEngine, StepResult
 from apcore.policy import ExecutionPolicy, PolicyRule
 from apcore.registry import Registry
 from apcore_kit.config.authorizer import ACLAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 
 # ---------------------------------------------------------------------------
@@ -404,94 +402,6 @@ class TestGovernanceProjection:
         projection = GovernanceProjection.of({"force": True, "_approval_token": "tok-1"})
         assert projection.keys == {"force"}
 
-    @pytest.mark.asyncio
-    async def test_it_is_not_redacted_inputs(self) -> None:
-        """§6.1.8 rule 3 forbids substituting ``redacted_inputs``, whose contract
-
-        is safe *logging* and which is a raw copy when there is no input schema.
-        """
-        seen: list[Context] = []
-        projections: list[Any] = []
-        reg = Registry()
-
-        class Recording(GitPush):
-            def execute(self, inputs: dict[str, Any], context: Context) -> dict[str, Any]:
-                seen.append(context)
-                return {"pushed": True}
-
-        class Probe(BaseStep):
-            def __init__(self) -> None:
-                super().__init__(name="probe", description="record the projection", pure=True)
-
-            async def execute(self, ctx: PipelineContext) -> StepResult:
-                projections.append(ctx.governance_projection)
-                return StepResult(action="continue")
-
-        reg.register("cli.git_push", Recording())
-        strategy = build_standard_strategy(registry=reg)
-        strategy.insert_before("acl_check", Probe())
-        await PipelineEngine().run(
-            strategy, PipelineContext("cli.git_push", {"force": True, "remote": "origin"}, Context.create())
-        )
-
-        ctx = seen[0]
-        # The module declares a permissive schema with no x-sensitive markers,
-        # so redacted_inputs holds the values verbatim...
-        assert ctx.redacted_inputs == {"force": True, "remote": "origin"}
-        # ...while the projection carried beside it holds none of them.
-        #
-        # CTX-2: the projection lives on the per-call PipelineContext, not on
-        # the execution Context — that object is handed to module code and
-        # outlives the ACL check it was computed for.
-        assert ctx.governance_projection is None
-        projection = projections[0]
-        assert projection is not None
-        assert projection.keys == {"force", "remote"}
-        assert projection.types == {"force": "boolean", "remote": "string"}
-
-    @pytest.mark.asyncio
-    async def test_it_is_populated_before_step_4(self) -> None:
-        """§6.1.8 rule 1: computed at Step 3 and available at Step 4. The
-
-        ordering is normative here, not an implementation detail that happens to
-        hold — the `arguments` condition has nothing to read otherwise.
-        """
-        seen: list[Any] = []
-
-        class Probe(BaseStep):
-            def __init__(self) -> None:
-                super().__init__(name="probe", description="record the projection", pure=True)
-
-            async def execute(self, ctx: PipelineContext) -> StepResult:
-                seen.append(ctx.governance_projection)
-                return StepResult(action="continue")
-
-        reg = _registry()
-        strategy = build_standard_strategy(registry=reg)
-        strategy.insert_before("acl_check", Probe())
-        # The probe sits between module_lookup (Step 3) and acl_check (Step 4).
-        names = strategy.step_names()
-        assert names.index("module_lookup") < names.index("probe") < names.index("acl_check")
-
-        await PipelineEngine().run(strategy, PipelineContext("cli.git_push", {"force": True}, Context.create()))
-        assert len(seen) == 1
-        assert seen[0] is not None, "the projection was not populated before Step 4"
-        assert seen[0].keys == {"force"}
-
-    @pytest.mark.asyncio
-    async def test_step_3_populates_it_from_the_call_arguments(self) -> None:
-        reg = _registry()
-        lookup = BuiltinModuleLookup(registry=reg)
-        ctx = PipelineContext(module_id="cli.git_push", inputs={"force": True}, context=Context.create())
-        await lookup.execute(ctx)
-        # CTX-2: Step 3 writes it onto the PipelineContext, not onto the
-        # caller-visible execution Context.
-        projection = ctx.governance_projection
-        assert projection is not None
-        assert projection.keys == frozenset({"force"})
-        assert projection.type_of("force") == "boolean"
-        assert ctx.context.governance_projection is None
-
     def test_it_does_not_reach_the_serialized_context(self) -> None:
         """Transient, like ``executor`` and ``services``."""
         ctx = _ctx(projection_of={"force": True})
@@ -625,8 +535,8 @@ class TestAuditEntryApprovalRequired:
 
 def _recording_handler(
     seen: list[ApprovalRequest], status: str = "approved"
-) -> InMemoryGovernedApprovalHandler:
-    class RecordingHandler(InMemoryGovernedApprovalHandler):
+) -> InMemoryApprovalHandler:
+    class RecordingHandler(InMemoryApprovalHandler):
         async def request_approval(self, request: ApprovalRequest) -> ApprovalResult:
             seen.append(request)
             return ApprovalResult(status=status, approved_by="tester")
@@ -646,8 +556,8 @@ class TestGovernancePrecedence:
         seen: list[ApprovalRequest] = []
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         executor.call("cli.git_push", {"force": True})
         assert len(seen) == 1, "the ACL's approval requirement never reached the gate"
@@ -662,8 +572,8 @@ class TestGovernancePrecedence:
         seen: list[ApprovalRequest] = []
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         executor.call("cli.git_push", {"remote": "origin"})
         assert seen == []
@@ -675,8 +585,8 @@ class TestGovernancePrecedence:
         """
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler([], status="rejected"),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler([], status="rejected"),
         )
         with pytest.raises(ApprovalDeniedError):
             executor.call("cli.git_push", {"force": True})
@@ -698,8 +608,8 @@ class TestGovernancePrecedence:
                 _force_rule(conditions={"arguments": {"has_keys": ["force"]}}),
                 ACLRule(callers=["*"], targets=["cli.git_push"], effect="allow"),
                 default_effect="deny",
-            )), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            )), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         executor.call("cli.git_push", {"force": True})
         assert len(seen) == 1, "the pending approval requirement never reached the gate"
@@ -716,15 +626,15 @@ class TestGovernancePrecedence:
                 _force_rule(targets=["cli.deploy"], conditions={"arguments": {"has_keys": ["force"]}}),
                 ACLRule(callers=["*"], targets=["cli.git_push"], effect="allow"),
                 default_effect="deny",
-            )), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            )), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         executor.call("cli.git_push", {"force": True})
         assert seen == []
 
     def test_an_acl_denial_still_denies(self) -> None:
         deny = ACLRule(callers=["*"], targets=["cli.git_push"], effect="deny")
-        executor = Executor(registry=_registry(), authorizer=ACLAuthorizer(_acl(deny, default_effect="allow")), audit_sink=NoopAuditSink())
+        executor = Executor(registry=_registry(), authorizer=ACLAuthorizer(_acl(deny, default_effect="allow")), audit_sink=InMemoryAuditSink())
         with pytest.raises(ACLDeniedError):
             executor.call("cli.git_push", {"force": True})
 
@@ -737,8 +647,8 @@ class TestGovernancePrecedence:
         seen: list[ApprovalRequest] = []
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         executor.call("cli.git_push", {"force": True})
         assert seen[0].annotations.requires_approval is True
@@ -757,8 +667,8 @@ class TestGovernancePrecedence:
         executor = Executor(
             registry=reg,
             # A matching rule that requires nothing must not clear the annotation.
-            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         executor.call("cli.git_push", {"remote": "origin"})
         assert len(seen) == 1
@@ -775,8 +685,8 @@ class TestGovernancePrecedence:
         policy = ExecutionPolicy([PolicyRule("cli.*", requires_approval=False, reason="platform says no gate")])
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
             policy=policy,
         )
         executor.call("cli.git_push", {"force": True})
@@ -788,8 +698,8 @@ class TestGovernancePrecedence:
         policy = ExecutionPolicy([PolicyRule("cli.*", requires_approval=True)])
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
             policy=policy,
         )
         executor.call("cli.git_push", {"remote": "origin"})
@@ -806,8 +716,8 @@ class TestGovernancePrecedence:
         reg.register("cli.git_push", Annotated())
         executor = Executor(
             registry=reg,
-            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
             policy=ExecutionPolicy([PolicyRule("cli.*", requires_approval=False)]),
         )
         executor.call("cli.git_push", {"remote": "origin"})
@@ -823,8 +733,8 @@ class TestGovernancePrecedence:
         reg.register("cli.git_push", Destructive())
         executor = Executor(
             registry=reg,
-            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(ACLRule(callers=["*"], targets=["*"], effect="allow"), default_effect="deny")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
             policy=ExecutionPolicy(gate_destructive=True),
         )
         executor.call("cli.git_push", {"remote": "origin"})
@@ -834,7 +744,7 @@ class TestGovernancePrecedence:
         """§7.9.4 rule 1 does not care where the requirement came from."""
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
             policy=ExecutionPolicy(strict=True),
         )
         with pytest.raises(ApprovalDeniedError):
@@ -848,14 +758,14 @@ class TestGovernancePrecedence:
         Reporting only the policy-effective value would tell a caller no
         approval is needed for a call the gate will stop.
         """
-        executor = Executor(registry=_registry(), authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink())
+        executor = Executor(registry=_registry(), authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink())
         assert executor.validate("cli.git_push", {"force": True}).requires_approval is True
         assert executor.validate("cli.git_push", {"remote": "origin"}).requires_approval is False
 
     def test_row_6_preflight_union_survives_a_clearing_policy(self) -> None:
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
             policy=ExecutionPolicy([PolicyRule("cli.*", requires_approval=False)]),
         )
         assert executor.validate("cli.git_push", {"force": True}).requires_approval is True
@@ -865,36 +775,9 @@ class TestGovernancePrecedence:
         seen: list[ApprovalRequest] = []
         executor = Executor(
             registry=_registry(),
-            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=NoopAuditSink(),
-            governed_approval_handler=_recording_handler(seen),
+            authorizer=ACLAuthorizer(_acl(_force_rule(), default_effect="allow")), audit_sink=InMemoryAuditSink(),
+            approval_handler=_recording_handler(seen),
         )
         result = executor.validate("cli.git_push", {"force": True})
         assert result.requires_approval is True
         assert seen == []
-
-    @pytest.mark.asyncio
-    async def test_step_4_records_the_requirement_on_the_pipeline_context(self) -> None:
-        """The plumbing §7.4 rule 1 needs: Step 4's second result reaches Step 5."""
-        step = BuiltinACLCheck(acl=_acl(_force_rule(), default_effect="allow"))
-        ctx = PipelineContext(
-            module_id="cli.git_push",
-            inputs={"force": True},
-            context=_ctx(projection_of={"force": True}, caller_id="agent.a"),
-        )
-        await step.execute(ctx)
-        assert ctx.acl_approval_required is True
-
-    @pytest.mark.asyncio
-    async def test_a_legacy_acl_object_contributes_no_requirement(self) -> None:
-        """A custom ACL with only the boolean cannot carry one, and inferring one
-
-        would be inventing governance.
-        """
-
-        class LegacyACL:
-            def check(self, caller_id: Any, target_id: str, context: Any = None) -> bool:
-                return True
-
-        ctx = PipelineContext(module_id="cli.git_push", inputs={}, context=_ctx())
-        await BuiltinACLCheck(acl=LegacyACL()).execute(ctx)
-        assert ctx.acl_approval_required is False

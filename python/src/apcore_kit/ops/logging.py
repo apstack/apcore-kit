@@ -1,4 +1,4 @@
-"""Structured logging: ContextLogger, RedactionConfig, and ObsLoggingMiddleware."""
+"""Structured logging: ContextLogger, RedactionConfig, and LoggingObserver."""
 
 from __future__ import annotations
 
@@ -26,13 +26,11 @@ from apcore.utils.redaction import (
     compile_value_regexes,
 )
 
-from apcore.context_keys import invocation_middleware_data
-from apcore.middleware.base import Middleware
+from apcore.resources import Observer
 
 if TYPE_CHECKING:
     from apcore_kit.config import Config
 
-_LOGGING_STARTS = "_apcore.mw.logging.starts"
 DEFAULT_SENSITIVE_KEYS = (*CORE_SENSITIVE_KEYS, "ssn", "credit_card")
 
 
@@ -284,8 +282,8 @@ class ContextLogger:
         if _LEVELS[level] < self._level_value:
             return fields
 
-        trace_id = getattr(context, "trace_id", None) or self._trace_id
-        caller_id = getattr(context, "caller_id", None) or self._caller_id
+        trace_id = getattr(context, "trace_id", None) or self._trace_id or fields.get("trace_id")
+        caller_id = getattr(context, "caller_id", None) or self._caller_id or fields.get("caller_id")
         module_id = fields.get("module_id", self._module_id)
         if self._output is None:
             merged = dict(fields)
@@ -344,8 +342,8 @@ class ContextLogger:
         self._emit("fatal", message, extra)
 
 
-class ObsLoggingMiddleware(Middleware):
-    """Log captured data from legacy hooks and governed outcome observers."""
+class LoggingObserver(Observer):
+    """Step 11 read-only observer logging settled redacted invocation outcomes."""
 
     def __init__(
         self,
@@ -355,57 +353,39 @@ class ObsLoggingMiddleware(Middleware):
         redaction_config: RedactionConfig | None = None,
         *,
         context_logger: ContextLogger | None = None,
-        priority: int = 700,
     ) -> None:
-        super().__init__(priority=priority)
         self._logger = context_logger or logger or ContextLogger(name="apcore_kit.ops.logging")
         self._log_inputs = log_inputs
         self._log_outputs = log_outputs
         self._redaction_config = redaction_config
 
-    def before(self, module_id: str, inputs: dict[str, Any], context: Any) -> None:
-        invocation_middleware_data(context).setdefault(_LOGGING_STARTS, []).append(time.monotonic())
-        fields: dict[str, Any] = {"module_id": module_id}
-        captured = getattr(context, "redacted_inputs", None)
-        if self._log_inputs and captured is not None:
-            fields["inputs"] = captured
-        self._logger._emit("info", "Module call started", fields, context, redaction=self._redaction_config)
-
-    @staticmethod
-    def _duration_ms(context: Any) -> float | None:
-        starts = invocation_middleware_data(context).get(_LOGGING_STARTS)
-        start = starts.pop() if starts else None
-        governed_duration = getattr(context, "execution_duration_ms", None)
-        if governed_duration is not None:
-            return float(governed_duration)
-        return (time.monotonic() - start) * 1000.0 if start is not None else None
-
-    def after(self, module_id: str, inputs: dict[str, Any], output: dict[str, Any], context: Any) -> None:
-        duration = self._duration_ms(context)
-        if duration is None:
+    def observe(self, redacted_outcome: Any) -> None:
+        if not isinstance(redacted_outcome, dict):
             return
-        fields: dict[str, Any] = {"module_id": module_id, "duration_ms": duration}
-        if self._log_inputs and getattr(context, "execution_duration_ms", None) is not None and context.redacted_inputs is not None:
-            fields["inputs"] = context.redacted_inputs
-        captured = getattr(context, "redacted_output", None)
-        if self._log_outputs and captured is not None:
-            fields["output"] = captured
-        self._logger._emit("info", "Module call completed", fields, context, redaction=self._redaction_config)
-
-    def on_error(self, module_id: str, inputs: dict[str, Any], error: Exception, context: Any) -> None:
-        duration = self._duration_ms(context)
-        if duration is None:
+        module_id = str(redacted_outcome.get("module_id", ""))
+        if not module_id:
             return
+        duration = float(redacted_outcome.get("duration_ms") or 0.0)
+        error_code = redacted_outcome.get("error_code")
+        is_error = redacted_outcome.get("module_outcome") != "ok" or error_code is not None
         fields: dict[str, Any] = {
             "module_id": module_id,
             "duration_ms": duration,
-            "error_type": type(error).__name__,
-            "error_message": str(error),
+            "trace_id": redacted_outcome.get("trace_id"),
+            "attempt_id": redacted_outcome.get("attempt_id"),
         }
-        captured = getattr(context, "redacted_inputs", None)
-        if self._log_inputs and captured is not None:
-            fields["inputs"] = captured
-        self._logger._emit("error", "Module call failed", fields, context, redaction=self._redaction_config)
+        if redacted_outcome.get("caller_id") is not None:
+            fields["caller_id"] = redacted_outcome.get("caller_id")
+        if self._log_inputs and redacted_outcome.get("redacted_inputs") is not None:
+            fields["inputs"] = redacted_outcome["redacted_inputs"]
+        if is_error:
+            fields["error_code"] = error_code or "MODULE_EXECUTE_ERROR"
+            fields["error_message"] = redacted_outcome.get("error_message") or str(fields["error_code"])
+            self._logger._emit("error", "Module call failed", fields, None, redaction=self._redaction_config)
+        else:
+            if self._log_outputs and redacted_outcome.get("redacted_output") is not None:
+                fields["output"] = redacted_outcome["redacted_output"]
+            self._logger._emit("info", "Module call completed", fields, None, redaction=self._redaction_config)
 
 
 def compile_context_log_redaction(config: Config) -> RedactionConfig:
@@ -419,4 +399,4 @@ def compile_context_log_redaction(config: Config) -> RedactionConfig:
     )
 
 
-__all__ = ["ContextLogger", "DEFAULT_SENSITIVE_KEYS", "ObsLoggingMiddleware", "RedactionConfig", "compile_context_log_redaction"]
+__all__ = ["ContextLogger", "DEFAULT_SENSITIVE_KEYS", "LoggingObserver", "RedactionConfig", "compile_context_log_redaction"]

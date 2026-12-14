@@ -3,7 +3,7 @@
 import pathlib
 import sys
 
-from apcore import Executor, NoopAuditSink, Registry, StaticAllowlistAuthorizer
+from apcore import Executor, InMemoryAuditSink, Registry, StaticAllowlistAuthorizer
 from apcore_kit.toolkit import BindingLoader
 
 # Make format_date.py importable by adding this directory to sys.path.
@@ -18,7 +18,7 @@ loader.load_bindings(str(binding_file), registry)
 executor = Executor(
     registry,
     authorizer=StaticAllowlistAuthorizer([(None, "utils.format_date")]),
-    audit_sink=NoopAuditSink(),
+    audit_sink=InMemoryAuditSink(),
 )
 result = executor.call(
     "utils.format_date",

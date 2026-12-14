@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 from apcore import Executor, Identity, ModuleAnnotations, Registry
-from apcore.audit import InMemoryAuditSink, NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AccessDecision, CallbackAuthorizer, VisibilityDecision
 from apcore_kit.config import ACL, ACLRule
 
@@ -106,7 +106,7 @@ async def test_anonymous_mcp_listing_proves_public_access() -> None:
     acl = ACL([ACLRule(callers=["@external"], targets=["fixture.report"], effect="allow", conditions={
         "roles": ["reporter"],
     })])
-    async with connected_client(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink()), async_tasks=False) as session:
+    async with connected_client(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()), async_tasks=False) as session:
         assert (await session.list_tools()).tools == []
         assert (await session.list_resources()).resources == []
 
@@ -226,7 +226,7 @@ async def test_http_discovery_filters_conditional_and_hidden_and_marks_definite_
         def authenticate(self, headers):
             return Identity(id="viewer") if headers.get("authorization") == "Bearer viewer" else None
 
-    mcp = APCoreMCP(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink()), authenticator=Authenticator(), async_tasks=False)
+    mcp = APCoreMCP(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()), authenticator=Authenticator(), async_tasks=False)
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as client:

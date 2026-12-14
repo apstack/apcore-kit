@@ -160,7 +160,7 @@ def test_governed_mcp_preserves_prebuilt_authorizer(use_client):
     from apcore_kit.config import ACL
     from apcore_kit.mcp import APCoreMCP
 
-    executor = Executor(Registry(), governed=True, authorizer=DenyAllAuthorizer())
+    executor = Executor(Registry(), authorizer=DenyAllAuthorizer())
     backend = APCore(executor=executor) if use_client else executor
     config = MagicMock()
     config.get.side_effect = {"mcp.acl": {"default_effect": "allow"}}.get

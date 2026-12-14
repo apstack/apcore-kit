@@ -20,9 +20,26 @@ from typing import Any, Literal
 from apcore.context import Context
 from apcore.context_key import ContextKey
 from apcore.context_keys import invocation_middleware_data
-from apcore.middleware.base import Middleware, RetrySignal
 from apcore_kit.runtime.errors import CircuitBreakerOpenError
 from apcore_kit.runtime.events import ApCoreEvent
+
+
+@dataclass(frozen=True)
+class RetrySignal:
+    """Kit retry driver signal carrying inputs for the next independent attempt."""
+
+    inputs: dict[str, Any]
+
+
+class Middleware:
+    """Internal Kit compatibility base for resilience components."""
+
+    priority: int = 100
+
+    def __init__(self, *, priority: int = 100) -> None:
+        if not (0 <= priority <= 1000):
+            raise ValueError(f"priority must be between 0 and 1000, got {priority}")
+        self.priority = priority
 
 __all__ = [
     "CTX_CIRCUIT_STATE",

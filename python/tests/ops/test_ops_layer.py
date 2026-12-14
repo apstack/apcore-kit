@@ -398,7 +398,7 @@ async def test_ops_hardening_nested_redaction_visibility_and_reloader_truthiness
 async def test_app_update_config_changes_the_next_call_timeout() -> None:
     import asyncio as _asyncio
 
-    from apcore.approval import InMemoryGovernedApprovalHandler
+    from apcore.approval import InMemoryApprovalHandler
     from apcore.audit import InMemoryAuditSink
     from apcore.authorizer import AllowAllAuthorizer
     from apcore.context import Context
@@ -423,7 +423,8 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
         config=config,
         authorizer=AllowAllAuthorizer(),
         audit_sink=audit_sink,
-        approval_handler=InMemoryGovernedApprovalHandler(),
+        approval_handler=InMemoryApprovalHandler(),
+        enable_sys_modules=True,
         enable_runtime=False,
         enable_toolkit=False,
         enable_metrics=False,
@@ -451,7 +452,7 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
 async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     import asyncio as _asyncio
 
-    from apcore.approval import InMemoryGovernedApprovalHandler
+    from apcore.approval import InMemoryApprovalHandler
     from apcore.audit import InMemoryAuditSink
     from apcore.authorizer import AllowAllAuthorizer
     from apcore.context import Context
@@ -475,7 +476,8 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
         config=config,
         authorizer=AllowAllAuthorizer(),
         audit_sink=InMemoryAuditSink(),
-        approval_handler=InMemoryGovernedApprovalHandler(),
+        approval_handler=InMemoryApprovalHandler(),
+        enable_sys_modules=True,
         enable_runtime=False,
         enable_toolkit=False,
         enable_metrics=False,
@@ -514,7 +516,11 @@ async def test_app_usage_and_metrics_record_governed_execution_duration() -> Non
             return {"ok": True}
 
     app = create_app(
-        authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), enable_toolkit=False, enable_usage=True,
+        authorizer=AllowAllAuthorizer(),
+        audit_sink=InMemoryAuditSink(),
+        enable_toolkit=False,
+        enable_metrics=True,
+        enable_usage=True,
     )
     try:
         app.registry.register("demo.timed", TimedModule())

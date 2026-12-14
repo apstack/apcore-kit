@@ -468,12 +468,12 @@ class TestApprovalGateEndToEnd:
         the test assert the stronger property directly — that the gate
         *consulted a handler at all*, and for which call.
         """
-        from apcore.approval import ApprovalResult, InMemoryGovernedApprovalHandler
+        from apcore.approval import ApprovalResult, InMemoryApprovalHandler
         from apcore.errors import ApprovalDeniedError
 
         seen = []
 
-        class RecordingRefusingHandler(InMemoryGovernedApprovalHandler):
+        class RecordingRefusingHandler(InMemoryApprovalHandler):
             async def request_approval(self, request):
                 seen.append(f"{request.module_id}({','.join(sorted(request.arguments))})")
                 return ApprovalResult(status="rejected", reason="refused by the test handler")
@@ -496,12 +496,12 @@ class TestApprovalGateEndToEnd:
 
     def test_a_refusing_handler_blocks_an_annotation_gated_module(self):
         """Same discrimination for the pre-0.28.0 source of the requirement."""
-        from apcore.approval import ApprovalResult, InMemoryGovernedApprovalHandler
+        from apcore.approval import ApprovalResult, InMemoryApprovalHandler
         from apcore.errors import ApprovalDeniedError
 
         seen = []
 
-        class RecordingRefusingHandler(InMemoryGovernedApprovalHandler):
+        class RecordingRefusingHandler(InMemoryApprovalHandler):
             async def request_approval(self, request):
                 seen.append(request.module_id)
                 return ApprovalResult(status="rejected", reason="refused by the test handler")
@@ -515,7 +515,8 @@ class TestApprovalGateEndToEnd:
 
 @pytest.mark.parametrize("use_builtin_exec", [False, True])
 def test_cli_factory_uses_governed_approval_for_acl_argument_rules(monkeypatch, use_builtin_exec):
-    from apcore import Registry, module
+    from apcore import Registry
+    from apcore.decorator import module
     from click.testing import CliRunner
 
     from apcore_kit.cli import create_cli
@@ -556,7 +557,8 @@ def test_cli_factory_uses_governed_approval_for_acl_argument_rules(monkeypatch, 
 def test_cli_factory_requires_an_acknowledged_audit_write(tmp_path, monkeypatch):
     import json
 
-    from apcore import Registry, module
+    from apcore import Registry
+    from apcore.decorator import module
     from click.testing import CliRunner
 
     from apcore_kit.cli import create_cli
@@ -590,7 +592,8 @@ def test_cli_factory_requires_an_acknowledged_audit_write(tmp_path, monkeypatch)
 
 
 def test_injected_governed_executor_rejects_the_independent_sandbox_path():
-    from apcore import AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry, module
+    from apcore import AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry
+    from apcore.decorator import module
     from click.testing import CliRunner
 
     from apcore_kit.cli import create_cli
@@ -601,7 +604,7 @@ def test_injected_governed_executor_rejects_the_independent_sandbox_path():
     def apply() -> dict:
         raise AssertionError("Sandbox admission requires a matching CLI-owned policy")
 
-    executor = Executor(registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     cli = create_cli(registry=registry, executor=executor)
 
     blocked = CliRunner().invoke(cli, ["review", "apply", "--sandbox"])

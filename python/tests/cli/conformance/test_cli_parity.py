@@ -17,7 +17,7 @@ from apcore.executor import Executor
 from apcore.registry import Registry
 from apcore_kit.cli.factory import create_cli
 from tests._kit_fixtures import load_fixture
-from apcore import AllowAllAuthorizer, NoopAuditSink
+from apcore import AllowAllAuthorizer, InMemoryAuditSink
 
 _FIXTURE = load_fixture("cli_parity.json")
 _CASES = {case["id"]: case for case in _FIXTURE["test_cases"]}
@@ -47,7 +47,7 @@ def cli():
     registry.register("math.add", _MathAdd())
     return create_cli(
         registry=registry,
-        executor=Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink()),
+        executor=Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()),
         version="9.9.9",
         print_result=True,
     )

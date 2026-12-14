@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry as SchemaRegistry
 from referencing import Resource
 
-from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.approval import InMemoryApprovalHandler
 from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.context import Context, Identity
@@ -176,7 +176,8 @@ async def test_update_config_changes_default_execution_timeout() -> None:
         config=config,
         authorizer=AllowAllAuthorizer(),
         audit_sink=InMemoryAuditSink(),
-        approval_handler=InMemoryGovernedApprovalHandler(),
+        approval_handler=InMemoryApprovalHandler(),
+        enable_sys_modules=True,
         enable_runtime=False,
         enable_toolkit=False,
         enable_metrics=False,

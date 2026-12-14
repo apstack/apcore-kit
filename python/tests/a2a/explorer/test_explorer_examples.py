@@ -15,7 +15,7 @@ from tests._paths import PYTHON_ROOT
 import pytest
 from starlette.testclient import TestClient
 from apcore.authorizer import AllowAllAuthorizer
-from apcore.audit import NoopAuditSink
+from apcore.audit import InMemoryAuditSink
 
 # Ensure binding_demo is on sys.path so binding YAML can resolve `myapp:*`
 _BINDING_DEMO_DIR = str(PYTHON_ROOT / "examples" / "a2a" / "binding_demo")
@@ -88,7 +88,10 @@ def app():
     loader = BindingLoader()
     loader.load_binding_dir(str(BINDING_DIR), registry)
 
-    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
+    acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     return asyncio.run(async_serve(executor, explorer=True))
 
 
@@ -395,8 +398,11 @@ class TestExplorerCustomPrefix:
         from apcore_kit.a2a._serve import async_serve
         from apcore_kit.toolkit import create_discovery_registry
 
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
         registry = create_discovery_registry([EXTENSIONS_DIR])
-        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+        acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+        executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         return asyncio.run(async_serve(executor, explorer=True, explorer_prefix="/dev"))
 
     def test_custom_prefix_index(self, custom_app):
@@ -426,8 +432,11 @@ class TestExplorerDisabledByDefault:
         from apcore_kit.a2a._serve import async_serve
         from apcore_kit.toolkit import create_discovery_registry
 
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
         registry = create_discovery_registry([EXTENSIONS_DIR])
-        executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=NoopAuditSink())
+        acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+        executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         return asyncio.run(async_serve(executor, explorer=False))
 
     def test_explorer_404_when_disabled(self, no_explorer_app):

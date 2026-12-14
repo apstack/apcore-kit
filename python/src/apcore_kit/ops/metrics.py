@@ -1,4 +1,4 @@
-"""Pure in-memory MetricsCollector, MetricsMiddleware, and Prometheus text renderer.
+"""Pure in-memory MetricsCollector, MetricsObserver, and Prometheus text renderer.
 
 Zero `toolkit` imports (hosts or `app` wire `render_prometheus_metrics` into
 `toolkit`'s callback-based HTTP server) and zero external storage dependencies.
@@ -13,15 +13,13 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import Any
 
-from apcore.context_keys import METRICS_STARTS
-from apcore.errors import ModuleError
-from apcore.middleware.base import Middleware
 from apcore.observer import ObservationEvent
 from apcore.registry import Registry
+from apcore.resources import Observer
 
 __all__ = [
     "MetricsCollector",
-    "MetricsMiddleware",
+    "MetricsObserver",
     "render_prometheus_metrics",
 ]
 
@@ -191,51 +189,34 @@ class MetricsCollector:
         return "\n".join(lines) + "\n"
 
 
-class MetricsMiddleware(Middleware):
-    """Middleware recording module call counts, errors, and latencies into a `MetricsCollector`."""
+class MetricsObserver(Observer):
+    """Step 11 read-only observer recording call counts, errors, and latencies into a `MetricsCollector`."""
 
-    def __init__(self, collector: MetricsCollector, *, priority: int = 800) -> None:
-        super().__init__(priority=priority)
+    def __init__(self, collector: MetricsCollector) -> None:
         self._collector = collector
 
-    def before(self, module_id: str, inputs: dict[str, Any], context: Any) -> None:
-        starts = METRICS_STARTS.get(context, default=None)
-        if not isinstance(starts, list):
-            starts = []
-            METRICS_STARTS.set(context, starts)
-        starts.append(time.monotonic())
-        return None
-
-    @staticmethod
-    def _pop_duration_seconds(context: Any) -> float:
-        duration_ms = getattr(context, "execution_duration_ms", None)
-        if duration_ms is not None:
-            return duration_ms / 1000
-        starts = METRICS_STARTS.get(context, default=None)
-        return time.monotonic() - starts.pop() if isinstance(starts, list) and starts else 0.0
-
-    def after(
-        self,
-        module_id: str,
-        inputs: dict[str, Any],
-        output: dict[str, Any],
-        context: Any,
-    ) -> None:
-        duration = self._pop_duration_seconds(context)
-        self._collector.record_call(module_id, status="success", duration_seconds=duration)
-        return None
-
-    def on_error(
-        self,
-        module_id: str,
-        inputs: dict[str, Any],
-        error: Exception,
-        context: Any,
-    ) -> None:
-        duration = self._pop_duration_seconds(context)
-        code = error.code if isinstance(error, ModuleError) else type(error).__name__
-        self._collector.record_call(module_id, status="error", duration_seconds=duration, error_code=code)
-        return None
+    def observe(self, redacted_outcome: Any) -> None:
+        if not isinstance(redacted_outcome, dict):
+            return
+        module_id = str(redacted_outcome.get("module_id", ""))
+        if not module_id:
+            return
+        duration_sec = float(redacted_outcome.get("duration_ms") or 0.0) / 1000.0
+        error_code = redacted_outcome.get("error_code")
+        is_error = redacted_outcome.get("module_outcome") != "ok" or error_code is not None
+        if is_error:
+            self._collector.record_call(
+                module_id,
+                status="error",
+                duration_seconds=duration_sec,
+                error_code=str(error_code or "MODULE_EXECUTE_ERROR"),
+            )
+        else:
+            self._collector.record_call(
+                module_id,
+                status="success",
+                duration_seconds=duration_sec,
+            )
 
 
 def render_prometheus_metrics(

@@ -207,6 +207,7 @@ async def test_terminal_audit_survives_send_and_get(legacy, failure_policy, phas
         "trace_id": record.trace_id,
         "idempotency_key": "wire-audit",
         "execution_state": "not_executed" if phase == "intent" else "executed",
+        "commit_state": "not_applicable",
         "executed": phase != "intent",
         "audit_status": audit_status,
         "module_outcome": "unknown" if phase == "intent" else "ok",

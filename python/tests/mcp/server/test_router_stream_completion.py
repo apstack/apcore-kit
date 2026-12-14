@@ -14,7 +14,6 @@ from apcore import REDACTED_VALUE, APCore, Context, Executor, ExecutorSettings, 
 from apcore.audit import AuditAck, AuditFailurePolicy, AuditPhase, AuditRecord, InMemoryAuditSink
 from apcore.authorizer import AllowAllAuthorizer
 from apcore.client import APCoreOptions
-from apcore.middleware import Middleware
 from mcp import ClientSession
 from mcp.types import CallToolResult
 from pydantic import BaseModel
@@ -140,7 +139,7 @@ async def test_wire_governed_audit_recovery(
     registry, sink = Registry(), SelectiveSink()
     registry.register("test.audit", tool)
     executor = Executor(
-        registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=sink, audit_failure_policy=policy
+        registry, authorizer=AllowAllAuthorizer(), audit_sink=sink, audit_failure_policy=policy
     )
     result = await _call_wire_tool(
         registry, ExecutionRouter(executor), "test.audit", None, meta={"apcore": {"idempotency_key": "audit-key"}}
@@ -157,6 +156,7 @@ async def test_wire_governed_audit_recovery(
         "trace_id": record.trace_id,
         "idempotency_key": "audit-key",
         "execution_state": "executed" if executed else "not_executed",
+        "commit_state": "not_applicable",
         "executed": executed,
         "audit_status": status,
         "module_outcome": outcome,
@@ -188,7 +188,7 @@ async def test_wire_stream_business_error_cannot_forge_audit_recovery(
     registry.register("test.audit", FailingTool())
     sink = InMemoryAuditSink(acknowledge=acknowledge)
     executor = Executor(
-        registry, governed=True, authorizer=AllowAllAuthorizer(), audit_sink=sink, audit_failure_policy="fail_open"
+        registry, authorizer=AllowAllAuthorizer(), audit_sink=sink, audit_failure_policy="fail_open"
     )
     result = await _call_wire_tool(registry, ExecutionRouter(executor), "test.audit", None)
 
@@ -226,7 +226,6 @@ async def test_wire_background_task_retains_audit_diagnostic(terminal_status: st
     sink = InMemoryAuditSink(acknowledge=False)
     executor = Executor(
         registry,
-        governed=True,
         authorizer=AllowAllAuthorizer(),
         audit_sink=sink,
         audit_failure_policy="fail_closed" if closed else "fail_open",
@@ -302,15 +301,17 @@ async def test_progress_keeps_the_audited_unary_output(send_progress: bool) -> N
             await report_progress(context, 1, 2, "halfway")
             return {"value": 1}
 
-    class ChangeOutput(Middleware):
-        def after(self, module_id: str, inputs: dict[str, Any], output: dict[str, Any], context: Context) -> None:
-            output["value"] = 2
+    class ChangeOutput:
+        def observe(self, redacted_outcome: dict[str, Any]) -> None:
+            out = redacted_outcome.get("redacted_output")
+            if isinstance(out, dict):
+                out["value"] = 2
 
     tool = UnaryTool()
     registry = Registry()
     registry.register("test.unary", tool)
     executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
-    executor.use(ChangeOutput())
+    executor.add_outcome_observer(ChangeOutput())
     router = ExecutionRouter(executor)
     notices: list[tuple[float, float | None, str | None]] = []
 
@@ -366,13 +367,13 @@ async def test_late_validation_failure_is_a_tool_error() -> None:
 
 @pytest.mark.skipif(not _HAS_COMPLETION, reason="run with the A2 wheel for the completion path")
 async def test_ignored_after_observer_preserves_mcp_result() -> None:
-    class FailedAfter(Middleware):
-        def after(self, module_id: str, inputs: dict[str, Any], output: dict[str, Any], context: Context) -> None:
-            raise ModuleExecuteError(module_id, "private diagnostic")
+    class FailedAfter:
+        def observe(self, redacted_outcome: dict[str, Any]) -> None:
+            raise ModuleExecuteError(redacted_outcome["module_id"], "private diagnostic")
 
     tool = _StreamingTool()
     _, executor, router = _setup(tool)
-    executor.use(FailedAfter())
+    executor.add_outcome_observer(FailedAfter())
     content, is_error, _ = await router.handle_call("test.stream", {})
     assert not is_error
     assert json.loads(content[0]["text"])["value"] == 2

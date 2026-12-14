@@ -16,7 +16,7 @@ from functools import partial
 from typing import Any, Protocol, TypeVar, cast, runtime_checkable
 
 from apcore.audit import AuditRecoveryPayload
-from apcore.cancel import ExecutionCancelledError
+from apcore.cancel import CancelToken, ExecutionCancelledError
 from apcore.context import Context
 from apcore.errors import ErrorCodes, InvalidInputError, ModuleError
 from apcore_kit.runtime.errors import TaskLimitExceededError
@@ -453,6 +453,7 @@ class AsyncTaskManager:
         # both persist, overshooting the cap (submit TOCTOU).
         self._admission_lock = asyncio.Lock()
         self._async_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._task_tokens: dict[str, CancelToken] = {}
         self._reaper_task: asyncio.Task[Any] | None = None
         self._reaper_interval: float = 3600.0
         self._reaper_max_age: float = 3600.0
@@ -647,7 +648,11 @@ class AsyncTaskManager:
         task = self._async_tasks.get(task_id)
         if task is None or task.done():
             return
-        task.cancel()
+        token = self._task_tokens.get(task_id)
+        if token is not None:
+            token.cancel("caller_cancelled")
+        else:
+            task.cancel()
         try:
             await task
         except asyncio.CancelledError:
@@ -966,7 +971,20 @@ class AsyncTaskManager:
                         if info.started_at is None:
                             info.started_at = time.time()
                         await self._save(info)
-                        result = await self._executor.call_async(module_id, inputs, call_context)
+                        if requires_audit_state and isinstance(call_context, Context):
+                            attempt_token = (
+                                call_context.cancel_token.child()
+                                if call_context.cancel_token is not None
+                                else CancelToken()
+                            )
+                            call_context.cancel_token = attempt_token
+                            self._task_tokens[task_id] = attempt_token
+                            try:
+                                result = await self._executor.call_async(module_id, inputs, call_context)
+                            finally:
+                                self._task_tokens.pop(task_id, None)
+                        else:
+                            result = await self._executor.call_async(module_id, inputs, call_context)
                 except Exception as error:
                     attempt_error = error
                 else:

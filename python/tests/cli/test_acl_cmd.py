@@ -14,7 +14,8 @@ from unittest.mock import MagicMock
 
 import click
 import pytest
-from apcore import Executor, NoopAuditSink, Registry, module
+from apcore import Executor, InMemoryAuditSink, Registry
+from apcore.decorator import module
 from apcore_kit.config import ACL, ACLAuthorizer
 from click.testing import CliRunner
 
@@ -481,7 +482,7 @@ class TestAclStatus:
 
     def test_authorizer_configured_at_assembly_is_reported(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status", "--format", "json"])
         assert result.exit_code == 0
         payload = json.loads(result.output)
@@ -491,7 +492,7 @@ class TestAclStatus:
 
     def test_table_renders_nine_observations(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status"])
         assert result.exit_code == 0
         for label in (
@@ -510,7 +511,7 @@ class TestAclStatus:
 
     def test_strict_exits_0_when_protected(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status", "--strict"])
         assert result.exit_code == 0
 
@@ -549,7 +550,7 @@ def denied_executor(tmp_path):
     fm = _db_wipe.apcore_module
     registry.register(fm.module_id, fm)
     acl, _source = _acl_from(tmp_path, _DENY_ALL)
-    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=NoopAuditSink())
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     return registry, executor
 
 
