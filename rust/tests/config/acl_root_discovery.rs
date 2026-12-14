@@ -152,7 +152,7 @@ async fn observe_enforcement(client: &Executor) -> bool {
 fn governed_executor(registry: Arc<Registry>, acl: ACL) -> Executor {
     let mut governance = GovernedConfig::default();
     governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
-    governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::audit::InMemoryAuditSink::default()));
     crate::trusted_executor(registry, apcore::ExecutorSettings::default()).with_governed(governance)
 }
 

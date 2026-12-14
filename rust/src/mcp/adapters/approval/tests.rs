@@ -38,6 +38,7 @@ fn refresh_binding(request: &mut ApprovalRequest) {
             .map(|who| json!([who.identity_type(), who.id(), who.authority_key()]).to_string()),
         canonical_args_digest: apcore::canonical_args_digest(&request.arguments).unwrap(),
         digest_encoding_version: ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION.into(),
+        scope: None,
     });
 }
 
@@ -65,6 +66,7 @@ async fn governed_approval_resumes_delegated_request_with_the_original_binding()
         ),
         canonical_args_digest: "digest".into(),
         digest_encoding_version: ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION.into(),
+        scope: None,
     };
     request.binding = Some(binding.clone());
     request.module_version = Some(binding.module_version.clone());
@@ -781,14 +783,27 @@ async fn test_elicit_callback_panic_is_caught() {
 // -- check_approval tests -------------------------------------------------
 
 #[tokio::test]
-async fn test_check_approval_always_rejected() {
+async fn test_verify_and_consume_approval_always_rejected() {
     let handler = ElicitationApprovalHandler::new(None);
-    let result = handler.check_approval("any-id-123").await.unwrap();
-    assert_eq!(result.status, "rejected");
-    assert_eq!(
-        result.reason.as_deref(),
-        Some("Phase B not supported via MCP elicitation")
-    );
+    let binding = apcore::ApprovalBinding {
+        registry_namespace: "ns".to_string(),
+        resolved_module_id: "demo.mod".to_string(),
+        module_version: "1.0.0".to_string(),
+        version_slot: "default".to_string(),
+        registration_generation: 1,
+        caller_id: None,
+        identity_projection: None,
+        canonical_args_digest: "d".to_string(),
+        digest_encoding_version: apcore::ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION
+            .to_string(),
+        scope: None,
+    };
+    let verified = handler.verify_approval("any-id-123", &binding, 0).await.unwrap();
+    assert!(!verified.valid);
+    assert_eq!(verified.status, "mismatch");
+    let consumed = handler.consume_approval("any-id-123", &binding, 0).await.unwrap();
+    assert!(!consumed.consumed);
+    assert_eq!(consumed.status, "mismatch");
 }
 
 // -- message format test --------------------------------------------------

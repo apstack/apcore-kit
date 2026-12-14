@@ -66,53 +66,41 @@ fn extras_are_nested_under_extra_key() {
 
 #[test]
 fn middleware_extras_use_module_id_and_inputs() {
-    use apcore::context::{Context, Identity};
-    use apcore::middleware::base::Middleware;
-    use apcore_kit::ops::ObsLoggingMiddleware;
+    use apcore::OutcomeObserver;
+    use apcore_kit::ops::LoggingObserver;
 
     let buf = Arc::new(Mutex::new(Vec::new()));
     let mut logger = ContextLogger::named("test");
     logger.set_format(LogFormat::Json);
     logger.set_writer(Box::new(CapturingWriter(buf.clone())));
 
-    let mw = ObsLoggingMiddleware::new(logger);
-    let mut ctx = Context::<serde_json::Value>::new(Identity::new(
-        "@caller".to_string(),
-        "user".to_string(),
-        Vec::new(),
-        HashMap::new(),
-    ));
-
-    ctx.redacted_inputs = Some(HashMap::from([("x".to_owned(), json!(1))]));
-
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    rt.block_on(async {
-        let _ = mw
-            .before("executor.m", json!({"x": 1}), &ctx)
-            .await
-            .unwrap();
-    });
+    let obs = LoggingObserver::new(logger);
+    obs.observe(&json!({
+        "module_id": "executor.m",
+        "trace_id": "t-1",
+        "caller_id": "@caller",
+        "duration_ms": 1.5,
+        "module_outcome": "ok",
+        "redacted_inputs": {"x": 1},
+    }));
 
     let rec = parse_record(&buf.lock().unwrap());
     let extra = rec.get("extra").expect("extras nested");
     assert!(
         extra.get("module_id").is_some(),
-        "middleware extra must use 'module_id', not 'module'"
+        "observer extra must use 'module_id', not 'module'"
     );
     assert!(
         extra.get("module").is_none(),
-        "middleware extra must not emit legacy 'module' field"
+        "observer extra must not emit legacy 'module' field"
     );
     assert!(
         extra.get("inputs").is_some(),
-        "middleware extra must use 'inputs', not 'input'"
+        "observer extra must use 'inputs', not 'input'"
     );
     assert!(
         extra.get("input").is_none(),
-        "middleware extra must not emit legacy 'input' field"
+        "observer extra must not emit legacy 'input' field"
     );
 }
 

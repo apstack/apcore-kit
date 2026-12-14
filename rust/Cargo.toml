@@ -3,7 +3,7 @@ resolver = "2"
 
 [package]
 name = "apcore-kit"
-version = "0.3.0-rc.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.88"
 description = "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI"
@@ -79,7 +79,7 @@ test-support = []
 core-macros = ["apcore/macros"]
 
 [dependencies]
-apcore = { version = ">=0.35.0-rc.0, <0.36.0", default-features = false }
+apcore = { version = ">=0.35.0, <0.36.0", default-features = false }
 a2a-protocol = { package = "a2a-lf", version = "0.4.3", optional = true }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -278,6 +278,11 @@ required-features = ["cli-host"]
 name = "format_date"
 path = "examples/bindings/format_date.rs"
 required-features = ["toolkit"]
+
+[[test]]
+name = "ap09_retired_api"
+path = "tests/ap09_retired_api.rs"
+required-features = ["app"]
 
 [[test]]
 name = "bindings_dir_resolution"

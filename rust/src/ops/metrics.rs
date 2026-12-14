@@ -1,4 +1,4 @@
-//! Pure in-memory `MetricsCollector`, `MetricsMiddleware`, and Prometheus text renderer.
+//! Pure in-memory `MetricsCollector`, `MetricsObserver`, and Prometheus text renderer.
 //!
 //! Zero `toolkit` / `prometheus-server` imports and zero external storage dependencies.
 
@@ -6,12 +6,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
 use serde_json::Value;
 
-use apcore::context::Context;
-use apcore::errors::ModuleError;
-use apcore::middleware::{CallTimer, Middleware};
+use apcore::resources::OutcomeObserver;
 
 const DEFAULT_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
@@ -240,77 +237,43 @@ impl MetricsCollector {
     }
 }
 
+/// Post-settlement Step 11 `OutcomeObserver` that records call counts, durations, and errors.
 #[derive(Debug)]
-pub struct MetricsMiddleware {
+pub struct MetricsObserver {
     collector: Arc<MetricsCollector>,
-    priority: u16,
-    timer: CallTimer,
 }
 
-impl MetricsMiddleware {
+impl MetricsObserver {
     #[must_use]
-    pub fn new(collector: Arc<MetricsCollector>, priority: u16) -> Self {
-        Self {
-            collector,
-            priority,
-            timer: CallTimer::default(),
-        }
-    }
-
-    fn duration_seconds(&self, module_id: &str, context: &Context<Value>) -> f64 {
-        let elapsed = self.timer.finish(module_id, context);
-        context.execution_duration_ms().map_or_else(
-            || elapsed.map_or(0.0, |duration| duration.as_secs_f64()),
-            |ms| ms / 1000.0,
-        )
+    pub fn new(collector: Arc<MetricsCollector>) -> Self {
+        Self { collector }
     }
 }
 
-#[async_trait]
-impl Middleware for MetricsMiddleware {
-    fn name(&self) -> &'static str {
-        "metrics"
-    }
-
-    fn priority(&self) -> u16 {
-        self.priority
-    }
-
-    async fn before(
-        &self,
-        module_id: &str,
-        _inputs: Value,
-        ctx: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        self.timer.start(module_id, ctx);
-        Ok(None)
-    }
-
-    async fn after(
-        &self,
-        module_id: &str,
-        _inputs: Value,
-        _output: Value,
-        ctx: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        let dur = self.duration_seconds(module_id, ctx);
-        self.collector
-            .record_call(module_id, "success", Some(dur), None);
-        Ok(None)
-    }
-
-    async fn on_error(
-        &self,
-        module_id: &str,
-        _inputs: Value,
-        error: &ModuleError,
-        ctx: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        let dur = self.duration_seconds(module_id, ctx);
-        let code_str = error.wire_code();
-        self.collector
-            .record_call(module_id, "error", Some(dur), Some(&code_str));
-        Ok(None)
+impl OutcomeObserver for MetricsObserver {
+    fn observe(&self, redacted_outcome: &Value) {
+        let Some(module_id) = redacted_outcome.get("module_id").and_then(Value::as_str) else {
+            return;
+        };
+        let duration_secs = redacted_outcome
+            .get("duration_ms")
+            .and_then(Value::as_f64)
+            .map(|ms| ms / 1000.0);
+        let error_code = redacted_outcome.get("error_code").and_then(Value::as_str);
+        let module_outcome = redacted_outcome
+            .get("module_outcome")
+            .and_then(Value::as_str);
+        if module_outcome == Some("error") || error_code.is_some() {
+            self.collector.record_call(
+                module_id,
+                "error",
+                duration_secs,
+                Some(error_code.unwrap_or("MODULE_ERROR")),
+            );
+        } else {
+            self.collector
+                .record_call(module_id, "success", duration_secs, None);
+        }
     }
 }
 

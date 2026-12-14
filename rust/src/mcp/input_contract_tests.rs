@@ -58,7 +58,7 @@ async fn mcp_input_contract() {
             let validator = jsonschema::validator_for(&tool.input_schema).unwrap();
             let mut governance = apcore::GovernedConfig::default();
             governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-            governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+            governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
             let executor = Arc::new(Executor::in_memory_governed(
                 Arc::clone(&registry),
                 governance,
@@ -182,7 +182,7 @@ async fn mcp_root_schema_contract() {
                 .is_valid(&json!({})));
             let mut governance = apcore::GovernedConfig::default();
             governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-            governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+            governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
             let executor = Executor::in_memory_governed(Arc::clone(&registry), governance);
             assert!(
                 executor

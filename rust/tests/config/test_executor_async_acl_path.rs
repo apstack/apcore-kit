@@ -27,7 +27,7 @@ use apcore::errors::ModuleError;
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore::{GovernedConfig, NoopAuditSink};
+use apcore::{GovernedConfig, InMemoryAuditSink};
 use apcore_kit::config::acl::{ACLAuthorizer, ACLRule, ACL};
 use apcore_kit::config::acl_handlers::ACLConditionHandler;
 
@@ -110,7 +110,7 @@ fn executor_with(key: &str, with_async: bool, effect: &str) -> Executor {
 
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
-    governed.audit_sink = Some(Arc::new(NoopAuditSink));
+    governed.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     Executor::in_memory_governed(registry, governed)
 }
 

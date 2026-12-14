@@ -235,7 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     let executor = Arc::new(Executor::in_memory_governed(registry, governance));
     if mode == "timeout" {
         executor.update_setting("executor.default_timeout", &json!(20))?;

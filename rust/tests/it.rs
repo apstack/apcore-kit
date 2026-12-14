@@ -17,8 +17,41 @@ fn trusted_executor(
 ) -> apcore::Executor {
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::InMemoryAuditSink::default()));
     apcore::Executor::in_memory_governed_with_settings(registry, governance, settings)
+}
+
+#[cfg(all(feature = "a2a", feature = "config"))]
+fn remote_a2a_governance() -> apcore::GovernedConfig {
+    let acl = apcore_kit::config::ACL::new(
+        vec![apcore_kit::config::ACLRule::new(
+            vec!["*".to_string()],
+            vec!["*".to_string()],
+            "allow",
+        )],
+        "deny",
+        None,
+    );
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(std::sync::Arc::new(apcore_kit::config::ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::InMemoryAuditSink::default()));
+    governance
+}
+
+#[cfg(all(feature = "a2a", feature = "config"))]
+fn remote_a2a_config() -> apcore_kit::a2a::APCoreA2AConfig {
+    apcore_kit::a2a::APCoreA2AConfig {
+        governance: Some(remote_a2a_governance()),
+        ..Default::default()
+    }
+}
+
+#[cfg(all(feature = "a2a", feature = "config"))]
+fn remote_a2a_executor(
+    registry: impl Into<std::sync::Arc<apcore::Registry>>,
+    settings: apcore::ExecutorSettings,
+) -> apcore::Executor {
+    apcore::Executor::in_memory_governed_with_settings(registry, remote_a2a_governance(), settings)
 }
 
 #[cfg(feature = "mcp")]
@@ -27,6 +60,14 @@ mod mcp_common;
 #[cfg(any(feature = "device-auth", feature = "http-proxy"))]
 #[path = "toolkit/common/mod.rs"]
 mod toolkit_common;
+
+#[cfg(feature = "runtime")]
+#[path = "w6_resilience.rs"]
+mod w6_resilience;
+
+#[cfg(feature = "app")]
+#[path = "w7_app.rs"]
+mod w7_app;
 
 #[cfg(feature = "runtime")]
 #[path = "runtime/async_tasks_spec.rs"]
@@ -443,8 +484,9 @@ mod config_schema_structure;
 mod config_document_version_negotiation;
 
 #[cfg(feature = "config")]
-#[path = "config/gate_step_configure.rs"]
-mod config_gate_step_configure;
+// Retired in 0.35 (tested private apcore::builtin_steps / apcore::pipeline::Step)
+// #[path = "config/gate_step_configure.rs"]
+// mod config_gate_step_configure;
 
 #[cfg(feature = "config")]
 #[path = "config/pipeline_configuration_error.rs"]
@@ -527,8 +569,9 @@ mod config_acl_system_spec;
 mod config_test_acl;
 
 #[cfg(feature = "config")]
-#[path = "config/test_acl_argument_approval.rs"]
-mod config_test_acl_argument_approval;
+// Retired in 0.35 (tested private apcore::builtin_steps / apcore::pipeline::PipelineContext)
+// #[path = "config/test_acl_argument_approval.rs"]
+// mod config_test_acl_argument_approval;
 
 #[cfg(feature = "config")]
 #[path = "config/test_acl_audit_delivery.rs"]

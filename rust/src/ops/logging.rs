@@ -5,10 +5,8 @@ use std::io::Write;
 use std::sync::Arc;
 
 use apcore::context::Context;
-use apcore::errors::ModuleError;
-use apcore::middleware::{CallTimer, Middleware};
+use apcore::resources::OutcomeObserver;
 use apcore::utils::redaction::{RedactionConfig as CoreRedactionConfig, RedactionConfigError};
-use async_trait::async_trait;
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
@@ -460,16 +458,15 @@ impl Default for ContextLogger {
     }
 }
 
-/// Emits logs from executor capture and settled governed outcomes.
+/// Post-settlement Step 11 `OutcomeObserver` that emits structured logs from settled outcomes.
 #[derive(Debug)]
-pub struct ObsLoggingMiddleware {
+pub struct LoggingObserver {
     logger: ContextLogger,
     log_inputs: bool,
     log_outputs: bool,
-    timer: CallTimer,
 }
 
-impl ObsLoggingMiddleware {
+impl LoggingObserver {
     #[must_use]
     pub fn new(logger: ContextLogger) -> Self {
         Self::with_options(logger, true, true)
@@ -481,7 +478,6 @@ impl ObsLoggingMiddleware {
             logger,
             log_inputs,
             log_outputs,
-            timer: CallTimer::default(),
         }
     }
 
@@ -490,98 +486,66 @@ impl ObsLoggingMiddleware {
         self.logger.set_redaction_config(config);
         self
     }
-
-    fn fields(module_id: &str, ctx: &Context<Value>) -> HashMap<String, Value> {
-        let mut fields = HashMap::from([
-            ("trace_id".to_owned(), json!(ctx.trace_id)),
-            ("module_id".to_owned(), json!(module_id)),
-        ]);
-        if let Some(caller) = &ctx.caller_id {
-            fields.insert("caller_id".to_owned(), json!(caller));
-        }
-        fields
-    }
-
-    fn duration_ms(&self, module_id: &str, ctx: &Context<Value>) -> f64 {
-        let elapsed = self.timer.finish(module_id, ctx);
-        ctx.execution_duration_ms()
-            .unwrap_or_else(|| elapsed.map_or(0.0, |time| time.as_secs_f64() * 1000.0))
-    }
 }
 
-#[async_trait]
-impl Middleware for ObsLoggingMiddleware {
-    fn name(&self) -> &'static str {
-        "logging"
-    }
-
-    fn priority(&self) -> u16 {
-        700
-    }
-
-    async fn before(
-        &self,
-        module_id: &str,
-        _inputs: Value,
-        ctx: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        self.timer.start(module_id, ctx);
-        let mut fields = Self::fields(module_id, ctx);
-        if let Some(inputs) = ctx.redacted_inputs.as_ref().filter(|_| self.log_inputs) {
-            fields.insert("inputs".to_owned(), json!(inputs));
+impl OutcomeObserver for LoggingObserver {
+    fn observe(&self, redacted_outcome: &Value) {
+        let Some(module_id) = redacted_outcome.get("module_id").and_then(Value::as_str) else {
+            return;
+        };
+        let trace_id = redacted_outcome
+            .get("trace_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let duration_ms = redacted_outcome
+            .get("duration_ms")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let mut fields = HashMap::from([
+            ("trace_id".to_owned(), json!(trace_id)),
+            ("module_id".to_owned(), json!(module_id)),
+            ("duration_ms".to_owned(), json!(duration_ms)),
+        ]);
+        if let Some(caller) = redacted_outcome.get("caller_id").and_then(Value::as_str) {
+            fields.insert("caller_id".to_owned(), json!(caller));
         }
-        self.logger
-            .emit("info", &format!("Starting {module_id}"), Some(&fields));
-        Ok(None)
-    }
-
-    async fn after(
-        &self,
-        module_id: &str,
-        _inputs: Value,
-        _output: Value,
-        ctx: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        let duration_ms = self.duration_ms(module_id, ctx);
-        let mut fields = Self::fields(module_id, ctx);
-        fields.insert("duration_ms".to_owned(), json!(duration_ms));
-        if let Some(inputs) = ctx
-            .redacted_inputs
-            .as_ref()
-            .filter(|_| self.log_inputs && ctx.execution_duration_ms().is_some())
-        {
-            fields.insert("inputs".to_owned(), json!(inputs));
+        if self.log_inputs {
+            if let Some(inputs) = redacted_outcome.get("redacted_inputs") {
+                if !inputs.is_null() {
+                    fields.insert("inputs".to_owned(), inputs.clone());
+                }
+            }
         }
-        if let Some(output) = ctx.redacted_output.as_ref().filter(|_| self.log_outputs) {
-            fields.insert("output".to_owned(), json!(output));
+        let error_code = redacted_outcome.get("error_code").and_then(Value::as_str);
+        let module_outcome = redacted_outcome
+            .get("module_outcome")
+            .and_then(Value::as_str);
+        if module_outcome == Some("error") || error_code.is_some() {
+            let err_msg = redacted_outcome
+                .get("error_message")
+                .and_then(Value::as_str)
+                .or(error_code)
+                .unwrap_or("module error");
+            fields.insert("error".to_owned(), json!(err_msg));
+            fields.insert(
+                "error_code".to_owned(),
+                json!(error_code.unwrap_or("MODULE_ERROR")),
+            );
+            self.logger
+                .emit("error", &format!("Error in {module_id}"), Some(&fields));
+        } else {
+            if self.log_outputs {
+                if let Some(output) = redacted_outcome.get("redacted_output") {
+                    if !output.is_null() {
+                        fields.insert("output".to_owned(), output.clone());
+                    }
+                }
+            }
+            self.logger.emit(
+                "info",
+                &format!("Completed {module_id} in {duration_ms:.2}ms"),
+                Some(&fields),
+            );
         }
-        self.logger.emit(
-            "info",
-            &format!("Completed {module_id} in {duration_ms:.2}ms"),
-            Some(&fields),
-        );
-        Ok(None)
-    }
-
-    async fn on_error(
-        &self,
-        module_id: &str,
-        _inputs: Value,
-        error: &ModuleError,
-        ctx: &Context<Value>,
-    ) -> Result<Option<Value>, ModuleError> {
-        let mut fields = Self::fields(module_id, ctx);
-        fields.insert(
-            "duration_ms".to_owned(),
-            json!(self.duration_ms(module_id, ctx)),
-        );
-        fields.insert("error".to_owned(), json!(error.message));
-        fields.insert("error_code".to_owned(), json!(error.wire_code()));
-        if let Some(inputs) = ctx.redacted_inputs.as_ref().filter(|_| self.log_inputs) {
-            fields.insert("inputs".to_owned(), json!(inputs));
-        }
-        self.logger
-            .emit("error", &format!("Error in {module_id}"), Some(&fields));
-        Ok(None)
     }
 }

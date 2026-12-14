@@ -62,7 +62,7 @@ pub async fn run_sandbox_subprocess() -> Result<(), anyhow::Error> {
     // Build executor from the now-populated registry.
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+    governance.audit_disabled = true;
     let executor = apcore::Executor::in_memory_governed(registry, governance);
     let result = executor.call(&module_id, input_data, None, None).await?;
 

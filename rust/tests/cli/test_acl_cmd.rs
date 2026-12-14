@@ -52,12 +52,22 @@ impl Project {
         self.dir.path()
     }
 
-    fn write(&self, rel: &str, contents: &str) -> PathBuf {
+    fn write_raw(&self, rel: &str, contents: &str) -> PathBuf {
         let path = self.dir.path().join(rel);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("mkdir -p");
         }
         std::fs::write(&path, contents).expect("write fixture");
+        path
+    }
+
+    fn write(&self, rel: &str, contents: &str) -> PathBuf {
+        let path = self.write_raw(rel, contents);
+        // 0.3 (PG-01/PG-04): ambient `./acl` is ignored unless explicitly declared;
+        // existing ACL command tests declare `acl.root: ./acl` via `apcore.yaml`.
+        if rel == "acl/global_acl.yaml" && !self.dir.path().join("apcore.yaml").exists() {
+            self.write_raw("apcore.yaml", "acl:\n  root: ./acl\n");
+        }
         path
     }
 
@@ -135,7 +145,14 @@ fn t_acl_01_no_acl_directory_changes_nothing() {
 #[test]
 fn t_acl_02_global_acl_in_cwd_is_attached() {
     let project = Project::new();
-    project.write("acl/global_acl.yaml", THREE_RULE_ACL);
+    // Ambient ./acl without explicit configuration is ignored (P0-01 / P0-02).
+    project.write_raw("acl/global_acl.yaml", THREE_RULE_ACL);
+    let ambient = project.run(&["apcli", "acl", "status", "--format", "json"]);
+    assert_eq!(ambient.status.code(), Some(0), "stderr: {}", stderr(&ambient));
+    assert_eq!(json_stdout(&ambient)["acl_configured"], false);
+
+    // Explicit declaration via apcore.yaml attaches ./acl/global_acl.yaml.
+    project.write_raw("apcore.yaml", "acl:\n  root: ./acl\n");
     let out = project.run(&["apcli", "acl", "status", "--format", "json"]);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     let payload = json_stdout(&out);
@@ -303,18 +320,17 @@ fn t_acl_08_empty_pattern_array_is_refused() {
 
 #[test]
 fn a_vanished_file_reports_not_found_rather_than_invalid() {
-    // `resolve_acl_file` sees the file; `ACL::load` then fails to read it.
-    // Simulated directly because the race cannot be staged through argv.
+    // 0.3 (P0-02): an explicit ACL path that vanishes fails closed with CONFIG_NOT_FOUND.
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("acl.yaml");
     std::fs::write(&file, "default_effect: deny\nrules: []\n").expect("write");
     assert!(resolve_acl_file(file.to_str().unwrap()).is_some());
     std::fs::remove_file(&file).expect("remove");
-    assert!(
-        load_cli_acl(file.to_str().unwrap())
-            .expect("a vanished path is the missing-path no-op")
-            .is_none(),
-        "a path that no longer exists attaches nothing rather than erroring"
+    let err = load_cli_acl(file.to_str().unwrap())
+        .expect_err("a vanished explicit path must fail closed with CONFIG_NOT_FOUND");
+    assert_eq!(
+        err.code,
+        apcore::errors::ErrorCode::Official("CONFIG_NOT_FOUND")
     );
 }
 
@@ -857,7 +873,7 @@ fn governed_executor(registry: Arc<Registry>, acl: Option<ACL>) -> Executor {
     if let Some(acl) = acl {
         governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
     }
-    governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::audit::InMemoryAuditSink::default()));
     Executor::new_default(registry).with_governed(governance)
 }
 
@@ -2105,7 +2121,7 @@ fn t_acl_27c_an_embedder_supplied_acl_is_attached_unchanged() {
     let mut held = authorizer.acl().clone();
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(authorizer);
-    governance.audit_sink = Some(Arc::new(apcore::audit::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::audit::InMemoryAuditSink::default()));
     let _executor =
         Executor::new_default(std::sync::Arc::new(Registry::new())).with_governed(governance);
 

@@ -13,7 +13,7 @@ fn make_executor() -> Arc<Executor> {
 fn trusted_governance() -> apcore::GovernedConfig {
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     governance
 }
 
@@ -30,7 +30,7 @@ fn governed_with_acl(executor: Arc<Executor>, acl: crate::config::ACL) -> Arc<Ex
     let inner = Arc::try_unwrap(executor).expect("unique executor");
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     Arc::new(inner.with_governed(governance))
 }
 
@@ -825,7 +825,7 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
     );
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     apcore::executor::Executor::new_default(registry).with_governed(governance)
 }
 

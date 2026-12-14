@@ -24,7 +24,7 @@ static VERBOSE_MUTEX: Mutex<()> = Mutex::new(());
 fn trusted_executor(registry: impl Into<std::sync::Arc<apcore::Registry>>) -> apcore::Executor {
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::InMemoryAuditSink::default()));
     apcore::Executor::in_memory_governed(registry, governance)
 }
 
@@ -507,17 +507,15 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
             std::env::var(AUDIT_PATH).unwrap().into(),
         ))));
         if mode == "after" {
-            executor
-                .use_middleware(Box::new(apcore::middleware::adapters::AfterAdapter::new(
-                    "fail_after",
-                    |_, _, _, _| async {
-                        Err(apcore::ModuleError::new(
-                            apcore::ErrorCode::ModuleExecuteError,
-                            "after failure",
-                        ))
-                    },
-                )))
-                .unwrap();
+            std::panic::set_hook(Box::new(|_| {}));
+            #[derive(Debug)]
+            struct FailAfterObserver;
+            impl apcore::OutcomeObserver for FailAfterObserver {
+                fn observe(&self, _redacted_outcome: &Value) {
+                    panic!("after failure");
+                }
+            }
+            executor.add_outcome_observer(Arc::new(FailAfterObserver));
         }
         if mode == "script" {
             set_executables(HashMap::from([(

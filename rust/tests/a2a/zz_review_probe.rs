@@ -39,7 +39,7 @@ async fn build() -> axum::Router {
         .expect("register");
     let (router, _card) = build_app(
         BackendSource::Registry(Arc::new(registry)),
-        APCoreA2AConfig::default(),
+        crate::remote_a2a_config(),
     )
     .await
     .expect("build app");

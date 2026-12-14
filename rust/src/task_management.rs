@@ -1487,7 +1487,7 @@ mod tests {
     fn trusted_executor(registry: Arc<Registry>, settings: apcore::ExecutorSettings) -> Executor {
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
         Executor::in_memory_governed_with_settings(registry, governance, settings)
     }
 

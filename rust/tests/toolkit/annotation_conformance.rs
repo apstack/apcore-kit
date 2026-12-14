@@ -6,9 +6,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use apcore::approval::InMemoryGovernedApprovalHandler;
+use apcore::approval::InMemoryApprovalHandler;
 use apcore::module::ModuleAnnotations;
-use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, NoopAuditSink, Registry};
+use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry};
 use apcore_kit::toolkit::assert_annotations_preserved;
 use apcore_kit::toolkit::types::ScannedModule;
 use apcore_kit::toolkit::{HandlerFn, RegistryWriter};
@@ -54,8 +54,8 @@ async fn toolkit_registered_annotation_controls_real_execution() {
 
     let mut governance = GovernedConfig::default();
     governance.authorizer = Some(Arc::new(AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(NoopAuditSink));
-    governance.approval_handler = Some(Arc::new(InMemoryGovernedApprovalHandler::new("rejected")));
+    governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
+    governance.approval_handler = Some(Arc::new(InMemoryApprovalHandler::new("rejected")));
     let executor = Executor::in_memory_governed(Arc::clone(&registry), governance.clone());
     let denied = executor
         .call(&module.module_id, json!({}), None, None)
@@ -64,7 +64,7 @@ async fn toolkit_registered_annotation_controls_real_execution() {
     assert_eq!(denied.code, ErrorCode::ApprovalDenied);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    governance.approval_handler = Some(Arc::new(InMemoryGovernedApprovalHandler::new("approved")));
+    governance.approval_handler = Some(Arc::new(InMemoryApprovalHandler::new("approved")));
     let executor = Executor::in_memory_governed(registry, governance);
     let approved = executor
         .call(&module.module_id, json!({}), None, None)

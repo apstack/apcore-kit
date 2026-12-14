@@ -80,6 +80,15 @@ pub const ACL_AUDIT_INCLUDE_DENIED_ENV: &str = "APCORE_ACL_AUDIT_INCLUDE_DENIED"
 ///
 /// Raises nothing: an unresolvable root is reported as `None`.
 pub fn resolve_acl_root(config: &ConfigResolver, cli_flag: Option<&str>) -> Option<String> {
+    resolve_acl_root_with_discovery(config, cli_flag, false)
+}
+
+/// Resolve the ACL root through the explicit 3-tier chain plus opt-in discovery.
+pub fn resolve_acl_root_with_discovery(
+    config: &ConfigResolver,
+    cli_flag: Option<&str>,
+    discover: bool,
+) -> Option<String> {
     // Tier 1 -- the `--acl` flag value (or an explicit `acl=` argument).
     if let Some(value) = non_empty(cli_flag) {
         return Some(value);
@@ -92,9 +101,7 @@ pub fn resolve_acl_root(config: &ConfigResolver, cli_flag: Option<&str>) -> Opti
         }
     }
 
-    // Tier 3 -- `acl.root` in apcore.yaml. Read from the resolver's flattened
-    // file map rather than through `resolve()`, because `resolve()` also
-    // consults tier 4 and the two tiers are treated differently here.
+    // Tier 3 -- `acl.root` in apcore.yaml.
     if let Some(value) = config
         .config_file
         .as_ref()
@@ -104,17 +111,16 @@ pub fn resolve_acl_root(config: &ConfigResolver, cli_flag: Option<&str>) -> Opti
         return Some(value);
     }
 
-    // Tier 4 -- the built-in default, reported only when it exists.
-    let default_root = config
-        .defaults
-        .get(ACL_ROOT_KEY)
-        .copied()
-        .unwrap_or(DEFAULT_ACL_ROOT);
-    if Path::new(default_root).exists() {
-        Some(default_root.to_string())
-    } else {
-        None
+    // Tier 4 -- `./acl` ONLY when discovery is explicitly enabled (fail-closed if missing).
+    if discover {
+        let default_root = config
+            .defaults
+            .get(ACL_ROOT_KEY)
+            .copied()
+            .unwrap_or(DEFAULT_ACL_ROOT);
+        return Some(default_root.to_string());
     }
+    None
 }
 
 fn non_empty(value: Option<&str>) -> Option<String> {
@@ -171,7 +177,10 @@ pub fn resolve_acl_file(root: &str) -> Option<PathBuf> {
 /// own.
 pub fn load_cli_acl(root: &str) -> Result<Option<ACL>, ModuleError> {
     let Some(file) = resolve_acl_file(root) else {
-        return Ok(None);
+        return Err(ModuleError::new(
+            ErrorCode::official("CONFIG_NOT_FOUND"),
+            format!("Configured ACL policy not found at '{root}'"),
+        ));
     };
     let path = file.to_string_lossy().to_string();
     ACL::load(&path).map(Some)
@@ -554,8 +563,10 @@ mod tests {
         std::fs::create_dir(dir.path().join("acl")).expect("mkdir acl");
         guard.chdir(dir.path());
         let resolver = ConfigResolver::new(None, None);
+        // 0.3 (PG-01/PG-04): ambient ./acl is ignored by default and resolved only with explicit discovery.
+        assert_eq!(resolve_acl_root(&resolver, None), None);
         assert_eq!(
-            resolve_acl_root(&resolver, None),
+            resolve_acl_root_with_discovery(&resolver, None, true),
             Some(DEFAULT_ACL_ROOT.to_string())
         );
     }
@@ -579,9 +590,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let missing = dir.path().join("nope");
         assert_eq!(resolve_acl_file(missing.to_str().unwrap()), None);
-        assert!(load_cli_acl(missing.to_str().unwrap())
-            .expect("missing root is not an error")
-            .is_none());
+        let err = load_cli_acl(missing.to_str().unwrap())
+            .expect_err("explicit missing ACL root must fail closed with CONFIG_NOT_FOUND");
+        assert_eq!(err.code, ErrorCode::Official("CONFIG_NOT_FOUND"));
     }
 
     #[test]
@@ -590,9 +601,9 @@ mod tests {
         let acl_dir = dir.path().join("acl");
         std::fs::create_dir(&acl_dir).expect("mkdir");
         assert_eq!(resolve_acl_file(acl_dir.to_str().unwrap()), None);
-        assert!(load_cli_acl(acl_dir.to_str().unwrap())
-            .expect("no conventional file is not an error")
-            .is_none());
+        let err = load_cli_acl(acl_dir.to_str().unwrap())
+            .expect_err("explicit ACL directory without global_acl.yaml must fail closed");
+        assert_eq!(err.code, ErrorCode::Official("CONFIG_NOT_FOUND"));
     }
 
     #[test]

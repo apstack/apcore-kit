@@ -17,10 +17,10 @@
 // path. (apcore-cli-python shipped a handler that failed the equivalent check.)
 
 use apcore::approval::{
-    ApprovalBinding, ApprovalConsumeResult, ApprovalVerification, GovernedApprovalHandler,
+    ApprovalBinding, ApprovalConsumeResult, ApprovalVerification, ApprovalHandler,
 };
 use apcore::module::Module;
-use apcore::InMemoryGovernedApprovalHandler;
+use apcore::InMemoryApprovalHandler;
 use apcore::{Executor, ModuleAnnotations, Registry};
 use apcore_kit::config::{ACLAuthorizer, ACLRule, ApprovalRequirement, ACL};
 use serde_json::{json, Value};
@@ -79,16 +79,16 @@ impl Module for GitPush {
 /// through. The CLI binds `GovernedCliApprovalHandler` in production; these
 /// tests isolate the ACL-to-handler wiring from the interactive prompt.
 fn executor_with_argument_scoped_rule(auto_approve: bool) -> Executor {
-    let handler: Arc<dyn GovernedApprovalHandler> = if auto_approve {
-        Arc::new(InMemoryGovernedApprovalHandler::new("approved"))
+    let handler: Arc<dyn ApprovalHandler> = if auto_approve {
+        Arc::new(InMemoryApprovalHandler::new("approved"))
     } else {
-        Arc::new(InMemoryGovernedApprovalHandler::new("rejected"))
+        Arc::new(InMemoryApprovalHandler::new("rejected"))
     };
     executor_with_argument_scoped_rule_and_handler(handler)
 }
 
 fn executor_with_argument_scoped_rule_and_handler(
-    handler: Arc<dyn GovernedApprovalHandler>,
+    handler: Arc<dyn ApprovalHandler>,
 ) -> Executor {
     let registry = Registry::new();
     registry
@@ -109,7 +109,7 @@ fn executor_with_argument_scoped_rule_and_handler(
     let acl = ACL::try_new(vec![narrow, broad], "deny", None).expect("ACL is well-formed");
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     governance.approval_handler = Some(handler);
     Executor::new_default(Arc::new(registry)).with_governed(governance)
 }
@@ -192,7 +192,7 @@ struct RecordingRefusingHandler {
 }
 
 #[async_trait::async_trait]
-impl GovernedApprovalHandler for RecordingRefusingHandler {
+impl ApprovalHandler for RecordingRefusingHandler {
     async fn request_approval(
         &self,
         request: &apcore::ApprovalRequest,

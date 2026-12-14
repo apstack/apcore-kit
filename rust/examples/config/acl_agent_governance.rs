@@ -25,7 +25,7 @@
 //!     cargo run --features config --example acl_agent_governance
 
 use apcore::errors::ModuleError;
-use apcore::{Context, Executor, GovernedConfig, Identity, Module, NoopAuditSink, Registry};
+use apcore::{Context, Executor, GovernedConfig, Identity, InMemoryAuditSink, Module, Registry};
 use apcore_kit::config::{ACLAuthorizer, ACLRule, AuditEntry, ACL};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -232,7 +232,7 @@ async fn main() -> ExitCode {
 
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
-    governed.audit_sink = Some(Arc::new(NoopAuditSink));
+    governed.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     let executor = Executor::in_memory_governed(build_registry(), governed);
 
     // Representative scenarios spanning the privilege gradient.

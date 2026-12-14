@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use serde_json::Value;
 
-use apcore::approval::GovernedApprovalHandler;
+use apcore::approval::ApprovalHandler;
 use apcore::executor::{Executor, ExecutorSettings};
 use apcore::registry::registry::Registry;
 
@@ -306,7 +306,7 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
     ) -> Option<Result<(Value, Value), ExecutorError>> {
         let result = self
             .inner
-            .call_with_trace(module_id, inputs.clone(), None, version_hint, None)
+            .call_with_trace(module_id, inputs.clone(), None, version_hint)
             .await;
         Some(match result {
             Ok((out, trace)) => {
@@ -354,7 +354,7 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
         let context = captured.as_ref().map_or(context, |(context, _)| context);
         let result = if want_trace {
             self.inner
-                .call_with_trace(module_id, inputs.clone(), Some(context), version_hint, None)
+                .call_with_trace(module_id, inputs.clone(), Some(context), version_hint)
                 .await
                 .map(|(out, trace)| {
                     (
@@ -1465,15 +1465,13 @@ pub struct APCoreMCPBuilder {
     authenticator: Option<Arc<dyn Authenticator>>,
     metrics_collector: Option<Arc<dyn MetricsExporter>>,
     output_formatter: Option<OutputFormatter>,
-    approval_handler: Option<Arc<dyn GovernedApprovalHandler>>,
+    approval_handler: Option<Arc<dyn ApprovalHandler>>,
     approval_store: Option<Arc<dyn crate::mcp::approval_store::ApprovalStore>>,
     artifact_store: Option<Arc<crate::mcp::MCPArtifactStore>>,
     multi_round: Option<crate::mcp::MultiRound>,
     approval_notify_callback: Option<crate::mcp::adapters::approval::ApprovalNotifyCallback>,
-    /// apcore `Middleware` instances to install via `executor.use_middleware()`
-    /// after the backend Executor is resolved. Appended to any middleware
-    /// declared under Config Bus key `mcp.middleware`.
-    middleware: Vec<Box<dyn apcore::Middleware>>,
+    /// Post-settlement Step 11 `OutcomeObserver` instances to attach to the Executor.
+    outcome_observers: Vec<Arc<dyn apcore::OutcomeObserver>>,
     /// Explicit ACL rule engine. Takes precedence over Config Bus `mcp.acl`.
     #[cfg(feature = "mcp-host")]
     acl: Option<Arc<crate::config::ACL>>,
@@ -1620,7 +1618,7 @@ impl APCoreMCPBuilder {
     /// When set, `build()` installs it on the Executor.
     /// Use [`approval_store`](Self::approval_store) to enable scoped MCP
     /// polling and resumption with an optional notification callback.
-    pub fn approval_handler(mut self, handler: Arc<dyn GovernedApprovalHandler>) -> Self {
+    pub fn approval_handler(mut self, handler: Arc<dyn ApprovalHandler>) -> Self {
         self.approval_handler = Some(handler);
         self
     }
@@ -1657,23 +1655,9 @@ impl APCoreMCPBuilder {
         self
     }
 
-    /// Install a middleware instance on the Executor via `use_middleware()`.
-    ///
-    /// Call multiple times to stack middleware. Middleware loaded from Config
-    /// Bus `mcp.middleware` is applied first, then builder-supplied middleware
-    /// in call order. Chain execution order inside the pipeline is controlled
-    /// by `Middleware.priority`, not registration order.
-    pub fn middleware(mut self, mw: Box<dyn apcore::Middleware>) -> Self {
-        self.middleware.push(mw);
-        self
-    }
-
-    /// Install a batch of middleware instances in order.
-    pub fn middleware_batch(
-        mut self,
-        mws: impl IntoIterator<Item = Box<dyn apcore::Middleware>>,
-    ) -> Self {
-        self.middleware.extend(mws);
+    /// Register a post-settlement Step 11 `OutcomeObserver` on the Executor.
+    pub fn outcome_observer(mut self, observer: Arc<dyn apcore::OutcomeObserver>) -> Self {
+        self.outcome_observers.push(observer);
         self
     }
 
@@ -1905,26 +1889,15 @@ impl APCoreMCPBuilder {
                     .map_err(|error| APCoreMCPError::Config(error.to_string()))?;
                 &discovered
             };
-            let raw = config.get("mcp.pipeline").filter(|value| !value.is_null());
-            let compiled = crate::config::compile_host_pipeline_config(
-                config,
-                raw,
-                crate::config::PipelineCompileOptions {
-                    governed,
-                    prebuilt_executor_present: prebuilt,
-                },
-            )
-            .map_err(|error| APCoreMCPError::Config(error.to_string()))?;
-            for warning in compiled.warnings {
-                tracing::warn!(
-                    code = "MCP_PIPELINE_PREBUILT_EXECUTOR_PRECEDENCE",
-                    config_path = "mcp.pipeline",
-                    "{warning}"
-                );
-            }
-            if governed && !prebuilt {
-                crate::config::pipeline::validate_fixed_governed_pipeline(raw)
-                    .map_err(|error| APCoreMCPError::Config(error.to_string()))?;
+            if config
+                .get("mcp.pipeline")
+                .is_some_and(|value| !value.is_null())
+            {
+                return Err(APCoreMCPError::Config(
+                    "CONFIG_INVALID: Config key 'mcp.pipeline' is retired in APCore Kit 0.3.0; \
+                     the governed 11-step PEP is fixed."
+                        .to_string(),
+                ));
             }
             let settings = if matches!(&backend, BackendSource::Registry(_)) {
                 crate::config::compile_executor_settings(config)
@@ -1965,7 +1938,7 @@ impl APCoreMCPBuilder {
                     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
                 }
                 if governance.audit_sink.is_none() {
-                    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+                    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
                 }
                 let executor = Arc::new(Executor::in_memory_governed_with_settings(
                     Arc::clone(&reg),
@@ -2017,31 +1990,21 @@ impl APCoreMCPBuilder {
             executor = Arc::new(owned_executor.with_governed(governance));
         }
 
-        // ── Install middleware (Config Bus entries first, then builder) ──
+        // ── Validate retired `mcp.middleware` & attach OutcomeObservers ──
         #[cfg(feature = "mcp-host")]
         {
             let config_value = crate::mcp::config::get_middleware_config();
-            let config_middleware = crate::mcp::middleware_builder::build_middleware_from_config(
-                config_value.as_ref(),
-            )?;
-            for mw in config_middleware {
-                executor.use_middleware(mw).map_err(|e| {
-                    APCoreMCPError::Config(format!("failed to install Config Bus middleware: {e}"))
-                })?;
-            }
+            crate::mcp::middleware_builder::build_middleware_from_config(config_value.as_ref())?;
         }
-        for mw in self.middleware {
-            executor.use_middleware(mw).map_err(|e| {
-                APCoreMCPError::Config(format!("failed to install middleware: {e}"))
-            })?;
+        for obs in self.outcome_observers {
+            executor.add_outcome_observer(obs);
         }
 
-        // ── Auto-wire observability middleware ────────────────────────
+        // ── Auto-wire observability observers ─────────────────────────
         //
         // When `observability=true`, auto-instantiate the apcore
-        // MetricsCollector + UsageCollector and install the matching
-        // middleware on the executor. The collectors are retained for
-        // later exposure at `/metrics` and `/usage`.
+        // MetricsCollector + UsageCollector and attach Step 11 OutcomeObservers
+        // on the executor. The collectors are retained for `/metrics` and `/usage`.
         #[cfg(not(feature = "mcp-host"))]
         if self.config.observability {
             return Err(APCoreMCPError::Config(
@@ -2050,25 +2013,17 @@ impl APCoreMCPBuilder {
         }
         #[cfg(feature = "mcp-host")]
         let (auto_metrics, auto_usage) = if self.config.observability {
-            use apcore::perception::UsageMiddleware;
+            use apcore::perception::UsageObserver;
 
-            use crate::ops::{MetricsCollector, MetricsMiddleware};
+            use crate::ops::{MetricsCollector, MetricsObserver};
 
             let metrics = Arc::new(MetricsCollector::new());
             let usage = Arc::new(apcore::perception::UsageCollector::new(60_000, None));
 
-            executor
-                .use_middleware(Box::new(MetricsMiddleware::new(Arc::clone(&metrics), 500)))
-                .map_err(|e| {
-                    APCoreMCPError::Config(format!("failed to install MetricsMiddleware: {e}"))
-                })?;
-            executor
-                .use_middleware(Box::new(UsageMiddleware::new(Arc::clone(&usage), None)))
-                .map_err(|e| {
-                    APCoreMCPError::Config(format!("failed to install UsageMiddleware: {e}"))
-                })?;
+            executor.add_outcome_observer(Arc::new(MetricsObserver::new(Arc::clone(&metrics))));
+            executor.add_outcome_observer(Arc::new(UsageObserver::new(Arc::clone(&usage))));
             log_info(format_args!(
-                "Observability middleware auto-wired (MetricsMiddleware + UsageMiddleware)"
+                "Observability observers auto-wired (MetricsObserver + UsageObserver)"
             ));
             (Some(metrics), Some(usage))
         } else {
@@ -2684,7 +2639,7 @@ mod tests {
     fn governed_executor(executor: Executor, acl: crate::config::ACL) -> Executor {
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
-        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
         executor.with_governed(governance)
     }
 
@@ -3572,7 +3527,7 @@ mod tests {
                 ))
             }),
         ));
-        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
         let executor = Executor::in_memory_governed(registry, governance);
         let bridge = APCoreMCP::builder()
             .backend(Arc::new(executor))
@@ -3958,27 +3913,28 @@ mod tests {
             .is_some_and(|annotations| annotations.streaming));
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
         let executor = Executor::in_memory_governed(registry, governance);
         executor
             .update_setting("stream.max_merge_depth", &json!(1))
             .unwrap();
-        executor
-            .use_middleware(Box::new(apcore::middleware::adapters::AfterAdapter::new(
-                "test_completion_after",
-                |_, inputs: Value, output: Value, _| async move {
-                    assert_eq!(output["outer"]["inner"], json!({"right": 2}));
-                    if inputs["after_failure"] == true {
-                        Err(apcore::ModuleError::new(
-                            apcore::ErrorCode::ModuleExecuteError,
-                            "after failure",
-                        ))
-                    } else {
-                        Ok(None)
-                    }
-                },
-            )))
-            .unwrap();
+        #[derive(Debug)]
+        struct TestCompletionObserver;
+        impl apcore::OutcomeObserver for TestCompletionObserver {
+            fn observe(&self, redacted_outcome: &Value) {
+                if !redacted_outcome["error_code"].is_null() {
+                    return;
+                }
+                assert_eq!(
+                    redacted_outcome["redacted_output"]["outer"]["inner"],
+                    json!({"right": 2})
+                );
+                if redacted_outcome["redacted_inputs"]["after_failure"] == true {
+                    panic!("after failure");
+                }
+            }
+        }
+        executor.add_outcome_observer(Arc::new(TestCompletionObserver));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(Arc::new(executor)))
             .redact_output(true)
@@ -4025,7 +3981,9 @@ mod tests {
                 .unwrap();
 
             if progress {
-                for index in 1..=2 {
+                // 0.35 (P0-07): invalid chunk 2 (id == 3) is rejected before delivery, so only chunk 1 emits progress.
+                let expected_progress = if id == 3 { 1 } else { 2 };
+                for index in 1..=expected_progress {
                     let progress = decode(
                         tokio::time::timeout(deadline, lines.next_line())
                             .await
@@ -4560,31 +4518,18 @@ mod tests {
                 .backend(Arc::clone(&executor))
                 .build_with_pipeline_config(Some(config))
         };
-        let invalid = crate::config::Config::from_value(json!({
-            "mcp": {"pipeline": {"configure": {"acl_check": {"ignore_errors": true}}}}
-        }));
-        let Err(APCoreMCPError::Config(error)) = build(&invalid) else {
-            panic!("weakening a governed gate must fail startup");
-        };
-        assert!(error.contains("acl_check"), "{error}");
-
-        let valid = crate::config::Config::from_value(json!({
+        // 0.3.0 §3.2: mcp.pipeline is retired and fails closed with CONFIG_INVALID even with a prebuilt executor.
+        let retired = crate::config::Config::from_value(json!({
             "mcp": {"pipeline": {"configure": {"execute": {"timeout_ms": 71}}}}
         }));
-        let writer = CaptureWriter::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(writer.clone())
-            .with_ansi(false)
-            .finish();
-        let server = tracing::subscriber::with_default(subscriber, || build(&valid)).unwrap();
+        let Err(APCoreMCPError::Config(error)) = build(&retired) else {
+            panic!("retired mcp.pipeline key must fail startup");
+        };
+        assert!(error.contains("mcp.pipeline"), "{error}");
+
+        let empty = crate::config::Config::from_value(json!({}));
+        let server = build(&empty).expect("config without retired mcp.pipeline succeeds");
         assert!(Arc::ptr_eq(&executor, &server.executor));
-        let log = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();
-        assert_eq!(
-            log.matches("MCP_PIPELINE_PREBUILT_EXECUTOR_PRECEDENCE")
-                .count(),
-            1
-        );
-        assert!(log.contains("mcp.pipeline"), "{log}");
     }
 
     #[cfg(feature = "mcp-host")]
@@ -4598,12 +4543,9 @@ mod tests {
             .backend(Arc::new(Registry::new()))
             .build_with_pipeline_config(Some(&config));
         let Err(APCoreMCPError::Config(error)) = result else {
-            panic!("the configured timeout bound must fail startup");
+            panic!("retired mcp.pipeline key must fail startup");
         };
-        assert!(
-            error.contains("validation.pipeline.timeout_ms_max"),
-            "{error}"
-        );
+        assert!(error.contains("CONFIG_INVALID"), "{error}");
     }
 
     #[test]
@@ -4649,48 +4591,31 @@ mod tests {
         );
     }
 
-    // -- Middleware support tests (Phase 1.1) ----------------------------------
+    // -- OutcomeObserver support tests (0.3 §3.2) ------------------------------
 
-    #[test]
-    fn builder_middleware_setter_installs_on_executor() {
-        use apcore::middleware::BeforeAdapter;
-        let reg = Registry::new();
-        let exec = Arc::new(Executor::new_default(reg));
+    #[tokio::test]
+    async fn builder_outcome_observer_setter_installs_on_executor() {
+        #[derive(Debug)]
+        struct CountingObserver(Arc<std::sync::atomic::AtomicUsize>);
+        impl apcore::OutcomeObserver for CountingObserver {
+            fn observe(&self, _redacted_outcome: &Value) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+
+        let reg = make_test_registry(vec![("demo.obs", "Observable module", vec![])]);
+        let mut gov = apcore::GovernedConfig::default();
+        gov.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        gov.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+        let exec = Arc::new(Executor::in_memory_governed(reg, gov));
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         APCoreMCP::builder()
             .backend(BackendSource::Executor(exec.clone()))
-            .middleware(Box::new(BeforeAdapter::new(
-                "test-middleware",
-                |_, _, _| async { Ok(None) },
-            )))
+            .outcome_observer(Arc::new(CountingObserver(hits.clone())))
             .build()
             .expect("build should succeed");
-        let names = exec.middlewares();
-        assert!(
-            names.iter().any(|n| n == "test-middleware"),
-            "expected test middleware in executor middlewares, got {names:?}"
-        );
-    }
-
-    #[cfg(feature = "runtime")]
-    #[test]
-    fn builder_middleware_batch_installs_all_in_order() {
-        use crate::runtime::{LoggingMiddleware, RetryMiddleware};
-        let reg = Registry::new();
-        let exec = Arc::new(Executor::new_default(reg));
-        APCoreMCP::builder()
-            .backend(BackendSource::Executor(exec.clone()))
-            .middleware_batch(vec![
-                Box::new(RetryMiddleware::new(Default::default(), 100))
-                    as Box<dyn apcore::Middleware>,
-                Box::new(LoggingMiddleware::with_defaults()) as Box<dyn apcore::Middleware>,
-            ])
-            .build()
-            .expect("build should succeed");
-        let names = exec.middlewares();
-        assert!(
-            names.iter().any(|n| n == "retry") && names.iter().any(|n| n == "logging"),
-            "expected both 'retry' and 'logging', got {names:?}"
-        );
+        let _ = exec.call("demo.obs", json!({}), None, None).await.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     // -- ACL support tests (Phase 1.2) -----------------------------------------
@@ -5426,19 +5351,19 @@ mod tests {
     #[tokio::test]
     async fn governed_http_resumes_host_approval_only_once_for_the_bound_invocation() {
         use apcore::approval::{
-            ApprovalBinding, ApprovalConsumeResult, ApprovalRequest, ApprovalResult,
-            ApprovalVerification, GovernedApprovalHandler, InMemoryGovernedApprovalHandler,
+            ApprovalBinding, ApprovalConsumeResult, ApprovalHandler, ApprovalRequest,
+            ApprovalResult, ApprovalVerification, InMemoryApprovalHandler,
         };
         use apcore::authorizer::StaticAllowlistAuthorizer;
 
         #[derive(Debug)]
         struct HostApproval {
-            grants: InMemoryGovernedApprovalHandler,
+            grants: InMemoryApprovalHandler,
             pending: std::sync::Mutex<Option<ApprovalBinding>>,
         }
 
         #[async_trait::async_trait]
-        impl GovernedApprovalHandler for HostApproval {
+        impl ApprovalHandler for HostApproval {
             async fn request_approval(
                 &self,
                 request: &ApprovalRequest,
@@ -5481,7 +5406,7 @@ mod tests {
             },
         );
         let approval = Arc::new(HostApproval {
-            grants: InMemoryGovernedApprovalHandler::new("pending"),
+            grants: InMemoryApprovalHandler::new("pending"),
             pending: std::sync::Mutex::new(None),
         });
         let audit = Arc::new(apcore::InMemoryAuditSink::default());
@@ -5602,8 +5527,22 @@ mod tests {
         };
         let mut permissive = test_network_governance();
         permissive.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        #[derive(Debug)]
+        struct DiscardingAuditSink;
+        #[async_trait::async_trait]
+        impl apcore::AuditSink for DiscardingAuditSink {
+            fn discards_records(&self) -> bool {
+                true
+            }
+            async fn record(
+                &self,
+                entry: apcore::AuditRecord,
+            ) -> Result<apcore::AuditAck, apcore::ModuleError> {
+                Ok(apcore::AuditAck::ok(entry.audit_id))
+            }
+        }
         let mut noop_audit = test_network_governance();
-        noop_audit.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        noop_audit.audit_sink = Some(Arc::new(DiscardingAuditSink));
         let mut fail_open = test_network_governance();
         fail_open.audit_failure_policy = apcore::AuditFailurePolicy::FailOpen;
         for (mcp, expected) in [
@@ -6180,7 +6119,7 @@ mod tests {
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(executor))
             .approval_handler(Arc::new(
-                apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+                apcore::approval::InMemoryApprovalHandler::new("approved"),
             ))
             .build()
             .expect("build with governed approval handler");
@@ -6382,7 +6321,7 @@ mod tests {
 
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
         // The handler is assembled before a session exists and obtains the
         // live elicitation callback from each request.
         governance.approval_handler = Some(Arc::new(
@@ -6734,7 +6673,7 @@ mod tests {
 
     #[cfg(feature = "mcp-host")]
     #[async_trait::async_trait]
-    impl apcore::approval::GovernedApprovalHandler for RecordingApprovalHandler {
+    impl apcore::approval::ApprovalHandler for RecordingApprovalHandler {
         async fn request_approval(
             &self,
             request: &apcore::approval::ApprovalRequest,
@@ -6868,7 +6807,7 @@ mod tests {
 
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
-        governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
         governance.approval_handler = Some(Arc::new(RecordingApprovalHandler { seen }));
         let executor = Executor::new_default(Arc::clone(&registry)).with_governed(governance);
         (executor, registry)

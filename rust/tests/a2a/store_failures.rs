@@ -22,7 +22,7 @@ use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore::{AllowAllAuthorizer, Executor, GovernedConfig, NoopAuditSink};
+use apcore::{AllowAllAuthorizer, Executor, GovernedConfig, InMemoryAuditSink};
 use apcore_kit::a2a::{
     CallContext, InMemoryPushConfigStore, InMemoryTaskStore, ListParams, PushConfigStore,
     StoreError, TaskStore,
@@ -168,7 +168,7 @@ struct Harness {
 fn governed_executor(registry: Arc<Registry>) -> Arc<Executor> {
     let mut governance = GovernedConfig::default();
     governance.authorizer = Some(Arc::new(AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     Arc::new(Executor::in_memory_governed(registry, governance))
 }
 

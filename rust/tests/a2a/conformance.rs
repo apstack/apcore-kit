@@ -176,7 +176,7 @@ async fn router_with(modules: Vec<(&str, Box<dyn Module>)>) -> axum::Router {
     }
     let (router, _card) = build_app(
         BackendSource::Registry(Arc::new(registry)),
-        APCoreA2AConfig::default(),
+        crate::remote_a2a_config(),
     )
     .await
     .expect("build app");

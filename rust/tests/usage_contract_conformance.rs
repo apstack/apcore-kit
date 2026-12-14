@@ -12,10 +12,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use apcore::context::{Context, Identity};
-use apcore::middleware::Middleware;
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::{ModuleDescriptor, Registry};
-use apcore_kit::ops::{UsageCollector, UsageMiddleware, UsageModule, UsageSummaryModule};
+use apcore::OutcomeObserver;
+use apcore_kit::ops::{UsageCollector, UsageModule, UsageObserver, UsageSummaryModule};
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 
@@ -157,18 +157,15 @@ async fn collector_for(case: &Value, module_id: &str) -> UsageCollector {
             // apcore-rust substitutes "unknown" in the caller breakdown,
             // because record() takes Option<&str>; apcore-python and
             // apcore-typescript substitute in UsageMiddleware.
-            let middleware = UsageMiddleware::new(collector.clone());
-            let ctx = no_caller_ctx();
-            middleware
-                .before(module_id, json!({}), &ctx)
-                .await
-                .expect("before");
-            if success {
-                middleware
-                    .after(module_id, json!({}), json!({}), &ctx)
-                    .await
-                    .expect("after");
-            }
+            let observer = UsageObserver::new(collector.clone());
+            let _ctx = no_caller_ctx();
+            observer.observe(&json!({
+                "module_id": module_id,
+                "caller_id": null,
+                "duration_ms": 1.0,
+                "module_outcome": if success { "ok" } else { "error" },
+                "error_code": if success { Value::Null } else { json!("MODULE_EXECUTE_ERROR") },
+            }));
             continue;
         }
         let at = Utc::now() - parse_offset(record["at_offset"].as_str().expect("at_offset"));

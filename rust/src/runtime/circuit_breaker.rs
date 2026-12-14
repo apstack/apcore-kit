@@ -1,28 +1,35 @@
-// APCore Protocol — CircuitBreakerMiddleware (Issue #42)
-// Spec reference: middleware-system.md §CircuitBreakerMiddleware
+// Circuit-breaker error construction and state vocabulary.
 //
-// Tracks per-(module_id, caller_id) error rates over a rolling window. When
-// the error rate exceeds `open_threshold`, the circuit transitions to OPEN
-// and short-circuits subsequent calls with `ErrorCode::official("CIRCUIT_BREAKER_OPEN")`.
-// After `recovery_window_ms` elapses the circuit moves to HALF_OPEN and
-// allows exactly one probe call; success closes the circuit, failure
-// re-opens it.
+// The executable `CircuitBreakerMiddleware` and its builder are retired from
+// the public surface in APCore Kit 0.3.0; they remain `cfg(test)`-only so the
+// historical state-machine tests keep compiling. Hosts use
+// `CircuitBreakerGuard` (an `AdmissionGuard`) instead.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::collections::HashMap;
 
-use async_trait::async_trait;
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::events::{ApCoreEvent, EventEmitter};
-use apcore::cancel::InvocationScope;
-use apcore::clock::Clock;
-use apcore::context::Context;
 use apcore::errors::ModuleError;
-use apcore::middleware::Middleware;
 
+#[cfg(test)]
+use std::collections::VecDeque;
+#[cfg(test)]
+use std::sync::{Arc, Weak};
+#[cfg(test)]
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use crate::runtime::events::{ApCoreEvent, EventEmitter};
+#[cfg(test)]
+use apcore::cancel::InvocationScope;
+#[cfg(test)]
+use apcore::clock::Clock;
+#[cfg(test)]
+use apcore::context::Context;
+#[cfg(test)]
+use parking_lot::Mutex;
+
+#[cfg(test)]
 pub const CTX_CIRCUIT_STATE: &str = "_apcore.mw.circuit.state";
 
 /// Build a structured error for an open circuit.
@@ -44,13 +51,17 @@ pub fn circuit_breaker_open(module_id: &str, caller_id: &str) -> ModuleError {
 }
 
 /// Default error-rate at which the circuit opens.
+#[cfg(test)]
 pub const DEFAULT_OPEN_THRESHOLD: f64 = 0.5;
 /// Default rolling-window size (sample count).
+#[cfg(test)]
 pub const DEFAULT_WINDOW_SIZE: usize = 20;
 /// Default duration the circuit stays OPEN before probing.
+#[cfg(test)]
 pub const DEFAULT_RECOVERY_WINDOW_MS: u64 = 30_000;
 /// Default minimum samples required before the circuit can open. This avoids
 /// false-positives on the very first failure.
+#[cfg(test)]
 pub const DEFAULT_MIN_SAMPLES: usize = 5;
 
 /// Lifecycle state of a single per-(module, caller) circuit.
@@ -76,6 +87,7 @@ impl CircuitBreakerState {
 
 /// Per-(module, caller) circuit record.
 #[derive(Debug)]
+#[cfg(test)]
 struct Circuit {
     state: CircuitBreakerState,
     /// Rolling window of recent outcomes — `true` = success, `false` = error.
@@ -86,6 +98,7 @@ struct Circuit {
     probe: Option<ProbeOwner>,
 }
 
+#[cfg(test)]
 impl Circuit {
     fn new() -> Self {
         Self {
@@ -116,6 +129,7 @@ impl Circuit {
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 enum ProbeOwner {
     Invocation(InvocationScope),
     Direct {
@@ -124,6 +138,7 @@ enum ProbeOwner {
     },
 }
 
+#[cfg(test)]
 impl ProbeOwner {
     fn new(ctx: &Context<serde_json::Value>) -> Self {
         ctx.cancel_token.as_ref().map_or_else(
@@ -158,6 +173,7 @@ impl ProbeOwner {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct CircuitBreakerOptions {
     pub open_threshold: f64,
     pub recovery_window_ms: i64,
@@ -168,6 +184,7 @@ pub struct CircuitBreakerOptions {
     pub clock: Option<Arc<dyn Clock>>,
 }
 
+#[cfg(test)]
 impl Default for CircuitBreakerOptions {
     fn default() -> Self {
         Self {
@@ -184,6 +201,7 @@ impl Default for CircuitBreakerOptions {
 
 /// Configuration for [`CircuitBreakerMiddleware`].
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub struct CircuitBreakerConfig {
     /// Error-rate threshold (0.0–1.0). When the error rate in the rolling
     /// window meets or exceeds this value, the circuit opens.
@@ -205,8 +223,10 @@ pub struct CircuitBreakerConfig {
 
 /// Default priority — runs first in the chain so OPEN circuits short-circuit
 /// before tracing/logging instrumentation fires.
+#[cfg(test)]
 pub const DEFAULT_PRIORITY: u16 = 900;
 
+#[cfg(test)]
 impl Default for CircuitBreakerConfig {
     fn default() -> Self {
         Self {
@@ -221,12 +241,14 @@ impl Default for CircuitBreakerConfig {
 
 /// Builder-friendly entry point for [`CircuitBreakerMiddleware`].
 #[derive(Default)]
+#[cfg(test)]
 pub struct CircuitBreakerBuilder {
     config: CircuitBreakerConfig,
     emitter: Option<Arc<EventEmitter>>,
     clock: Option<Box<dyn Fn() -> Instant + Send + Sync>>,
 }
 
+#[cfg(test)]
 impl std::fmt::Debug for CircuitBreakerBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CircuitBreakerBuilder")
@@ -237,6 +259,7 @@ impl std::fmt::Debug for CircuitBreakerBuilder {
     }
 }
 
+#[cfg(test)]
 impl CircuitBreakerBuilder {
     #[must_use]
     pub fn open_threshold(mut self, value: f64) -> Self {
@@ -300,6 +323,7 @@ impl CircuitBreakerBuilder {
 /// Internally keyed by `(module_id, caller_id)`. The `caller_id` is sourced
 /// from `context.caller_id` (an empty string when absent so top-level calls
 /// share a single bucket).
+#[cfg(test)]
 pub struct CircuitBreakerMiddleware {
     config: CircuitBreakerConfig,
     emitter: Option<Arc<EventEmitter>>,
@@ -309,6 +333,7 @@ pub struct CircuitBreakerMiddleware {
     clock: Box<dyn Fn() -> Instant + Send + Sync>,
 }
 
+#[cfg(test)]
 impl std::fmt::Debug for CircuitBreakerMiddleware {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CircuitBreakerMiddleware")
@@ -318,6 +343,7 @@ impl std::fmt::Debug for CircuitBreakerMiddleware {
     }
 }
 
+#[cfg(test)]
 impl CircuitBreakerMiddleware {
     #[must_use]
     pub fn new(options: CircuitBreakerOptions) -> Self {
@@ -509,17 +535,19 @@ impl CircuitBreakerMiddleware {
     }
 }
 
-#[async_trait]
-impl Middleware for CircuitBreakerMiddleware {
-    fn name(&self) -> &'static str {
+#[cfg(test)]
+impl CircuitBreakerMiddleware {
+    #[must_use]
+    pub fn name(&self) -> &'static str {
         "circuit_breaker"
     }
 
-    fn priority(&self) -> u16 {
+    #[must_use]
+    pub fn priority(&self) -> u16 {
         self.config.priority
     }
 
-    async fn before(
+    pub async fn before(
         &self,
         module_id: &str,
         _inputs: serde_json::Value,
@@ -566,7 +594,7 @@ impl Middleware for CircuitBreakerMiddleware {
         }
     }
 
-    async fn after(
+    pub async fn after(
         &self,
         module_id: &str,
         _inputs: serde_json::Value,
@@ -611,7 +639,7 @@ impl Middleware for CircuitBreakerMiddleware {
         Ok(None)
     }
 
-    async fn on_error(
+    pub async fn on_error(
         &self,
         module_id: &str,
         _inputs: serde_json::Value,
@@ -673,6 +701,7 @@ impl Middleware for CircuitBreakerMiddleware {
 
 /// Decision computed under the per-circuit lock in `before()`.
 /// File-private — callers operate via `Middleware::before`.
+#[cfg(test)]
 enum Outcome {
     Allow(CircuitBreakerState),
     Reject,
@@ -876,10 +905,11 @@ mod tests {
         assert_eq!(mw.state(module, "orch"), CircuitBreakerState::HalfOpen);
         *now.lock() += Duration::from_millis(10);
         let candidate = ctx_with_caller("orch");
-        assert!(mw
-            .before(module, serde_json::Value::Null, &candidate)
-            .await
-            .is_err());
+        assert!(
+            mw.before(module, serde_json::Value::Null, &candidate)
+                .await
+                .is_err()
+        );
         mw.after(
             module,
             serde_json::Value::Null,

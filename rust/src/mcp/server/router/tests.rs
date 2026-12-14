@@ -2504,7 +2504,7 @@ fn make_apcore_executor() -> Arc<apcore::executor::Executor> {
     let registry = Arc::new(apcore::registry::registry::Registry::default());
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     Arc::new(apcore::executor::Executor::in_memory_governed(
         registry, governance,
     ))
@@ -2565,7 +2565,7 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
 
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     Arc::new(apcore::executor::Executor::in_memory_governed(
         registry, governance,
     ))
@@ -2625,7 +2625,7 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
         .expect("register async module");
     let mut governance = apcore::GovernedConfig::default();
     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-    governance.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
     Arc::new(apcore::executor::Executor::in_memory_governed(
         registry, governance,
     ))
@@ -2737,36 +2737,32 @@ async fn approval_check_meta_tool_routes_via_approval_bridge() {
     // [H-1] When an ApprovalBridge is installed, the router must
     // short-circuit `__apcore_approval_check` to the bridge instead of
     // dispatching to the executor.
+    use crate::mcp::approval_store::{ApprovalScope, ApprovalStore, InMemoryApprovalStore};
     use crate::mcp::server::approval_bridge::ApprovalBridge;
-    use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
-    use apcore::errors::ModuleError;
+    use apcore::approval::ApprovalRequest;
 
-    #[derive(Debug)]
-    struct StubHandler;
-    #[async_trait]
-    impl ApprovalHandler for StubHandler {
-        async fn request_approval(
-            &self,
-            _request: &ApprovalRequest,
-        ) -> Result<ApprovalResult, ModuleError> {
-            let mut r = ApprovalResult::default();
-            r.status = "approved".to_string();
-            Ok(r)
-        }
-        async fn check_approval(&self, _approval_id: &str) -> Result<ApprovalResult, ModuleError> {
-            let mut r = ApprovalResult::default();
-            r.status = "approved".to_string();
-            Ok(r)
-        }
-    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let store = Arc::new(InMemoryApprovalStore::new());
+    let mut req = ApprovalRequest::default();
+    req.module_id = "demo.tool".to_string();
+    req.arguments = json!({});
+    let scope = ApprovalScope::from(&req);
+    store
+        .save_scoped_pending(&id, &[0u8; 32], &scope)
+        .await
+        .expect("save pending");
+    store
+        .resolve(&id, true, None)
+        .await
+        .expect("approve");
 
-    let bridge = Arc::new(ApprovalBridge::new(Arc::new(StubHandler)));
+    let bridge = Arc::new(ApprovalBridge::from_store(store));
     let router =
         ExecutionRouter::new(Box::new(MockExecutor), false, None).with_approval_bridge(bridge);
     let (content, is_error, _trace_id) = router
         .handle_call(
             "__apcore_approval_check",
-            &json!({"approval_id": "abc-123"}),
+            &json!({"approval_id": id}),
             None,
         )
         .await;
@@ -2782,7 +2778,7 @@ async fn approval_check_meta_tool_routes_via_approval_bridge() {
     );
     assert_eq!(
         parsed.get("approval_id").and_then(|v| v.as_str()),
-        Some("abc-123")
+        Some(id.as_str())
     );
 }
 

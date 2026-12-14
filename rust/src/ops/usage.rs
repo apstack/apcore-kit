@@ -5,16 +5,14 @@
 //            trend is computed from samples (current vs previous period
 //            counts); summary accepts a period filter.
 
-use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use apcore::context::Context;
-use apcore::errors::ModuleError;
-use apcore::middleware::base::Middleware;
+use apcore::resources::OutcomeObserver;
 
 /// A single usage record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -627,14 +625,14 @@ impl Default for UsageCollector {
     }
 }
 
-/// Middleware that tracks usage statistics.
+/// Post-settlement Step 11 `OutcomeObserver` that tracks usage statistics.
 #[derive(Debug)]
-pub struct UsageMiddleware {
+pub struct UsageObserver {
     collector: UsageCollector,
 }
 
-impl UsageMiddleware {
-    /// Create a new usage middleware.
+impl UsageObserver {
+    /// Create a new usage observer.
     #[must_use]
     pub fn new(collector: UsageCollector) -> Self {
         Self { collector }
@@ -646,66 +644,25 @@ impl UsageMiddleware {
     }
 }
 
-fn usage_duration_ms(module_id: &str, ctx: &Context<serde_json::Value>) -> Option<f64> {
-    ctx.execution_duration_ms().or_else(|| {
-        ctx.data
-            .write()
-            .remove(&format!("_apcore.mw.usage.start:{module_id}"))
-            .and_then(|value| value.as_i64())
-            .map(|start| (Utc::now().timestamp_millis() - start) as f64)
-    })
-}
-
-#[async_trait]
-impl Middleware for UsageMiddleware {
-    fn name(&self) -> &'static str {
-        "usage"
-    }
-
-    async fn before(
-        &self,
-        module_id: &str,
-        _inputs: serde_json::Value,
-        ctx: &Context<serde_json::Value>,
-    ) -> Result<Option<serde_json::Value>, ModuleError> {
-        ctx.data.write().insert(
-            format!("_apcore.mw.usage.start:{module_id}"),
-            serde_json::json!(Utc::now().timestamp_millis()),
-        );
-        Ok(None)
-    }
-
-    async fn after(
-        &self,
-        module_id: &str,
-        _inputs: serde_json::Value,
-        _output: serde_json::Value,
-        ctx: &Context<serde_json::Value>,
-    ) -> Result<Option<serde_json::Value>, ModuleError> {
-        let Some(latency_ms) = usage_duration_ms(module_id, ctx) else {
-            return Ok(None);
+impl OutcomeObserver for UsageObserver {
+    fn observe(&self, redacted_outcome: &Value) {
+        let Some(module_id) = redacted_outcome.get("module_id").and_then(Value::as_str) else {
+            return;
         };
-
+        let caller_id = redacted_outcome.get("caller_id").and_then(Value::as_str);
+        let latency_ms = redacted_outcome
+            .get("duration_ms")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let module_outcome = redacted_outcome
+            .get("module_outcome")
+            .and_then(Value::as_str);
+        let success = module_outcome != Some("error")
+            && redacted_outcome
+                .get("error_code")
+                .and_then(Value::as_str)
+                .is_none();
         self.collector
-            .record(module_id, ctx.caller_id.as_deref(), latency_ms, true);
-
-        Ok(None)
-    }
-
-    async fn on_error(
-        &self,
-        module_id: &str,
-        _inputs: serde_json::Value,
-        _error: &ModuleError,
-        ctx: &Context<serde_json::Value>,
-    ) -> Result<Option<serde_json::Value>, ModuleError> {
-        let Some(latency_ms) = usage_duration_ms(module_id, ctx) else {
-            return Ok(None);
-        };
-
-        self.collector
-            .record(module_id, ctx.caller_id.as_deref(), latency_ms, false);
-
-        Ok(None)
+            .record(module_id, caller_id, latency_ms, success);
     }
 }

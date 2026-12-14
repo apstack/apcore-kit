@@ -9,38 +9,22 @@
 
 use std::sync::Arc;
 
-use crate::ops::usage::{UsageCollector, UsageMiddleware};
-use apcore::approval::GovernedApprovalHandler;
+use crate::ops::usage::{UsageCollector, UsageObserver};
+use apcore::approval::ApprovalHandler;
 use apcore::errors::{ErrorCode, ErrorCodeRegistry, ModuleError};
 use apcore::executor::Executor;
 use apcore::registry::Registry;
 use async_trait::async_trait;
 
 use crate::config::executor_settings::EXECUTOR_SETTING_KEYS;
-use crate::config::{
-    compile_executor_settings, compile_host_pipeline_config, Config, MiddlewareChainConfig,
-    MiddlewareFactoryRegistry, PipelineCompileOptions,
-};
+use crate::config::{Config, compile_executor_settings};
 use crate::ops::sys_modules::{
-    register_sys_modules, OpsLifecycleReloadOptions, OpsLifecycleReloadResult, OpsReloadHandler,
-    RegisterSysModulesOptions,
+    OpsLifecycleReloadOptions, OpsLifecycleReloadResult, OpsReloadHandler,
+    RegisterSysModulesOptions, register_sys_modules,
 };
-use crate::ops::{MetricsCollector, MetricsMiddleware};
-use crate::runtime::{
-    builtin_middleware_factories, ManagedReloadOptions, ManagedReloader, ReloadOutcome,
-    ReloadTimeoutPolicy,
-};
+use crate::ops::{MetricsCollector, MetricsObserver};
+use crate::runtime::{ManagedReloadOptions, ManagedReloader, ReloadOutcome, ReloadTimeoutPolicy};
 use crate::toolkit::register_toolkit_error_codes;
-
-/// Register `runtime`'s dependency-free middleware factory callbacks into a
-/// host-supplied `config::MiddlewareFactoryRegistry`.
-pub fn register_builtin_middleware_factories(registry: &mut MiddlewareFactoryRegistry) {
-    for (name, factory) in builtin_middleware_factories() {
-        if !registry.has(&name) {
-            let _ = registry.register(name, factory);
-        }
-    }
-}
 
 /// Adapter exposing an `ops` reload surface over a `runtime::ManagedReloader`
 /// without creating an `ops -> runtime` dependency edge.
@@ -122,6 +106,15 @@ impl OpsReloadHandler for ManagedReloaderOpsAdapter {
     }
 }
 
+/// Typed extension accepted by [`AppBuilder::use_extension`] (WR-09).
+pub enum AppExtension {
+    Normalizer(apcore::governed::InputNormalizer),
+    AdmissionGuard(Arc<dyn apcore::resources::AdmissionGuard>),
+    ResourceFactory(Arc<dyn apcore::resources::ResourceFactory>),
+    UnitOfWorkFactory(Arc<dyn apcore::resources::UnitOfWorkFactory>),
+    OutcomeObserver(Arc<dyn apcore::resources::OutcomeObserver>),
+}
+
 /// Composed host application returned by [`AppBuilder::build`].
 pub struct APCoreApp {
     pub registry: Arc<Registry>,
@@ -132,6 +125,77 @@ pub struct APCoreApp {
     pub reloader: Option<Arc<ManagedReloader>>,
     pub metrics: Option<Arc<MetricsCollector>>,
     pub usage: Option<Arc<UsageCollector>>,
+}
+
+impl APCoreApp {
+    /// Zero-config local application (PG-01): zero ACL probing, zero auto sys_modules, `audit_status=disabled`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates assembly failures from [`AppBuilder::build`].
+    pub fn local() -> Result<Self, ModuleError> {
+        AppBuilder::local().build()
+    }
+
+    /// Structured 0.35 invocation returning a five-dimension [`apcore::InvocationOutcome`].
+    pub async fn invoke(
+        &self,
+        module_id: &str,
+        inputs: serde_json::Value,
+        ctx: Option<&apcore::Context<serde_json::Value>>,
+        version_hint: Option<&str>,
+    ) -> apcore::InvocationOutcome<serde_json::Value> {
+        self.executor
+            .invoke(module_id, inputs, ctx, version_hint)
+            .await
+    }
+
+    /// Structured 0.35 invocation with an explicit logical `invocation_id`.
+    pub async fn invoke_with_id(
+        &self,
+        module_id: &str,
+        inputs: serde_json::Value,
+        ctx: Option<&apcore::Context<serde_json::Value>>,
+        version_hint: Option<&str>,
+        invocation_id: Option<&str>,
+    ) -> apcore::InvocationOutcome<serde_json::Value> {
+        self.executor
+            .invoke_with_id(module_id, inputs, ctx, version_hint, invocation_id)
+            .await
+    }
+
+    /// Reject post-build extension registration (WR-09: runtime chain is frozen after build).
+    ///
+    /// # Errors
+    ///
+    /// Always returns `CONFIG_INVALID` because extensions must be compiled via [`AppBuilder::use_extension`]
+    /// prior to [`AppBuilder::build`].
+    pub fn use_extension(&self, _extension: AppExtension) -> Result<(), ModuleError> {
+        Err(ModuleError::new(
+            apcore::errors::ErrorCode::Official("CONFIG_INVALID"),
+            "Cannot register extensions via use_extension() after APCoreApp has been built",
+        ))
+    }
+
+    /// Compile an explicit per-entry Core [`apcore::entry::BoundEntry`] validating real runtime components.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModuleError`] if the entry configuration or supplied components violate the assembly matrix.
+    pub fn bind(
+        &self,
+        entry_spec: &apcore::entry::EntrySpec,
+        authorizer: Option<Arc<dyn apcore::authorizer::Authorizer>>,
+        audit_sink: Option<Arc<dyn apcore::audit::AuditSink>>,
+    ) -> Result<apcore::entry::BoundEntry, ModuleError> {
+        apcore::entry::compile_bound_entry(
+            Arc::clone(&self.registry),
+            entry_spec,
+            authorizer,
+            audit_sink,
+            std::collections::HashMap::new(),
+        )
+    }
 }
 
 impl std::fmt::Debug for APCoreApp {
@@ -150,20 +214,172 @@ pub struct AppBuilder {
     config: Option<Arc<Config>>,
     governed: Option<apcore::governed::GovernedConfig>,
     candidate_loader: Option<crate::runtime::CandidateLoader>,
-    middleware_config: Option<MiddlewareChainConfig>,
-    middleware_factory_registry: Option<MiddlewareFactoryRegistry>,
     disable_metrics: bool,
-    disable_usage: bool,
-    register_sys_modules: bool,
+    disable_usage: Option<bool>,
+    register_sys_modules: Option<bool>,
+    discover_acl: bool,
+    explicit_authorizer: bool,
+    explicit_acl: bool,
+    explicit_audit: Option<apcore::entry::AuditDeclaration>,
+    explicit_local_zero_config: Option<bool>,
 }
 
 impl AppBuilder {
+    /// Default builder matching zero-config local behavior (PG-01):
+    /// no ACL probing, no auto sys_modules, audit disabled until explicitly configured.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            register_sys_modules: true,
+            disable_metrics: true,
+            disable_usage: None,
+            register_sys_modules: None,
             ..Self::default()
         }
+    }
+
+    /// Zero-config local application builder (PG-01): identical defaults to [`Self::new`].
+    #[must_use]
+    pub fn local() -> Self {
+        Self::new()
+    }
+
+    #[must_use]
+    pub fn with_discover_acl(mut self, discover: bool) -> Self {
+        self.discover_acl = discover;
+        self
+    }
+
+    #[must_use]
+    pub fn with_audit_declaration(mut self, audit: apcore::entry::AuditDeclaration) -> Self {
+        self.explicit_audit = Some(audit);
+        self
+    }
+
+    #[must_use]
+    pub fn with_local_zero_config(mut self, local: bool) -> Self {
+        self.explicit_local_zero_config = Some(local);
+        self
+    }
+
+    /// Register a typed extension into its fixed Core Executor slot with WR-09 validation.
+    ///
+    /// Rejects duplicate `UnitOfWorkFactory` committers and duplicate `InjectKey` registrations.
+    ///
+    /// # Errors
+    ///
+    /// Returns `CONFIG_INVALID` on duplicate committers, duplicate keys, or dependency cycles.
+    pub fn use_extension(mut self, extension: AppExtension) -> Result<Self, ModuleError> {
+        let mut governed = self.governed.take().unwrap_or_default();
+        match extension {
+            AppExtension::Normalizer(norm) => governed.normalizers.push(norm),
+            AppExtension::AdmissionGuard(guard) => governed.admission_guards.push(guard),
+            AppExtension::ResourceFactory(fac) => {
+                let key = fac.inject_key_name().to_string();
+                if governed
+                    .resource_factories
+                    .iter()
+                    .any(|f| f.inject_key_name() == key)
+                    || governed
+                        .unit_of_work_factory
+                        .as_ref()
+                        .is_some_and(|u| u.inject_key_name() == key)
+                {
+                    return Err(ModuleError::new(
+                        apcore::errors::ErrorCode::Official("CONFIG_INVALID"),
+                        format!("Duplicate InjectKey '{key}' registered via use_extension()"),
+                    ));
+                }
+                governed.resource_factories.push(fac);
+            }
+            AppExtension::UnitOfWorkFactory(uow) => {
+                if governed.unit_of_work_factory.is_some() {
+                    return Err(ModuleError::new(
+                        apcore::errors::ErrorCode::Official("CONFIG_INVALID"),
+                        "Duplicate UnitOfWorkFactory registered via use_extension(); at most one committer is allowed",
+                    ));
+                }
+                let key = uow.inject_key_name().to_string();
+                if governed
+                    .resource_factories
+                    .iter()
+                    .any(|f| f.inject_key_name() == key)
+                {
+                    return Err(ModuleError::new(
+                        apcore::errors::ErrorCode::Official("CONFIG_INVALID"),
+                        format!("Duplicate InjectKey '{key}' for UnitOfWorkFactory"),
+                    ));
+                }
+                governed.unit_of_work_factory = Some(uow);
+            }
+            AppExtension::OutcomeObserver(obs) => governed.outcome_observers.push(obs),
+        }
+        // Validate DAG (no cycles) and topologically order ResourceFactories
+        validate_and_sort_resources(&mut governed)?;
+        self.governed = Some(governed);
+        Ok(self)
+    }
+
+    #[must_use]
+    pub fn with_admission_guard(
+        mut self,
+        guard: Arc<dyn apcore::resources::AdmissionGuard>,
+    ) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.admission_guards.push(guard);
+        self.governed = Some(governed);
+        self
+    }
+
+    #[must_use]
+    pub fn with_resource_factory(
+        mut self,
+        factory: Arc<dyn apcore::resources::ResourceFactory>,
+    ) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.resource_factories.push(factory);
+        self.governed = Some(governed);
+        self
+    }
+
+    #[must_use]
+    pub fn with_unit_of_work_factory(
+        mut self,
+        factory: Arc<dyn apcore::resources::UnitOfWorkFactory>,
+    ) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.unit_of_work_factory = Some(factory);
+        self.governed = Some(governed);
+        self
+    }
+
+    #[must_use]
+    pub fn with_outcome_observer(
+        mut self,
+        observer: Arc<dyn apcore::resources::OutcomeObserver>,
+    ) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.outcome_observers.push(observer);
+        self.governed = Some(governed);
+        self
+    }
+
+    #[must_use]
+    pub fn with_approval_audit_coordinator(
+        mut self,
+        coord: Arc<dyn apcore::approval_scope::ApprovalAuditCoordinator>,
+    ) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.approval_audit_coordinator = Some(coord);
+        self.governed = Some(governed);
+        self
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn apcore::clock::Clock>) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.clock = Some(clock);
+        self.governed = Some(governed);
+        self
     }
 
     #[must_use]
@@ -194,13 +410,18 @@ impl AppBuilder {
         let mut governed = self.governed.take().unwrap_or_default();
         governed.authorizer = Some(authorizer);
         self.governed = Some(governed);
+        self.explicit_authorizer = true;
         self
     }
 
     /// Install the official Kit ACL rule engine through `ACLAuthorizer`.
     #[must_use]
-    pub fn with_acl(self, acl: crate::config::ACL) -> Self {
-        self.with_authorizer(Arc::new(crate::config::ACLAuthorizer::new(acl)))
+    pub fn with_acl(mut self, acl: crate::config::ACL) -> Self {
+        let mut governed = self.governed.take().unwrap_or_default();
+        governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+        self.governed = Some(governed);
+        self.explicit_acl = true;
+        self
     }
 
     /// Install the governed-mode audit sink.
@@ -217,7 +438,7 @@ impl AppBuilder {
     }
 
     #[must_use]
-    pub fn with_approval_handler(mut self, handler: Arc<dyn GovernedApprovalHandler>) -> Self {
+    pub fn with_approval_handler(mut self, handler: Arc<dyn ApprovalHandler>) -> Self {
         let mut governed = self.governed.take().unwrap_or_default();
         governed.approval_handler = Some(handler);
         self.governed = Some(governed);
@@ -230,20 +451,6 @@ impl AppBuilder {
         self
     }
 
-    /// Set the declarative middleware chain. This takes precedence over the config document.
-    #[must_use]
-    pub fn with_middleware_config(mut self, config: MiddlewareChainConfig) -> Self {
-        self.middleware_config = Some(config);
-        self
-    }
-
-    /// Supply host factories. Runtime defaults fill any remaining factory names.
-    #[must_use]
-    pub fn with_middleware_factory_registry(mut self, registry: MiddlewareFactoryRegistry) -> Self {
-        self.middleware_factory_registry = Some(registry);
-        self
-    }
-
     #[must_use]
     pub fn with_metrics(mut self, enabled: bool) -> Self {
         self.disable_metrics = !enabled;
@@ -252,13 +459,13 @@ impl AppBuilder {
 
     #[must_use]
     pub fn with_usage(mut self, enabled: bool) -> Self {
-        self.disable_usage = !enabled;
+        self.disable_usage = Some(!enabled);
         self
     }
 
     #[must_use]
     pub fn with_sys_modules(mut self, enabled: bool) -> Self {
-        self.register_sys_modules = enabled;
+        self.register_sys_modules = Some(enabled);
         self
     }
 
@@ -272,13 +479,21 @@ impl AppBuilder {
         let registry = self.registry.unwrap_or_else(|| Arc::new(Registry::new()));
         let configured_host = self.config.is_some();
         let config = self.config.unwrap_or_else(|| Arc::new(Config::default()));
-        let pipeline = config
-            .get("mcp.pipeline")
-            .filter(|value| !value.is_null())
-            .or_else(|| config.get("pipeline").filter(|value| !value.is_null()));
-        if pipeline.is_some() {
-            compile_host_pipeline_config(&config, pipeline, PipelineCompileOptions::default())?;
-            crate::config::pipeline::validate_fixed_governed_pipeline(pipeline)?;
+        // Only a key the host actually declared is retired. Namespace defaults
+        // must not trigger the check, and an explicit empty array or null is
+        // still a declaration: a user who wrote the key at all is using the
+        // retired surface.
+        for retired_key in ["mcp.pipeline", "pipeline", "middleware", "mcp.middleware"] {
+            if config.get_declared(retired_key).is_some() {
+                return Err(ModuleError::new(
+                    ErrorCode::official("CONFIG_INVALID"),
+                    format!(
+                        "Config key '{retired_key}' is retired in APCore Kit 0.3.0; configure \
+                         AdmissionGuard, ResourceFactory, UnitOfWorkFactory, OutcomeObserver, \
+                         CircuitBreakerGuard, or OuterRetryDriver explicitly instead."
+                    ),
+                ));
+            }
         }
 
         let (mut error_code_registry, authority) = ErrorCodeRegistry::with_authority();
@@ -296,43 +511,126 @@ impl AppBuilder {
         )?;
         register_toolkit_error_codes(&mut error_code_registry, &authority.issue("toolkit")?)?;
 
-        // Middleware factory registry: runtime callbacks registered by `app`,
-        // never by `config` or `runtime` themselves.
-        let mut middleware_registry = self.middleware_factory_registry.unwrap_or_default();
-        register_builtin_middleware_factories(&mut middleware_registry);
-        let middleware = if let Some(chain) = self.middleware_config {
-            middleware_registry.build_configured_chain(chain)?
-        } else if let Some(entries) = config
-            .get("middleware")
-            .and_then(serde_json::Value::as_array)
-        {
-            middleware_registry.build_chain(entries)?
-        } else {
-            Vec::new()
-        };
-
         let mut governed = self.governed.unwrap_or_default();
-        if configured_host && governed.authorizer.is_none() {
-            if let Some(acl) = crate::config::ACL::discover(&config)? {
-                governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
-            } else if let Some(path) = config
+
+        // PG-05: Audit truth table
+        if governed
+            .audit_sink
+            .as_ref()
+            .is_some_and(|s| s.discards_records())
+        {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                "Discarding audit sinks (including NoopAuditSink) are not valid audit sinks",
+            ));
+        }
+        let sink_present = governed.audit_sink.is_some();
+        match self.explicit_audit {
+            Some(apcore::entry::AuditDeclaration::Disabled) => {
+                if sink_present {
+                    return Err(ModuleError::new(
+                        ErrorCode::official("CONFIG_INVALID"),
+                        "audit='disabled' conflicts with an explicitly configured audit_sink",
+                    ));
+                }
+                governed.audit_disabled = true;
+            }
+            Some(apcore::entry::AuditDeclaration::Required) => {
+                if !sink_present {
+                    return Err(ModuleError::new(
+                        ErrorCode::official("CONFIG_INVALID"),
+                        "audit='required' requires a real (non-discarding) audit_sink",
+                    ));
+                }
+                governed.audit_disabled = false;
+                governed.audit_failure_policy = apcore::audit::AuditFailurePolicy::FailClosed;
+            }
+            Some(apcore::entry::AuditDeclaration::BestEffort) => {
+                if !sink_present {
+                    return Err(ModuleError::new(
+                        ErrorCode::official("CONFIG_INVALID"),
+                        "audit='best_effort' requires a real (non-discarding) audit_sink",
+                    ));
+                }
+                governed.audit_disabled = false;
+                governed.audit_failure_policy = apcore::audit::AuditFailurePolicy::FailOpen;
+            }
+            Some(apcore::entry::AuditDeclaration::Omitted) | None => {
+                if !sink_present && !governed.audit_disabled {
+                    // Zero-arg / omitted audit with no sink -> disabled (PG-01, PG-05)
+                    governed.audit_disabled = true;
+                } else if sink_present && governed.audit_disabled {
+                    return Err(ModuleError::new(
+                        ErrorCode::official("CONFIG_INVALID"),
+                        "audit_disabled=true conflicts with an explicitly configured audit_sink",
+                    ));
+                }
+            }
+        }
+
+        // PG-04 & AP-02: Explicit ACL source conflict detection & fail-closed resolution
+        let declared_acl_root = if configured_host {
+            config
                 .get_declared("acl.root")
                 .and_then(serde_json::Value::as_str)
-                .filter(|path| !path.is_empty())
-            {
+                .filter(|path| !path.trim().is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let mut auth_sources: Vec<&str> = Vec::new();
+        if self.explicit_authorizer || (governed.authorizer.is_some() && !self.explicit_acl) {
+            auth_sources.push("provider");
+        }
+        if self.explicit_acl {
+            auth_sources.push("acl");
+        }
+        if declared_acl_root.is_some() {
+            auth_sources.push("root");
+        }
+        if self.discover_acl {
+            auth_sources.push("discovery");
+        }
+        if auth_sources.len() > 1 {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                format!(
+                    "Conflicting authorization sources: {}",
+                    auth_sources.join(", ")
+                ),
+            ));
+        }
+
+        if let Some(path) = declared_acl_root {
+            if let Some(acl) = crate::config::ACL::discover(&config)? {
+                governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+            } else {
                 return Err(ModuleError::new(
                     ErrorCode::official("CONFIG_INVALID"),
                     format!("Configured ACL path '{path}' has no policy file"),
                 ));
             }
+        } else if self.discover_acl {
+            if let Some(acl) = crate::config::ACL::discover(&config)? {
+                governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+            } else {
+                return Err(ModuleError::new(
+                    ErrorCode::official("CONFIG_INVALID"),
+                    "Explicit ACL discovery enabled but no valid ACL policy found",
+                ));
+            }
         }
+
+        validate_and_sort_resources(&mut governed)?;
+        validate_extension_dependencies(&governed)?;
+
+        governed.local_zero_config = self
+            .explicit_local_zero_config
+            .unwrap_or_else(|| governed.authorizer.is_none());
         let authorizer = governed.authorizer.clone();
         let settings = compile_executor_settings(&config)?;
         let executor =
             Executor::in_memory_governed_with_settings(Arc::clone(&registry), governed, settings);
-        for middleware in middleware {
-            executor.use_middleware_shared(middleware)?;
-        }
 
         let metrics = if self.disable_metrics {
             None
@@ -340,17 +638,22 @@ impl AppBuilder {
             Some(Arc::new(MetricsCollector::new()))
         };
         if let Some(collector) = metrics.as_ref() {
-            executor
-                .use_middleware(Box::new(MetricsMiddleware::new(Arc::clone(collector), 500)))?;
+            executor.add_outcome_observer(Arc::new(MetricsObserver::new(Arc::clone(collector))));
         }
 
-        let usage = if self.disable_usage {
+        let declared_usage = configured_host
+            && config
+                .get_declared("sys_modules.usage.enabled")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true);
+        let disable_usage = self.disable_usage.unwrap_or(!declared_usage);
+        let usage = if disable_usage {
             None
         } else {
             Some(Arc::new(UsageCollector::new()))
         };
         if let Some(collector) = usage.as_ref() {
-            executor.use_middleware(Box::new(UsageMiddleware::new((**collector).clone())))?;
+            executor.add_outcome_observer(Arc::new(UsageObserver::new((**collector).clone())));
         }
 
         let reloader = self
@@ -359,7 +662,13 @@ impl AppBuilder {
 
         let executor = Arc::new(executor);
 
-        let sys_modules = if self.register_sys_modules {
+        let declared_sys_modules = configured_host
+            && config
+                .get_declared("sys_modules.enabled")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true);
+        let should_register_sys_modules = self.register_sys_modules.unwrap_or(declared_sys_modules);
+        let sys_modules = if should_register_sys_modules {
             let initial_config = EXECUTOR_SETTING_KEYS
                 .iter()
                 .filter_map(|&key| config.get(key).map(|value| (key.to_owned(), value.clone())))
@@ -410,4 +719,124 @@ impl AppBuilder {
 /// Propagates assembly failures from [`AppBuilder::build`].
 pub fn create_app(builder: AppBuilder) -> Result<APCoreApp, ModuleError> {
     builder.build()
+}
+
+fn validate_and_sort_resources(
+    governed: &mut apcore::governed::GovernedConfig,
+) -> Result<(), ModuleError> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut by_key: HashMap<String, usize> = HashMap::new();
+    for (idx, fac) in governed.resource_factories.iter().enumerate() {
+        let key = fac.inject_key_name().to_string();
+        if by_key.insert(key.clone(), idx).is_some() {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                format!("Duplicate InjectKey '{key}' in ResourceFactories"),
+            ));
+        }
+    }
+    if let Some(uow) = &governed.unit_of_work_factory {
+        let ukey = uow.inject_key_name();
+        if by_key.contains_key(ukey) {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                format!("Duplicate InjectKey '{ukey}' for UnitOfWorkFactory"),
+            ));
+        }
+        if uow.depends_on().iter().any(|d| d == ukey) {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                format!("Cyclic dependency on InjectKey '{ukey}' for UnitOfWorkFactory"),
+            ));
+        }
+    }
+    let mut visiting: HashSet<String> = HashSet::new();
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut order: Vec<usize> = Vec::with_capacity(governed.resource_factories.len());
+
+    fn dfs(
+        key: &str,
+        by_key: &HashMap<String, usize>,
+        facs: &[Arc<dyn apcore::resources::ResourceFactory>],
+        visiting: &mut HashSet<String>,
+        visited: &mut HashSet<String>,
+        order: &mut Vec<usize>,
+    ) -> Result<(), ModuleError> {
+        if visiting.contains(key) {
+            return Err(ModuleError::new(
+                ErrorCode::official("CONFIG_INVALID"),
+                format!("Cyclic ResourceFactory dependency detected involving '{key}'"),
+            ));
+        }
+        if visited.contains(key) {
+            return Ok(());
+        }
+        let Some(&idx) = by_key.get(key) else {
+            return Ok(());
+        };
+        visiting.insert(key.to_string());
+        for dep in facs[idx].depends_on() {
+            if by_key.contains_key(dep.as_str()) {
+                dfs(dep, by_key, facs, visiting, visited, order)?;
+            }
+        }
+        visiting.remove(key);
+        visited.insert(key.to_string());
+        order.push(idx);
+        Ok(())
+    }
+
+    let keys: Vec<String> = governed
+        .resource_factories
+        .iter()
+        .map(|f| f.inject_key_name().to_string())
+        .collect();
+    for key in &keys {
+        dfs(
+            key,
+            &by_key,
+            &governed.resource_factories,
+            &mut visiting,
+            &mut visited,
+            &mut order,
+        )?;
+    }
+    let original = std::mem::take(&mut governed.resource_factories);
+    let mut slots: Vec<Option<Arc<dyn apcore::resources::ResourceFactory>>> =
+        original.into_iter().map(Some).collect();
+    governed.resource_factories = order.into_iter().filter_map(|i| slots[i].take()).collect();
+    Ok(())
+}
+
+fn validate_extension_dependencies(
+    governed: &apcore::governed::GovernedConfig,
+) -> Result<(), ModuleError> {
+    use std::collections::HashSet;
+    let known: HashSet<&str> = governed
+        .resource_factories
+        .iter()
+        .map(|f| f.inject_key_name())
+        .collect();
+    for fac in &governed.resource_factories {
+        for dep in fac.depends_on() {
+            if !known.contains(dep.as_str()) {
+                return Err(ModuleError::new(
+                    ErrorCode::official("CONFIG_INVALID"),
+                    format!("Missing ResourceFactory dependency '{dep}'"),
+                ));
+            }
+        }
+    }
+    if let Some(uow) = &governed.unit_of_work_factory {
+        for dep in uow.depends_on() {
+            if !known.contains(dep.as_str()) {
+                return Err(ModuleError::new(
+                    ErrorCode::official("CONFIG_INVALID"),
+                    format!("Missing UnitOfWorkFactory dependency '{dep}'"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }

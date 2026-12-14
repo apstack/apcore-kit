@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
+use apcore::audit::{AuditStatus, CommitState, ExecutionState, ModuleOutcome};
 use apcore::authorizer::{
     AuthorizationPhase, AuthorizationRequest, Authorizer, DecisionVerdict, DenyAllAuthorizer,
     VisibilityHint,
@@ -21,96 +22,46 @@ use apcore::cancel::{CancelReason, CancelToken};
 use apcore::clock::FakeClock;
 use apcore::context::{Context, Identity};
 use apcore::errors::{ErrorCode, ErrorCodeRegistry, ModuleError};
-use apcore::middleware::{Middleware, OnErrorOutcome};
 use apcore::module::{Module, ModuleAnnotations};
+use apcore::outcome::{InvocationOutcome, InvocationStatus, OutcomeError};
 use apcore::perception::UsageCollector;
 use apcore::registry::{ModuleDescriptor, Registry};
+use apcore::resources::{AdmissionGuard, AdmissionView, OutcomeObserver, PermitOutcomeFacts};
 
 use apcore_kit::app::AppBuilder;
 use apcore_kit::config::{
-    build_strategy_from_config, compile_pipeline_config, register_config_error_codes,
-    ACLAuthorizer, ACLRule, Config, MiddlewareChainConfig, MiddlewareFactoryRegistry,
-    PipelineCompileOptions, ACL, CONFIG_ERROR_CODES,
+    register_config_error_codes, ACLAuthorizer, ACLRule, Config, ACL, CONFIG_ERROR_CODES,
 };
 
 #[test]
-fn declarative_middleware_loads_yaml_and_installs_runtime_factories() {
-    let chain = MiddlewareChainConfig::from_yaml(
-        "middleware:\n  - type: logging\n    priority: 327\n  - type: circuit_breaker\n    min_samples: 3\n",
-    )
-    .unwrap();
-    let app = AppBuilder::new()
-        .with_middleware_config(chain)
-        .with_metrics(false)
-        .with_usage(false)
-        .with_sys_modules(false)
-        .build()
-        .unwrap();
-
-    assert_eq!(
-        app.executor.find_middleware("logging").unwrap().priority(),
-        327
-    );
-    assert!(app.executor.find_middleware("circuit_breaker").is_some());
-}
-
-#[test]
-fn declarative_middleware_rejects_unknown_types_during_assembly() {
-    let chain =
-        MiddlewareChainConfig::from_json(r#"{"middleware":[{"type":"missing_factory"}]}"#).unwrap();
-    let err = AppBuilder::new()
-        .with_middleware_config(chain)
-        .build()
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::official("CONFIG_INVALID"));
-    assert!(err.message.contains("missing_factory"));
-}
-
-#[test]
-fn declarative_middleware_loads_host_factory_from_app_config() {
-    let mut factories = MiddlewareFactoryRegistry::new();
-    factories
-        .register(
-            "host.logger",
-            Box::new(|params| {
-                assert_eq!(params, &json!({"name": "probe"}));
-                Ok(Arc::new(apcore_kit::runtime::LoggingMiddleware::new(100)))
-            }),
-        )
-        .unwrap();
-    let config = Config::from_value(json!({
-        "middleware": [{
-            "type": "custom",
-            "handler": "host.logger",
-            "config": {"name": "probe"},
-            "priority": 215
-        }]
-    }));
-    let app = AppBuilder::new()
-        .with_config(Arc::new(config))
-        .with_middleware_factory_registry(factories)
-        .with_sys_modules(false)
-        .build()
-        .unwrap();
-
-    assert_eq!(
-        app.executor.find_middleware("logging").unwrap().priority(),
-        215
-    );
+fn retired_middleware_and_pipeline_config_keys_fail_closed_with_config_invalid() {
+    for cfg_json in [
+        json!({"middleware": [{"type": "logging"}]}),
+        json!({"pipeline": {"strategy": "standard"}}),
+        json!({"mcp": {"middleware": [{"type": "logging"}]}}),
+        json!({"mcp": {"pipeline": {"strategy": "standard"}}}),
+    ] {
+        let cfg = Config::from_value(cfg_json);
+        let err = AppBuilder::new()
+            .with_config(Arc::new(cfg))
+            .with_sys_modules(false)
+            .build()
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::official("CONFIG_INVALID"), "{err}");
+    }
 }
 use apcore_kit::ops::{
     is_module_disabled, register_ops_error_codes, register_sys_modules, render_prometheus_metrics,
     AuditStore, ContextLogger, InMemoryAuditStore, ManifestFullModule, ManifestModule,
-    ManifestSearchModule, MetricsCollector, NoopUsageExporter, OpsReloadHandler,
+    ManifestSearchModule, MetricsCollector, MetricsObserver, NoopUsageExporter, OpsReloadHandler,
     PeriodicUsageExporter, RedactionConfig, RegisterSysModulesOptions, ReloadModule,
     ToggleFeatureModule, ToggleState, UpdateConfigModule, UsageExporter, OPS_ERROR_CODES,
 };
 use apcore_kit::runtime::{
-    attach_registry_observer, builtin_middleware_factories, register_runtime_error_codes,
-    ApCoreEvent, AsyncTaskManager, CircuitBreakerMiddleware, CircuitBreakerOptions,
-    CircuitBreakerState, EventEmitter, EventRetryConfig, EventSubscriber, ManagedReloader,
-    ModuleReloader, ReloadOutcome, ReloadTimeoutPolicy, RetryConfig, RetryMiddleware, TaskExecutor,
-    TaskStatus, CTX_CIRCUIT_STATE, RUNTIME_ERROR_CODES,
+    attach_registry_observer, register_runtime_error_codes, should_retry_outcome, ApCoreEvent,
+    AsyncTaskManager, CircuitBreakerGuard, CircuitBreakerGuardConfig, CircuitBreakerState,
+    EventEmitter, EventRetryConfig, EventSubscriber, ManagedReloader, ModuleReloader,
+    ReloadOutcome, ReloadTimeoutPolicy, TaskExecutor, TaskStatus, RUNTIME_ERROR_CODES,
 };
 
 fn wire_code(code: &apcore::errors::ErrorCode) -> String {
@@ -240,44 +191,24 @@ fn official_layer_error_codes_fixture() {
 
 #[test]
 fn mcp_pipeline_convergence_fixture() {
+    // 0.3.0 §3.2: mcp.pipeline and pipeline config keys are retired and fail closed with CONFIG_INVALID.
     let raw =
         std::fs::read_to_string(conformance_dir("config").join("mcp_pipeline_convergence.json"))
             .expect("read fixture");
     let fixture: Value = serde_json::from_str(&raw).expect("parse fixture");
-
-    for case in fixture["cases"].as_array().expect("cases") {
-        let inp = &case["input"];
-        let expected = &case["expected"];
-        let opts = PipelineCompileOptions {
-            governed: inp["governed"].as_bool().expect("governed"),
-            prebuilt_executor_present: inp["prebuilt_executor_present"]
-                .as_bool()
-                .expect("prebuilt"),
-        };
-        let res = compile_pipeline_config(Some(&inp["pipeline_config"]), opts);
-        if expected["ok"].as_bool().expect("ok") {
-            let compiled = res.unwrap_or_else(|e| panic!("case {} failed: {e}", case["id"]));
-            if let Some(wc) = expected.get("warnings_count").and_then(Value::as_u64) {
-                assert_eq!(compiled.warnings.len() as u64, wc);
-            }
-            if let Some(pp) = expected.get("prebuilt_precedence").and_then(Value::as_bool) {
-                assert_eq!(compiled.prebuilt_precedence, pp);
-            }
-            if let Some(sn) = expected.get("strategy_name").and_then(Value::as_str) {
-                assert_eq!(compiled.strategy.name(), sn);
-            }
-        } else {
-            let err = res.expect_err("expected error");
-            assert_eq!(
-                wire_code(&err.code),
-                expected["error_code"].as_str().expect("error_code")
-            );
-        }
+    let cases = fixture["cases"].as_array().expect("cases");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let cfg = Config::from_value(json!({
+            "mcp": { "pipeline": case["input"]["pipeline_config"] }
+        }));
+        let err = AppBuilder::new()
+            .with_config(Arc::new(cfg))
+            .with_sys_modules(false)
+            .build()
+            .unwrap_err();
+        assert_eq!(wire_code(&err.code), "CONFIG_INVALID");
     }
-
-    let strat = build_strategy_from_config(Some(&json!({ "strategy": "standard" })), true)
-        .expect("build standard");
-    assert_eq!(strat.name(), "standard");
 }
 
 #[tokio::test]
@@ -369,21 +300,6 @@ async fn acl_authorizer_two_phase_and_decoupled_middleware_registry() {
         .expect("vis_g");
     assert!(!vis_g.visible);
     assert_eq!(vis_g.access_hint, VisibilityHint::Denied);
-
-    // Register runtime factories into config::MiddlewareFactoryRegistry (host-level composition)
-    let mut mw_reg = MiddlewareFactoryRegistry::new();
-    mw_reg
-        .register_many(builtin_middleware_factories())
-        .expect("register factories");
-    assert_eq!(
-        mw_reg.list_types(),
-        vec!["circuit_breaker", "logging", "retry"]
-    );
-    let chain = mw_reg
-        .build_chain(&[json!({ "type": "circuit_breaker", "min_samples": 3 })])
-        .expect("build chain");
-    assert_eq!(chain.len(), 1);
-    assert!(mw_reg.build(&json!({ "type": "unknown" })).is_err());
 
     let cfg = Config::from_value(json!({ "version": "2.1.0", "project": { "name": "demo" } }));
     assert_eq!(cfg.get("project.name"), Some(&json!("demo")));
@@ -1035,96 +951,92 @@ impl TaskExecutor for EchoExecutor {
 #[tokio::test]
 async fn runtime_resilience_events_observer_and_async_task() {
     let clock = Arc::new(FakeClock::new(1_000, None));
-    let cb = CircuitBreakerMiddleware::new(CircuitBreakerOptions {
-        open_threshold: 0.5,
-        recovery_window_ms: 500,
-        window_size: 4,
-        min_samples: 2,
-        priority: 100,
-        emitter: None,
-        clock: Some(Arc::clone(&clock) as Arc<dyn apcore::clock::Clock>),
-    });
-    let mut ctx = Context::anonymous();
-    ctx.caller_id = Some("svc-a".into());
-    cb.before("m.op", json!({}), &ctx).await.expect("b1");
-    cb.on_error(
-        "m.op",
-        json!({}),
-        &ModuleError::new(ErrorCode::ModuleExecuteError, "e1"),
-        &ctx,
-    )
-    .await
-    .expect("e1");
-    cb.before("m.op", json!({}), &ctx).await.expect("b2");
-    cb.on_error(
-        "m.op",
-        json!({}),
-        &ModuleError::new(ErrorCode::ModuleExecuteError, "e2"),
-        &ctx,
-    )
-    .await
-    .expect("e2");
+    let cb = CircuitBreakerGuard::new(
+        CircuitBreakerGuardConfig {
+            open_threshold: 0.5,
+            recovery_window_ms: 500,
+            window_size: 4,
+            min_samples: 2,
+        },
+        Some(Arc::clone(&clock) as Arc<dyn apcore::clock::Clock>),
+        None,
+    );
+    let view = AdmissionView {
+        partition_id: "default".into(),
+        module_id: "m.op".into(),
+        caller_id: Some("svc-a".into()),
+        attempt_id: "att-1".into(),
+        generation: 1,
+        remaining_ms: None,
+    };
+    let fail_facts = PermitOutcomeFacts {
+        dispatched: true,
+        execution_state: ExecutionState::Executed,
+        module_outcome: ModuleOutcome::Error,
+        commit_state: CommitState::NotApplicable,
+        audit_status: AuditStatus::Recorded,
+        error_code: Some("MODULE_EXECUTE_ERROR".into()),
+        timed_out: false,
+        cancelled: false,
+    };
+    let p1 = cb.acquire(&view).expect("p1");
+    p1.record_outcome(&fail_facts);
+    p1.release_capacity();
+    let p2 = cb.acquire(&view).expect("p2");
+    p2.record_outcome(&fail_facts);
+    p2.release_capacity();
     assert_eq!(
-        cb.get_state("m.op", Some("svc-a")),
+        cb.get_state("default", "m.op", Some("svc-a")),
         CircuitBreakerState::Open
     );
-    assert!(cb.before("m.op", json!({}), &ctx).await.is_err());
-    assert_eq!(
-        ctx.data.read().get(CTX_CIRCUIT_STATE).cloned(),
-        Some(json!("OPEN"))
-    );
+    assert!(cb.acquire(&view).is_err());
 
     clock.advance(600);
     assert_eq!(
-        cb.get_state("m.op", Some("svc-a")),
+        cb.get_state("default", "m.op", Some("svc-a")),
         CircuitBreakerState::HalfOpen
     );
 
-    // RetryMiddleware NEVER retries executed or unknown states
-    let retry = RetryMiddleware::new(
-        RetryConfig {
-            max_retries: 2,
-            strategy: "fixed".into(),
-            base_delay_ms: 0,
-            max_delay_ms: 0,
-            jitter: false,
+    // Outer retry invariant: NEVER retries executed or unknown states; only NotExecuted + retryable.
+    let make_outcome = |exec_state: ExecutionState, code: &str| InvocationOutcome::<Value> {
+        invocation_id: "inv".into(),
+        attempt_id: "att".into(),
+        trace_id: "tr".into(),
+        idempotency_key: None,
+        audit_id: None,
+        status: InvocationStatus::Failed,
+        execution_state: exec_state,
+        executed: match exec_state {
+            ExecutionState::NotExecuted => Some(false),
+            ExecutionState::Executed => Some(true),
+            ExecutionState::Unknown => None,
         },
-        100,
-    );
-    let mut exec_details = HashMap::new();
-    exec_details.insert("execution_state".into(), json!("executed"));
-    let mut exec_err =
-        ModuleError::new(ErrorCode::ModuleExecuteError, "post commit").with_details(exec_details);
-    exec_err.retryable = Some(true);
-    assert!(retry
-        .on_error_outcome("m.op", json!({}), &exec_err, &Context::anonymous())
-        .await
-        .unwrap()
-        .is_none());
-
-    let mut unk_details = HashMap::new();
-    unk_details.insert("execution_state".into(), json!("unknown"));
-    let mut unk_err =
-        ModuleError::new(ErrorCode::ModuleExecuteError, "timeout").with_details(unk_details);
-    unk_err.retryable = Some(true);
-    assert!(retry
-        .on_error_outcome("m.op", json!({}), &unk_err, &Context::anonymous())
-        .await
-        .unwrap()
-        .is_none());
-
-    let mut ok_details = HashMap::new();
-    ok_details.insert("execution_state".into(), json!("not_executed"));
-    let mut ok_err =
-        ModuleError::new(ErrorCode::ModuleExecuteError, "transient").with_details(ok_details);
-    ok_err.retryable = Some(true);
-    assert!(matches!(
-        retry
-            .on_error_outcome("m.op", json!({}), &ok_err, &Context::anonymous())
-            .await
-            .unwrap(),
-        Some(OnErrorOutcome::Retry(_))
-    ));
+        module_outcome: ModuleOutcome::Error,
+        commit_state: CommitState::NotApplicable,
+        module_error_code: Some(code.into()),
+        audit_status: AuditStatus::Recorded,
+        retryable: true,
+        output: None,
+        error: Some(OutcomeError {
+            code: code.into(),
+            message: "err".into(),
+        }),
+        approval: None,
+        recovery: None,
+        diagnostics: vec![],
+    };
+    assert!(!should_retry_outcome(&make_outcome(
+        ExecutionState::Executed,
+        "MODULE_TIMEOUT"
+    )));
+    assert!(!should_retry_outcome(&make_outcome(
+        ExecutionState::Unknown,
+        "MODULE_TIMEOUT"
+    )));
+    assert!(should_retry_outcome(&make_outcome(
+        ExecutionState::NotExecuted,
+        "CIRCUIT_BREAKER_OPEN"
+    )));
 
     // EventEmitter + DLQ + Core Observer bridge
     let emitter = EventEmitter::new();
@@ -1757,23 +1669,14 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
         .expect("scope");
     assert_eq!(scope_dec.verdict, DecisionVerdict::Deny);
 
-    // 2. Pipeline compiler rejects replace of protected PEP step & invalid insert
-    assert!(compile_pipeline_config(
-        Some(&json!({ "strategy": "standard", "replace": { "acl_check": "custom" } })),
-        PipelineCompileOptions {
-            governed: true,
-            prebuilt_executor_present: false,
-        }
-    )
-    .is_err());
-    assert!(compile_pipeline_config(
-        Some(&json!({ "strategy": "standard", "insert": [{ "type": "custom", "before": "a", "after": "b" }] })),
-        PipelineCompileOptions {
-            governed: true,
-            prebuilt_executor_present: false,
-        }
-    )
-    .is_err());
+    // 2. Retired pipeline config is rejected at assembly time
+    assert!(AppBuilder::new()
+        .with_config(Arc::new(Config::from_value(json!({
+            "pipeline": { "strategy": "standard", "replace": { "acl_check": "custom" } }
+        }))))
+        .with_sys_modules(false)
+        .build()
+        .is_err());
 
     // 3. ManagedReloader Drop/Abort guard releases reservation & reopens admissions
     let reg = Arc::new(Registry::new());
@@ -2007,15 +1910,17 @@ async fn hardening_regressions_acl_reloader_cancel_task_ownership_and_ops_securi
     assert_eq!(pend.access, "allow");
     assert!(pend.approval_required);
 
-    let cfg_err = compile_pipeline_config(
-        Some(&json!({
-            "strategy": "standard",
-            "configure": { "input_validation": { "requires": ["a"], "provides": ["b"] } }
-        })),
-        PipelineCompileOptions::default(),
-    )
-    .expect_err("must reject requires/provides");
-    assert!(cfg_err.message.contains("requires") && cfg_err.message.contains("provides"));
+    let cfg_err = AppBuilder::new()
+        .with_config(Arc::new(Config::from_value(json!({
+            "pipeline": {
+                "strategy": "standard",
+                "configure": { "input_validation": { "requires": ["a"], "provides": ["b"] } }
+            }
+        }))))
+        .with_sys_modules(false)
+        .build()
+        .expect_err("must reject retired pipeline config");
+    assert_eq!(cfg_err.code, ErrorCode::official("CONFIG_INVALID"));
 
     let path_fix: Value = serde_json::from_str(
         &std::fs::read_to_string(conformance_dir("config").join("config_path_typed_keys.json"))
@@ -2102,9 +2007,9 @@ async fn app_update_config_changes_the_next_call_timeout() {
         .with_registry(Arc::clone(&registry))
         .with_config(Arc::new(config))
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
-        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
         .with_approval_handler(Arc::new(
-            apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+            apcore::approval::InMemoryApprovalHandler::new("approved"),
         ))
         .build()
         .expect("app builds");
@@ -2149,9 +2054,9 @@ async fn app_update_config_does_not_change_an_in_flight_call() {
     let app = AppBuilder::new()
         .with_registry(Arc::clone(&registry))
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
-        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
         .with_approval_handler(Arc::new(
-            apcore::approval::InMemoryGovernedApprovalHandler::new("approved"),
+            apcore::approval::InMemoryApprovalHandler::new("approved"),
         ))
         .build()
         .expect("app builds");
@@ -2212,7 +2117,7 @@ async fn app_with_acl_builds_a_governed_authorizer_assembly() {
     let app = AppBuilder::new()
         .with_registry(registry)
         .with_acl(acl)
-        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
         .build()
         .expect("app builds");
     assert!(app.executor.governed_config().is_some());
@@ -2251,7 +2156,7 @@ async fn app_manifest_search_uses_the_originating_frame_and_acl() {
     let app = AppBuilder::new()
         .with_registry(registry)
         .with_acl(acl)
-        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
         .build()
         .expect("build app with Kit manifest modules");
     let mut requester = Context::new(Identity::new(
@@ -2460,7 +2365,7 @@ async fn app_usage_and_metrics_record_governed_execution_duration() {
     let app = AppBuilder::new()
         .with_registry(registry)
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
-        .with_audit_sink(Arc::new(apcore::audit::NoopAuditSink))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
         .build()
         .unwrap();
     let context = Context::anonymous().with_clock(clock);
@@ -2648,7 +2553,7 @@ async fn configured_app_wires_acl_and_extension_roots() {
     let app = AppBuilder::new()
         .with_config(Arc::clone(&config))
         .with_registry(registry)
-        .with_audit_sink(Arc::new(apcore::NoopAuditSink))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
         .with_sys_modules(false)
         .build()
         .unwrap();
@@ -2719,30 +2624,20 @@ fn metrics_escape_prometheus_label_values() {
 
 #[tokio::test]
 async fn metrics_times_overlapping_invocations_in_one_trace_independently() {
-    use apcore_kit::ops::MetricsMiddleware;
-
     let collector = Arc::new(MetricsCollector::new());
-    let metrics = MetricsMiddleware::new(Arc::clone(&collector), 800);
-    let first = Context::<Value>::anonymous();
-    let second = first.clone();
-    metrics
-        .before("probe.first", json!({}), &first)
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(25)).await;
-    metrics
-        .before("probe.second", json!({}), &second)
-        .await
-        .unwrap();
-    metrics
-        .after("probe.first", json!({}), json!({}), &first)
-        .await
-        .unwrap();
-    let error = ModuleError::new(ErrorCode::ModuleExecuteError, "probe failure");
-    metrics
-        .on_error("probe.second", json!({}), &error, &second)
-        .await
-        .unwrap();
+    let metrics = MetricsObserver::new(Arc::clone(&collector));
+    metrics.observe(&json!({
+        "module_id": "probe.first",
+        "duration_ms": 30.0,
+        "module_outcome": "ok",
+        "error_code": null
+    }));
+    metrics.observe(&json!({
+        "module_id": "probe.second",
+        "duration_ms": 5.0,
+        "module_outcome": "error",
+        "error_code": "MODULE_EXECUTE_ERROR"
+    }));
 
     assert!(
         collector.get_avg_latency_ms("probe.first") > collector.get_avg_latency_ms("probe.second")

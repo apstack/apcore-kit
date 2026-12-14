@@ -17,8 +17,7 @@ use apcore::executor::ExecutorSettings;
 use apcore::executor::{Executor, REDACTED_VALUE};
 use apcore::module::Module;
 use apcore::registry::registry::{ModuleDescriptor, Registry, DEFAULT_MODULE_VERSION};
-use apcore_kit::ops::{ContextLogger, ObsLoggingMiddleware};
-use apcore_kit::runtime::LoggingMiddleware;
+use apcore_kit::ops::{ContextLogger, LoggingObserver};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -167,7 +166,7 @@ fn assert_redacted(log: &str) {
     );
 }
 
-/// `ObsLoggingMiddleware` with NO `RedactionConfig`: the schema's
+/// `LoggingObserver` with NO `RedactionConfig`: the schema's
 /// `x-sensitive` rule still applies, because it logs the captured values.
 #[tokio::test]
 async fn obs_logging_middleware_logs_redacted_values_without_config() {
@@ -175,9 +174,7 @@ async fn obs_logging_middleware_logs_redacted_values_without_config() {
     let mut logger = ContextLogger::named("test");
     logger.set_writer(Box::new(buf.clone()));
     let executor = executor();
-    executor
-        .use_middleware(Box::new(ObsLoggingMiddleware::new(logger)))
-        .expect("add middleware");
+    executor.add_outcome_observer(Arc::new(LoggingObserver::new(logger)));
 
     let out = executor
         .call(MODULE_ID, inputs(), None, None)
@@ -192,39 +189,28 @@ async fn obs_logging_middleware_logs_redacted_values_without_config() {
 #[tokio::test]
 async fn logging_middleware_logs_redacted_values() {
     let buf = Buf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(buf.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let mut logger = ContextLogger::named("runtime");
+    logger.set_writer(Box::new(buf.clone()));
 
     let executor = executor();
-    executor
-        .use_middleware(Box::new(LoggingMiddleware::with_defaults()))
-        .expect("add middleware");
+    executor.add_outcome_observer(Arc::new(LoggingObserver::new(logger)));
     executor
         .call(MODULE_ID, inputs(), None, None)
         .await
         .expect("call succeeds");
 
     let log = buf.text();
-    assert!(log.contains("END demo.login"), "middleware logged: {log}");
+    assert!(log.contains("Completed demo.login"), "observer logged: {log}");
     assert_redacted(&log);
 }
 
 #[tokio::test]
 async fn test_logging_schema_independent_redaction() {
     let buf = Buf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(buf.clone())
-        .with_ansi(false)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let mut logger = ContextLogger::named("schema-independent");
+    logger.set_writer(Box::new(buf.clone()));
     let executor = executor_with_schema(false);
-    executor
-        .use_middleware(Box::new(LoggingMiddleware::with_defaults()))
-        .unwrap();
+    executor.add_outcome_observer(Arc::new(LoggingObserver::new(logger)));
 
     executor
         .call(
@@ -249,9 +235,7 @@ async fn governed_observer_records_the_settled_redacted_payloads() {
     let mut logger = ContextLogger::named("governed");
     logger.set_writer(Box::new(buf.clone()));
     let executor = executor().with_governed(config);
-    executor
-        .use_middleware(Box::new(ObsLoggingMiddleware::new(logger)))
-        .unwrap();
+    executor.add_outcome_observer(Arc::new(LoggingObserver::new(logger)));
 
     let value = executor
         .call(MODULE_ID, inputs(), None, None)

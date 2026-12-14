@@ -222,7 +222,7 @@ pub(crate) async fn with_invocation_approval<F: std::future::Future>(
 pub struct GovernedCliApprovalHandler;
 
 #[async_trait::async_trait]
-impl apcore::GovernedApprovalHandler for GovernedCliApprovalHandler {
+impl apcore::ApprovalHandler for GovernedCliApprovalHandler {
     async fn request_approval(
         &self,
         request: &apcore::ApprovalRequest,
@@ -664,18 +664,32 @@ impl apcore::ApprovalHandler for CliApprovalHandler {
         Ok(cli_to_apcore_result(cli_result))
     }
 
-    async fn check_approval(
+    async fn verify_approval(
         &self,
-        _approval_id: &str,
-    ) -> Result<apcore::ApprovalResult, apcore::ModuleError> {
-        // Phase B resume is not implemented for the CLI handler; mirror
-        // CallbackApprovalHandler's default of "rejected".
-        // `apcore::ApprovalResult` is `#[non_exhaustive]` so we can only
-        // construct it via `Default::default()` + field mutation.
-        let mut result = apcore::ApprovalResult::default();
-        result.status = "rejected".to_string();
-        result.reason = Some("CLI handler does not support Phase B resume".to_string());
-        Ok(result)
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalVerification, apcore::ModuleError> {
+        Ok(apcore::ApprovalVerification {
+            valid: false,
+            status: "rejected".to_string(),
+            reason: Some("CLI handler does not support Phase B resume".to_string()),
+            approval_correlation_id: None,
+        })
+    }
+
+    async fn consume_approval(
+        &self,
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalConsumeResult, apcore::ModuleError> {
+        Ok(apcore::ApprovalConsumeResult {
+            consumed: false,
+            status: "rejected".to_string(),
+            reason: Some("CLI handler does not support Phase B resume".to_string()),
+            approval_correlation_id: None,
+        })
     }
 }
 
@@ -1270,15 +1284,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apcore_handler_trait_check_approval_returns_rejected() {
-        // Phase B resume is unsupported by the CLI handler — protocol
-        // method `check_approval(approval_id)` returns rejected.
+    async fn apcore_handler_trait_verify_and_consume_return_rejected() {
+        // Phase B resume is unsupported by the CLI handler — unified protocol
+        // methods `verify_approval` and `consume_approval` reject.
         let handler = CliApprovalHandler::new(false, 60);
-        let result =
-            <CliApprovalHandler as apcore::ApprovalHandler>::check_approval(&handler, "any-id")
-                .await
-                .expect("apcore handler must return Ok");
-        assert_eq!(result.status, "rejected");
+        let binding = apcore::ApprovalBinding {
+            registry_namespace: "ns".to_string(),
+            resolved_module_id: "test.module".to_string(),
+            module_version: "1.0.0".to_string(),
+            version_slot: "default".to_string(),
+            registration_generation: 1,
+            caller_id: None,
+            identity_projection: None,
+            canonical_args_digest: "d".to_string(),
+            digest_encoding_version: apcore::ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION
+                .to_string(),
+            scope: None,
+        };
+        let verified = <CliApprovalHandler as apcore::ApprovalHandler>::verify_approval(
+            &handler, "any-id", &binding, 0,
+        )
+        .await
+        .expect("apcore handler must return Ok");
+        assert!(!verified.valid);
+        assert_eq!(verified.status, "rejected");
+        let consumed = <CliApprovalHandler as apcore::ApprovalHandler>::consume_approval(
+            &handler, "any-id", &binding, 0,
+        )
+        .await
+        .expect("apcore handler must return Ok");
+        assert!(!consumed.consumed);
+        assert_eq!(consumed.status, "rejected");
     }
 
     #[test]

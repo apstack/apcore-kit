@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, NoopAuditSink, Registry};
+use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry};
 use apcore_kit::toolkit::{BindingLoader, TypedBindingHandler};
 use serde_json::json;
 
@@ -75,7 +75,7 @@ async fn binding_declarations_reach_descriptor_and_governed_gate() {
 
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(AllowAllAuthorizer));
-    governed.audit_sink = Some(Arc::new(NoopAuditSink));
+    governed.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     let executor = Executor::in_memory_governed(Arc::clone(&registry), governed.clone());
     let error = executor
         .call("executor.orders.delete", json!({"id":7}), None, None)
@@ -83,7 +83,7 @@ async fn binding_declarations_reach_descriptor_and_governed_gate() {
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::ApprovalDenied);
 
-    governed.approval_handler = Some(Arc::new(apcore::InMemoryGovernedApprovalHandler::new(
+    governed.approval_handler = Some(Arc::new(apcore::InMemoryApprovalHandler::new(
         "approved",
     )));
     let executor = Executor::in_memory_governed(registry, governed);

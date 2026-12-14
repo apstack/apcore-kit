@@ -1,6 +1,6 @@
 # Rust SDK changelog
 
-## [0.3.0-rc.0] - 2026-12-12
+## [0.3.0] - 2026-12-12
 
 - Import host layers from `apcore_kit::config`, `apcore_kit::runtime`, and `apcore_kit::ops`; Core keeps the pure-memory contract and governed executor.
 - Add `GovernedStorageBackedApprovalHandler` for Core's governed verify/consume contract over a scoped `ApprovalStore`.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use apcore::approval::{
     ApprovalBinding, ApprovalConsumeResult, ApprovalHandler, ApprovalRequest, ApprovalResult,
-    ApprovalVerification, GovernedApprovalHandler,
+    ApprovalVerification,
 };
 use apcore::errors::ModuleError;
 use apcore::{Context, ElicitationResult, ErrorCode};
@@ -221,20 +221,6 @@ impl ApprovalHandler for ElicitationApprovalHandler {
         ElicitationApprovalHandler::request_approval(self, request).await
     }
 
-    async fn check_approval(&self, _approval_id: &str) -> Result<ApprovalResult, ModuleError> {
-        Ok(rejected("Phase B not supported via MCP elicitation"))
-    }
-}
-
-#[async_trait]
-impl GovernedApprovalHandler for ElicitationApprovalHandler {
-    async fn request_approval(
-        &self,
-        request: &ApprovalRequest,
-    ) -> Result<ApprovalResult, ModuleError> {
-        ElicitationApprovalHandler::request_approval(self, request).await
-    }
-
     async fn verify_approval(
         &self,
         _credential: &str,
@@ -401,7 +387,7 @@ impl fmt::Debug for GovernedStorageBackedApprovalHandler {
 }
 
 #[async_trait]
-impl GovernedApprovalHandler for GovernedStorageBackedApprovalHandler {
+impl ApprovalHandler for GovernedStorageBackedApprovalHandler {
     async fn request_approval(
         &self,
         request: &ApprovalRequest,

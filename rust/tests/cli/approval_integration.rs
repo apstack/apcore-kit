@@ -130,7 +130,7 @@ fn embedded_approval_rejects_without_reading_tty() {
             .unwrap();
         let mut governance = apcore::GovernedConfig::default();
         governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
-        governance.audit_sink = Some(std::sync::Arc::new(apcore::NoopAuditSink));
+        governance.audit_sink = Some(std::sync::Arc::new(apcore::InMemoryAuditSink::default()));
         let executor = apcore::Executor::in_memory_governed(core_registry, governance);
         let matches =
             exec_command().get_matches_from(["exec", "test.guarded", "--approval-timeout", "1"]);

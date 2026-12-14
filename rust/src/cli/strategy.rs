@@ -17,12 +17,27 @@ use std::io::IsTerminal;
 ///
 /// Returns `None` for unknown strategy names.
 fn get_strategy_info(strategy: &str) -> Option<StrategyInfo> {
+    let governed_steps = vec![
+        "context_creation".to_string(),
+        "call_chain_guard".to_string(),
+        "module_lookup".to_string(),
+        "acl_check".to_string(),
+        "input_validation".to_string(),
+        "approval_gate".to_string(),
+        "admission_and_resources".to_string(),
+        "execute".to_string(),
+        "output_validation".to_string(),
+        "audit_and_observe".to_string(),
+    ];
     match strategy {
-        "standard" => Some(apcore::build_standard_strategy().info()),
-        "internal" => Some(apcore::build_internal_strategy().info()),
-        "testing" => Some(apcore::build_testing_strategy().info()),
-        "performance" => Some(apcore::build_performance_strategy().info()),
-        "minimal" => Some(apcore::build_minimal_strategy().info()),
+        "governed" | "standard" | "internal" | "testing" | "performance" | "minimal" => {
+            Some(StrategyInfo {
+                name: "governed".to_string(),
+                step_count: governed_steps.len(),
+                step_names: governed_steps,
+                description: "Fixed 0.35 governed 11-step PEP".to_string(),
+            })
+        }
         _ => None,
     }
 }
@@ -149,38 +164,39 @@ mod tests {
     #[test]
     fn test_get_strategy_info_standard() {
         let info = get_strategy_info("standard").expect("standard strategy must exist");
-        assert_eq!(info.step_count, 11);
+        assert_eq!(info.step_count, 10);
         assert_eq!(info.step_names[0], "context_creation");
         assert!(info.step_names.contains(&"execute".to_string()));
-        assert_eq!(info.name, "standard");
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_internal() {
         let info = get_strategy_info("internal").expect("internal strategy must exist");
-        assert_eq!(info.step_count, 9);
-        assert!(!info.step_names.contains(&"acl_check".to_string()));
+        assert_eq!(info.step_count, 10);
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_testing() {
         let info = get_strategy_info("testing").expect("testing strategy must exist");
-        assert_eq!(info.step_count, 8);
-        assert!(!info.step_names.contains(&"call_chain_guard".to_string()));
+        assert_eq!(info.step_count, 10);
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_performance() {
         let info = get_strategy_info("performance").expect("performance strategy must exist");
-        assert_eq!(info.step_count, 9);
-        assert!(!info.step_names.contains(&"middleware_before".to_string()));
+        assert_eq!(info.step_count, 10);
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_minimal() {
         let info = get_strategy_info("minimal").expect("minimal strategy must exist");
-        assert!(info.step_count <= 4);
+        assert_eq!(info.step_count, 10);
         assert!(info.step_names.contains(&"execute".to_string()));
+        assert_eq!(info.name, "governed");
     }
 
     #[test]

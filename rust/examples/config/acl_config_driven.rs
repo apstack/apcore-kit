@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::{Context, Executor, GovernedConfig, Module, NoopAuditSink, Registry};
+use apcore::{Context, Executor, GovernedConfig, InMemoryAuditSink, Module, Registry};
 use apcore_kit::config::{ACLAuthorizer, Config, ACL};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -149,7 +149,7 @@ async fn main() -> ExitCode {
     };
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
-    governed.audit_sink = Some(Arc::new(NoopAuditSink));
+    governed.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     let registry = Registry::new();
     register_tools(&registry);
     let client = Executor::in_memory_governed(registry, governed);

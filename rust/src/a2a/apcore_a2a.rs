@@ -41,6 +41,7 @@ pub enum BackendSource {
     ExtensionsDir(PathBuf),
     Registry(Arc<Registry>),
     Executor(Arc<Executor>),
+    BoundEntry(Arc<apcore::entry::BoundEntry>),
     /// An OpenAPI 3.0/3.1 document: every operation becomes an A2A Skill,
     /// proxied over HTTP to the API that published the document, with no apcore
     /// project on the other end (feature F-12).
@@ -312,9 +313,9 @@ async fn resolve_backend(
 ) -> Result<(Arc<Executor>, Option<Arc<Registry>>), APCoreA2AError> {
     let governance = config.governance.take();
     if let Some(host) = &governance {
-        if matches!(&source, BackendSource::Executor(_)) {
+        if matches!(&source, BackendSource::Executor(_) | BackendSource::BoundEntry(_)) {
             return Err(APCoreA2AError::Config(
-                "governance must be configured on the supplied Executor".to_owned(),
+                "governance must be configured on the supplied Executor or BoundEntry".to_owned(),
             ));
         }
         if host.authorizer.is_none() || host.audit_sink.is_none() {
@@ -325,6 +326,20 @@ async fn resolve_backend(
     }
     let registry = match source {
         BackendSource::Executor(executor) => return Ok((executor, None)),
+        BackendSource::BoundEntry(entry) => {
+            if entry.is_closed() {
+                return Err(APCoreA2AError::Config(format!(
+                    "BoundEntry '{}' is closed",
+                    entry.scope().entry_id
+                )));
+            }
+            if !entry.scope().remote {
+                return Err(APCoreA2AError::Config(
+                    "A2A serving does not permit a local BoundEntry".to_owned(),
+                ));
+            }
+            return Ok((Arc::clone(entry.executor()), None));
+        }
         #[cfg(feature = "a2a-host")]
         BackendSource::ExtensionsDir(path) => match config.extension_discoverer.take() {
             Some(discoverer) => discover_extensions_with(&path, discoverer).await?,
@@ -341,12 +356,11 @@ async fn resolve_backend(
             .await?
         }
     };
-    let governance = governance.unwrap_or_else(|| {
-        let mut local = apcore::GovernedConfig::default();
-        local.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
-        local.audit_sink = Some(Arc::new(apcore::NoopAuditSink));
-        local
-    });
+    let Some(governance) = governance else {
+        return Err(APCoreA2AError::Config(
+            "A2A serving requires explicit remote governance (non-permissive Authorizer and real AuditSink) or a remote BoundEntry".to_owned(),
+        ));
+    };
     let executor = Executor::in_memory_governed(registry.clone(), governance);
     Ok((Arc::new(executor), Some(registry)))
 }
@@ -382,6 +396,13 @@ pub async fn build_app_with_auth(
         ));
     }
     let (executor, registry) = resolve_backend(source, &mut config).await?;
+    if !executor.remote_governance_ready() {
+        return Err(APCoreA2AError::Config(
+            "A2A serving requires a remote-governance-ready Executor or BoundEntry \
+             (non-permissive Authorizer and real AuditSink with audit enabled)"
+                .to_owned(),
+        ));
+    }
     #[cfg(not(feature = "ops"))]
     let _ = registry;
     if executor.registry().list(None, None, None).is_empty() {

@@ -840,10 +840,11 @@ async fn main() {
     governance.approval_handler = Some(std::sync::Arc::new(
         apcore_kit::cli::approval::GovernedCliApprovalHandler,
     ));
-    governance.audit_sink = Some(match &audit_logger {
-        Some(logger) => std::sync::Arc::new(logger.clone()),
-        None => std::sync::Arc::new(apcore::NoopAuditSink),
-    });
+    if let Some(logger) = &audit_logger {
+        governance.audit_sink = Some(std::sync::Arc::new(logger.clone()));
+    } else {
+        governance.audit_disabled = true;
+    }
     let apcore_executor =
         apcore::Executor::in_memory_governed(std::sync::Arc::clone(&registry), governance);
 

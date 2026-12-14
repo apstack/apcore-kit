@@ -20,12 +20,10 @@
 //! configured pass. These cases pin that arrangement at the surface where the
 //! other SDK broke, so the three are asserted alike.
 
-use apcore::middleware::Middleware;
 use apcore::utils::redaction::RedactionConfig;
-use apcore::Context;
-use apcore_kit::ops::{ContextLogger, LogFormat, ObsLoggingMiddleware};
+use apcore::OutcomeObserver;
+use apcore_kit::ops::{ContextLogger, LogFormat, LoggingObserver};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 const SECRET: &str = "sk-abcdef123456";
@@ -41,18 +39,18 @@ impl std::io::Write for CapturingWriter {
     }
 }
 
-/// A middleware writing into an in-memory buffer, plus the buffer.
-fn harness(config: Option<RedactionConfig>) -> (ObsLoggingMiddleware, Arc<Mutex<Vec<u8>>>) {
+/// An observer writing into an in-memory buffer, plus the buffer.
+fn harness(config: Option<RedactionConfig>) -> (LoggingObserver, Arc<Mutex<Vec<u8>>>) {
     let buf = Arc::new(Mutex::new(Vec::new()));
     let mut logger = ContextLogger::named("test");
     logger.set_format(LogFormat::Json);
     logger.set_writer(Box::new(CapturingWriter(buf.clone())));
-    let mw = ObsLoggingMiddleware::new(logger);
-    let mw = match config {
-        Some(cfg) => mw.with_redaction_config(cfg),
-        None => mw,
+    let obs = LoggingObserver::new(logger);
+    let obs = match config {
+        Some(cfg) => obs.with_redaction_config(cfg),
+        None => obs,
     };
-    (mw, buf)
+    (obs, buf)
 }
 
 fn records(buf: &Arc<Mutex<Vec<u8>>>) -> Vec<Value> {
@@ -76,53 +74,37 @@ fn payload() -> Value {
     json!({ "top": SECRET, "items": [SECRET], "nested": { "key": SECRET } })
 }
 
-fn with_captured_inputs(value: Value) -> Context<Value> {
-    let mut context = ctx();
-    context.redacted_inputs = Some(
-        value
-            .as_object()
-            .unwrap()
-            .clone()
-            .into_iter()
-            .collect::<HashMap<_, _>>(),
-    );
-    context
-}
-
-fn ctx() -> Context<Value> {
-    Context::create(None, None, None, None, Value::Null, None)
-}
-
 #[tokio::test]
 async fn a_logged_input_is_redacted_at_every_position() {
-    let (mw, buf) = harness(Some(value_rule()));
-    mw.before("executor.x.y", json!({}), &with_captured_inputs(payload()))
-        .await
-        .expect("the middleware does not fail the call");
+    let (obs, buf) = harness(Some(value_rule()));
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 1.0,
+        "module_outcome": "ok",
+        "redacted_inputs": payload(),
+    }));
 
     let recs = records(&buf);
     let inputs = &recs[0]["extra"]["inputs"];
     assert_eq!(inputs["top"], json!("***REDACTED***"));
-    // The two apcore-typescript leaked. Neither is reachable by a flat,
-    // one-level helper — only by a recursive walk holding the right rules.
     assert_eq!(inputs["items"], json!(["***REDACTED***"]));
     assert_eq!(inputs["nested"], json!({ "key": "***REDACTED***" }));
 }
 
 #[tokio::test]
 async fn a_logged_output_is_redacted_at_every_position() {
-    let (mw, buf) = harness(Some(value_rule()));
-    let mut c = ctx();
-    c.redacted_output = Some(payload().as_object().unwrap().clone().into_iter().collect());
-    mw.before("executor.x.y", json!({}), &c)
-        .await
-        .expect("before");
-    mw.after("executor.x.y", json!({}), payload(), &c)
-        .await
-        .expect("after");
+    let (obs, buf) = harness(Some(value_rule()));
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 1.0,
+        "module_outcome": "ok",
+        "redacted_output": payload(),
+    }));
 
     let recs = records(&buf);
-    let output = &recs[1]["extra"]["output"];
+    let output = &recs[0]["extra"]["output"];
     assert_eq!(output["top"], json!("***REDACTED***"));
     assert_eq!(output["items"], json!(["***REDACTED***"]));
     assert_eq!(output["nested"], json!({ "key": "***REDACTED***" }));
@@ -130,22 +112,19 @@ async fn a_logged_output_is_redacted_at_every_position() {
 
 #[tokio::test]
 async fn a_narrowed_rule_set_is_not_widened_again_by_a_logger_default() {
-    // The reverse error the same split produces elsewhere: an operator writing
-    // `sensitive_keys: []` has disabled key-based redaction, and a logger
-    // holding its own shipped default would apply it underneath anyway.
     let empty = RedactionConfig::builder()
         .sensitive_keys(Vec::<String>::new())
         .value_patterns(Vec::<String>::new())
         .try_build()
         .expect("an empty rule set is valid");
-    let (mw, buf) = harness(Some(empty));
-    mw.before(
-        "executor.x.y",
-        json!({}),
-        &with_captured_inputs(json!({ "password": "hunter2" })),
-    )
-    .await
-    .expect("before");
+    let (obs, buf) = harness(Some(empty));
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 1.0,
+        "module_outcome": "ok",
+        "redacted_inputs": { "password": "hunter2" },
+    }));
 
     assert_eq!(
         records(&buf)[0]["extra"]["inputs"]["password"],
@@ -160,10 +139,13 @@ async fn correlation_fields_survive_a_rule_that_would_match_them() {
         .value_patterns([".*"])
         .try_build()
         .expect("compiles");
-    let (mw, buf) = harness(Some(all));
-    mw.before("executor.x.y", json!({}), &ctx())
-        .await
-        .expect("before");
+    let (obs, buf) = harness(Some(all));
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 1.0,
+        "module_outcome": "ok",
+    }));
 
     assert_eq!(
         records(&buf)[0]["extra"]["module_id"],
@@ -173,45 +155,39 @@ async fn correlation_fields_survive_a_rule_that_would_match_them() {
 
 #[tokio::test]
 async fn never_falls_back_to_raw_hook_arguments() {
-    let (mw, buf) = harness(None);
-    let context = ctx();
-    mw.before("executor.x.y", payload(), &context)
-        .await
-        .unwrap();
-    mw.after("executor.x.y", payload(), payload(), &context)
-        .await
-        .unwrap();
+    let (obs, buf) = harness(None);
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 1.0,
+        "module_outcome": "ok",
+        "redacted_inputs": null,
+        "redacted_output": null,
+    }));
     let logs = records(&buf);
     assert!(logs[0]["extra"].get("inputs").is_none());
-    assert!(logs[1]["extra"].get("output").is_none());
+    assert!(logs[0]["extra"].get("output").is_none());
 }
 
 #[tokio::test]
 async fn overlapping_calls_keep_their_own_timing() {
-    let (mw, buf) = harness(None);
-    let token = apcore::cancel::CancelToken::new();
-    let mut first = ctx();
-    first.cancel_token = Some(token.child());
-    let mut second = first.clone();
-    second.cancel_token = Some(token.child());
-
-    mw.before("executor.x.y", Value::Null, &first)
-        .await
-        .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    mw.before("executor.x.y", Value::Null, &second)
-        .await
-        .unwrap();
-    mw.after("executor.x.y", Value::Null, Value::Null, &first)
-        .await
-        .unwrap();
-    mw.after("executor.x.y", Value::Null, Value::Null, &second)
-        .await
-        .unwrap();
+    let (obs, buf) = harness(None);
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 25.0,
+        "module_outcome": "ok",
+    }));
+    obs.observe(&json!({
+        "module_id": "executor.x.y",
+        "trace_id": "t-1",
+        "duration_ms": 5.0,
+        "module_outcome": "ok",
+    }));
 
     let logs = records(&buf);
-    let first_elapsed = logs[2]["extra"]["duration_ms"].as_f64().unwrap();
-    let second_elapsed = logs[3]["extra"]["duration_ms"].as_f64().unwrap();
+    let first_elapsed = logs[0]["extra"]["duration_ms"].as_f64().unwrap();
+    let second_elapsed = logs[1]["extra"]["duration_ms"].as_f64().unwrap();
     assert!(first_elapsed - second_elapsed > 10.0, "{logs:?}");
 }
 

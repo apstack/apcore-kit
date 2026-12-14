@@ -29,7 +29,7 @@ use apcore::errors::ModuleError;
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore::{GovernedConfig, NoopAuditSink};
+use apcore::{GovernedConfig, InMemoryAuditSink};
 use apcore_kit::a2a::adapters::agent_card::AgentCapabilities;
 use apcore_kit::a2a::openapi_backend::{
     openapi_backend, resolve_spec_location, OpenAPIBackendOptions,
@@ -472,7 +472,7 @@ fn card_skill_ids(registry: &Registry) -> Vec<String> {
 fn governed_executor(registry: Arc<Registry>, acl: ACL) -> Executor {
     let mut governance = GovernedConfig::default();
     governance.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
-    governance.audit_sink = Some(Arc::new(NoopAuditSink));
+    governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     Executor::in_memory_governed(registry, governance)
 }
 
@@ -669,7 +669,7 @@ async fn conformance_openapi_card_exposure() {
 
         let executor = match case.get("acl").filter(|v| !v.is_null()) {
             Some(acl) => governed_executor(registry, build_acl(acl)),
-            None => crate::trusted_executor(registry, apcore::ExecutorSettings::default()),
+            None => crate::remote_a2a_executor(registry, apcore::ExecutorSettings::default()),
         };
         let executor = Arc::new(executor);
 

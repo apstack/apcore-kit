@@ -147,26 +147,27 @@ fn case_binding_schema_inference_failed_python() {
     assert_eq!(error.details["file_path"], input["file_path"]);
 }
 
+#[cfg(feature = "app")]
 #[test]
 fn case_pipeline_handler_not_supported_rust() {
     let fixture = fixture();
     let case = case(&fixture, "pipeline_handler_not_supported_rust");
-    let error = apcore_kit::config::build_strategy_from_config(
-        Some(&json!({"steps": [{
-            "name": case["input"]["step_name"],
-            "handler": case["input"]["handler_path"],
-            "after": "execute",
-        }]})),
-        false,
-    )
-    .unwrap_err();
-    assert_eq!(error.wire_code(), case["error_code"].as_str().unwrap());
-    for fragment in case["expected_message_contains"].as_array().unwrap() {
-        assert!(
-            error.message.contains(fragment.as_str().unwrap()),
-            "{error}"
-        );
-    }
+    let cfg = apcore_kit::config::Config::from_value(json!({
+        "pipeline": {
+            "steps": [{
+                "name": case["input"]["step_name"],
+                "handler": case["input"]["handler_path"],
+                "after": "execute",
+            }]
+        }
+    }));
+    let error = apcore_kit::app::AppBuilder::new()
+        .with_config(std::sync::Arc::new(cfg))
+        .with_sys_modules(false)
+        .build()
+        .unwrap_err();
+    assert_eq!(error.wire_code(), "CONFIG_INVALID");
+    assert!(error.message.contains("pipeline"), "{error}");
 }
 
 #[test]
