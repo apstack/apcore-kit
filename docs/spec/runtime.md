@@ -115,7 +115,15 @@ Cancellation is **cooperative**:
 
 The manager preserves the Core audit diagnostic attached to the failed attempt (when
 present) so a surface can distinguish governance failures from ordinary module errors.
-It does **not** re-audit; Core's Governed Assembly Mode remains the audit authority.
+It does **not** re-audit; Core's fixed 11-step PEP pipeline remains the audit authority.
+When `AsyncTaskManager` owns retry scheduling, nested retry inside inner callers **MUST**
+be disabled, and automatic retries **MUST** be suppressed whenever `execution_state` is
+`executed` or `unknown`, `commit_state` is not `not_applicable`/`not_started`, or any
+audit failure occurred (even if the target module declares `idempotent=true`).
+`CircuitBreaker` integrates as a Step 8 reversible `AdmissionGuard` (partition/module/caller
+scoped, single half-open probe, `record_outcome` at `settle_once`, `release_capacity` at
+`release_once`); legacy `CircuitBreakerMiddleware`, `RetryMiddleware`, and `RetrySignal`
+are retired.
 
 ## 6. Error Codes
 
@@ -143,16 +151,19 @@ The former Core section required async modules to declare a `submit` / `get_stat
 - **Surfaces** (MCP, A2A, CLI) map their own meta-tools/endpoints onto this manager and
   own the wire envelope. See the MCP async task bridge for that mapping.
 
-## 8. Resilience and Logging Middleware
+## 8. Resilience and Diagnostic Extensions
 
-`apcore-kit/runtime` ships three opt-in middlewares and dependency-free factory
-callbacks. They implement Core's `Middleware` interface and are registered into the
-host's `MiddlewareFactoryRegistry` by `app` or the host — `runtime` imports neither
-`config` nor any surface layer.
+APCore Kit `0.3.0` has no editable middleware chain. `CircuitBreakerMiddleware`,
+`RetryMiddleware`, `LoggingMiddleware`, `builtin_middleware_factories`, and
+`MiddlewareFactoryRegistry` are retired. Resilience and diagnostics are expressed as
+typed Core extensions: Step 8 `AdmissionGuard`, the outer `OuterRetryDriver`, and
+Step 11 `OutcomeObserver`. `runtime` still imports neither `config` nor any surface
+layer.
 
 ### 8.1 Circuit breaker
 
-`CircuitBreakerMiddleware` keeps a rolling window per `(module_id, caller_id)`:
+`CircuitBreakerGuard` implements Core's Step 8 `AdmissionGuard` and keeps a rolling
+window per `(partition_id, module_id, caller_id)`:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -161,14 +172,18 @@ host's `MiddlewareFactoryRegistry` by `app` or the host — `runtime` imports ne
 | `window_size` | `20` | Rolling sample count |
 | `min_samples` | `5` | Samples required before the ratio is considered |
 
-States are `closed`, `open`, and `half_open`. An open circuit rejects the call with
-`CIRCUIT_BREAKER_OPEN` before module execution. A half-open circuit admits exactly one
-probe; success closes it, failure reopens it. State changes may emit
-`apcore.circuit.opened` / `apcore.circuit.closed` when an emitter is configured.
+States are `closed`, `open`, and `half_open`. `acquire` rejects an open circuit with
+`CIRCUIT_BREAKER_OPEN` before dispatch. A half-open circuit admits exactly one probe;
+the permit's `record_outcome` closes or reopens it, and `release_capacity` frees the
+probe slot. A pre-dispatch abort (`dispatched == false`) **MUST NOT** enter the window.
+State changes may emit `apcore.circuit.opened` / `apcore.circuit.closed` when an emitter
+is configured. The legacy `CircuitBreakerBuilder` and `CircuitBreakerMiddleware` are not
+reachable from the public API.
 
-### 8.2 Retry
+### 8.2 Outer retry
 
-`RetryMiddleware` retries **only** a call that is both:
+`OuterRetryDriver` sits outside the execution chain and is default-off. It redispatches
+**only** a call that is both:
 
 1. confirmed to have stopped before dispatch — Core recovery metadata
    `execution_state == "not_executed"`; and
@@ -179,7 +194,7 @@ redispatched: the side effect may already have happened. A permitted retry re-en
 from Step 1 with a fresh attempt ID and pre-dispatch audit intent, after the previous
 attempt's audit has settled.
 
-`RetryConfig`:
+`OuterRetryConfig`:
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -194,16 +209,14 @@ cap. Jitter multiplies by a value in `[0.5, 1.5)`.
 
 ### 8.3 Logging
 
-`LoggingMiddleware` records one structured execution record per call. It **MUST** log
-`context.redacted_inputs` / `context.redacted_output`, never the raw values, so both
-schema `x-sensitive` and configured redaction apply. It does not own sinks, rotation,
-or remote shipping.
+`LoggingObserver` implements Core's Step 11 `OutcomeObserver`. It receives only the
+settled, redacted outcome; it **MUST NOT** receive raw inputs or outputs and **MUST NOT**
+alter the result. It does not own sinks, rotation, or remote shipping. Mandatory audit
+remains Core's `AuditSink`; the observer is diagnostic only.
 
 ### 8.4 Priority and factories
 
-All three middlewares default to priority `100` and participate in Core's normal onion
-ordering. `builtin_middleware_factories()` returns builder callbacks keyed by middleware
-type; `app`/the host registers them with the config layer's factory registry. The former
+Middleware ordering, priorities, and factory registries no longer exist. The former
 tracing middleware and tracing keys are retired (see the
 [Observability Specification](observability.md#1-tracing)).
 

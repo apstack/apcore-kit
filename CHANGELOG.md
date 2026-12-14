@@ -6,15 +6,26 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
-## [0.3.0-rc.0] - 2026-12-12
+## [0.3.0] - 2026-12-12
 
 - Target the paired **APCore 0.35 / APCore Kit 0.3** generation across Python,
   TypeScript, and Rust.
 - Add the `config`, `runtime`, and `ops` host layers: YAML/ENV configuration,
-  the official ACL two-phase `Authorizer`, the typed `mcp.pipeline` compiler,
-  host middleware factory registration, async tasks, resilience middleware,
-  in-memory events, managed reload, system modules, metrics, logging, and
-  usage export.
+  the official ACL two-phase `Authorizer`, async tasks, resilience guards
+  (`CircuitBreakerGuard`, `OuterRetryDriver`), in-memory events, managed
+  reload, system modules, metrics, logging, and usage export.
+- Retire the editable execution chain across all three SDKs. The
+  `*Middleware` classes (`CircuitBreakerMiddleware`, `RetryMiddleware`,
+  `LoggingMiddleware`, `MetricsMiddleware`, `ObsLoggingMiddleware`,
+  `UsageMiddleware`), `builtin_middleware_factories`,
+  `MiddlewareFactoryRegistry`, the typed `mcp.pipeline` compiler, and
+  `register_step_type` are removed with no compatibility shim. Use Core's
+  Step 8 `AdmissionGuard`, Step 9 `ResourceFactory` /
+  `UnitOfWorkFactory`, and Step 11 `OutcomeObserver` extensions instead.
+- Reject a declared `mcp.pipeline`, `pipeline`, `middleware`, or
+  `mcp.middleware` key at App and MCP startup with `CONFIG_INVALID`,
+  including an empty array or `null`. Namespace defaults alone do not fail
+  startup.
 - Add the `app` composition layer (`create_app` / `createApp` / `AppBuilder`)
   that wires opted-in host layers without creating `config <-> runtime` or
   `ops <-> toolkit` dependency edges.
@@ -22,9 +33,10 @@
   file `SchemaLoader` / `FileRefResolver` delegating cycle and depth checks to
   Core, bounded directory discovery, and a deduplicated `BindingLoader` with
   metadata-only and direct-registration entry points.
-- Converge `mcp.pipeline` startup on one cross-SDK rule: invalid configuration
-  fails fast, a prebuilt `Executor` takes precedence with a structured warning,
-  and remote surfaces use Governed Assembly Mode.
+- Converge retired pipeline/middleware keys on one cross-SDK rule: any
+  declared value fails fast with `CONFIG_INVALID`, a prebuilt `Executor`
+  takes precedence with a structured warning, and remote surfaces use
+  Governed Assembly Mode.
 - Gate the MCP OpenAI converter behind an independent `mcp/openai` /
   `mcp-openai` entry point so transport-only startup does not pull `toolkit`.
 - Retire `core-*` passthrough extras and features, the Rust `notify-types` pin,
