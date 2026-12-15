@@ -411,8 +411,8 @@ pub fn load_cli_acl_with_audit(
     config: &ConfigResolver,
     logger: Option<AuditLogger>,
 ) -> Result<Option<ACL>, ModuleError> {
-    let mut acl = load_cli_acl(root)?
-        .expect("load_cli_acl fails closed and never returns Ok(None)");
+    let mut acl =
+        load_cli_acl(root)?.expect("load_cli_acl fails closed and never returns Ok(None)");
     if let Some(logger) = logger {
         if acl_audit_enabled(config) {
             install_acl_audit_logger(&mut acl, logger, acl_audit_include_denied(config));

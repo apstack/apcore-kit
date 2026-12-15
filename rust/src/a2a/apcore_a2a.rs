@@ -320,7 +320,10 @@ async fn resolve_backend(
 > {
     let governance = config.governance.take();
     if let Some(host) = &governance {
-        if matches!(&source, BackendSource::Executor(_) | BackendSource::BoundEntry(_)) {
+        if matches!(
+            &source,
+            BackendSource::Executor(_) | BackendSource::BoundEntry(_)
+        ) {
             return Err(APCoreA2AError::Config(
                 "governance must be configured on the supplied Executor or BoundEntry".to_owned(),
             ));
@@ -332,17 +335,16 @@ async fn resolve_backend(
         }
     }
     let registry = match source {
-        BackendSource::Executor(executor) => return Ok((executor, None, None)),
+        BackendSource::Executor(_) => {
+            return Err(APCoreA2AError::Config(
+                "A2A serving requires prebuilt backends to supply a remote BoundEntry".to_owned(),
+            ));
+        }
         BackendSource::BoundEntry(entry) => {
-            if entry.is_closed() {
-                return Err(APCoreA2AError::Config(format!(
-                    "BoundEntry '{}' is closed",
-                    entry.scope().entry_id
-                )));
-            }
-            if !entry.scope().remote {
+            if !crate::internal::remote_entry::supports_network_entry(&entry) {
                 return Err(APCoreA2AError::Config(
-                    "A2A serving does not permit a local BoundEntry".to_owned(),
+                    "A2A serving requires a live Authorized or HostManaged remote BoundEntry"
+                        .to_owned(),
                 ));
             }
             return Ok((Arc::clone(entry.executor()), None, Some(entry)));
@@ -369,7 +371,13 @@ async fn resolve_backend(
         ));
     };
     let executor = Executor::in_memory_governed(registry.clone(), governance);
-    Ok((Arc::new(executor), Some(registry), None))
+    let entry = crate::internal::remote_entry::bind_authorized_executor(
+        executor,
+        Arc::clone(&registry),
+        "a2a",
+    )
+    .map_err(|error| APCoreA2AError::Config(error.message))?;
+    Ok((Arc::clone(entry.executor()), Some(registry), Some(entry)))
 }
 
 /// Build the A2A ASGI-equivalent app (axum [`Router`]) and Agent Card without
@@ -393,6 +401,11 @@ pub async fn build_app_with_auth(
     // publish something resolvable.
     let mut config = config;
     let auth = auth.or_else(|| config.authenticator.take().map(|auth| auth.0));
+    if auth.is_none() {
+        return Err(APCoreA2AError::Config(
+            "A2A serving requires an Authenticator".to_owned(),
+        ));
+    }
     if config.url.trim().is_empty() {
         config.url = format!("http://{}:{}", config.host, config.port);
     }
@@ -403,13 +416,6 @@ pub async fn build_app_with_auth(
         ));
     }
     let (executor, registry, bound_entry) = resolve_backend(source, &mut config).await?;
-    if !executor.remote_governance_ready() {
-        return Err(APCoreA2AError::Config(
-            "A2A serving requires a remote-governance-ready Executor or BoundEntry \
-             (non-permissive Authorizer and real AuditSink with audit enabled)"
-                .to_owned(),
-        ));
-    }
     #[cfg(not(feature = "ops"))]
     let _ = registry;
     if executor.registry().list(None, None, None).is_empty() {
@@ -489,7 +495,7 @@ pub async fn build_app_with_auth(
     if let Some(policy) = config.push_notifications {
         opts = opts.with_push_notifications(policy);
     }
-    let (router, card) = factory.create(executor.registry(), opts);
+    let (router, card) = factory.create(executor.registry(), opts)?;
     let router = apply_cors(router, &config.cors_origins);
     Ok((router, card))
 }
@@ -589,27 +595,11 @@ pub async fn async_serve_with_auth(
         .ok_or_else(|| {
             APCoreA2AError::Config("governed network serving requires an Authenticator".to_owned())
         })?;
-    let ready = match &source {
-        BackendSource::Executor(executor) => executor.remote_governance_ready(),
-        BackendSource::BoundEntry(entry) => {
-            !entry.is_closed()
-                && entry.scope().remote
-                && entry.executor().remote_governance_ready()
-        }
-        _ => config.governance.as_ref().is_some_and(|governed| {
-            governed.authorizer.is_some() && governed.audit_sink.is_some()
-        }),
-    };
-    if !ready {
-        return Err(APCoreA2AError::Config(
-            "network serving requires a governed Executor with an Authorizer and an AuditSink"
-                .to_owned(),
-        ));
-    }
-    let addr = bind_addr(&config)?;
+    let addr = bind_addr(&config);
     let host = config.host.clone();
     let port = config.port;
     let (router, _card) = build_app_with_auth(source, config, Some(auth)).await?;
+    let addr = addr?;
     let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
         APCoreA2AError::Server(format!(
             "failed to bind {addr} (host={:?}, port={}): {e}",

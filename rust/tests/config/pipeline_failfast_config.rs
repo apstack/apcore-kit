@@ -21,9 +21,9 @@ fn retired_pipeline_fails_at_assembly() {
         for tc in cases {
             let id = tc["id"].as_str().expect("id");
             let inputs = &tc["input"];
-            let config = inputs.get("yaml").cloned().unwrap_or_else(|| {
-                json!({ "pipeline": inputs.get("strategy").expect("legacy strategy") })
-            });
+            let config = inputs.get("yaml").cloned().unwrap_or_else(
+                || json!({ "pipeline": inputs.get("strategy").expect("legacy strategy") }),
+            );
             let cfg = apcore_kit::config::Config::from_value(config);
             let err = apcore_kit::app::AppBuilder::new()
                 .with_config(std::sync::Arc::new(cfg))

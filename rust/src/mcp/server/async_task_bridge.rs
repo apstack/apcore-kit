@@ -80,6 +80,7 @@ pub struct AsyncTaskBridge {
     /// look up the module descriptor via `executor.registry()` to enforce
     /// the spec's `ASYNC_MODULE_NOT_ASYNC` rejection rule. [A-D-008]
     executor: Arc<ApcoreExecutor>,
+    bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
     /// Cached output schemas (per module id) used for result redaction.
     output_schemas: HashMap<String, Value>,
     /// Map of task_id → progressToken recorded at submit time for
@@ -108,10 +109,49 @@ pub struct AsyncTaskBridge {
     task_capacity: usize,
 }
 
+struct BoundTaskExecutor(Arc<apcore::entry::BoundEntry>);
+
+impl std::fmt::Debug for BoundTaskExecutor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("BoundTaskExecutor")
+            .field(self.0.scope())
+            .finish()
+    }
+}
+
+#[async_trait::async_trait]
+impl TaskExecutor for BoundTaskExecutor {
+    fn enable_nested_calls(self: Arc<Self>) {
+        self.0.executor().enable_nested_calls();
+    }
+
+    fn requires_audited_retry_state(&self) -> bool {
+        true
+    }
+
+    async fn call_async(
+        &self,
+        module_id: &str,
+        inputs: Value,
+        ctx: &Context<Value>,
+    ) -> Result<Value, apcore::errors::ModuleError> {
+        self.0.call(module_id, inputs, Some(ctx), None).await
+    }
+}
+
 impl AsyncTaskBridge {
     /// Create a new bridge backed by the given apcore executor.
     pub fn new(executor: Arc<ApcoreExecutor>) -> Self {
         Self::with_limits(executor, DEFAULT_MAX_CONCURRENT, DEFAULT_MAX_TASKS)
+    }
+
+    pub(crate) fn for_bound_entry(entry: Arc<apcore::entry::BoundEntry>) -> Self {
+        Self::with_backend(
+            Arc::clone(entry.executor()),
+            Some(entry),
+            DEFAULT_MAX_CONCURRENT,
+            DEFAULT_MAX_TASKS,
+        )
     }
 
     /// Create a new bridge with explicit concurrency/task limits.
@@ -120,9 +160,22 @@ impl AsyncTaskBridge {
         max_concurrent: usize,
         max_tasks: usize,
     ) -> Self {
+        Self::with_backend(executor, None, max_concurrent, max_tasks)
+    }
+
+    fn with_backend(
+        executor: Arc<ApcoreExecutor>,
+        bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
+        max_concurrent: usize,
+        max_tasks: usize,
+    ) -> Self {
+        let task_executor: Arc<dyn TaskExecutor> = match &bound_entry {
+            Some(entry) => Arc::new(BoundTaskExecutor(Arc::clone(entry))),
+            None => Arc::clone(&executor) as Arc<dyn TaskExecutor>,
+        };
         Self {
             manager: Arc::new(AsyncTaskManager::new(
-                Arc::clone(&executor) as Arc<dyn TaskExecutor>,
+                task_executor,
                 if max_concurrent == 0 {
                     tokio::sync::Semaphore::MAX_PERMITS
                 } else {
@@ -131,6 +184,7 @@ impl AsyncTaskBridge {
                 max_tasks,
             )),
             executor,
+            bound_entry,
             output_schemas: HashMap::new(),
             progress_tokens: Arc::new(Mutex::new(HashMap::new())),
             progress_senders: Arc::new(Mutex::new(HashMap::new())),
@@ -976,7 +1030,14 @@ impl AsyncTaskBridge {
         let ctx_ref = ctx_owned.as_ref();
         // executor.validate is non-throwing on input-shape errors; it
         // returns a structured PreflightResult with valid=false instead.
-        let preflight = self.executor.validate(module_id, &inputs, ctx_ref).await?;
+        let preflight = match &self.bound_entry {
+            Some(entry) => {
+                entry
+                    .preflight(module_id, Some(&inputs), ctx_ref, None)
+                    .await
+            }
+            None => self.executor.validate(module_id, &inputs, ctx_ref).await?,
+        };
 
         // PROTOCOL_SPEC §12.8.5.1, implemented upstream in apcore 0.27:
         // `Executor::validate` MUST NOT invoke the module preflight/preview

@@ -200,7 +200,10 @@ async fn logging_middleware_logs_redacted_values() {
         .expect("call succeeds");
 
     let log = buf.text();
-    assert!(log.contains("Completed demo.login"), "observer logged: {log}");
+    assert!(
+        log.contains("Completed demo.login"),
+        "observer logged: {log}"
+    );
     assert_redacted(&log);
 }
 

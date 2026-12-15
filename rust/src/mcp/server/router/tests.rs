@@ -2751,20 +2751,13 @@ async fn approval_check_meta_tool_routes_via_approval_bridge() {
         .save_scoped_pending(&id, &[0u8; 32], &scope)
         .await
         .expect("save pending");
-    store
-        .resolve(&id, true, None)
-        .await
-        .expect("approve");
+    store.resolve(&id, true, None).await.expect("approve");
 
     let bridge = Arc::new(ApprovalBridge::from_store(store));
     let router =
         ExecutionRouter::new(Box::new(MockExecutor), false, None).with_approval_bridge(bridge);
     let (content, is_error, _trace_id) = router
-        .handle_call(
-            "__apcore_approval_check",
-            &json!({"approval_id": id}),
-            None,
-        )
+        .handle_call("__apcore_approval_check", &json!({"approval_id": id}), None)
         .await;
     assert!(!is_error);
     let text = match &content[0].data {

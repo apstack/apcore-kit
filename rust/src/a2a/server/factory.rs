@@ -18,6 +18,7 @@ use super::push::{PushNotificationPolicy, PushNotifications};
 use crate::a2a::adapters::agent_card::{AgentCapabilities, AgentCard, AgentCardBuilder};
 use crate::a2a::adapters::errors::register_a2a_error_formatter;
 use crate::a2a::adapters::skill_mapper::SkillMapper;
+use crate::a2a::apcore_a2a::APCoreA2AError;
 use crate::a2a::auth::middleware::AuthMiddlewareLayer;
 use crate::a2a::auth::protocol::Authenticator;
 use crate::a2a::server::executor::ApCoreAgentExecutor;
@@ -133,7 +134,21 @@ impl A2AServerFactory {
         }
     }
 
-    pub fn create(&self, registry: &Registry, opts: CreateOptions) -> (Router, AgentCard) {
+    pub fn create(
+        &self,
+        registry: &Registry,
+        opts: CreateOptions,
+    ) -> Result<(Router, AgentCard), APCoreA2AError> {
+        if !opts.executor.remote_entry_matches(registry) {
+            return Err(APCoreA2AError::Config(
+                "A2A factory requires a live Authorized or HostManaged remote BoundEntry for its registry".to_owned(),
+            ));
+        }
+        if opts.auth.is_none() {
+            return Err(APCoreA2AError::Config(
+                "A2A factory requires an Authenticator".to_owned(),
+            ));
+        }
         let CreateOptions {
             executor,
             task_store,
@@ -255,6 +270,7 @@ impl A2AServerFactory {
                     .build()
                     .expect("build legacy webhook HTTP client")
             });
+        let requires_partition = executor.requires_trusted_partition();
         let state = AppState {
             executor,
             task_store,
@@ -327,10 +343,13 @@ impl A2AServerFactory {
                 "/.well-known/agent.json".to_string(),
                 "/health".to_string(),
             ];
-            router = router.layer(AuthMiddlewareLayer::new(authenticator, exempt));
+            router = router.layer(
+                AuthMiddlewareLayer::new(authenticator, exempt)
+                    .require_trusted_partition(requires_partition),
+            );
         }
 
-        (router, agent_card)
+        Ok((router, agent_card))
     }
 }
 

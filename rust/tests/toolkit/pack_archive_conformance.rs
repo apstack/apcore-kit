@@ -1,6 +1,6 @@
 //! Fixture driver for `packs/fixtures/archive_safety.json`.
 
-use apcore_kit::packs::{extract_artifact, ArchiveLimits};
+use crate::packs::{extract_artifact, ArchiveLimits};
 use base64::Engine;
 use serde_json::Value;
 use std::collections::HashMap;

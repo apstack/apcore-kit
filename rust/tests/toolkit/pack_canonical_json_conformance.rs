@@ -1,6 +1,6 @@
 //! Fixture driver for `packs/fixtures/canonical_json.json`.
 
-use apcore_kit::packs::canonicalize_json;
+use crate::packs::canonicalize_json;
 use serde_json::Value;
 
 #[test]

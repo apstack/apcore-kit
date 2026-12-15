@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use apcore::approval::InMemoryApprovalHandler;
 use apcore::module::ModuleAnnotations;
-use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry};
+use apcore::{
+    AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry,
+};
 use apcore_kit::toolkit::assert_annotations_preserved;
 use apcore_kit::toolkit::types::ScannedModule;
 use apcore_kit::toolkit::{HandlerFn, RegistryWriter};

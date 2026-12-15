@@ -960,7 +960,8 @@ async fn runtime_resilience_events_observer_and_async_task() {
         },
         Some(Arc::clone(&clock) as Arc<dyn apcore::clock::Clock>),
         None,
-    ).expect("valid circuit breaker config");
+    )
+    .expect("valid circuit breaker config");
     let view = AdmissionView {
         partition_id: "default".into(),
         module_id: "m.op".into(),
@@ -2008,9 +2009,9 @@ async fn app_update_config_changes_the_next_call_timeout() {
         .with_config(Arc::new(config))
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
         .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
-        .with_approval_handler(Arc::new(
-            apcore::approval::InMemoryApprovalHandler::new("approved"),
-        ))
+        .with_approval_handler(Arc::new(apcore::approval::InMemoryApprovalHandler::new(
+            "approved",
+        )))
         .with_sys_modules(true)
         .build()
         .expect("app builds");
@@ -2056,9 +2057,9 @@ async fn app_update_config_does_not_change_an_in_flight_call() {
         .with_registry(Arc::clone(&registry))
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
         .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
-        .with_approval_handler(Arc::new(
-            apcore::approval::InMemoryApprovalHandler::new("approved"),
-        ))
+        .with_approval_handler(Arc::new(apcore::approval::InMemoryApprovalHandler::new(
+            "approved",
+        )))
         .with_sys_modules(true)
         .build()
         .expect("app builds");
@@ -2603,7 +2604,9 @@ fn configured_app_preserves_explicit_wiring_and_rejects_a_missing_policy() {
         .unwrap_err();
     assert_eq!(conflict.code, ErrorCode::official("CONFIG_INVALID"));
     assert!(
-        conflict.message.contains("Conflicting authorization sources"),
+        conflict
+            .message
+            .contains("Conflicting authorization sources"),
         "{}",
         conflict.message
     );

@@ -5,8 +5,14 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 fn binding_scope() -> apcore::ApprovalScope {
-    apcore::ApprovalScope::try_new("mcp", "test-partition", apcore::AuthorityScope::default(), "test-policy", 0)
-        .unwrap()
+    apcore::ApprovalScope::try_new(
+        "mcp",
+        "test-partition",
+        apcore::AuthorityScope::default(),
+        "test-policy",
+        0,
+    )
+    .unwrap()
 }
 
 fn scoped_request() -> ApprovalRequest {
@@ -277,14 +283,53 @@ async fn revocation_after_verification_blocks_governed_consumption() {
     let audit_id = pending.audit_id.as_deref().unwrap();
     let credential = pending.approval_id.as_deref().unwrap();
     assert!(store.resolve(audit_id, true, None).await.unwrap());
-    assert!(!handler.consume_approval(credential, binding, 0).await.unwrap().consumed);
-    assert!(!handler.confirm_approval_audit(audit_id, "other-attempt", "audit", None).await.unwrap().confirmed);
-    assert!(handler.confirm_approval_audit(audit_id, "draft-attempt", "audit", None).await.unwrap().confirmed);
+    assert!(
+        !handler
+            .consume_approval(credential, binding, 0)
+            .await
+            .unwrap()
+            .consumed
+    );
+    assert!(
+        !handler
+            .confirm_approval_audit(audit_id, "other-attempt", "audit", None)
+            .await
+            .unwrap()
+            .confirmed
+    );
+    assert!(
+        handler
+            .confirm_approval_audit(audit_id, "draft-attempt", "audit", None)
+            .await
+            .unwrap()
+            .confirmed
+    );
     assert_eq!(store.bump_revocation_epoch("other").await.unwrap(), 1);
-    assert!(handler.verify_approval(credential, binding, 0).await.unwrap().valid);
-    assert_eq!(store.bump_revocation_epoch("test-partition").await.unwrap(), 1);
-    assert!(!handler.consume_approval(credential, binding, 0).await.unwrap().consumed);
-    assert!(!handler.verify_approval(credential, binding, 0).await.unwrap().valid);
+    assert!(
+        handler
+            .verify_approval(credential, binding, 0)
+            .await
+            .unwrap()
+            .valid
+    );
+    assert_eq!(
+        store.bump_revocation_epoch("test-partition").await.unwrap(),
+        1
+    );
+    assert!(
+        !handler
+            .consume_approval(credential, binding, 0)
+            .await
+            .unwrap()
+            .consumed
+    );
+    assert!(
+        !handler
+            .verify_approval(credential, binding, 0)
+            .await
+            .unwrap()
+            .valid
+    );
 }
 
 #[tokio::test]
@@ -825,10 +870,16 @@ async fn test_verify_and_consume_approval_always_rejected() {
             .to_string(),
         scope: None,
     };
-    let verified = handler.verify_approval("any-id-123", &binding, 0).await.unwrap();
+    let verified = handler
+        .verify_approval("any-id-123", &binding, 0)
+        .await
+        .unwrap();
     assert!(!verified.valid);
     assert_eq!(verified.status, "mismatch");
-    let consumed = handler.consume_approval("any-id-123", &binding, 0).await.unwrap();
+    let consumed = handler
+        .consume_approval("any-id-123", &binding, 0)
+        .await
+        .unwrap();
     assert!(!consumed.consumed);
     assert_eq!(consumed.status, "mismatch");
 }

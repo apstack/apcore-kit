@@ -43,7 +43,6 @@ use crate::mcp::server::types::{InitializationOptions, Tool};
 ///
 /// let source: BackendSource = Arc::new(Registry::new()).into();
 /// ```
-#[derive(Debug)]
 pub enum BackendSource {
     /// Legacy directory input. Builders reject it because Rust modules must
     /// be registered in a compiled host.
@@ -52,6 +51,25 @@ pub enum BackendSource {
     Registry(Arc<Registry>),
     /// A pre-built [`Executor`] instance (which contains its own registry).
     Executor(Arc<Executor>),
+    /// A Core entry with immutable authorization scope for network serving.
+    BoundEntry(Arc<apcore::entry::BoundEntry>),
+}
+
+impl std::fmt::Debug for BackendSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ExtensionsDir(path) => f.debug_tuple("ExtensionsDir").field(path).finish(),
+            Self::Registry(_) => f.write_str("Registry"),
+            Self::Executor(_) => f.write_str("Executor"),
+            Self::BoundEntry(entry) => f.debug_tuple("BoundEntry").field(entry.scope()).finish(),
+        }
+    }
+}
+
+impl From<Arc<apcore::entry::BoundEntry>> for BackendSource {
+    fn from(entry: Arc<apcore::entry::BoundEntry>) -> Self {
+        Self::BoundEntry(entry)
+    }
 }
 
 impl From<&str> for BackendSource {
@@ -245,6 +263,24 @@ const VALID_LOG_LEVELS: &[&str] = &["CRITICAL", "DEBUG", "ERROR", "INFO", "WARNI
 /// so that `ExecutionRouter` can dispatch MCP tool calls through it.
 struct ApcoreExecutorAdapter {
     inner: Arc<Executor>,
+    bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
+}
+
+impl ApcoreExecutorAdapter {
+    fn ensure_open(&self) -> Result<(), ExecutorError> {
+        if self
+            .bound_entry
+            .as_ref()
+            .is_some_and(|entry| entry.is_closed())
+        {
+            return Err(ExecutorError::Execution {
+                code: "EXECUTION_CANCELLED".to_owned(),
+                message: "The MCP entry is closed".to_owned(),
+                details: None,
+            });
+        }
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
@@ -260,6 +296,7 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
         _context: Option<&Value>,
         version_hint: Option<&str>,
     ) -> Result<Value, ExecutorError> {
+        self.ensure_open()?;
         self.inner
             .call(module_id, inputs.clone(), None, version_hint)
             .await
@@ -281,12 +318,16 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
 
         let module = self.inner.registry().get(module_id).ok()??;
         module.as_streaming()?;
-        let (chunks, completion) = self.inner.stream_with_completion(
-            module_id,
-            inputs.clone(),
-            Some(context),
-            version_hint,
-        );
+        let (chunks, completion) = if let Some(entry) = &self.bound_entry {
+            entry.stream_with_completion(module_id, inputs.clone(), Some(context), version_hint)
+        } else {
+            self.inner.stream_with_completion(
+                module_id,
+                inputs.clone(),
+                Some(context),
+                version_hint,
+            )
+        };
         let chunks = chunks.map(|item| {
             item.map_err(|error| ExecutorError::Execution {
                 code: error.wire_code().into_owned(),
@@ -304,6 +345,9 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
         _context: Option<&Value>,
         version_hint: Option<&str>,
     ) -> Option<Result<(Value, Value), ExecutorError>> {
+        if let Err(error) = self.ensure_open() {
+            return Some(Err(error));
+        }
         let result = self
             .inner
             .call_with_trace(module_id, inputs.clone(), None, version_hint)
@@ -342,6 +386,9 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
         version_hint: Option<&str>,
         want_trace: bool,
     ) -> Option<Result<(Value, Option<Value>), ExecutorError>> {
+        if let Err(error) = self.ensure_open() {
+            return Some(Err(error));
+        }
         let to_executor_error = |error: apcore::errors::ModuleError| ExecutorError::Execution {
             code: error.wire_code().into_owned(),
             message: crate::mcp::server::approval_bridge::safe_execution_message(&error),
@@ -418,6 +465,7 @@ pub struct APCoreMCP {
     /// an Executor (tool discovery goes through `executor.registry()`).
     standalone_registry: Option<Arc<Registry>>,
     executor: Arc<Executor>,
+    bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
     /// Optional authenticator for HTTP transport auth middleware.
     authenticator: Option<Arc<dyn Authenticator>>,
     metrics_collector: Option<Arc<dyn MetricsExporter>>,
@@ -443,6 +491,37 @@ pub struct APCoreMCP {
     /// wrapped in the official `ACLAuthorizer`.
     #[cfg(feature = "mcp-host")]
     acl: Option<Arc<crate::config::ACL>>,
+}
+
+/// Authenticate only for a live entry. Multi-tenant requests also need a
+/// trusted partition, so they cannot fall back to the local default.
+struct BoundAuthenticator {
+    delegate: Arc<dyn Authenticator>,
+    entry: Arc<apcore::entry::BoundEntry>,
+}
+
+#[async_trait::async_trait]
+impl Authenticator for BoundAuthenticator {
+    async fn authenticate(
+        &self,
+        headers: &std::collections::HashMap<String, String>,
+    ) -> Option<apcore::Identity> {
+        if self.entry.is_closed() {
+            return None;
+        }
+        self.delegate
+            .authenticate(headers)
+            .await
+            .filter(|identity| {
+                !self.entry.is_closed()
+                    && (!self.entry.scope().multi_tenant
+                        || crate::internal::remote_entry::has_trusted_partition(identity))
+            })
+    }
+
+    fn rejects_invalid_credentials(&self) -> bool {
+        self.delegate.rejects_invalid_credentials()
+    }
 }
 
 /// Project a tool list down to the entries shown in the Explorer UI,
@@ -607,10 +686,11 @@ impl APCoreMCP {
         use crate::mcp::server::async_task_bridge::AsyncTaskBridge;
 
         // Build an AsyncTaskBridge backed by the same executor.
-        let bridge = Arc::new(
-            AsyncTaskBridge::new(Arc::clone(&self.executor))
-                .with_output_schemas(output_schema_map.clone()),
-        );
+        let bridge = match &self.bound_entry {
+            Some(entry) => AsyncTaskBridge::for_bound_entry(Arc::clone(entry)),
+            None => AsyncTaskBridge::new(Arc::clone(&self.executor)),
+        };
+        let bridge = Arc::new(bridge.with_output_schemas(output_schema_map.clone()));
 
         // Append the four `__apcore_task_*` meta-tools to the tool list so
         // clients see them in `tools/list`.
@@ -631,6 +711,7 @@ impl APCoreMCP {
         // wire in the async bridge.
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::clone(&self.executor),
+            bound_entry: self.bound_entry.clone(),
         };
         let mut router_builder =
             ExecutionRouter::new(Box::new(adapter), self.config.validate_inputs, None)
@@ -943,11 +1024,15 @@ impl APCoreMCP {
                 "Phase B approval requires stdio or Streamable HTTP".to_string(),
             ));
         }
-        if transport != "stdio" || self.config.remote_gateway {
+        let remote_entry = self
+            .bound_entry
+            .as_ref()
+            .is_some_and(|entry| entry.scope().remote);
+        if transport != "stdio" || self.config.remote_gateway || remote_entry {
             self.validate_network_governance()?;
             if transport == "stdio" {
                 return Err(APCoreMCPError::Config(
-                    "remote gateway stdio has no verified caller identity channel. Use an authenticated HTTP transport.".into(),
+                    "remote gateway stdio has no verified caller identity channel. Use an authenticated HTTP transport for remote BoundEntry backends.".into(),
                 ));
             }
         }
@@ -1222,10 +1307,8 @@ impl APCoreMCP {
             ));
         }
 
-        let router = crate::mcp::server::transport::apply_auth_layer(
-            app,
-            self.network_auth_config(),
-        );
+        let router =
+            crate::mcp::server::transport::apply_auth_layer(app, self.network_auth_config());
         Ok(match approval_sweep {
             Some(guard) => router.layer(axum::Extension(guard)),
             None => router,
@@ -1250,8 +1333,18 @@ impl APCoreMCP {
     }
 
     fn network_auth_config(&self) -> crate::mcp::server::transport::HttpAuthConfig {
+        let authenticator = self.authenticator.clone().map(|delegate| {
+            if let Some(entry) = &self.bound_entry {
+                Arc::new(BoundAuthenticator {
+                    delegate,
+                    entry: Arc::clone(entry),
+                }) as Arc<dyn Authenticator>
+            } else {
+                delegate
+            }
+        });
         crate::mcp::server::transport::HttpAuthConfig {
-            authenticator: self.authenticator.clone(),
+            authenticator,
             require_auth: self.config.require_auth,
             explorer_prefix: None,
             exempt_paths: self.config.exempt_paths.clone(),
@@ -1259,16 +1352,19 @@ impl APCoreMCP {
     }
 
     fn validate_network_governance(&self) -> Result<(), APCoreMCPError> {
-        let state = self.executor.governance_state();
-        if !state.governed_assembly || !self.executor.remote_governance_ready() {
-            return Err(APCoreMCPError::Config(
-                "network serving requires a governed Executor with a non-permissive Authorizer and a fail-closed AuditSink".into(),
-            ));
-        }
         if self.authenticator.is_none() || !self.config.require_auth {
             return Err(APCoreMCPError::Config(
                 "network serving requires an Authenticator and mandatory caller authentication"
                     .into(),
+            ));
+        }
+        if !self
+            .bound_entry
+            .as_ref()
+            .is_some_and(|entry| crate::internal::remote_entry::supports_network_entry(entry))
+        {
+            return Err(APCoreMCPError::Config(
+                "network serving requires a live Authorized or HostManaged remote BoundEntry with a governed Executor, a non-permissive Authorizer and a fail-closed AuditSink".into(),
             ));
         }
         if self.config.exempt_paths.as_ref().is_some_and(|paths| {
@@ -1858,6 +1954,7 @@ impl APCoreMCPBuilder {
         #[allow(unused_variables)]
         let (governed, prebuilt) = match &backend {
             BackendSource::Executor(executor) => (executor.governed_config().is_some(), true),
+            BackendSource::BoundEntry(_) => (true, true),
             _ => (true, false),
         };
         let has_authorizer = self
@@ -1917,7 +2014,7 @@ impl APCoreMCPBuilder {
         #[cfg(not(feature = "mcp-host"))]
         let executor_settings = ExecutorSettings::default();
 
-        let (standalone_registry, mut executor) = match backend {
+        let (standalone_registry, mut executor, mut bound_entry) = match backend {
             BackendSource::ExtensionsDir(path) => {
                 return Err(APCoreMCPError::BackendResolution(format!(
                     "Rust directory discovery is unsupported for '{}'. \
@@ -1954,13 +2051,19 @@ impl APCoreMCPBuilder {
                     governance,
                     executor_settings,
                 ));
-                (Some(reg), executor)
+                (Some(reg), executor, None)
             }
-            BackendSource::Executor(exec) => (None, exec),
+            BackendSource::Executor(exec) => (None, exec, None),
+            BackendSource::BoundEntry(entry) => (None, Arc::clone(entry.executor()), Some(entry)),
         };
 
         let retained_store = self.approval_store;
-        if retained_store.is_some() || self.approval_handler.is_some() {
+        if bound_entry.is_some() && self.approval_handler.is_some() {
+            return Err(APCoreMCPError::Config(
+                "Configure approval on the supplied BoundEntry".to_owned(),
+            ));
+        }
+        if bound_entry.is_none() && (retained_store.is_some() || self.approval_handler.is_some()) {
             use crate::mcp::adapters::approval::GovernedStorageBackedApprovalHandler;
             let owned_executor = Arc::try_unwrap(executor).map_err(|_| {
                 APCoreMCPError::Config(
@@ -2015,11 +2118,29 @@ impl APCoreMCPBuilder {
             executor = Arc::new(owned_executor.with_governed(governance));
         }
 
+        if let Some(registry) = standalone_registry.as_ref().filter(|_| {
+            self.config.require_auth
+                && self.authenticator.is_some()
+                && executor.remote_governance_ready()
+        }) {
+            let owned_executor = Arc::try_unwrap(executor).map_err(|_| {
+                APCoreMCPError::Config("Remote binding requires an unshared Executor".to_owned())
+            })?;
+            let entry = crate::internal::remote_entry::bind_authorized_executor(
+                owned_executor,
+                Arc::clone(registry),
+                "mcp",
+            )
+            .map_err(|error| APCoreMCPError::Config(error.message))?;
+            executor = Arc::clone(entry.executor());
+            bound_entry = Some(entry);
+        }
+
         // ── Validate retired `mcp.middleware` & attach OutcomeObservers ──
         #[cfg(feature = "mcp-host")]
         {
-            let config_value = effective_config
-                .and_then(|config| config.get_declared("mcp.middleware"));
+            let config_value =
+                effective_config.and_then(|config| config.get_declared("mcp.middleware"));
             crate::mcp::middleware_builder::build_middleware_from_config(config_value)?;
         }
         for obs in self.outcome_observers {
@@ -2066,6 +2187,7 @@ impl APCoreMCPBuilder {
             config: self.config,
             standalone_registry,
             executor,
+            bound_entry,
             authenticator: self.authenticator,
             metrics_collector: self.metrics_collector,
             #[cfg(feature = "mcp-host")]
@@ -3360,10 +3482,7 @@ mod tests {
         let mut governed = apcore::GovernedConfig::default();
         governed.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
         governed.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
-        let executor = Executor::in_memory_governed(
-            make_test_registry(vec![("demo.echo", "Echo", vec![])]),
-            governed,
-        );
+        let registry = Arc::new(make_test_registry(vec![("demo.echo", "Echo", vec![])]));
         let auth = crate::mcp::JWTAuthenticator::new(
             SECRET,
             None,
@@ -3378,7 +3497,8 @@ mod tests {
             ..Default::default()
         });
         let app = APCoreMCP::builder()
-            .backend(Arc::new(executor))
+            .backend(registry)
+            .governance(governed)
             .authenticator(auth)
             .build()
             .unwrap()
@@ -4091,6 +4211,7 @@ mod tests {
             config: APCoreMCPConfig::default(),
             standalone_registry: Some(registry),
             executor,
+            bound_entry: None,
             authenticator: None,
             metrics_collector: None,
             #[cfg(feature = "mcp-host")]
@@ -4117,6 +4238,7 @@ mod tests {
             },
             standalone_registry: Some(registry),
             executor,
+            bound_entry: None,
             authenticator: None,
             metrics_collector: None,
             #[cfg(feature = "mcp-host")]
@@ -4151,6 +4273,7 @@ mod tests {
             },
             standalone_registry: Some(registry),
             executor,
+            bound_entry: None,
             authenticator: None,
             metrics_collector: None,
             #[cfg(feature = "mcp-host")]
@@ -4181,6 +4304,7 @@ mod tests {
             },
             standalone_registry: Some(registry),
             executor,
+            bound_entry: None,
             authenticator: None,
             metrics_collector: None,
             #[cfg(feature = "mcp-host")]
@@ -4207,6 +4331,7 @@ mod tests {
             config: APCoreMCPConfig::default(),
             standalone_registry: Some(registry),
             executor,
+            bound_entry: None,
             authenticator: None,
             metrics_collector: None,
             #[cfg(feature = "mcp-host")]
@@ -5075,6 +5200,7 @@ mod tests {
             },
             standalone_registry: Some(registry),
             executor,
+            bound_entry: None,
             authenticator: None,
             metrics_collector: None,
             #[cfg(feature = "mcp-host")]
@@ -5162,6 +5288,7 @@ mod tests {
     #[tokio::test]
     async fn network_entry_points_reject_legacy_executor_before_startup() {
         let mut mcp = make_test_apcore_mcp();
+        mcp.authenticator = Some(Arc::new(test_network_authenticator()));
         for transport in ["streamable-http", "sse"] {
             mcp.config.transport = transport.into();
             let error = mcp
@@ -5420,7 +5547,8 @@ mod tests {
             ) -> Result<ApprovalResult, apcore::ModuleError> {
                 self.pending.lock().unwrap().clone_from(&request.binding);
                 let result = self.grants.request_approval(request).await?;
-                *self.audit_binding.lock().unwrap() = request.attempt_id.clone().zip(result.audit_id.clone());
+                *self.audit_binding.lock().unwrap() =
+                    request.attempt_id.clone().zip(result.audit_id.clone());
                 Ok(result)
             }
 
@@ -5568,6 +5696,47 @@ mod tests {
         governance.authorizer = Some(Arc::new(apcore::DenyAllAuthorizer::default()));
         governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
         governance
+    }
+
+    #[tokio::test]
+    async fn authenticated_network_serving_rejects_an_unbound_or_closed_entry() {
+        let registry = Arc::new(make_test_registry(vec![("demo.echo", "Echo", vec![])]));
+        let executor =
+            Executor::in_memory_governed(Arc::clone(&registry), test_network_governance());
+        assert!(executor.remote_governance_ready());
+        let mcp = APCoreMCP::builder()
+            .backend(Arc::new(executor))
+            .authenticator(test_network_authenticator())
+            .build()
+            .unwrap();
+        assert!(mcp
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("remote BoundEntry"));
+
+        let executor =
+            Executor::in_memory_governed(Arc::clone(&registry), test_network_governance());
+        let entry =
+            crate::internal::remote_entry::bind_authorized_executor(executor, registry, "test-mcp")
+                .unwrap();
+        let server = APCoreMCP::builder()
+            .backend(entry.clone())
+            .authenticator(test_network_authenticator())
+            .build()
+            .unwrap();
+        assert!(server
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .is_ok());
+        entry.close();
+        assert!(server
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("remote BoundEntry"));
     }
 
     #[tokio::test]
@@ -6186,9 +6355,9 @@ mod tests {
         let executor = Arc::new(Executor::new_default(Registry::new()));
         let mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(executor))
-            .approval_handler(Arc::new(
-                apcore::approval::InMemoryApprovalHandler::new("approved"),
-            ))
+            .approval_handler(Arc::new(apcore::approval::InMemoryApprovalHandler::new(
+                "approved",
+            )))
             .build()
             .expect("build with governed approval handler");
         assert!(mcp.executor.governance_state().approval_handler_configured);
@@ -6399,6 +6568,7 @@ mod tests {
 
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::new(executor),
+            bound_entry: None,
         };
         crate::mcp::server::router::ExecutionRouter::new(Box::new(adapter), false, None)
     }
@@ -6880,6 +7050,7 @@ mod tests {
         let (executor, _) = acl_gated_executor(seen);
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::new(executor),
+            bound_entry: None,
         };
         crate::mcp::server::router::ExecutionRouter::new(Box::new(adapter), false, None)
     }
@@ -7047,6 +7218,7 @@ mod tests {
 
         let adapter = ApcoreExecutorAdapter {
             inner: Arc::new(executor),
+            bound_entry: None,
         };
         let router = Arc::new(crate::mcp::server::router::ExecutionRouter::new(
             Box::new(adapter),
@@ -7172,13 +7344,19 @@ mod review_fix_tests {
     fn mcp_startup_rejects_every_declared_retired_key_form() {
         use crate::config::Config;
         let cases = [
-            ("mcp.pipeline", json!({"mcp": {"pipeline": {"strategy": "standard"}}})),
+            (
+                "mcp.pipeline",
+                json!({"mcp": {"pipeline": {"strategy": "standard"}}}),
+            ),
             ("mcp.pipeline", json!({"mcp": {"pipeline": null}})),
             ("pipeline", json!({"pipeline": []})),
             ("pipeline", json!({"pipeline": null})),
             ("middleware", json!({"middleware": [{"type": "retry"}]})),
             ("middleware", json!({"middleware": []})),
-            ("mcp.middleware", json!({"mcp": {"middleware": [{"type": "retry"}]}})),
+            (
+                "mcp.middleware",
+                json!({"mcp": {"middleware": [{"type": "retry"}]}}),
+            ),
             ("mcp.middleware", json!({"mcp": {"middleware": []}})),
             ("mcp.middleware", json!({"mcp": {"middleware": null}})),
         ];
@@ -7281,6 +7459,7 @@ mod review_fix_tests {
         ));
         let mut mcp = APCoreMCP::builder()
             .backend(BackendSource::Executor(executor))
+            .authenticator(jwt())
             .build()
             .unwrap();
         mcp.config.transport = "stdio".into();

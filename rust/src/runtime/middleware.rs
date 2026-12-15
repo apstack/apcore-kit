@@ -23,4 +23,4 @@
 //! use apcore_kit::runtime::middleware::CircuitBreakerMiddleware;
 //! ```
 
-pub use crate::runtime::circuit_breaker::{CircuitBreakerState, circuit_breaker_open};
+pub use crate::runtime::circuit_breaker::{circuit_breaker_open, CircuitBreakerState};

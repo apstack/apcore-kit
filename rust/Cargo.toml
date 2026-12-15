@@ -72,8 +72,7 @@ cli-host = [
 ]
 app = ["config", "runtime", "ops", "toolkit", "prometheus-server", "tokio/rt-multi-thread", "tokio/net"]
 mcp-openai = ["mcp", "toolkit"]
-packs = ["dep:base64", "dep:ed25519-dalek", "dep:flate2", "dep:sha2", "dep:tar", "dep:unicode-normalization"]
-all = ["config", "runtime", "ops", "toolkit", "mcp-host", "mcp-openai", "a2a-host", "cli-host", "openapi", "prometheus-server", "app", "packs"]
+all = ["config", "runtime", "ops", "toolkit", "mcp-host", "mcp-openai", "a2a-host", "cli-host", "openapi", "prometheus-server", "app"]
 test-support = []
 # Core macro forwarding remains the one Core passthrough feature.
 core-macros = ["apcore/macros"]
@@ -101,10 +100,6 @@ anyhow = { version = "1", optional = true }
 async-stream = { version = "0.3", optional = true }
 axum = { version = "0.8", optional = true }
 base64 = { version = "0.22", optional = true }
-ed25519-dalek = { version = "2", optional = true }
-flate2 = { version = "1", optional = true }
-tar = { version = "0.4", optional = true }
-unicode-normalization = { version = "0.1", optional = true }
 clap = { version = "4", features = ["derive", "env"], optional = true }
 clap_complete = { version = "4", optional = true }
 comfy-table = { version = "7", optional = true }
@@ -150,6 +145,12 @@ rustix = { version = "1", features = ["stdio"], optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"], optional = true }
 
 [dev-dependencies]
+base64 = "0.22"
+ed25519-dalek = "2"
+flate2 = "1"
+sha2 = "0.10"
+tar = "0.4"
+unicode-normalization = "0.1"
 apcore-kit = { path = ".", features = ["test-support"] }
 futures = "0.3"
 futures-util = { version = "0.3", default-features = false }

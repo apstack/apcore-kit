@@ -244,13 +244,22 @@ pub trait ApprovalStore: Send + Sync + 'static {
         audit_attempt_id: Option<&str>,
     ) -> StoreResult<()> {
         if audit_attempt_id.is_some() {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "audit-gated approval unavailable").into());
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "audit-gated approval unavailable",
+            )
+            .into());
         }
-        self.save_governed_pending(audit_id, verifier, binding, principal, authority_key).await
+        self.save_governed_pending(audit_id, verifier, binding, principal, authority_key)
+            .await
     }
 
     async fn confirm_governed_audit(
-        &self, _correlation_id: &str, _attempt_id: &str, _audit_id: &str, _receipt: Option<&str>,
+        &self,
+        _correlation_id: &str,
+        _attempt_id: &str,
+        _audit_id: &str,
+        _receipt: Option<&str>,
     ) -> StoreResult<bool> {
         Ok(false)
     }
@@ -679,7 +688,8 @@ impl ApprovalStore for InMemoryApprovalStore {
         principal: Option<&ApprovalPrincipal>,
         authority_key: Option<&str>,
     ) -> StoreResult<()> {
-        self.save_governed_with_audit(audit_id, verifier, binding, principal, authority_key, None).await
+        self.save_governed_with_audit(audit_id, verifier, binding, principal, authority_key, None)
+            .await
     }
 
     async fn save_governed_with_audit(
@@ -709,17 +719,25 @@ impl ApprovalStore for InMemoryApprovalStore {
     }
 
     async fn confirm_governed_audit(
-        &self, correlation_id: &str, attempt_id: &str, audit_id: &str, receipt: Option<&str>,
+        &self,
+        correlation_id: &str,
+        attempt_id: &str,
+        audit_id: &str,
+        receipt: Option<&str>,
     ) -> StoreResult<bool> {
         let mut records = self.records.lock().await;
-        let Some(scoped) = self.live_record(&mut records, correlation_id)
+        let Some(scoped) = self
+            .live_record(&mut records, correlation_id)
             .and_then(|record| record.scoped.as_mut())
         else {
             return Ok(false);
         };
         let confirmation = (audit_id.to_owned(), receipt.map(str::to_owned));
         if scoped.audit_attempt_id.as_deref() != Some(attempt_id)
-            || scoped.audit_confirmation.as_ref().is_some_and(|existing| existing != &confirmation)
+            || scoped
+                .audit_confirmation
+                .as_ref()
+                .is_some_and(|existing| existing != &confirmation)
         {
             return Ok(false);
         }

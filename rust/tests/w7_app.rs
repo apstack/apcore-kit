@@ -116,22 +116,29 @@ async fn w7_pg01_local_app_bind_and_circuit_breaker_guard() {
         ..EntrySpec::default()
     };
     let bound = app
-        .bind(&pub_spec, None, Some(Arc::new(InMemoryAuditSink::new(true, None))))
+        .bind(
+            &pub_spec,
+            None,
+            Some(Arc::new(InMemoryAuditSink::new(true, None))),
+        )
         .expect("public bind ok");
     assert_eq!(bound.scope().entry_id, "mcp-pub");
 
     // EX-01 via AppBuilder::local().with_admission_guard(...)
     let dispatched = Arc::new(AtomicUsize::new(0));
-    let guard = Arc::new(CircuitBreakerGuard::new(
-        CircuitBreakerGuardConfig {
-            open_threshold: 0.5,
-            recovery_window_ms: 100,
-            window_size: 4,
-            min_samples: 2,
-        },
-        None,
-        None,
-    ).expect("valid circuit breaker config"));
+    let guard = Arc::new(
+        CircuitBreakerGuard::new(
+            CircuitBreakerGuardConfig {
+                open_threshold: 0.5,
+                recovery_window_ms: 100,
+                window_size: 4,
+                min_samples: 2,
+            },
+            None,
+            None,
+        )
+        .expect("valid circuit breaker config"),
+    );
     let cb_app = AppBuilder::local()
         .with_audit_sink(Arc::new(InMemoryAuditSink::new(true, None)))
         .with_admission_guard(guard)
@@ -139,7 +146,11 @@ async fn w7_pg01_local_app_bind_and_circuit_breaker_guard() {
         .unwrap();
     cb_app
         .registry
-        .register("flaky", Box::new(FlakyMod(Arc::clone(&dispatched))), desc("flaky"))
+        .register(
+            "flaky",
+            Box::new(FlakyMod(Arc::clone(&dispatched))),
+            desc("flaky"),
+        )
         .unwrap();
 
     for _ in 0..2 {
@@ -161,7 +172,9 @@ async fn w7_pg01_local_app_bind_and_circuit_breaker_guard() {
 
 #[tokio::test]
 async fn r1_default_builder_matches_local_and_bind_validates_real_components() {
-    let app = AppBuilder::new().build().expect("default AppBuilder matches local");
+    let app = AppBuilder::new()
+        .build()
+        .expect("default AppBuilder matches local");
     assert!(app.sys_modules.is_empty());
     let mut greet_desc = desc("demo.greet");
     greet_desc.annotations = Some(apcore::module::ModuleAnnotations {
@@ -202,7 +215,11 @@ async fn r1_default_builder_matches_local_and_bind_validates_real_components() {
     // Valid public entry executes allowed target and audits out-of-scope target for real
     let sink = Arc::new(InMemoryAuditSink::new(true, None));
     let pub_entry = app
-        .bind(&bad_pub, None, Some(Arc::clone(&sink) as Arc<dyn apcore::audit::AuditSink>))
+        .bind(
+            &bad_pub,
+            None,
+            Some(Arc::clone(&sink) as Arc<dyn apcore::audit::AuditSink>),
+        )
         .expect("valid public entry compiles");
     assert!(pub_entry.executor().remote_governance_ready());
 
@@ -232,12 +249,20 @@ async fn r5_use_extension_wr09_and_error_sanitization() {
     struct TestUow;
     #[async_trait::async_trait]
     impl apcore::UnitOfWork for TestUow {
-        fn value(&self) -> Arc<dyn std::any::Any + Send + Sync> { Arc::new(()) }
+        fn value(&self) -> Arc<dyn std::any::Any + Send + Sync> {
+            Arc::new(())
+        }
         async fn commit(self: Box<Self>) -> apcore::CommitResult {
-            apcore::CommitResult { state: apcore::CommitResultState::Committed, diagnostic: None }
+            apcore::CommitResult {
+                state: apcore::CommitResultState::Committed,
+                diagnostic: None,
+            }
         }
         async fn rollback(self: Box<Self>) -> apcore::RollbackResult {
-            apcore::RollbackResult { state: apcore::RollbackResultState::RolledBack, diagnostic: None }
+            apcore::RollbackResult {
+                state: apcore::RollbackResultState::RolledBack,
+                diagnostic: None,
+            }
         }
     }
 
@@ -245,8 +270,14 @@ async fn r5_use_extension_wr09_and_error_sanitization() {
     struct TestUowFac(&'static str);
     #[async_trait::async_trait]
     impl apcore::UnitOfWorkFactory for TestUowFac {
-        fn inject_key_name(&self) -> &str { self.0 }
-        async fn begin(&self, _s: &apcore::ResourceScope, _r: &apcore::ReadonlyResourceMap) -> Result<Box<dyn apcore::UnitOfWork>, ModuleError> {
+        fn inject_key_name(&self) -> &str {
+            self.0
+        }
+        async fn begin(
+            &self,
+            _s: &apcore::ResourceScope,
+            _r: &apcore::ReadonlyResourceMap,
+        ) -> Result<Box<dyn apcore::UnitOfWork>, ModuleError> {
             Ok(Box::new(TestUow))
         }
     }
@@ -262,11 +293,24 @@ async fn r5_use_extension_wr09_and_error_sanitization() {
     struct FailMod;
     #[async_trait::async_trait]
     impl apcore::Module for FailMod {
-        fn description(&self) -> &str { "fail" }
-        fn input_schema(&self) -> serde_json::Value { json!({ "type": "object" }) }
-        fn output_schema(&self) -> serde_json::Value { json!({ "type": "object" }) }
-        async fn execute(&self, _i: serde_json::Value, _c: &apcore::Context<serde_json::Value>) -> Result<serde_json::Value, ModuleError> {
-            Err(ModuleError::new(apcore::ErrorCode::ModuleExecuteError, "SECRET_EXCEPTION_MARKER"))
+        fn description(&self) -> &str {
+            "fail"
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            json!({ "type": "object" })
+        }
+        fn output_schema(&self) -> serde_json::Value {
+            json!({ "type": "object" })
+        }
+        async fn execute(
+            &self,
+            _i: serde_json::Value,
+            _c: &apcore::Context<serde_json::Value>,
+        ) -> Result<serde_json::Value, ModuleError> {
+            Err(ModuleError::new(
+                apcore::ErrorCode::ModuleExecuteError,
+                "SECRET_EXCEPTION_MARKER",
+            ))
         }
     }
 
@@ -281,27 +325,45 @@ async fn r5_use_extension_wr09_and_error_sanitization() {
     let app = AppBuilder::new()
         .use_extension(AppExtension::UnitOfWorkFactory(Arc::new(TestUowFac("tx"))))
         .unwrap()
-        .use_extension(AppExtension::OutcomeObserver(Arc::clone(&obs) as Arc<dyn apcore::OutcomeObserver>))
+        .use_extension(AppExtension::OutcomeObserver(
+            Arc::clone(&obs) as Arc<dyn apcore::OutcomeObserver>
+        ))
         .unwrap()
         .build()
         .unwrap();
 
     // Post-build extension registration rejected (WR-09)
-    assert!(app.use_extension(AppExtension::OutcomeObserver(Arc::clone(&obs) as Arc<dyn apcore::OutcomeObserver>)).is_err());
+    assert!(app
+        .use_extension(AppExtension::OutcomeObserver(
+            Arc::clone(&obs) as Arc<dyn apcore::OutcomeObserver>
+        ))
+        .is_err());
 
     let desc: apcore::contract::ModuleDescriptor = serde_json::from_value(json!({
         "module_id": "demo.fail",
         "description": "fail",
         "input_schema": { "type": "object" },
         "output_schema": { "type": "object" }
-    })).unwrap();
-    app.registry.register("demo.fail", Box::new(FailMod), desc).unwrap();
+    }))
+    .unwrap();
+    app.registry
+        .register("demo.fail", Box::new(FailMod), desc)
+        .unwrap();
 
     let out = app.invoke("demo.fail", json!({}), None, None).await;
     assert_eq!(out.status, InvocationStatus::Failed);
-    assert!(!out.error.as_ref().unwrap().message.contains("SECRET_EXCEPTION_MARKER"));
+    assert!(!out
+        .error
+        .as_ref()
+        .unwrap()
+        .message
+        .contains("SECRET_EXCEPTION_MARKER"));
     let snaps = obs.0.lock().unwrap();
-    assert!(!snaps.last().unwrap().to_string().contains("SECRET_EXCEPTION_MARKER"));
+    assert!(!snaps
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("SECRET_EXCEPTION_MARKER"));
     let safe = apcore::entry::project_safe_outcome_for_model(&out);
     assert!(!safe.to_string().contains("SECRET_EXCEPTION_MARKER"));
 }
@@ -463,8 +525,20 @@ async fn bind_preserves_app_governed_extensions() {
         .await
         .unwrap();
     assert_eq!(outcome.status, InvocationStatus::Succeeded);
-    assert_eq!(guard_calls.load(Ordering::SeqCst), 1, "admission guard preserved");
-    assert_eq!(resource_opens.load(Ordering::SeqCst), 1, "resource factory preserved");
-    assert_eq!(uow_begins.load(Ordering::SeqCst), 1, "unit-of-work factory preserved");
+    assert_eq!(
+        guard_calls.load(Ordering::SeqCst),
+        1,
+        "admission guard preserved"
+    );
+    assert_eq!(
+        resource_opens.load(Ordering::SeqCst),
+        1,
+        "resource factory preserved"
+    );
+    assert_eq!(
+        uow_begins.load(Ordering::SeqCst),
+        1,
+        "unit-of-work factory preserved"
+    );
     assert_eq!(*observer.0.lock().unwrap(), 1, "outcome observer preserved");
 }

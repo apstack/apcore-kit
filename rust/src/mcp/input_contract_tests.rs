@@ -65,6 +65,7 @@ async fn mcp_input_contract() {
             ));
             let router = ExecutionRouter::new(
                 Box::new(ApcoreExecutorAdapter {
+                    bound_entry: None,
                     inner: Arc::clone(&executor),
                 }),
                 validate_inputs,

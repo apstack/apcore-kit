@@ -18,21 +18,20 @@ pub mod reloader;
 pub mod resilience;
 
 pub use async_task::{
-    AsyncTaskManager, InMemoryTaskStore, ReaperConfig, ReaperHandle,
+    task_store_unavailable, AsyncTaskManager, InMemoryTaskStore, ReaperConfig, ReaperHandle,
     RetryConfig as AsyncRetryConfig, TaskExecutor, TaskInfo, TaskStatus, TaskStore,
-    task_store_unavailable,
 };
-pub use errors::{RUNTIME_ERROR_CODES, register_runtime_error_codes};
+pub use errors::{register_runtime_error_codes, RUNTIME_ERROR_CODES};
 pub use events::{
-    ApCoreEvent, EventEmitter, EventRetryConfig, EventSubscriber, SubscriberHandle,
-    attach_executor_observer, attach_registry_observer, match_glob_a25,
+    attach_executor_observer, attach_registry_observer, match_glob_a25, ApCoreEvent, EventEmitter,
+    EventRetryConfig, EventSubscriber, SubscriberHandle,
 };
-pub use middleware::{CircuitBreakerState, circuit_breaker_open};
+pub use middleware::{circuit_breaker_open, CircuitBreakerState};
 pub use reloader::{
     CandidateLoader, ManagedReloadOptions, ManagedReloader, ModuleReloader, OnDrainAborted,
     ReloadFailurePhase, ReloadOutcome, ReloadResult, ReloadTimeoutPolicy,
 };
 pub use resilience::{
-    CircuitBreakerGuard, CircuitBreakerGuardConfig, OuterRetryConfig, OuterRetryDriver,
-    OuterRetryStrategy, should_retry_outcome,
+    should_retry_outcome, CircuitBreakerGuard, CircuitBreakerGuardConfig, OuterRetryConfig,
+    OuterRetryDriver, OuterRetryStrategy,
 };

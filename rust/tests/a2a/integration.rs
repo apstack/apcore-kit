@@ -4,6 +4,7 @@
 //! network sockets — exercising JSON-RPC dispatch, the Agent Card endpoint, and
 //! task execution against a real apcore `Registry` holding an echo module.
 
+use crate::build_fixture_a2a_app as build_app;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use apcore::{
     AllowAllAuthorizer, AuditAck, AuditFailurePolicy, AuditPhase, AuditRecord, AuditSink, Executor,
     GovernedConfig, InMemoryAuditSink,
 };
-use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
+use apcore_kit::a2a::{APCoreA2AConfig, BackendSource};
 use apcore_kit::config::{ACLAuthorizer, ACL};
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
@@ -516,6 +517,54 @@ impl AuditSink for RejectPhase {
     }
 }
 
+#[derive(Debug)]
+struct DelayedOutcomeRejection {
+    outcomes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl AuditSink for DelayedOutcomeRejection {
+    async fn record(&self, record: AuditRecord) -> Result<AuditAck, ModuleError> {
+        if record.phase == AuditPhase::Outcome {
+            tokio::time::sleep(Duration::from_millis(1_250)).await;
+            self.outcomes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(AuditAck::rejected(record.audit_id, "test rejection"))
+        } else {
+            Ok(AuditAck::ok(record.audit_id))
+        }
+    }
+}
+
+#[tokio::test]
+async fn unary_deadline_preserves_the_settled_non_retryable_audit_result() {
+    let outcomes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut governance = crate::remote_a2a_governance();
+    governance.audit_sink = Some(Arc::new(DelayedOutcomeRejection {
+        outcomes: outcomes.clone(),
+    }));
+    let config = APCoreA2AConfig {
+        execution_timeout: 1,
+        governance: Some(governance),
+        ..Default::default()
+    };
+    let (app, _) = build_app(BackendSource::Registry(echo_registry()), config)
+        .await
+        .unwrap();
+    let (_, task) = post_rpc(app, json!({
+        "jsonrpc": "2.0", "id": "unary-audit", "method": "message/send",
+        "params": {
+            "message": {"messageId": "m1", "role": "ROLE_USER", "parts": [{"data": {"message": "once"}}]},
+            "metadata": {"skillId": "test.echo"}
+        }
+    })).await;
+    assert_eq!(outcomes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let facts = &task["result"]["metadata"]["apcore"]["recovery"];
+    assert_eq!(facts["error_code"], "AUDIT_POST_COMMIT_FAILED", "{task}");
+    assert_eq!(facts["execution_state"], "executed");
+    assert_eq!(facts["retryable"], false);
+}
+
 #[tokio::test]
 async fn governed_a2a_projects_audit_recovery_to_tasks_and_streams() {
     for (phase, policy, status, code, executed) in [
@@ -559,15 +608,22 @@ async fn governed_a2a_projects_audit_recovery_to_tasks_and_streams() {
                 local_instance_scope_id: None,
             });
         }
-        let (router, _) = build_app(
+        let built = build_app(
             BackendSource::Registry(echo_registry()),
             APCoreA2AConfig {
                 governance: Some(governance),
                 ..Default::default()
             },
         )
-        .await
-        .unwrap();
+        .await;
+        if policy == AuditFailurePolicy::FailOpen {
+            assert!(
+                matches!(built, Err(apcore_kit::a2a::APCoreA2AError::Config(message))
+                if message.contains("Authorized or HostManaged"))
+            );
+            continue;
+        }
+        let (router, _) = built.unwrap();
         let mut request = json!({
             "jsonrpc": "2.0", "id": 1, "method": "message/send",
             "params": {
@@ -684,13 +740,43 @@ fn governed_acl_executor(registry: Arc<Registry>, acl: ACL) -> Arc<Executor> {
     Arc::new(governed_executor(registry, acl))
 }
 
+fn governed_acl_entry(registry: Arc<Registry>, acl: ACL) -> Arc<apcore::entry::BoundEntry> {
+    crate::fixture_remote_entry(registry.clone(), governed_executor(registry, acl))
+}
+
+#[test]
+fn public_a2a_factory_requires_a_remote_bound_entry_even_with_authentication() {
+    let registry = echo_registry();
+    let executor = governed_acl_executor(registry.clone(), allow_all_acl("*", "allow"));
+    let agent = apcore_kit::a2a::ApCoreAgentExecutor::new(
+        executor,
+        apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
+        1,
+    );
+    let options = apcore_kit::a2a::CreateOptions::new(
+        Arc::new(agent),
+        "test",
+        "test",
+        "0.3",
+        "http://localhost",
+    )
+    .with_auth(Arc::new(TestAuth));
+    assert!(matches!(
+        apcore_kit::a2a::A2AServerFactory::new().create(&registry, options),
+        Err(apcore_kit::a2a::APCoreA2AError::Config(message)) if message.contains("remote BoundEntry")
+    ));
+}
+
 #[tokio::test]
 async fn building_a2a_preserves_the_supplied_executors_middleware() {
-    let executor = governed_acl_executor(echo_registry(), allow_all_acl("*", "allow"));
+    let registry = echo_registry();
+    let executor = governed_executor(registry.clone(), allow_all_acl("*", "allow"));
+    let entry = crate::fixture_remote_entry(registry, executor);
+    let executor = entry.executor();
     let initial_state = executor.governance_state();
     for _ in 0..2 {
         let (_router, _card) = build_app(
-            BackendSource::Executor(executor.clone()),
+            BackendSource::BoundEntry(entry.clone()),
             APCoreA2AConfig::default(),
         )
         .await
@@ -715,7 +801,7 @@ async fn agent_card_advertises_only_acl_allowed_skills() {
         None,
     );
     let (router, _card) = build_app(
-        BackendSource::Executor(governed_acl_executor(echo_registry(), acl)),
+        BackendSource::BoundEntry(governed_acl_entry(echo_registry(), acl)),
         APCoreA2AConfig::default(),
     )
     .await
@@ -789,10 +875,11 @@ async fn agent_card_filters_through_a_governed_authorizer_only() {
     let mut governed = GovernedConfig::default();
     governed.authorizer = Some(Arc::new(CardAuthorizer));
     governed.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
-    let executor = Executor::in_memory_governed(echo_registry(), governed);
+    let registry = echo_registry();
+    let executor = Executor::in_memory_governed(registry.clone(), governed);
 
     let (router, _card) = build_app(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::BoundEntry(crate::fixture_remote_entry(registry, executor)),
         APCoreA2AConfig::default(),
     )
     .await
@@ -1677,8 +1764,8 @@ async fn registry_backend_uses_configured_authorization_approval_and_audit() {
 #[tokio::test]
 async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
     use apcore::approval::{
-        ApprovalBinding, ApprovalConsumeResult, ApprovalRequest, ApprovalResult,
-        ApprovalVerification, ApprovalHandler, InMemoryApprovalHandler,
+        ApprovalBinding, ApprovalConsumeResult, ApprovalHandler, ApprovalRequest, ApprovalResult,
+        ApprovalVerification, InMemoryApprovalHandler,
     };
     use apcore_kit::config::{ACLRule, ApprovalRequirement};
 
@@ -1785,7 +1872,10 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
     assert!(!binding.version_slot.is_empty());
     assert!(binding.registration_generation >= 1);
     assert_eq!(binding.caller_id, None);
-    assert_eq!(binding.identity_projection.as_deref(), Some("[\"test\",\"u1\"]"));
+    assert_eq!(
+        binding.identity_projection.as_deref(),
+        Some("[\"test\",\"u1\"]")
+    );
     assert!(!binding.canonical_args_digest.is_empty());
     assert_eq!(
         binding.digest_encoding_version,
@@ -1968,7 +2058,7 @@ async fn network_serving_rejects_legacy_or_unconfigured_executors() {
         };
         assert!(matches!(
             apcore_kit::a2a::async_serve_with_auth(source, config, Some(Arc::new(TestAuth))).await,
-            Err(apcore_kit::a2a::APCoreA2AError::Config(message)) if message.contains("governed")
+            Err(apcore_kit::a2a::APCoreA2AError::Config(message)) if message.contains("governance") || message.contains("remote BoundEntry")
         ));
     }
 }
@@ -2112,6 +2202,21 @@ impl apcore_kit::a2a::ArtifactResolver for RecordingArtifactResolver {
     }
 }
 
+struct RejectFixtureCredentials;
+
+#[async_trait]
+impl apcore_kit::a2a::Authenticator for RejectFixtureCredentials {
+    async fn authenticate(
+        &self,
+        _: &std::collections::HashMap<String, String>,
+    ) -> Option<apcore::Identity> {
+        None
+    }
+    fn security_schemes(&self) -> Option<Value> {
+        None
+    }
+}
+
 async fn artifact_server(
     module: ArtifactModule,
     authenticated: bool,
@@ -2128,7 +2233,7 @@ async fn artifact_server(
         None => Executor::in_memory_governed(registry.clone(), crate::remote_a2a_governance()),
     };
     let resolver = Arc::new(RecordingArtifactResolver {
-        reinstate: reinstate.then_some(registry),
+        reinstate: reinstate.then_some(registry.clone()),
         ..Default::default()
     });
     let config = APCoreA2AConfig {
@@ -2139,9 +2244,13 @@ async fn artifact_server(
         ..Default::default()
     };
     let (app, _) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(Arc::new(backend)),
+        BackendSource::BoundEntry(crate::fixture_remote_entry(registry, backend)),
         config,
-        authenticated.then(|| Arc::new(TestAuth) as Arc<dyn apcore_kit::a2a::Authenticator>),
+        Some(if authenticated {
+            Arc::new(TestAuth) as Arc<dyn apcore_kit::a2a::Authenticator>
+        } else {
+            Arc::new(RejectFixtureCredentials)
+        }),
     )
     .await
     .unwrap();
@@ -2215,11 +2324,19 @@ async fn hosted_artifact_links_leave_ordinary_output_when_projection_is_ineligib
             None,
         )
         .await;
-        let reply = artifact_reply(&app, "Bearer good").await;
-        assert_eq!(
-            reply["result"]["task"]["artifacts"][0]["parts"],
-            json!([{"data": download_output("download_1")}])
-        );
+        if authenticated {
+            let reply = artifact_reply(&app, "Bearer good").await;
+            assert_eq!(
+                reply["result"]["task"]["artifacts"][0]["parts"],
+                json!([{"data": download_output("download_1")}])
+            );
+        } else {
+            let response = app
+                .oneshot(Request::post("/").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
         assert!(resolver.calls.lock().unwrap().is_empty());
     }
     let (app, resolver) = artifact_server(
@@ -2887,16 +3004,23 @@ async fn delegated_jwt_rechecks_current_skill_access_for_cards_and_task_operatio
         governed.authorizer = Some(Arc::new(ACLAuthorizer::new(acl)));
         governed.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
         let executor = Executor::in_memory_governed(registry.clone(), governed);
-        let agent = Arc::new(ApCoreAgentExecutor::new(
-            Arc::new(executor),
-            PartConverter::new(SchemaConverter::new()),
-            300,
-        ));
+        let entry = crate::fixture_remote_entry(registry.clone(), executor);
+        let agent = Arc::new(
+            ApCoreAgentExecutor::new(
+                Arc::clone(entry.executor()),
+                PartConverter::new(SchemaConverter::new()),
+                300,
+            )
+            .with_bound_entry(entry),
+        );
         let options = CreateOptions::new(agent, "agent", "Test agent", "0.1", "http://localhost")
             .with_auth(auth.clone())
             .with_task_store(tasks.clone())
             .with_push_config_store(push.clone());
-        A2AServerFactory::new().create(&registry, options).0
+        A2AServerFactory::new()
+            .create(&registry, options)
+            .unwrap()
+            .0
     };
     let app = make_app();
 
@@ -3071,7 +3195,7 @@ async fn agent_card_filter_and_acl_enforcement_agree_for_the_same_principal() {
         None,
     );
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(governed_acl_executor(echo_registry(), acl)),
+        BackendSource::BoundEntry(governed_acl_entry(echo_registry(), acl)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -3141,7 +3265,7 @@ async fn an_acl_approval_gate_hides_a_skill_from_the_public_card_only() {
         None,
     );
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(governed_acl_executor(echo_registry(), acl)),
+        BackendSource::BoundEntry(governed_acl_entry(echo_registry(), acl)),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -3192,8 +3316,8 @@ fn system_namespace_registry() -> Arc<Registry> {
     registry
 }
 
-fn system_namespace_executor(acl: ACL) -> Arc<Executor> {
-    governed_acl_executor(system_namespace_registry(), acl)
+fn system_namespace_entry(acl: ACL) -> Arc<apcore::entry::BoundEntry> {
+    governed_acl_entry(system_namespace_registry(), acl)
 }
 
 /// Every `tracing` message emitted while `f` runs, joined by newline.
@@ -3267,7 +3391,7 @@ async fn public_card_excludes_the_system_namespace_with_no_acl() {
     let registry = system_namespace_registry();
     assert!(!system_ids(&registry).is_empty(), "precondition");
 
-    let (app, _card) = apcore_kit::a2a::build_app(
+    let (app, _card) = build_app(
         BackendSource::Registry(registry),
         crate::remote_a2a_config(),
     )
@@ -3281,15 +3405,13 @@ async fn public_card_excludes_the_system_namespace_with_no_acl() {
 async fn public_card_excludes_the_system_namespace_even_when_the_acl_allows_it() {
     // The subtraction is unconditional, not a consequence of the ACL denying
     // them: an ACL that explicitly allows everything must not put them back.
-    let executor = system_namespace_executor(allow_all_acl("*", "allow"));
+    let entry = system_namespace_entry(allow_all_acl("*", "allow"));
+    let executor = entry.executor();
     assert!(executor.governance_state().governed_assembly);
 
-    let (app, _card) = apcore_kit::a2a::build_app(
-        BackendSource::Executor(executor),
-        APCoreA2AConfig::default(),
-    )
-    .await
-    .expect("build app");
+    let (app, _card) = build_app(BackendSource::BoundEntry(entry), APCoreA2AConfig::default())
+        .await
+        .expect("build app");
 
     assert_eq!(public_skills(app).await, vec!["test.echo".to_string()]);
 }
@@ -3305,9 +3427,9 @@ async fn extended_card_keeps_the_system_namespace() {
     let registry = system_namespace_registry();
     let registered = system_ids(&registry);
 
-    let executor = governed_acl_executor(registry, allow_all_acl("*", "allow"));
+    let entry = governed_acl_entry(registry, allow_all_acl("*", "allow"));
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(executor),
+        BackendSource::BoundEntry(entry),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -3332,11 +3454,13 @@ async fn extended_card_keeps_the_system_namespace() {
 
 #[tokio::test]
 async fn a_bare_control_surface_remains_fail_closed() {
-    let executor = system_namespace_executor(allow_all_acl("*", "allow"));
+    let registry = system_namespace_registry();
     let mut config = apcore::GovernedConfig::default();
     config.authorizer = Some(Arc::new(apcore::DenyAllAuthorizer::new("denied")));
     config.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
-    let executor = Arc::try_unwrap(executor).unwrap().with_governed(config);
+    let executor = Executor::in_memory_governed(registry.clone(), config);
+    let entry = crate::fixture_remote_entry(registry, executor);
+    let executor = entry.executor();
     assert!(!executor.governance_state().unprotected_control_surface);
     let error = executor
         .call("test.echo", json!({"message": "hello"}), None, None)
@@ -3344,8 +3468,8 @@ async fn a_bare_control_surface_remains_fail_closed() {
         .unwrap_err();
     assert_eq!(error.code, apcore::ErrorCode::ACLDenied);
 
-    let (built, logged) = captured_logs(apcore_kit::a2a::build_app(
-        BackendSource::Executor(Arc::new(executor)),
+    let (built, logged) = captured_logs(build_app(
+        BackendSource::BoundEntry(entry),
         APCoreA2AConfig::default(),
     ))
     .await;
@@ -3358,14 +3482,15 @@ async fn a_bare_control_surface_remains_fail_closed() {
 async fn a_gated_control_surface_does_not_warn() {
     // srs FR-AGC-007 criterion 3. A diagnostic that fires when the operator HAS
     // configured governance is one nobody reads.
-    let executor = system_namespace_executor(allow_all_acl("*", "allow"));
+    let entry = system_namespace_entry(allow_all_acl("*", "allow"));
+    let executor = entry.executor();
     assert!(
         !executor.governance_state().unprotected_control_surface,
         "precondition: an ACL is attached and the gate is wired"
     );
 
-    let (built, logged) = captured_logs(apcore_kit::a2a::build_app(
-        BackendSource::Executor(executor),
+    let (built, logged) = captured_logs(build_app(
+        BackendSource::BoundEntry(entry),
         APCoreA2AConfig::default(),
     ))
     .await;
@@ -3381,10 +3506,10 @@ async fn a_gated_control_surface_does_not_warn() {
 async fn the_system_namespace_is_still_subject_to_the_acl_on_the_extended_card() {
     // Keeping the namespace off the public card must not exempt it from the ACL
     // on the surface where the ACL does apply.
-    let executor = system_namespace_executor(allow_all_acl("system.*", "deny"));
+    let entry = system_namespace_entry(allow_all_acl("system.*", "deny"));
 
     let (app, _card) = apcore_kit::a2a::build_app_with_auth(
-        BackendSource::Executor(executor),
+        BackendSource::BoundEntry(entry),
         APCoreA2AConfig::default(),
         Some(Arc::new(TestAuth)),
     )
@@ -3411,10 +3536,9 @@ async fn sys_modules_true_actually_registers_the_system_modules() {
         governance: Some(crate::remote_a2a_governance()),
         ..Default::default()
     };
-    let (app, _card) =
-        apcore_kit::a2a::build_app(BackendSource::Registry(registry.clone()), config)
-            .await
-            .expect("build app");
+    let (app, _card) = build_app(BackendSource::Registry(registry.clone()), config)
+        .await
+        .expect("build app");
 
     let mut system: Vec<String> = registry.list(None, Some("system."), None);
     system.sort();
@@ -3439,7 +3563,7 @@ async fn sys_modules_false_registers_nothing() {
     // "broken". The public card cannot carry this assertion — the namespace rule
     // would hide a leaked module anyway — so it is made against the registry.
     let registry = echo_registry();
-    let (_app, _card) = apcore_kit::a2a::build_app(
+    let (_app, _card) = build_app(
         BackendSource::Registry(registry.clone()),
         crate::remote_a2a_config(),
     )
@@ -3481,10 +3605,11 @@ async fn agent_card_filter_does_not_re_drive_the_acl_audit_sink() {
             counter.fetch_add(1, Ordering::SeqCst);
         })),
     );
-    let executor = governed_executor(echo_registry(), acl);
+    let registry = echo_registry();
+    let executor = governed_executor(registry.clone(), acl);
 
     let (app, _card) = build_app(
-        BackendSource::Executor(Arc::new(executor)),
+        BackendSource::BoundEntry(crate::fixture_remote_entry(registry, executor)),
         APCoreA2AConfig::default(),
     )
     .await
@@ -3682,15 +3807,19 @@ async fn explorer_card_points_to_the_rpc_route_under_a_nested_mount() {
     };
 
     let registry = echo_registry();
-    let executor = governed_acl_executor(registry.clone(), allow_all_acl("*", "allow"));
-    let agent = Arc::new(ApCoreAgentExecutor::new(
-        executor,
-        PartConverter::new(SchemaConverter::new()),
-        300,
-    ));
+    let entry = governed_acl_entry(registry.clone(), allow_all_acl("*", "allow"));
+    let agent = Arc::new(
+        ApCoreAgentExecutor::new(
+            Arc::clone(entry.executor()),
+            PartConverter::new(SchemaConverter::new()),
+            300,
+        )
+        .with_bound_entry(entry),
+    );
     let options = CreateOptions::new(agent, "agent", "Test agent", "0.1", "http://localhost")
-        .with_explorer(true, "/dev/explorer");
-    let (server, _) = A2AServerFactory::new().create(&registry, options);
+        .with_explorer(true, "/dev/explorer")
+        .with_auth(Arc::new(crate::A2AFixtureAuthenticator));
+    let (server, _) = A2AServerFactory::new().create(&registry, options).unwrap();
     for (mount, rpc_path) in [
         ("/gateway", "/gateway"),
         ("/gateway/", "/gateway/"),
@@ -4291,12 +4420,15 @@ async fn build_with_stores(
     push_config_store: Arc<dyn apcore_kit::a2a::PushConfigStore>,
 ) -> axum::Router {
     let registry = echo_registry();
-    let executor = governed_acl_executor(registry.clone(), allow_all_acl("*", "allow"));
-    let agent_executor = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
-        executor,
-        apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
-        300,
-    ));
+    let entry = governed_acl_entry(registry.clone(), allow_all_acl("*", "allow"));
+    let agent_executor = Arc::new(
+        apcore_kit::a2a::ApCoreAgentExecutor::new(
+            Arc::clone(entry.executor()),
+            apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
+            300,
+        )
+        .with_bound_entry(entry),
+    );
     let opts = apcore_kit::a2a::CreateOptions::new(
         agent_executor,
         "test-agent",
@@ -4307,7 +4439,9 @@ async fn build_with_stores(
     .with_task_store(task_store)
     .with_push_config_store(push_config_store)
     .with_auth(Arc::new(TestAuth));
-    let (router, _card) = apcore_kit::a2a::A2AServerFactory::new().create(&registry, opts);
+    let (router, _card) = apcore_kit::a2a::A2AServerFactory::new()
+        .create(&registry, opts)
+        .unwrap();
     router
 }
 
@@ -4492,7 +4626,7 @@ async fn public_card_withholds_approval_gated_skills_even_without_an_acl() {
     // human decides each of these", which is not something to advertise to
     // anonymous callers — and withholding it is what leaves the extended card
     // with something to carry.
-    let (app, _card) = apcore_kit::a2a::build_app(
+    let (app, _card) = build_app(
         BackendSource::Registry(gated_registry()),
         crate::remote_a2a_config(),
     )
@@ -4531,30 +4665,15 @@ async fn extended_card_capability_and_endpoint_agree() {
     // srs FR-AGC-006. Advertising a capability this crate does not serve is
     // worse than not advertising it: a client cannot tell "no extra skills
     // exist" from "this server is broken".
-    let (app, card) = apcore_kit::a2a::build_app(
+    let missing_auth = apcore_kit::a2a::build_app(
         BackendSource::Registry(gated_registry()),
         crate::remote_a2a_config(),
     )
-    .await
-    .expect("build app");
-    assert!(!card.capabilities.extended_agent_card);
-
-    // Not advertised, so both surfaces refuse rather than half-answering.
-    let req = Request::builder()
-        .uri("/agent/authenticatedExtendedCard")
-        .body(Body::empty())
-        .unwrap();
-    assert_eq!(
-        app.clone().oneshot(req).await.unwrap().status(),
-        axum::http::StatusCode::NOT_FOUND
-    );
-
-    let (_status, rpc) = post_rpc(
-        app,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "GetExtendedAgentCard", "params": {}}),
-    )
     .await;
-    assert_eq!(rpc["error"]["code"], json!(-32007));
+    assert!(
+        matches!(missing_auth, Err(apcore_kit::a2a::APCoreA2AError::Config(message))
+        if message.contains("Authenticator"))
+    );
 
     let (app, card) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::Registry(gated_registry()),
@@ -4628,7 +4747,7 @@ async fn the_agent_card_url_is_derived_from_host_and_port_when_unset() {
         governance: Some(crate::remote_a2a_governance()),
         ..Default::default()
     };
-    let (_app, card) = apcore_kit::a2a::build_app(BackendSource::Registry(echo_registry()), config)
+    let (_app, card) = build_app(BackendSource::Registry(echo_registry()), config)
         .await
         .expect("build app");
     assert_eq!(
@@ -4689,9 +4808,7 @@ async fn a2a_sdk_version_can_be_selected_in_the_query() {
 
 fn remote_public_bound_entry() -> Arc<apcore::entry::BoundEntry> {
     use apcore::audit::InMemoryAuditSink;
-    use apcore::entry::{
-        AuditDeclaration, EntryAccessMode, EntrySpec, PublicCatalogueState,
-    };
+    use apcore::entry::{AuditDeclaration, EntryAccessMode, EntrySpec, PublicCatalogueState};
     use apcore::module::ModuleAnnotations;
     use apcore::registry::ModuleDescriptor;
 
@@ -4715,7 +4832,11 @@ fn remote_public_bound_entry() -> Arc<apcore::entry::BoundEntry> {
                 ..Default::default()
             }
         }
-        async fn execute(&self, inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
+        async fn execute(
+            &self,
+            inputs: Value,
+            _ctx: &Context<Value>,
+        ) -> Result<Value, ModuleError> {
             Ok(inputs)
         }
     }
@@ -4762,8 +4883,24 @@ fn remote_public_bound_entry() -> Arc<apcore::entry::BoundEntry> {
 }
 
 #[tokio::test]
-async fn network_serving_accepts_a_remote_bound_entry() {
+async fn public_mode_is_rejected_without_transport_budgets_and_projection() {
     let entry = remote_public_bound_entry();
+    assert!(entry.remote_governance_ready());
+    let result = apcore_kit::a2a::build_app_with_auth(
+        BackendSource::BoundEntry(entry),
+        APCoreA2AConfig::default(),
+        Some(Arc::new(TestAuth)),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(apcore_kit::a2a::APCoreA2AError::Config(message))
+        if message.contains("Authorized or HostManaged"))
+    );
+}
+
+#[tokio::test]
+async fn network_serving_accepts_a_remote_bound_entry() {
+    let entry = governed_acl_entry(echo_registry(), allow_all_acl("*", "allow"));
     assert!(entry.executor().remote_governance_ready());
     let config = APCoreA2AConfig {
         host: "127.0.0.1".into(),
@@ -4786,7 +4923,7 @@ async fn network_serving_accepts_a_remote_bound_entry() {
 
 #[tokio::test]
 async fn closing_a_bound_entry_stops_new_a2a_requests() {
-    let entry = remote_public_bound_entry();
+    let entry = governed_acl_entry(echo_registry(), allow_all_acl("*", "allow"));
     let (app, _) = apcore_kit::a2a::build_app_with_auth(
         BackendSource::BoundEntry(Arc::clone(&entry)),
         APCoreA2AConfig {
@@ -4834,11 +4971,7 @@ async fn closing_a_bound_entry_stops_new_a2a_requests() {
 #[test]
 fn standalone_a2a_rejects_declared_retired_config_keys() {
     let project = tempfile::tempdir().unwrap();
-    std::fs::write(
-        project.path().join("apcore.yaml"),
-        "pipeline: []\n",
-    )
-    .unwrap();
+    std::fs::write(project.path().join("apcore.yaml"), "pipeline: []\n").unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_apcore-a2a"))
         .current_dir(project.path())
         .env_remove("APCORE_CONFIG_FILE")

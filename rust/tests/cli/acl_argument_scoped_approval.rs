@@ -17,7 +17,7 @@
 // path. (apcore-cli-python shipped a handler that failed the equivalent check.)
 
 use apcore::approval::{
-    ApprovalBinding, ApprovalConsumeResult, ApprovalVerification, ApprovalHandler,
+    ApprovalBinding, ApprovalConsumeResult, ApprovalHandler, ApprovalVerification,
 };
 use apcore::module::Module;
 use apcore::InMemoryApprovalHandler;
@@ -87,9 +87,7 @@ fn executor_with_argument_scoped_rule(auto_approve: bool) -> Executor {
     executor_with_argument_scoped_rule_and_handler(handler)
 }
 
-fn executor_with_argument_scoped_rule_and_handler(
-    handler: Arc<dyn ApprovalHandler>,
-) -> Executor {
+fn executor_with_argument_scoped_rule_and_handler(handler: Arc<dyn ApprovalHandler>) -> Executor {
     let registry = Registry::new();
     registry
         .register_module("git.push", Box::new(GitPush))

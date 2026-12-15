@@ -56,8 +56,28 @@ mod task_management;
 #[cfg(feature = "toolkit")]
 pub mod toolkit;
 
-#[cfg(feature = "packs")]
-pub mod packs;
+// Run conformance fixtures against the prototype without shipping a Packs API.
+#[cfg(test)]
+mod packs;
+#[cfg(test)]
+#[path = "../tests/toolkit/pack_canonical_json_conformance.rs"]
+mod toolkit_pack_canonical_json_conformance;
+
+#[cfg(test)]
+#[path = "../tests/toolkit/pack_ed25519_conformance.rs"]
+mod toolkit_pack_ed25519_conformance;
+
+#[cfg(test)]
+#[path = "../tests/toolkit/pack_archive_conformance.rs"]
+mod toolkit_pack_archive_conformance;
+
+#[cfg(test)]
+#[path = "../tests/toolkit/pack_anti_rollback_conformance.rs"]
+mod toolkit_pack_anti_rollback_conformance;
+
 #[cfg(all(test, feature = "mcp", feature = "cli"))]
 #[path = "../tests/schema_retrieval.rs"]
 mod schema_retrieval_tests;
+#[cfg(test)]
+#[path = "../tests/toolkit/pack_lifecycle_conformance.rs"]
+mod toolkit_pack_lifecycle_conformance;

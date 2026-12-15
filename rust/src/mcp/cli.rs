@@ -488,28 +488,27 @@ async fn run_with_args(args: CliArgs) -> Result<(), CliError> {
     let exempt_paths = args.exempt_paths.as_deref().map(parse_exempt_paths);
 
     // Build approval handler.
-    let approval_handler: Option<Arc<dyn apcore::approval::ApprovalHandler>> =
-        match args.approval {
-            ApprovalMode::Elicit => {
-                log_info(format_args!("Approval handler: elicit (MCP elicitation)"));
-                Some(Arc::new(
-                    crate::mcp::adapters::approval::ElicitationApprovalHandler::new(None),
-                ))
-            }
-            ApprovalMode::AutoApprove => {
-                log_info(format_args!("Approval handler: auto-approve (dev/testing)"));
-                Some(Arc::new(
-                    apcore::approval::InMemoryApprovalHandler::new("approved"),
-                ))
-            }
-            ApprovalMode::AlwaysDeny => {
-                log_info(format_args!("Approval handler: always-deny (enforcement)"));
-                Some(Arc::new(
-                    apcore::approval::InMemoryApprovalHandler::default(),
-                ))
-            }
-            ApprovalMode::Off => None,
-        };
+    let approval_handler: Option<Arc<dyn apcore::approval::ApprovalHandler>> = match args.approval {
+        ApprovalMode::Elicit => {
+            log_info(format_args!("Approval handler: elicit (MCP elicitation)"));
+            Some(Arc::new(
+                crate::mcp::adapters::approval::ElicitationApprovalHandler::new(None),
+            ))
+        }
+        ApprovalMode::AutoApprove => {
+            log_info(format_args!("Approval handler: auto-approve (dev/testing)"));
+            Some(Arc::new(apcore::approval::InMemoryApprovalHandler::new(
+                "approved",
+            )))
+        }
+        ApprovalMode::AlwaysDeny => {
+            log_info(format_args!("Approval handler: always-deny (enforcement)"));
+            Some(Arc::new(
+                apcore::approval::InMemoryApprovalHandler::default(),
+            ))
+        }
+        ApprovalMode::Off => None,
+    };
 
     // Resolve server version.
     let version = args

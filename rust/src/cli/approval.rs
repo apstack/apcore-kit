@@ -239,11 +239,9 @@ pub(crate) fn resolve_approval_timeout(
     #[cfg(feature = "cli-host")]
     if standalone {
         let resolver = crate::cli::config::ConfigResolver::new(None, Some("apcore.yaml".into()));
-        if let Some(raw) = resolver.resolve(
-            "cli.approval_timeout",
-            None,
-            Some(APPROVAL_TIMEOUT_ENV),
-        ) {
+        if let Some(raw) =
+            resolver.resolve("cli.approval_timeout", None, Some(APPROVAL_TIMEOUT_ENV))
+        {
             return parse_configured_timeout(&raw).unwrap_or(DEFAULT_APPROVAL_TIMEOUT_SECS);
         }
     }
@@ -1376,9 +1374,16 @@ mod tests {
     fn resolve_approval_timeout_reads_env_and_clamps_flag_and_env() {
         let guard = ENV_MUTEX.lock().unwrap();
         unsafe { std::env::remove_var(APPROVAL_TIMEOUT_ENV) };
-        assert_eq!(resolve_approval_timeout(None, false), DEFAULT_APPROVAL_TIMEOUT_SECS);
+        assert_eq!(
+            resolve_approval_timeout(None, false),
+            DEFAULT_APPROVAL_TIMEOUT_SECS
+        );
         for (raw, expected) in [("5", 5), ("0", 1), ("-3", 1), ("99999", 3600)] {
-            assert_eq!(resolve_approval_timeout(Some(raw), false), expected, "flag {raw}");
+            assert_eq!(
+                resolve_approval_timeout(Some(raw), false),
+                expected,
+                "flag {raw}"
+            );
         }
         unsafe { std::env::set_var(APPROVAL_TIMEOUT_ENV, "42") };
         assert_eq!(resolve_approval_timeout(None, false), 42);

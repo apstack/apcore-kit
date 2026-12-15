@@ -1,6 +1,6 @@
 //! Fixture driver for `packs/fixtures/ed25519_verify.json`.
 
-use apcore_kit::packs::verify_envelope;
+use crate::packs::verify_envelope;
 use serde_json::Value;
 
 #[test]

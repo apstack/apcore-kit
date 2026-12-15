@@ -96,7 +96,9 @@ async fn conformance_event_naming() {
         .iter()
         .map(|e| e.event_type.clone())
         .collect();
-    assert!(types.iter().any(|t| t == "apcore.registry.module_registered"));
+    assert!(types
+        .iter()
+        .any(|t| t == "apcore.registry.module_registered"));
     assert!(types
         .iter()
         .any(|t| t == "apcore.registry.module_unregistered"));

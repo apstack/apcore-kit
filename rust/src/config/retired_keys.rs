@@ -11,12 +11,8 @@ use apcore::errors::{ErrorCode, ModuleError};
 use crate::config::Config;
 
 /// Config keys retired in APCore Kit 0.3.0.
-pub const RETIRED_CONFIG_KEYS: &[&str] = &[
-    "mcp.pipeline",
-    "pipeline",
-    "middleware",
-    "mcp.middleware",
-];
+pub const RETIRED_CONFIG_KEYS: &[&str] =
+    &["mcp.pipeline", "pipeline", "middleware", "mcp.middleware"];
 
 /// Reject any retired config key that the host explicitly declared.
 ///

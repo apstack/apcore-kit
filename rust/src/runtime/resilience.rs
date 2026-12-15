@@ -7,13 +7,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc,
 };
 
 use parking_lot::Mutex;
 
-use crate::runtime::circuit_breaker::{CircuitBreakerState, circuit_breaker_open};
+use crate::runtime::circuit_breaker::{circuit_breaker_open, CircuitBreakerState};
 use crate::runtime::events::{ApCoreEvent, EventEmitter};
 use apcore::audit::{AuditStatus, CommitState, ExecutionState, ModuleOutcome};
 use apcore::cancel::CancelToken;
@@ -52,6 +52,7 @@ struct BucketRecord {
     window: VecDeque<bool>,
     opened_at_ms: Option<i64>,
     probe_in_flight: bool,
+    permits_in_flight: usize,
     last_touched_ms: i64,
 }
 
@@ -62,8 +63,13 @@ impl BucketRecord {
             window: VecDeque::new(),
             opened_at_ms: None,
             probe_in_flight: false,
+            permits_in_flight: 0,
             last_touched_ms: now_ms,
         }
+    }
+
+    fn can_evict(&self) -> bool {
+        self.state == CircuitBreakerState::Closed && self.permits_in_flight == 0
     }
 
     fn error_rate(&self) -> f64 {
@@ -89,56 +95,76 @@ struct GuardShared {
 }
 
 impl GuardShared {
-    fn get_bucket(&self, key: &(String, String, String)) -> Arc<Mutex<BucketRecord>> {
+    fn acquire_bucket(
+        &self,
+        key: &(String, String, String),
+    ) -> Option<(Arc<Mutex<BucketRecord>>, bool)> {
         let now = self.clock.monotonic_ms();
         let mut map = self.buckets.lock();
-        if let Some(existing) = map.get(key) {
-            let bucket = Arc::clone(existing);
-            bucket.lock().last_touched_ms = now;
-            return bucket;
-        }
-        let idle_ttl = i64::try_from(self.bucket_idle_ttl_ms.load(Ordering::Relaxed)).unwrap_or(i64::MAX);
-        if idle_ttl > 0 {
-            map.retain(|_, bucket| {
-                let rec = bucket.lock();
-                !(rec.state == CircuitBreakerState::Closed
-                    && !rec.probe_in_flight
-                    && now.saturating_sub(rec.last_touched_ms) >= idle_ttl)
-            });
-        }
-        let max_buckets = self.max_buckets.load(Ordering::Relaxed);
-        if max_buckets > 0 && map.len() >= max_buckets {
-            let mut candidates: Vec<(bool, i64, (String, String, String))> = map
-                .iter()
-                .map(|(candidate_key, bucket)| {
-                    let rec = bucket.lock();
-                    (
-                        rec.state != CircuitBreakerState::Closed,
-                        rec.last_touched_ms,
-                        candidate_key.clone(),
-                    )
-                })
-                .collect();
-            // Prefer evicting CLOSED buckets, least-recently-touched first.
-            candidates.sort_by_key(|(not_closed, touched, _)| (*not_closed, *touched));
-            let remove_count = map.len() - max_buckets + 1;
-            for (_, _, candidate_key) in candidates.into_iter().take(remove_count) {
-                map.remove(&candidate_key);
+        let bucket = if let Some(existing) = map.get(key) {
+            Arc::clone(existing)
+        } else {
+            let idle_ttl =
+                i64::try_from(self.bucket_idle_ttl_ms.load(Ordering::Relaxed)).unwrap_or(i64::MAX);
+            if idle_ttl > 0 {
+                map.retain(|_, bucket| {
+                    let record = bucket.lock();
+                    !record.can_evict() || now.saturating_sub(record.last_touched_ms) < idle_ttl
+                });
             }
+            let max_buckets = self.max_buckets.load(Ordering::Relaxed);
+            if max_buckets > 0 && map.len() >= max_buckets {
+                let remove_count = map.len() - max_buckets + 1;
+                let mut candidates: Vec<_> = map
+                    .iter()
+                    .filter_map(|(key, bucket)| {
+                        let record = bucket.lock();
+                        record
+                            .can_evict()
+                            .then(|| (record.last_touched_ms, key.clone()))
+                    })
+                    .collect();
+                if candidates.len() < remove_count {
+                    return None;
+                }
+                candidates.sort_unstable();
+                for (_, key) in candidates.into_iter().take(remove_count) {
+                    map.remove(&key);
+                }
+            }
+            let new = Arc::new(Mutex::new(BucketRecord::new(now)));
+            map.insert(key.clone(), Arc::clone(&new));
+            new
+        };
+
+        // Reserve under the map lock so eviction cannot discard a bucket
+        // between lookup and the first permit.
+        let mut record = bucket.lock();
+        record.state = self.state_at(&record, now);
+        if record.state == CircuitBreakerState::Open
+            || (record.state == CircuitBreakerState::HalfOpen && record.probe_in_flight)
+        {
+            return None;
         }
-        let bucket = Arc::new(Mutex::new(BucketRecord::new(now)));
-        map.insert(key.clone(), Arc::clone(&bucket));
-        bucket
+        let is_probe = record.state == CircuitBreakerState::HalfOpen;
+        if is_probe {
+            record.probe_in_flight = true;
+        }
+        record.permits_in_flight += 1;
+        record.last_touched_ms = now;
+        drop(record);
+        Some((bucket, is_probe))
     }
 
-    fn maybe_half_open(&self, rec: &mut BucketRecord) {
-        if rec.state != CircuitBreakerState::Open {
-            return;
-        }
-        if let Some(opened_at) = rec.opened_at_ms {
-            if self.clock.monotonic_ms() - opened_at >= self.config.recovery_window_ms {
-                rec.state = CircuitBreakerState::HalfOpen;
-            }
+    fn state_at(&self, record: &BucketRecord, now: i64) -> CircuitBreakerState {
+        if record.state == CircuitBreakerState::Open
+            && record
+                .opened_at_ms
+                .is_some_and(|opened| now.saturating_sub(opened) >= self.config.recovery_window_ms)
+        {
+            CircuitBreakerState::HalfOpen
+        } else {
+            record.state
         }
     }
 
@@ -190,9 +216,8 @@ impl CircuitBreakerGuard {
         clock: Option<Arc<dyn Clock>>,
         emitter: Option<Arc<EventEmitter>>,
     ) -> Result<Self, ModuleError> {
-        let invalid = |message: String| {
-            ModuleError::new(ErrorCode::official("CONFIG_INVALID"), message)
-        };
+        let invalid =
+            |message: String| ModuleError::new(ErrorCode::official("CONFIG_INVALID"), message);
         if !(0.0..=1.0).contains(&config.open_threshold) {
             return Err(invalid(format!(
                 "open_threshold must be in [0.0, 1.0], got {}",
@@ -266,10 +291,14 @@ impl CircuitBreakerGuard {
             module_id.to_string(),
             caller_id.unwrap_or("").to_string(),
         );
-        let bucket = self.shared.get_bucket(&key);
-        let mut rec = bucket.lock();
-        self.shared.maybe_half_open(&mut rec);
-        rec.state
+        self.shared
+            .buckets
+            .lock()
+            .get(&key)
+            .map_or(CircuitBreakerState::Closed, |bucket| {
+                self.shared
+                    .state_at(&bucket.lock(), self.shared.clock.monotonic_ms())
+            })
     }
 
     pub fn reset(&self, partition_id: &str, module_id: &str, caller_id: Option<&str>) {
@@ -283,13 +312,13 @@ impl CircuitBreakerGuard {
             module_id.to_string(),
             caller_id.unwrap_or("").to_string(),
         );
-        let bucket = self.shared.get_bucket(&key);
-        let mut rec = bucket.lock();
-        rec.state = CircuitBreakerState::Closed;
-        rec.window.clear();
-        rec.opened_at_ms = None;
-        rec.probe_in_flight = false;
-        rec.last_touched_ms = self.shared.clock.monotonic_ms();
+        if let Some(bucket) = self.shared.buckets.lock().get(&key) {
+            let mut rec = bucket.lock();
+            rec.state = CircuitBreakerState::Closed;
+            rec.window.clear();
+            rec.opened_at_ms = None;
+            rec.last_touched_ms = self.shared.clock.monotonic_ms();
+        }
     }
 }
 
@@ -360,11 +389,18 @@ impl AdmissionPermit for CircuitBreakerPermit {
         if self.released.swap(true, Ordering::AcqRel) {
             return;
         }
+        let mut rec = self.bucket.lock();
+        rec.permits_in_flight -= 1;
         if self.is_probe {
-            let mut rec = self.bucket.lock();
             rec.probe_in_flight = false;
-            rec.last_touched_ms = self.shared.clock.monotonic_ms();
         }
+        rec.last_touched_ms = self.shared.clock.monotonic_ms();
+    }
+}
+
+impl Drop for CircuitBreakerPermit {
+    fn drop(&mut self) {
+        self.release_capacity();
     }
 }
 
@@ -379,29 +415,9 @@ impl AdmissionGuard for CircuitBreakerGuard {
             view.module_id.clone(),
             view.caller_id.clone().unwrap_or_default(),
         );
-        let bucket = self.shared.get_bucket(&key);
-        let is_probe = {
-            let mut rec = bucket.lock();
-            self.shared.maybe_half_open(&mut rec);
-            if rec.state == CircuitBreakerState::Open {
-                return Err(circuit_breaker_open(
-                    &view.module_id,
-                    view.caller_id.as_deref().unwrap_or(""),
-                ));
-            }
-            if rec.state == CircuitBreakerState::HalfOpen {
-                if rec.probe_in_flight {
-                    return Err(circuit_breaker_open(
-                        &view.module_id,
-                        view.caller_id.as_deref().unwrap_or(""),
-                    ));
-                }
-                rec.probe_in_flight = true;
-                true
-            } else {
-                false
-            }
-        };
+        let (bucket, is_probe) = self.shared.acquire_bucket(&key).ok_or_else(|| {
+            circuit_breaker_open(&view.module_id, view.caller_id.as_deref().unwrap_or(""))
+        })?;
         Ok(Box::new(CircuitBreakerPermit {
             shared: Arc::clone(&self.shared),
             key,
@@ -611,7 +627,12 @@ mod tests {
         Arc::new(FakeClock::new(start, None))
     }
 
-    fn guard_config(open_threshold: f64, recovery_window_ms: i64, window_size: usize, min_samples: usize) -> CircuitBreakerGuardConfig {
+    fn guard_config(
+        open_threshold: f64,
+        recovery_window_ms: i64,
+        window_size: usize,
+        min_samples: usize,
+    ) -> CircuitBreakerGuardConfig {
         CircuitBreakerGuardConfig {
             open_threshold,
             recovery_window_ms,
@@ -637,6 +658,17 @@ mod tests {
         }
     }
 
+    fn admission(module: &str, caller: &str) -> AdmissionView {
+        AdmissionView {
+            partition_id: "p".into(),
+            module_id: module.into(),
+            caller_id: Some(caller.into()),
+            attempt_id: "attempt".into(),
+            generation: 1,
+            remaining_ms: None,
+        }
+    }
+
     #[test]
     fn circuit_breaker_evicts_idle_closed_buckets() {
         let clock = test_clock(0);
@@ -647,20 +679,19 @@ mod tests {
         )
         .unwrap()
         .with_bucket_limits(100, 1_000);
-        assert_eq!(guard.get_state("p", "m1", Some("c1")), CircuitBreakerState::Closed);
+        drop(guard.acquire(&admission("m1", "caller")).unwrap());
         clock.advance(500);
-        assert_eq!(guard.get_state("p", "m2", Some("c1")), CircuitBreakerState::Closed);
+        drop(guard.acquire(&admission("m2", "caller")).unwrap());
         clock.advance(600);
-        // Touch m2 so only m1 is idle beyond the TTL.
-        assert_eq!(guard.get_state("p", "m2", Some("c1")), CircuitBreakerState::Closed);
         assert_eq!(guard.bucket_count(), 2);
-        assert_eq!(guard.get_state("p", "m3", Some("c1")), CircuitBreakerState::Closed);
-        assert_eq!(guard.bucket_count(), 2);
-        assert_eq!(guard.get_state("p", "m2", Some("c1")), CircuitBreakerState::Closed);
+        drop(guard.acquire(&admission("m3", "caller")).unwrap());
+        let buckets = guard.shared.buckets.lock();
+        assert!(!buckets.contains_key(&("p".into(), "m1".into(), "caller".into())));
+        assert_eq!(buckets.len(), 2);
     }
 
     #[test]
-    fn circuit_breaker_bounds_tracked_bucket_count() {
+    fn circuit_breaker_bounds_tracked_bucket_count_without_allocating_on_read() {
         let guard = CircuitBreakerGuard::new(
             guard_config(0.5, 100, 4, 2),
             Some(test_clock(0) as Arc<dyn Clock>),
@@ -672,7 +703,71 @@ mod tests {
             let caller = format!("caller-{caller}");
             let _ = guard.get_state("p", "mod", Some(&caller));
         }
+        assert_eq!(guard.bucket_count(), 0);
+        for caller in 0..50 {
+            drop(
+                guard
+                    .acquire(&admission("mod", &format!("caller-{caller}")))
+                    .unwrap(),
+            );
+        }
         assert_eq!(guard.bucket_count(), 3);
+    }
+
+    #[test]
+    fn circuit_breaker_keeps_in_flight_open_and_half_open_buckets_at_capacity() {
+        let clock = test_clock(0);
+        let guard = CircuitBreakerGuard::new(
+            guard_config(0.5, 100, 4, 1),
+            Some(Arc::clone(&clock) as Arc<dyn Clock>),
+            None,
+        )
+        .unwrap()
+        .with_bucket_limits(1, 0);
+        let first = admission("mod", "first");
+        let second = admission("mod", "second");
+        let permit = guard.acquire(&first).unwrap();
+        assert!(
+            guard.acquire(&second).is_err(),
+            "a live permit cannot be evicted"
+        );
+        permit.record_outcome(&PermitOutcomeFacts {
+            dispatched: true,
+            execution_state: ExecutionState::Executed,
+            module_outcome: ModuleOutcome::Error,
+            commit_state: CommitState::NotApplicable,
+            audit_status: AuditStatus::Recorded,
+            error_code: Some("MODULE_EXECUTION_ERROR".to_owned()),
+            timed_out: false,
+            cancelled: false,
+        });
+        permit.release_capacity();
+        assert_eq!(
+            guard.get_state("p", "mod", Some("second")),
+            CircuitBreakerState::Closed
+        );
+        assert_eq!(guard.bucket_count(), 1);
+        assert!(
+            guard.acquire(&second).is_err(),
+            "an open circuit cannot be evicted"
+        );
+        assert!(
+            guard.acquire(&first).is_err(),
+            "the open circuit must still reject"
+        );
+        clock.advance(100);
+        let probe = guard.acquire(&first).unwrap();
+        assert_eq!(
+            guard.get_state("p", "mod", Some("second")),
+            CircuitBreakerState::Closed
+        );
+        assert!(guard.acquire(&second).is_err());
+        assert!(
+            guard.acquire(&first).is_err(),
+            "there must be only one half-open probe"
+        );
+        drop(probe);
+        assert!(guard.acquire(&first).is_ok());
     }
 
     #[test]
@@ -682,7 +777,10 @@ mod tests {
         let driver = OuterRetryDriver::new(config, Some(test_clock(0) as Arc<dyn Clock>));
         for _ in 0..200 {
             let delay = driver.compute_delay_ms(0);
-            assert!((50..=150).contains(&delay), "delay {delay} outside jitter bounds");
+            assert!(
+                (50..=150).contains(&delay),
+                "delay {delay} outside jitter bounds"
+            );
         }
         let capped = OuterRetryDriver::new(
             OuterRetryConfig {
@@ -696,7 +794,10 @@ mod tests {
         );
         for _ in 0..200 {
             let delay = capped.compute_delay_ms(10);
-            assert!((500..=1500).contains(&delay), "delay {delay} outside jitter bounds");
+            assert!(
+                (500..=1500).contains(&delay),
+                "delay {delay} outside jitter bounds"
+            );
         }
         let deterministic = OuterRetryDriver::new(
             OuterRetryConfig {

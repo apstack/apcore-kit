@@ -75,8 +75,23 @@ impl ApCoreAgentExecutor {
     /// request, so closing the entry later stops new A2A requests.
     #[must_use]
     pub fn with_bound_entry(mut self, entry: Arc<apcore::entry::BoundEntry>) -> Self {
+        self.executor = Arc::clone(entry.executor());
+        self.executor.enable_nested_calls();
         self.bound_entry = Some(entry);
         self
+    }
+
+    pub(crate) fn remote_entry_matches(&self, registry: &apcore::Registry) -> bool {
+        self.bound_entry.as_ref().is_some_and(|entry| {
+            crate::internal::remote_entry::supports_network_entry(entry)
+                && std::ptr::eq(entry.registry().as_ref(), registry)
+        })
+    }
+
+    pub(crate) fn requires_trusted_partition(&self) -> bool {
+        self.bound_entry
+            .as_ref()
+            .is_some_and(|entry| entry.scope().multi_tenant)
     }
 
     /// Forward apcore's own reason for a governance refusal (srs FR-ERR-011).
@@ -266,11 +281,8 @@ impl ApCoreAgentExecutor {
 
     /// Single-shot execution (`message/send`). Returns the raw apcore output.
     ///
-    /// In addition to the cooperative `global_deadline` carried on the context,
-    /// a hard host-side timeout (`execution_timeout_secs`) bounds the call so a
-    /// non-cooperative module cannot block indefinitely. On elapse a
-    /// `ModuleTimeout` error is returned (surfaced as a failed "Execution timed
-    /// out" status, matching Python/TS).
+    /// Core enforces the deadline carried on the context and may settle the
+    /// audit after it expires. Await that settlement before returning.
     //
     // `clippy::result_large_err` (184 bytes) fires on apcore's `ModuleError`,
     // not on anything this crate declares — the type is byte-identical in
@@ -290,35 +302,15 @@ impl ApCoreAgentExecutor {
         identity: Option<Identity>,
         cancel_token: CancelToken,
     ) -> Result<Value, ModuleError> {
-        let ctx = self.build_context(identity, cancel_token.clone());
-        let fut: std::pin::Pin<
-            Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>,
-        > = if let Some(entry) = &self.bound_entry {
-            Box::pin(entry.call(module_id, inputs, Some(&ctx), None))
-        } else {
-            Box::pin(self.executor.call(module_id, inputs, Some(&ctx), None))
-        };
-        self.bounded_call(&cancel_token, fut)
-            .instrument(invocation_span(module_id, &ctx, "call"))
+        let ctx = self.build_context(identity, cancel_token);
+        let fut: std::pin::Pin<Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>> =
+            if let Some(entry) = &self.bound_entry {
+                Box::pin(entry.call(module_id, inputs, Some(&ctx), None))
+            } else {
+                Box::pin(self.executor.call(module_id, inputs, Some(&ctx), None))
+            };
+        fut.instrument(invocation_span(module_id, &ctx, "call"))
             .await
-    }
-
-    #[allow(clippy::result_large_err)] // preserves the Core error from the call
-    async fn bounded_call<T>(
-        &self,
-        cancel_token: &CancelToken,
-        call: impl Future<Output = Result<T, ModuleError>>,
-    ) -> Result<T, ModuleError> {
-        match tokio::time::timeout(self.execution_timeout(), call).await {
-            Ok(result) => result,
-            Err(_) => {
-                cancel_token.cancel();
-                Err(ModuleError::new(
-                    ErrorCode::ModuleTimeout,
-                    "Execution timed out",
-                ))
-            }
-        }
     }
 
     #[allow(clippy::result_large_err)]
@@ -346,15 +338,13 @@ impl ApCoreAgentExecutor {
                 (!fields.is_empty()).then_some((policy, caller, declaration, fields))
             });
         let deadline = tokio::time::Instant::now() + self.execution_timeout();
-        let call: std::pin::Pin<
-            Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>,
-        > = if let Some(entry) = &self.bound_entry {
-            Box::pin(entry.call(module_id, inputs, Some(context), None))
-        } else {
-            Box::pin(self.executor.call(module_id, inputs, Some(context), None))
-        };
-        let output = self
-            .bounded_call(cancel_token, call)
+        let call: std::pin::Pin<Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>> =
+            if let Some(entry) = &self.bound_entry {
+                Box::pin(entry.call(module_id, inputs, Some(context), None))
+            } else {
+                Box::pin(self.executor.call(module_id, inputs, Some(context), None))
+            };
+        let output = call
             .instrument(invocation_span(module_id, context, "call"))
             .await?;
         let mut artifact = self.part_converter.output_to_parts(&output, task_id);

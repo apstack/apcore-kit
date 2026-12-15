@@ -1,6 +1,8 @@
 //! D-121 removal through the configured reload module's public call path.
 
-use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry};
+use apcore::{
+    AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry,
+};
 use apcore_kit::ops::{register_sys_modules, RegisterSysModulesOptions};
 use serde_json::json;
 use std::sync::Arc;

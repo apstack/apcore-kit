@@ -1,6 +1,6 @@
 //! Fixture driver for `packs/fixtures/lifecycle_state_machine.json`.
 
-use apcore_kit::packs::{PackError, PackManager};
+use crate::packs::{PackError, PackManager};
 use serde_json::Value;
 
 #[test]

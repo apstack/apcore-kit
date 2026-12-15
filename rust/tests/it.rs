@@ -33,7 +33,9 @@ fn remote_a2a_governance() -> apcore::GovernedConfig {
         None,
     );
     let mut governance = apcore::GovernedConfig::default();
-    governance.authorizer = Some(std::sync::Arc::new(apcore_kit::config::ACLAuthorizer::new(acl)));
+    governance.authorizer = Some(std::sync::Arc::new(apcore_kit::config::ACLAuthorizer::new(
+        acl,
+    )));
     governance.audit_sink = Some(std::sync::Arc::new(apcore::InMemoryAuditSink::default()));
     governance
 }
@@ -52,6 +54,106 @@ fn remote_a2a_executor(
     settings: apcore::ExecutorSettings,
 ) -> apcore::Executor {
     apcore::Executor::in_memory_governed_with_settings(registry, remote_a2a_governance(), settings)
+}
+
+/// Explicitly authenticated in-process test clients for protocol fixtures
+/// which do not exercise authentication themselves.
+#[cfg(feature = "a2a")]
+struct A2AFixtureAuthenticator;
+
+#[cfg(feature = "a2a")]
+#[async_trait::async_trait]
+impl apcore_kit::a2a::Authenticator for A2AFixtureAuthenticator {
+    async fn authenticate(
+        &self,
+        _: &std::collections::HashMap<String, String>,
+    ) -> Option<apcore::Identity> {
+        Some(apcore::Identity::new(
+            "fixture-caller".into(),
+            "test".into(),
+            vec![],
+            Default::default(),
+        ))
+    }
+
+    fn security_schemes(&self) -> Option<serde_json::Value> {
+        None
+    }
+}
+
+#[cfg(feature = "a2a")]
+async fn build_fixture_a2a_app(
+    source: apcore_kit::a2a::BackendSource,
+    config: apcore_kit::a2a::APCoreA2AConfig,
+) -> Result<
+    (
+        axum::Router,
+        apcore_kit::a2a::adapters::agent_card::AgentCard,
+    ),
+    apcore_kit::a2a::APCoreA2AError,
+> {
+    let auth = config.authenticator.is_none().then(|| {
+        std::sync::Arc::new(A2AFixtureAuthenticator)
+            as std::sync::Arc<dyn apcore_kit::a2a::Authenticator>
+    });
+    apcore_kit::a2a::build_app_with_auth(source, config, auth).await
+}
+
+#[cfg(feature = "a2a")]
+fn fixture_a2a_config(registry: &apcore::Registry) -> apcore_kit::a2a::APCoreA2AConfig {
+    let allowed = registry
+        .list(None, None, None)
+        .into_iter()
+        .flat_map(|module_id| {
+            [
+                (None, module_id.clone()),
+                (Some("@external".to_owned()), module_id),
+            ]
+        });
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(std::sync::Arc::new(apcore::StaticAllowlistAuthorizer::new(
+        allowed,
+    )));
+    governance.audit_sink = Some(std::sync::Arc::new(apcore::InMemoryAuditSink::default()));
+    apcore_kit::a2a::APCoreA2AConfig {
+        governance: Some(governance),
+        ..Default::default()
+    }
+}
+
+#[cfg(any(feature = "a2a", feature = "mcp-host"))]
+fn fixture_remote_entry(
+    registry: std::sync::Arc<apcore::Registry>,
+    executor: apcore::Executor,
+) -> std::sync::Arc<apcore::entry::BoundEntry> {
+    use apcore::entry::{
+        compile_entry_scope, AuditDeclaration, BoundEntry, EntryAccessMode, EntrySpec,
+    };
+
+    let scope = compile_entry_scope(&EntrySpec {
+        mode: EntryAccessMode::Authorized,
+        remote: true,
+        audit: AuditDeclaration::Required,
+        sink_present: true,
+        has_provider: true,
+        has_identity_source: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut governance = executor.governed_config().unwrap().clone();
+    governance.entry_scope = Some(scope.clone());
+    let executor = executor.with_governed(governance);
+    let entry = BoundEntry::new(
+        registry,
+        std::sync::Arc::new(executor),
+        scope,
+        Default::default(),
+    );
+    assert!(
+        entry.remote_governance_ready(),
+        "fixture must enforce remote entry scope"
+    );
+    std::sync::Arc::new(entry)
 }
 
 #[cfg(feature = "mcp")]
@@ -433,7 +535,6 @@ mod core_reexport;
 // shared `it` binary.
 // ---------------------------------------------------------------------------
 
-#[cfg(feature = "config")]
 #[path = "config/common.rs"]
 mod config_fixture_common;
 
@@ -487,7 +588,6 @@ mod config_document_version_negotiation;
 // Retired in 0.35 (tested private apcore::builtin_steps / apcore::pipeline::Step)
 // #[path = "config/gate_step_configure.rs"]
 // mod config_gate_step_configure;
-
 #[cfg(feature = "config")]
 #[path = "config/pipeline_configuration_error.rs"]
 mod config_pipeline_configuration_error;
@@ -540,26 +640,6 @@ mod cli_parity_conformance;
 #[path = "mcp/request_cancellation_conformance.rs"]
 mod mcp_request_cancellation_conformance;
 
-#[cfg(feature = "packs")]
-#[path = "toolkit/pack_canonical_json_conformance.rs"]
-mod toolkit_pack_canonical_json_conformance;
-
-#[cfg(feature = "packs")]
-#[path = "toolkit/pack_ed25519_conformance.rs"]
-mod toolkit_pack_ed25519_conformance;
-
-#[cfg(feature = "packs")]
-#[path = "toolkit/pack_archive_conformance.rs"]
-mod toolkit_pack_archive_conformance;
-
-#[cfg(feature = "packs")]
-#[path = "toolkit/pack_anti_rollback_conformance.rs"]
-mod toolkit_pack_anti_rollback_conformance;
-
-#[cfg(feature = "packs")]
-#[path = "toolkit/pack_lifecycle_conformance.rs"]
-mod toolkit_pack_lifecycle_conformance;
-
 #[cfg(feature = "config")]
 #[path = "config/acl_system_spec.rs"]
 mod config_acl_system_spec;
@@ -572,7 +652,6 @@ mod config_test_acl;
 // Retired in 0.35 (tested private apcore::builtin_steps / apcore::pipeline::PipelineContext)
 // #[path = "config/test_acl_argument_approval.rs"]
 // mod config_test_acl_argument_approval;
-
 #[cfg(feature = "config")]
 #[path = "config/test_acl_audit_delivery.rs"]
 mod config_test_acl_audit_delivery;

@@ -227,7 +227,8 @@ impl ApprovalBridge {
                 true,
             );
         };
-        let result: ApprovalResult = scoped_approval_status(store.as_ref(), &approval_id, None).await;
+        let result: ApprovalResult =
+            scoped_approval_status(store.as_ref(), &approval_id, None).await;
 
         let mut payload = json!({
             "approval_id": approval_id,

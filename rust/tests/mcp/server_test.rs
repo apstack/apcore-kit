@@ -171,8 +171,8 @@ impl Module for AddModule {
     }
 }
 
-fn build_executor_with_add(authorizer: Arc<dyn Authorizer>) -> Arc<Executor> {
-    let registry = Registry::new();
+fn build_entry_with_add(authorizer: Arc<dyn Authorizer>) -> Arc<apcore::entry::BoundEntry> {
+    let registry = Arc::new(Registry::new());
     let descriptor = ModuleDescriptor {
         module_id: "math.add".to_string(),
         name: None,
@@ -196,7 +196,10 @@ fn build_executor_with_add(authorizer: Arc<dyn Authorizer>) -> Arc<Executor> {
     let mut governance = GovernedConfig::default();
     governance.authorizer = Some(authorizer);
     governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
-    Arc::new(Executor::in_memory_governed(registry, governance))
+    crate::fixture_remote_entry(
+        registry.clone(),
+        Executor::in_memory_governed(registry, governance),
+    )
 }
 
 fn reader_authorizer() -> Arc<dyn Authorizer> {
@@ -225,9 +228,9 @@ impl apcore_kit::mcp::Authenticator for ReaderAuthenticator {
 async fn async_serve_router_serves_mcp_tools_list() {
     // [H-3] The Router returned by async_serve must mount `/mcp` and serve
     // real MCP traffic (tools/list), not just /health, /metrics, /usage.
-    let executor = build_executor_with_add(reader_authorizer());
+    let entry = build_entry_with_add(reader_authorizer());
     let app = async_serve(
-        executor,
+        entry,
         AsyncServeConfig {
             name: "h3-test".to_string(),
             authenticator: Some(Arc::new(ReaderAuthenticator)),
@@ -272,9 +275,9 @@ async fn async_serve_router_serves_mcp_tools_list() {
 async fn async_serve_router_still_serves_health() {
     // [H-3] Regression: the /health endpoint must remain available after
     // switching from health_metrics_router() to build_streamable_http_app().
-    let executor = build_executor_with_add(reader_authorizer());
+    let entry = build_entry_with_add(reader_authorizer());
     let app = async_serve(
-        executor,
+        entry,
         AsyncServeConfig {
             name: "h3-health".to_string(),
             authenticator: Some(Arc::new(ReaderAuthenticator)),
@@ -313,9 +316,9 @@ async fn streamable_http_exposes_the_sdk_stateless_protocol() {
         }
     }
 
-    let executor = build_executor_with_add(reader_authorizer());
+    let entry = build_entry_with_add(reader_authorizer());
     let app = async_serve(
-        executor,
+        entry,
         AsyncServeConfig {
             name: "stateless-app".to_owned(),
             authenticator: Some(Arc::new(Auth)),
@@ -534,9 +537,9 @@ async fn live_multi_round_tool_and_resource_are_single_use_and_bound_to_the_call
             }
         },
     );
-    let executor = build_executor_with_add(reader_authorizer());
+    let entry = build_entry_with_add(reader_authorizer());
     let app = APCoreMCP::builder()
-        .backend(executor)
+        .backend(entry)
         .authenticator(Auth)
         .multi_round(multi_round)
         .build_async()

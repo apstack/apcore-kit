@@ -21,6 +21,8 @@
 
 #![cfg(feature = "openapi")]
 
+use crate::build_fixture_a2a_app as build_app;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +37,7 @@ use apcore_kit::a2a::openapi_backend::{
     openapi_backend, resolve_spec_location, OpenAPIBackendOptions,
 };
 use apcore_kit::a2a::{
-    build_app, build_app_with_auth, APCoreA2AConfig, AgentCardBuilder, BackendSource, SkillMapper,
+    build_app_with_auth, APCoreA2AConfig, AgentCardBuilder, BackendSource, SkillMapper,
 };
 use apcore_kit::config::{ACLAuthorizer, ACLRule, ApprovalRequirement, ACL};
 use apcore_kit::toolkit::openapi_scanner::TransformModuleHook;
@@ -668,13 +670,15 @@ async fn conformance_openapi_card_exposure() {
             .unwrap_or_else(|e| panic!("{id}: backend failed: {e}"));
 
         let executor = match case.get("acl").filter(|v| !v.is_null()) {
-            Some(acl) => governed_executor(registry, build_acl(acl)),
-            None => crate::remote_a2a_executor(registry, apcore::ExecutorSettings::default()),
+            Some(acl) => governed_executor(registry.clone(), build_acl(acl)),
+            None => {
+                crate::remote_a2a_executor(registry.clone(), apcore::ExecutorSettings::default())
+            }
         };
-        let executor = Arc::new(executor);
+        let entry = crate::fixture_remote_entry(registry, executor);
 
         let (public_app, _) = build_app(
-            BackendSource::Executor(executor.clone()),
+            BackendSource::BoundEntry(entry.clone()),
             APCoreA2AConfig::default(),
         )
         .await
@@ -686,7 +690,7 @@ async fn conformance_openapi_card_exposure() {
         assert_eq!(public, want_public, "{id}: public card");
 
         let (extended_app, _) = build_app_with_auth(
-            BackendSource::Executor(executor),
+            BackendSource::BoundEntry(entry),
             APCoreA2AConfig::default(),
             Some(Arc::new(CardAuth)),
         )

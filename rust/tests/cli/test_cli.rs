@@ -554,12 +554,7 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
             Some(json!(1)),
             "SCHEMA_VALIDATION_ERROR",
         ),
-        (
-            "validation",
-            45,
-            Some(json!(1)),
-            "SCHEMA_VALIDATION_ERROR",
-        ),
+        ("validation", 45, Some(json!(1)), "SCHEMA_VALIDATION_ERROR"),
         ("after", 0, Some(json!(9)), ""),
         ("closed_pipe", 1, None, "Unable to write streaming output"),
         ("script", 2, None, "requires in-process Core execution"),

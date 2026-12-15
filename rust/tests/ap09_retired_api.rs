@@ -11,7 +11,7 @@ use apcore_kit::ops::{
     UsageObserver,
 };
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Debug)]
 struct PingModule;
@@ -215,11 +215,27 @@ fn kit_layer_dag_has_no_forbidden_static_imports() {
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let rules: &[(&str, &[&str])] = &[
-        ("config", &["runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
-        ("runtime", &["config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        (
+            "config",
+            &[
+                "runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli",
+            ],
+        ),
+        (
+            "runtime",
+            &[
+                "config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli",
+            ],
+        ),
         ("ops", &["toolkit", "packs", "app", "mcp", "a2a", "cli"]),
-        ("toolkit", &["runtime", "ops", "packs", "app", "mcp", "a2a", "cli"]),
-        ("packs", &["config", "runtime", "ops", "app", "mcp", "a2a", "cli"]),
+        (
+            "toolkit",
+            &["runtime", "ops", "packs", "app", "mcp", "a2a", "cli"],
+        ),
+        (
+            "packs",
+            &["config", "runtime", "ops", "app", "mcp", "a2a", "cli"],
+        ),
         ("app", &["packs", "mcp", "a2a", "cli"]),
         ("mcp", &["a2a", "cli", "packs", "app"]),
         ("a2a", &["mcp", "cli", "packs", "app"]),
@@ -309,18 +325,49 @@ fn cargo_feature_graph_respects_layer_dag_and_install_isolation() {
         refs
     }
     assert_eq!(feature_block(manifest, "default").trim(), "[]");
+    assert!(!manifest.lines().any(|line| line.starts_with("packs =")));
+    assert!(!feature_refs(&feature_block(manifest, "all"))
+        .iter()
+        .any(|feature| feature == "packs"));
     let rules: &[(&str, &[&str])] = &[
-        ("config", &["runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
-        ("runtime", &["config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        (
+            "config",
+            &[
+                "runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli",
+            ],
+        ),
+        (
+            "runtime",
+            &[
+                "config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli",
+            ],
+        ),
         ("ops", &["toolkit", "packs", "app", "mcp", "a2a", "cli"]),
-        ("toolkit", &["runtime", "ops", "packs", "app", "mcp", "a2a", "cli"]),
-        ("packs", &["config", "runtime", "ops", "app", "mcp", "a2a", "cli"]),
+        (
+            "toolkit",
+            &["runtime", "ops", "packs", "app", "mcp", "a2a", "cli"],
+        ),
         ("app", &["packs", "mcp", "a2a", "cli"]),
-        ("mcp", &["config", "runtime", "ops", "toolkit", "a2a", "cli", "packs", "app"]),
+        (
+            "mcp",
+            &[
+                "config", "runtime", "ops", "toolkit", "a2a", "cli", "packs", "app",
+            ],
+        ),
         ("mcp-host", &["a2a", "cli", "packs", "app"]),
-        ("a2a", &["config", "runtime", "ops", "toolkit", "mcp", "cli", "packs", "app"]),
+        (
+            "a2a",
+            &[
+                "config", "runtime", "ops", "toolkit", "mcp", "cli", "packs", "app",
+            ],
+        ),
         ("a2a-host", &["mcp", "cli", "packs", "app"]),
-        ("cli", &["config", "runtime", "ops", "toolkit", "mcp", "a2a", "packs", "app"]),
+        (
+            "cli",
+            &[
+                "config", "runtime", "ops", "toolkit", "mcp", "a2a", "packs", "app",
+            ],
+        ),
         ("cli-host", &["mcp", "a2a", "packs", "app"]),
     ];
     for (feature, forbidden) in rules {
@@ -343,7 +390,10 @@ fn cargo_feature_graph_respects_layer_dag_and_install_isolation() {
             "dependency '{dep}' must be optional: {line}"
         );
     }
-    assert!(!manifest.contains("notify-types"), "notify-types pin must be removed");
+    assert!(
+        !manifest.contains("notify-types"),
+        "notify-types pin must be removed"
+    );
     // The OpenAI converter feature is independent of the transport-only mcp feature.
     let openai_refs = feature_refs(&feature_block(manifest, "mcp-openai"));
     assert!(openai_refs.iter().any(|reference| reference == "mcp"));
@@ -379,14 +429,19 @@ fn core_reexport_preserves_runtime_type_identity() {
 
 #[test]
 fn toolkit_official_layer_error_codes_are_registered_and_reserved() {
-    use std::collections::HashSet;
     use apcore::errors::ErrorCodeRegistry;
     use apcore_kit::toolkit::{register_toolkit_error_codes, TOOLKIT_ERROR_CODES};
+    use std::collections::HashSet;
 
-    let app = AppBuilder::new().build().expect("app registers toolkit codes");
+    let app = AppBuilder::new()
+        .build()
+        .expect("app registers toolkit codes");
     let all = app.error_code_registry.all_codes();
     for code in TOOLKIT_ERROR_CODES {
-        assert!(all.contains(*code), "app registry missing toolkit code {code}");
+        assert!(
+            all.contains(*code),
+            "app registry missing toolkit code {code}"
+        );
     }
 
     let (mut registry, authority) = ErrorCodeRegistry::with_authority();

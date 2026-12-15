@@ -1,6 +1,6 @@
 //! Fixture driver for `packs/fixtures/anti_rollback_and_window.json`.
 
-use apcore_kit::packs::{PackError, PackManager};
+use crate::packs::{PackError, PackManager};
 use serde_json::Value;
 
 #[test]

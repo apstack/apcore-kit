@@ -905,11 +905,10 @@ mod tests {
         assert_eq!(mw.state(module, "orch"), CircuitBreakerState::HalfOpen);
         *now.lock() += Duration::from_millis(10);
         let candidate = ctx_with_caller("orch");
-        assert!(
-            mw.before(module, serde_json::Value::Null, &candidate)
-                .await
-                .is_err()
-        );
+        assert!(mw
+            .before(module, serde_json::Value::Null, &candidate)
+            .await
+            .is_err());
         mw.after(
             module,
             serde_json::Value::Null,

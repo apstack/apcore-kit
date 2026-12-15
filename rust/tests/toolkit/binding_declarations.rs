@@ -2,7 +2,9 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use apcore::{AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry};
+use apcore::{
+    AllowAllAuthorizer, ErrorCode, Executor, GovernedConfig, InMemoryAuditSink, Registry,
+};
 use apcore_kit::toolkit::{BindingLoader, TypedBindingHandler};
 use serde_json::json;
 
@@ -83,9 +85,7 @@ async fn binding_declarations_reach_descriptor_and_governed_gate() {
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::ApprovalDenied);
 
-    governed.approval_handler = Some(Arc::new(apcore::InMemoryApprovalHandler::new(
-        "approved",
-    )));
+    governed.approval_handler = Some(Arc::new(apcore::InMemoryApprovalHandler::new("approved")));
     let executor = Executor::in_memory_governed(registry, governed);
     assert_eq!(
         executor

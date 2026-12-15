@@ -148,7 +148,12 @@ fn t_acl_02_global_acl_in_cwd_is_attached() {
     // Ambient ./acl without explicit configuration is ignored (P0-01 / P0-02).
     project.write_raw("acl/global_acl.yaml", THREE_RULE_ACL);
     let ambient = project.run(&["apcli", "acl", "status", "--format", "json"]);
-    assert_eq!(ambient.status.code(), Some(0), "stderr: {}", stderr(&ambient));
+    assert_eq!(
+        ambient.status.code(),
+        Some(0),
+        "stderr: {}",
+        stderr(&ambient)
+    );
     assert_eq!(json_stdout(&ambient)["acl_configured"], false);
 
     // Explicit declaration via apcore.yaml attaches ./acl/global_acl.yaml.

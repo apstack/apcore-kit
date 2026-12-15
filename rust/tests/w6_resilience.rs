@@ -60,7 +60,10 @@ struct FailSink;
 #[async_trait]
 impl AuditSink for FailSink {
     async fn record(&self, _entry: AuditRecord) -> Result<AuditAck, ModuleError> {
-        Err(ModuleError::new(ErrorCode::GeneralInternalError, "audit down"))
+        Err(ModuleError::new(
+            ErrorCode::GeneralInternalError,
+            "audit down",
+        ))
     }
 }
 
@@ -145,16 +148,19 @@ async fn w6_ex01_ex02_ex03_circuit_breaker_guard() {
     )
     .unwrap();
 
-    let guard = Arc::new(CircuitBreakerGuard::new(
-        CircuitBreakerGuardConfig {
-            open_threshold: 0.5,
-            recovery_window_ms: 100,
-            window_size: 4,
-            min_samples: 2,
-        },
-        Some(clock.clone()),
-        None,
-    ).expect("valid circuit breaker config"));
+    let guard = Arc::new(
+        CircuitBreakerGuard::new(
+            CircuitBreakerGuardConfig {
+                open_threshold: 0.5,
+                recovery_window_ms: 100,
+                window_size: 4,
+                min_samples: 2,
+            },
+            Some(clock.clone()),
+            None,
+        )
+        .expect("valid circuit breaker config"),
+    );
 
     let mut gov = GovernedConfig::default();
     gov.authorizer = Some(Arc::new(AllowAuth));
@@ -166,15 +172,28 @@ async fn w6_ex01_ex02_ex03_circuit_breaker_guard() {
     // EX-01: Two failures open breaker; 3rd call rejected BEFORE Step 9 (D stays 2)
     for _ in 0..2 {
         assert!(ex
-            .call("mod.cb", json!({ "x": 1 }), Some(&make_ctx("p1", Some(clock.clone()))), None)
+            .call(
+                "mod.cb",
+                json!({ "x": 1 }),
+                Some(&make_ctx("p1", Some(clock.clone()))),
+                None
+            )
             .await
             .is_err());
     }
     assert_eq!(dispatched.load(Ordering::SeqCst), 2);
-    assert_eq!(guard.get_state("p1", "mod.cb", Some("c1")), CircuitBreakerState::Open);
+    assert_eq!(
+        guard.get_state("p1", "mod.cb", Some("c1")),
+        CircuitBreakerState::Open
+    );
 
     let err3 = ex
-        .call("mod.cb", json!({ "x": 1 }), Some(&make_ctx("p1", Some(clock.clone()))), None)
+        .call(
+            "mod.cb",
+            json!({ "x": 1 }),
+            Some(&make_ctx("p1", Some(clock.clone()))),
+            None,
+        )
         .await
         .expect_err("expected CIRCUIT_BREAKER_OPEN");
     assert_eq!(err3.wire_code(), "CIRCUIT_BREAKER_OPEN");
@@ -183,32 +202,51 @@ async fn w6_ex01_ex02_ex03_circuit_breaker_guard() {
     // EX-02: Partition p2 is isolated
     *mode.lock().unwrap() = "ok".into();
     let out_p2 = ex
-        .call("mod.cb", json!({ "x": 7 }), Some(&make_ctx("p2", Some(clock.clone()))), None)
+        .call(
+            "mod.cb",
+            json!({ "x": 7 }),
+            Some(&make_ctx("p2", Some(clock.clone()))),
+            None,
+        )
         .await
         .expect("p2 allowed");
     assert_eq!(out_p2, json!({ "y": 7 }));
 
     // Recovery window -> HALF_OPEN -> success closes breaker
     clock.advance(120);
-    assert_eq!(guard.get_state("p1", "mod.cb", Some("c1")), CircuitBreakerState::HalfOpen);
+    assert_eq!(
+        guard.get_state("p1", "mod.cb", Some("c1")),
+        CircuitBreakerState::HalfOpen
+    );
     let out_ok = ex
-        .call("mod.cb", json!({ "x": 9 }), Some(&make_ctx("p1", Some(clock.clone()))), None)
+        .call(
+            "mod.cb",
+            json!({ "x": 9 }),
+            Some(&make_ctx("p1", Some(clock.clone()))),
+            None,
+        )
         .await
         .expect("probe succeeds");
     assert_eq!(out_ok, json!({ "y": 9 }));
-    assert_eq!(guard.get_state("p1", "mod.cb", Some("c1")), CircuitBreakerState::Closed);
+    assert_eq!(
+        guard.get_state("p1", "mod.cb", Some("c1")),
+        CircuitBreakerState::Closed
+    );
 
     // EX-03: Intent audit failure does NOT trip breaker
-    let guard2 = Arc::new(CircuitBreakerGuard::new(
-        CircuitBreakerGuardConfig {
-            open_threshold: 0.5,
-            recovery_window_ms: 100,
-            window_size: 4,
-            min_samples: 1,
-        },
-        None,
-        None,
-    ).expect("valid circuit breaker config"));
+    let guard2 = Arc::new(
+        CircuitBreakerGuard::new(
+            CircuitBreakerGuardConfig {
+                open_threshold: 0.5,
+                recovery_window_ms: 100,
+                window_size: 4,
+                min_samples: 1,
+            },
+            None,
+            None,
+        )
+        .expect("valid circuit breaker config"),
+    );
     let mut gov2 = GovernedConfig::default();
     gov2.authorizer = Some(Arc::new(AllowAuth));
     gov2.audit_sink = Some(Arc::new(FailSink));
@@ -217,12 +255,20 @@ async fn w6_ex01_ex02_ex03_circuit_breaker_guard() {
     let ex2 = Executor::in_memory_governed(Arc::clone(&reg), gov2);
     for _ in 0..3 {
         let e = ex2
-            .call("mod.cb", json!({ "x": 1 }), Some(&make_ctx("p1", None)), None)
+            .call(
+                "mod.cb",
+                json!({ "x": 1 }),
+                Some(&make_ctx("p1", None)),
+                None,
+            )
             .await
             .expect_err("expected AUDIT_RESERVATION_FAILED");
         assert_eq!(e.wire_code(), "AUDIT_RESERVATION_FAILED");
     }
-    assert_eq!(guard2.get_state("p1", "mod.cb", Some("c1")), CircuitBreakerState::Closed);
+    assert_eq!(
+        guard2.get_state("p1", "mod.cb", Some("c1")),
+        CircuitBreakerState::Closed
+    );
 }
 
 #[tokio::test]

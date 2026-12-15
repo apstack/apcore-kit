@@ -12,7 +12,10 @@ use apcore::approval::{
     ApprovalVerification,
 };
 use apcore::errors::ModuleError;
-use apcore::{ApprovalAuditCoordinator, ApprovalAuditGateState, AuditGateConfirmResult, Context, ElicitationResult, ErrorCode};
+use apcore::{
+    ApprovalAuditCoordinator, ApprovalAuditGateState, AuditGateConfirmResult, Context,
+    ElicitationResult, ErrorCode,
+};
 use async_trait::async_trait;
 use futures::FutureExt;
 use sha2::{Digest, Sha256};
@@ -389,13 +392,24 @@ impl fmt::Debug for GovernedStorageBackedApprovalHandler {
 #[async_trait]
 impl ApprovalAuditCoordinator for GovernedStorageBackedApprovalHandler {
     async fn confirm_approval_audit(
-        &self, correlation_id: &str, attempt_id: &str, audit_id: &str, receipt: Option<&str>,
+        &self,
+        correlation_id: &str,
+        attempt_id: &str,
+        audit_id: &str,
+        receipt: Option<&str>,
     ) -> Result<AuditGateConfirmResult, ModuleError> {
-        let confirmed = self.store.confirm_governed_audit(correlation_id, attempt_id, audit_id, receipt)
-            .await.unwrap_or(false);
+        let confirmed = self
+            .store
+            .confirm_governed_audit(correlation_id, attempt_id, audit_id, receipt)
+            .await
+            .unwrap_or(false);
         Ok(AuditGateConfirmResult {
             confirmed,
-            gate_state: if confirmed { ApprovalAuditGateState::Confirmed } else { ApprovalAuditGateState::Failed },
+            gate_state: if confirmed {
+                ApprovalAuditGateState::Confirmed
+            } else {
+                ApprovalAuditGateState::Failed
+            },
             reason: None,
         })
     }

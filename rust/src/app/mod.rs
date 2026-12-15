@@ -17,10 +17,10 @@ use apcore::registry::Registry;
 use async_trait::async_trait;
 
 use crate::config::executor_settings::EXECUTOR_SETTING_KEYS;
-use crate::config::{Config, compile_executor_settings};
+use crate::config::{compile_executor_settings, Config};
 use crate::ops::sys_modules::{
-    OpsLifecycleReloadOptions, OpsLifecycleReloadResult, OpsReloadHandler,
-    RegisterSysModulesOptions, register_sys_modules,
+    register_sys_modules, OpsLifecycleReloadOptions, OpsLifecycleReloadResult, OpsReloadHandler,
+    RegisterSysModulesOptions,
 };
 use crate::ops::{MetricsCollector, MetricsObserver};
 use crate::runtime::{ManagedReloadOptions, ManagedReloader, ReloadOutcome, ReloadTimeoutPolicy};

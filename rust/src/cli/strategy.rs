@@ -139,7 +139,9 @@ mod tests {
         assert_eq!(info.step_count, 11);
         assert_eq!(info.step_names, canonical.step_names);
         assert_eq!(info.step_names[0], "context_creation");
-        assert!(info.step_names.contains(&"pre_execute_authorization".to_string()));
+        assert!(info
+            .step_names
+            .contains(&"pre_execute_authorization".to_string()));
         assert!(info.step_names.contains(&"dispatch_admission".to_string()));
         assert!(info.step_names.contains(&"audit_outcome".to_string()));
         assert!(!info.step_names.contains(&"acl_check".to_string()));
