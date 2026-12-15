@@ -912,7 +912,7 @@ Only `true` flags are emitted, matching how the apcore MCP binding maps the same
 
 **Acceptance Criteria:**
 1. `ApprovalPendingError` SHALL cause the task to transition to `input_required` state.
-2. The task's `status.message` SHALL describe what input is needed (e.g., "Approval required for module <module_id>").
+2. The task’s status message SHALL describe that approval is required. When Core supplies a public correlation identifier, project it as `metadata.apcore.approval_correlation_id`. The host SHALL deliver redeemable resume credentials through a separate authenticated channel.
 3. The `input_required` state SHALL NOT be represented as a JSON-RPC error.
 4. A follow-up `message/send` or `message/stream` with the same `contextId` and `taskId` SHALL resume the task from `input_required` to `working`.
 

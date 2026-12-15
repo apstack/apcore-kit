@@ -295,7 +295,9 @@ def check_rust_cargo_features(violations: list[str]) -> None:
         for dependency in dependencies:
             if dependency in outgoing_core:
                 violations.append(f"[rust Cargo.toml] feature '{feature}' enables outgoing Core feature '{dependency}'")
-    cargo_rules = dict(FORBIDDEN_LAYERS)
+    if "packs" in features:
+        violations.append("[rust Cargo.toml] Packs is deferred and must not be a production feature")
+    cargo_rules = {layer: rules for layer, rules in FORBIDDEN_LAYERS.items() if layer != "packs"}
     cargo_rules["mcp"] = cargo_rules["mcp"] | {"config", "runtime", "ops", "toolkit", "mcp-host", "mcp-openai"}
     cargo_rules["a2a"] = cargo_rules["a2a"] | {"config", "runtime", "ops", "toolkit", "a2a-host"}
     cargo_rules["cli"] = cargo_rules["cli"] | {"config", "runtime", "ops", "toolkit", "cli-host"}

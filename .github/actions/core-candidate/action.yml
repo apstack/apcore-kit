@@ -1,0 +1,57 @@
+name: Prepare a Core candidate
+description: Download a verified SDK candidate from the selected Core main commit
+inputs:
+  sdk:
+    description: python, typescript, or rust
+    required: true
+  core-sha:
+    description: Core main commit to test, defaulting to the current main tip
+    required: false
+  token:
+    description: Token with read access to the Core workflow artifacts
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CORE_SHA: ${{ inputs.core-sha }}
+        CORE_SDK: ${{ inputs.sdk }}
+      run: |
+        case "$CORE_SDK" in
+          python) artifact=core-python-distributions ;;
+          typescript) artifact=core-npm-distribution ;;
+          rust) artifact=core-rust-distribution ;;
+          *) echo "Unknown Core SDK: $CORE_SDK" >&2; exit 1 ;;
+        esac
+        sha=${CORE_SHA:-$(gh api repos/apstack/apcore/branches/main --jq .commit.sha)}
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+        run=$(gh api -X GET repos/apstack/apcore/actions/workflows/packages.yml/runs \
+          -f head_sha="$sha" -f branch=main -f status=success -F per_page=20 | jq -r --arg sha "$sha" '
+            [.workflow_runs[] | select(
+              .head_sha == $sha and .head_branch == "main" and
+              .head_repository.full_name == "apstack/apcore" and
+              .path == ".github/workflows/packages.yml" and
+              (.event == "push" or .event == "workflow_dispatch")
+            )][0].id // empty
+          ')
+        if [[ -z "$run" ]]; then
+          echo "No successful independent Core candidate run on main for $sha." >&2
+          exit 1
+        fi
+        printf 'id=%s\nartifact=%s\n' "$run" "$artifact" >> "$GITHUB_OUTPUT"
+        printf 'Core candidate %s from run %s\n' "$sha" "$run"
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        repository: apstack/apcore
+        github-token: ${{ inputs.token }}
+        run-id: ${{ steps.run.outputs.id }}
+        name: ${{ steps.run.outputs.artifact }}
+        path: ${{ runner.temp }}/core-candidate
+    - shell: bash
+      env:
+        CORE_SDK: ${{ inputs.sdk }}
+        CORE_ARTIFACTS: ${{ runner.temp }}/core-candidate
+      run: python scripts/stage-core-candidate.py "$CORE_SDK" "$CORE_ARTIFACTS"

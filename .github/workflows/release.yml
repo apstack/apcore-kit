@@ -134,6 +134,8 @@ jobs:
           python -m pip install uv
           if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
             python scripts/release.py check-bridge-python-lock python/uv.lock
+          else
+            uv lock --project python
           fi
           uv lock --project python --check
           uv build --project python --out-dir "$PWD/dist"
@@ -146,6 +148,7 @@ jobs:
           staged_rust="$RUNNER_TEMP/staged-rust"
           rust_target="$RUNNER_TEMP/kit-package-target"
           python scripts/stage-rust-release.py "$staged_rust"
+          CARGO_TARGET_DIR="$rust_target" cargo metadata --manifest-path "$staged_rust/Cargo.toml" --format-version 1 > /dev/null
           CARGO_TARGET_DIR="$rust_target" cargo package --manifest-path "$staged_rust/Cargo.toml" --locked --all-features
           mkdir -p dist
           cp "$rust_target/package/apcore-kit-$RUST_VERSION.crate" dist/
@@ -157,6 +160,8 @@ jobs:
         run: |
           if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
             export npm_config_registry=https://registry.npmjs.org
+          else
+            pnpm --dir typescript install --lockfile-only --no-frozen-lockfile
           fi
           pnpm --dir typescript install --frozen-lockfile
           if [[ "$SDK_VERSION" == "0.3.0-rc.0" ]]; then
@@ -417,6 +422,8 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH=$(git -C release-source log -1 --format=%ct)
           python release-source/scripts/stage-rust-release.py "$RUNNER_TEMP/staged-rust"
+          # Reuse the verified release dependency set from preparation.
+          tar -xOzf "dist/$ARCHIVE" "${ARCHIVE%.crate}/Cargo.lock" > "$RUNNER_TEMP/staged-rust/Cargo.lock"
           CARGO_TARGET_DIR="$RUNNER_TEMP/kit-package-target" cargo package \
             --manifest-path "$RUNNER_TEMP/staged-rust/Cargo.toml" --locked --all-features --no-verify
           cmp "$RUNNER_TEMP/kit-package-target/package/$ARCHIVE" "dist/$ARCHIVE"

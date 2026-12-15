@@ -2,6 +2,9 @@
 
 APCore Kit provides the modular host layers (`config`, `runtime`, `ops`, `toolkit`, `packs`), an explicit top-level `app` composition entry point, and the callable surfaces (`mcp`, `a2a`, `cli`) for the [APCore runtime](https://apcore.apstack.org/). One package per language — Python, TypeScript, and Rust — with a shared conformance corpus and independent releases.
 
+The Rust 0.3 release defers the Packs feature. The Python and TypeScript Pack managers support reference lifecycle validation. Production Pack content and index operations require a host implementation that meets the [Packs contracts](docs/packs/srs.md).
+
+
 The Kit re-exports Core, so one install is enough for an application. Core stays a separate package for code that only needs the runtime; the two share types and process-wide state.
 
 **Define a capability once in APCore; expose it to AI clients (MCP), other agents (A2A), and terminals (CLI) with identical governance.**

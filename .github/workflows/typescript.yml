@@ -10,12 +10,15 @@ on:
       - 'scripts/release.py'
       - 'scripts/test-explorer.mjs'
       - '.github/workflows/typescript.yml'
+      - '.github/actions/core-candidate/**'
+      - 'scripts/stage-core-candidate.py'
   pull_request:
     paths: *paths
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   verify:
@@ -34,7 +37,21 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: '10.30.1'
-      - run: pnpm --dir typescript install --frozen-lockfile
+      - uses: ./.github/actions/core-candidate
+        with:
+          sdk: typescript
+          core-sha: ${{ vars.APCORE_CORE_CONFORMANCE_REF }}
+          token: ${{ secrets.APCORE_ARTIFACT_READ_TOKEN || github.token }}
+      - name: Install Kit with the selected Core candidate
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          appendFileSync('typescript/pnpm-workspace.yaml', '\noverrides:\n  apcore-js: ' + JSON.stringify(
+            'file:' + process.env.APCORE_NPM_TARBALL.replaceAll('\\', '/'),
+          ) + '\n');
+          JS
+          pnpm --dir typescript install --no-frozen-lockfile
       - run: pnpm --dir typescript typecheck
       - run: pnpm --dir typescript build
       - name: Run the embedded CLI example
@@ -59,8 +76,8 @@ jobs:
           cd "$temporary"
           npm init -y
           peer_specs=$(node "$GITHUB_WORKSPACE/typescript/scripts/packaged-peer-specs.mjs" "$GITHUB_WORKSPACE/typescript/package.json" --types)
-          mapfile -t peers <<< "$peer_specs"
-          npm install --no-audit --no-fund ./apcore-kit-*.tgz "${peers[@]}"
+          mapfile -t peers < <(printf '%s\n' "$peer_specs" | grep -v '^apcore-js@')
+          npm install --no-audit --no-fund "$APCORE_NPM_TARBALL" ./apcore-kit-*.tgz "${peers[@]}"
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -89,7 +106,8 @@ jobs:
           Set-Location $consumer
           npm init -y
           $peers = node (Join-Path $sdk 'scripts/packaged-peer-specs.mjs') (Join-Path $sdk 'package.json') --types
-          npm install --no-audit --no-fund $archive.FullName @peers
+          $peers = @($peers | Where-Object { $_ -notmatch '^apcore-js@' })
+          npm install --no-audit --no-fund $env:APCORE_NPM_TARBALL $archive.FullName @peers
           foreach ($command in 'apcore-mcp', 'apcore-a2a', 'apcore-cli') {
             & (Join-Path $consumer "node_modules/.bin/$command.cmd") --help
           }
