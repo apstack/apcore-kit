@@ -363,29 +363,46 @@ fn invocation_idempotency_key(params: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn audit_metadata(
+fn execution_metadata(
     capture: &AuditDiagnosticCapture,
     state: TaskState,
-    error_code: Option<&str>,
+    error: Option<&ModuleError>,
 ) -> Option<Map<String, Value>> {
-    let diagnostic = capture.diagnostic()?;
-    let mut fields = diagnostic.to_details();
-    let key = if state == TaskState::Completed {
-        if diagnostic.audit_status != AuditStatus::DroppedFailOpen {
-            return None;
+    let mut apcore = Map::new();
+    if let Some(diagnostic) = capture.diagnostic() {
+        if state != TaskState::Completed {
+            let code = match diagnostic.audit_status {
+                AuditStatus::PostCommitFailed => AUDIT_POST_COMMIT_FAILED_CODE.into(),
+                AuditStatus::ReservationFailed => AUDIT_RESERVATION_FAILED_CODE.into(),
+                _ => error.map_or(
+                    ErrorCode::ExecutionCancelled.as_str().into(),
+                    ModuleError::wire_code,
+                ),
+            };
+            let mut fields = diagnostic.to_details();
+            fields.insert("error_code".into(), Value::String(code.into_owned()));
+            apcore.insert("recovery".into(), Value::Object(fields));
+        } else if diagnostic.audit_status == AuditStatus::DroppedFailOpen {
+            apcore.insert(
+                "audit_diagnostic".into(),
+                Value::Object(diagnostic.to_details()),
+            );
         }
-        "audit_diagnostic"
-    } else {
-        let code = match diagnostic.audit_status {
-            AuditStatus::PostCommitFailed => AUDIT_POST_COMMIT_FAILED_CODE,
-            AuditStatus::ReservationFailed => AUDIT_RESERVATION_FAILED_CODE,
-            _ => error_code.unwrap_or(ErrorCode::ExecutionCancelled.as_str()),
-        };
-        fields.insert("error_code".into(), Value::String(code.to_owned()));
-        "recovery"
-    };
-    let apcore = Map::from_iter([(key.into(), Value::Object(fields))]);
-    Some(Map::from_iter([("apcore".into(), Value::Object(apcore))]))
+    }
+    if let Some(correlation_id) = error
+        .filter(|error| {
+            state == TaskState::InputRequired && error.code == ErrorCode::ApprovalPending
+        })
+        .and_then(|error| error.details.get("approval_correlation_id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+    {
+        apcore.insert(
+            "approval_correlation_id".into(),
+            Value::String(correlation_id.into()),
+        );
+    }
+    (!apcore.is_empty()).then(|| Map::from_iter([("apcore".into(), Value::Object(apcore))]))
 }
 
 fn terminal_status(
@@ -469,17 +486,17 @@ fn skill_id_of(params: &Value) -> Option<String> {
 /// Map an apcore execution error to the resulting terminal task status.
 ///
 /// This is the surface that matters most on `message/send`: that response is a
-/// JSON-RPC `result`, so the error *code* never reaches the caller at all —
-/// the state and this message are the entire payload it receives.
+/// JSON-RPC `result` with a public status message and optional task metadata.
 fn error_to_status(err: &ModuleError, disclose_refusal_reason: bool) -> TaskStatus {
     match err.code {
         ErrorCode::ExecutionCancelled => TaskStatus::with_message(
             TaskState::Canceled,
             Message::agent_text("Execution cancelled"),
         ),
-        ErrorCode::ApprovalPending => {
-            TaskStatus::with_message(TaskState::InputRequired, Message::agent_text(&err.message))
-        }
+        ErrorCode::ApprovalPending => TaskStatus::with_message(
+            TaskState::InputRequired,
+            Message::agent_text("Approval required"),
+        ),
         ErrorCode::ModuleTimeout => TaskStatus::with_message(
             TaskState::Failed,
             Message::agent_text("Execution timed out"),
@@ -1074,7 +1091,7 @@ impl SubmittedSend {
                 .ok_or_else(|| (CODE_TASK_NOT_FOUND, "Task not found".to_string()).into());
         }
 
-        let error_code = match result {
+        let error = match result {
             Ok(artifact) => {
                 task.artifacts = vec![artifact];
                 task.status = TaskStatus::new(TaskState::Completed);
@@ -1083,10 +1100,10 @@ impl SubmittedSend {
             Err(err) => {
                 task.status =
                     terminal_status(&err, &audit, state.executor.disclose_refusal_reason());
-                Some(err.wire_code().into_owned())
+                Some(err)
             }
         };
-        task.metadata = audit_metadata(&audit, task.status.state, error_code.as_deref());
+        task.metadata = execution_metadata(&audit, task.status.state, error.as_ref());
         let task_json = serde_json::to_value(&task).unwrap();
         save_task(state, task_id, task_json.clone(), ctx, Some(&skill_id))
             .await
@@ -1282,7 +1299,7 @@ async fn handle_stream(
             forward_artifacts(&state2, &task, chunks, &tx, &id, execution, &ctx2).await
         };
         let mut canceled = execution.client_canceled.subscribe();
-        let (status, append_marker, error_code) = tokio::select! {
+        let (status, append_marker, error) = tokio::select! {
             biased;
             _ = canceled.wait_for(Option::is_some) => (canceled_by_client(), None, None),
             _ = tx.closed() => {
@@ -1291,10 +1308,11 @@ async fn handle_stream(
             }
             result = tokio::time::timeout(remaining, forward) => match result {
                 Ok(Ok(append)) => (TaskStatus::new(TaskState::Completed), Some(append), None),
-                Ok(Err(error)) => (terminal_status(&error, &audit, state2.executor.disclose_refusal_reason()), None, Some(error.wire_code().into_owned())),
+                Ok(Err(error)) => (terminal_status(&error, &audit, state2.executor.disclose_refusal_reason()), None, Some(error)),
                 Err(_) => {
                     execution.token.cancel_with_reason(apcore::CancelReason::Timeout);
-                    (TaskStatus::with_message(TaskState::Failed, Message::agent_text("Execution timed out")), None, Some(ErrorCode::ModuleTimeout.as_str().to_owned()))
+                    let error = Box::new(ModuleError::new(ErrorCode::ModuleTimeout, "Execution timed out"));
+                    (error_to_status(&error, false), None, Some(error))
                 }
             },
         };
@@ -1308,11 +1326,11 @@ async fn handle_stream(
             let _terminal = execution.terminal.lock().await;
             if let Some(canceled) = execution.canceled_status() {
                 task.status = canceled;
-                task.metadata = audit_metadata(&audit, task.status.state, None);
+                task.metadata = execution_metadata(&audit, task.status.state, None);
                 false
             } else {
                 task.status = status;
-                task.metadata = audit_metadata(&audit, task.status.state, error_code.as_deref());
+                task.metadata = execution_metadata(&audit, task.status.state, error.as_deref());
                 if let Err(error) = save_task(
                     &state2,
                     &task_id,
@@ -1574,7 +1592,7 @@ async fn handle_cancel(
                 .subscribe()
                 .wait_for(|finished| *finished)
                 .await;
-            task.metadata = audit_metadata(capture, task.status.state, None);
+            task.metadata = execution_metadata(capture, task.status.state, None);
         }
     }
     let context_id = task.context_id.clone();
@@ -2087,19 +2105,23 @@ mod tests {
     }
 
     #[test]
-    fn approval_pending_stays_a_resumable_pause() {
-        // The one approval code that must NOT move: it carries the approval_id
-        // the caller resumes with, and `rejected` is terminal.
+    fn approval_pending_projects_only_the_public_correlation() {
         let err = ModuleError::new(
             ErrorCode::ApprovalPending,
-            "Approval required: approval_id=7f3c1e",
-        );
-        let status = error_to_status(&err, false);
+            "Approval required: approval_id=credential-must-not-appear",
+        )
+        .with_details(HashMap::from([
+            ("approval_id".into(), json!("credential-must-not-appear")),
+            ("approval_correlation_id".into(), json!("public-reference")),
+        ]));
+        let status = error_to_status(&err, true);
         assert_eq!(status.state, TaskState::InputRequired);
+        assert_eq!(status_text(&status).as_deref(), Some("Approval required"));
+        let metadata =
+            execution_metadata(&AuditDiagnosticCapture::default(), status.state, Some(&err));
         assert_eq!(
-            status_text(&status).as_deref(),
-            Some("Approval required: approval_id=7f3c1e"),
-            "the message must reach the caller verbatim"
+            json!(metadata),
+            json!({"apcore": {"approval_correlation_id": "public-reference"}})
         );
     }
 

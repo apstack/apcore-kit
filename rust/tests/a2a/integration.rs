@@ -1883,6 +1883,14 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
     );
     let credential = approval.grants.last_issued_credential().unwrap();
     assert!(!pending.to_string().contains(&credential));
+    assert_eq!(
+        task["status"]["message"]["parts"][0]["text"],
+        "Approval required"
+    );
+    assert_eq!(
+        task["metadata"]["apcore"]["approval_correlation_id"],
+        "corr-1"
+    );
     let stored = versioned_rpc(
         &app,
         "Bearer good",
@@ -1897,6 +1905,56 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
         "{stored}"
     );
     assert!(!stored.to_string().contains(&credential));
+    assert_eq!(stored["result"]["metadata"], task["metadata"]);
+
+    let stream = app
+        .clone()
+        .oneshot(
+            Request::post("/")
+                .header("authorization", "Bearer good")
+                .header("content-type", "application/json")
+                .header("a2a-version", "1.0")
+                .body(Body::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": "stream-review",
+                        "method": "SendStreamingMessage",
+                        "params": versioned_send("test.echo", "stream-review", false),
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let frames = remaining_stream_events(stream.into_body().into_data_stream()).await;
+    let update = &frames.last().unwrap()["statusUpdate"];
+    assert_eq!(
+        update["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+        "{frames:?}"
+    );
+    assert_eq!(
+        update["status"]["message"]["parts"][0]["text"],
+        "Approval required"
+    );
+    assert_eq!(
+        update["metadata"]["apcore"]["approval_correlation_id"],
+        "corr-2"
+    );
+    let stream_credential = approval.grants.last_issued_credential().unwrap();
+    assert_ne!(stream_credential, credential);
+    assert!(!json!(frames).to_string().contains(&stream_credential));
+    let stream_task = versioned_rpc(
+        &app,
+        "Bearer good",
+        Some("1.0"),
+        "poll-stream",
+        "GetTask",
+        json!({"id": update["taskId"]}),
+    )
+    .await;
+    assert_eq!(stream_task["result"]["metadata"], update["metadata"]);
+    assert!(!stream_task.to_string().contains(&stream_credential));
     approval
         .grants
         .issue_grant(&credential, binding, "approved", None, None);
