@@ -2734,11 +2734,11 @@ async Authenticator.authenticate(headers: dict[str, str]) -> Identity | None
 **Description:** Explorer endpoints have a dual auth pattern: browsing is exempt from middleware, but tool execution enforces auth independently.
 
 **Behavior:**
-1. Explorer GET endpoints (page, tool list, tool detail) are exempt from auth middleware via `exempt_prefixes`.
-2. Explorer POST `/explorer/tools/<name>/call` authenticates per-request when `authenticator` is provided to the Explorer handler.
+1. A remote MCP server applies its authentication policy to Explorer routes. Only explicitly configured health and metrics paths are exempt.
+2. Explorer POST `/explorer/tools/<name>/call` authenticates each remote request before dispatch.
 3. On auth failure, returns 401 JSON with `WWW-Authenticate: Bearer` header.
 4. On auth success, sets `auth_identity_var` ContextVar for identity injection into the execution context.
-5. When no authenticator is configured, tool execution proceeds without authentication.
+5. Remote assembly requires an authenticator and a live Core BoundEntry.
 
 ---
 

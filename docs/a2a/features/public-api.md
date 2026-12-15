@@ -137,14 +137,14 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
         """Launch a compliant A2A agent server. Blocks until shutdown.
 
         Args:
-            registry_or_executor: apcore Registry or Executor object (duck-typed).
+            registry_or_executor: Core Registry or a compiled remote Core BoundEntry.
             host: Bind address. Default: "0.0.0.0".
             port: Bind port. Default: 8000.
             name: Agent display name. Default: from registry config or "Apcore Agent".
             description: Agent description. Default: from registry config.
             version: Semver version. Default: from registry config or "0.0.0".
             url: Public base URL for Agent Card. Default: f"http://{host}:{port}".
-            auth: Authenticator object (duck-typed). Default: None (no auth).
+            auth: Trusted authenticator. Required for a remote listener or ASGI mount.
             task_store: TaskStore object (duck-typed). Default: InMemoryTaskStore().
             cors_origins: List of allowed CORS origins. Default: None (no CORS).
             push_notifications: Enable webhook push notifications. Default: False.

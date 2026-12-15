@@ -81,11 +81,11 @@ Point `apcore-a2a` at an OpenAPI 3.0/3.1 document to expose its operations as A2
     of calling an operation, so the Toolkit never infers `requires_approval` — a
     `POST /charges` that moves money is annotated exactly like a `POST /echo`.
 
-    The public Agent Card subtracts only skills an anonymous caller may not
-    invoke and skills carrying an approval requirement. A scanned write operation is
-    neither, so **it is advertised on `/.well-known/agent-card.json`, which is served
-    without authentication**. apcore-a2a warns about this at startup; the warning is not
-    suppressed by merely attaching an ACL.
+    The public Agent Card is a discovery document and can be read without
+    authentication. A scanned write operation without an approval requirement
+    can appear there when the discovery policy allows it. Remote invocation
+    still requires a verified identity and a Core BoundEntry. Use a default-deny
+    policy and an explicit annotation for operations with side effects.
 
     The recommended shape sets a `prefix` and denies by default, which closes both the
     invocation gap and the discovery exposure:

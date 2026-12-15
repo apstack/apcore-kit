@@ -926,7 +926,7 @@ Only `true` flags are emitted, matching how the apcore MCP binding maps the same
 | **Priority** | P1 |
 | **PRD Trace** | FR-006, FR-013 |
 
-**Description:** When authentication is configured, the system SHALL extract identity information from the authenticated request and populate the apcore Identity context variable before invoking the Executor.
+**Description:** On remotely exposed dispatch routes, the system SHALL verify the caller and populate the Core Identity context before invoking the bound entry.
 
 **Rationale:** The Executor's ACL system uses the Identity context to enforce access control. Without identity bridging, authenticated A2A requests would be treated as anonymous.
 
@@ -934,7 +934,7 @@ Only `true` flags are emitted, matching how the apcore MCP binding maps the same
 1. JWT claims (`sub`, `email`, `name`, `roles`, custom claims) SHALL be extracted from validated tokens.
 2. Extracted identity SHALL be set as apcore's Identity context variable via `ContextVar` bridge.
 3. Modules SHALL be able to access the authenticated identity via standard apcore `context.identity` API.
-4. When authentication is not configured, Identity context SHALL remain unset (anonymous access).
+4. Reject a remote request without verified identity. Anonymous discovery routes do not dispatch capabilities. In-process local execution may leave Identity unset.
 
 ---
 
