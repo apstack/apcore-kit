@@ -89,17 +89,20 @@ describe('async task execution lifetime', () => {
     const manager = new AsyncTaskManager({ executor: fixture.executor });
     const taskId = await manager.submit('test.cleanup', {});
     await fixture.started.promise;
-    await manager.cancel(taskId);
+    let cancelled = false;
+    const cancel = manager.cancel(taskId).then((accepted) => { cancelled = accepted; });
+    await expect.poll(async () => (await manager.getStatus(taskId))?.status).toBe('cancelled');
     expect(fixture.state.cleaned).toBe(false);
-    await turn();
     if (removeRecords) await manager.cleanup(0);
     let stopped = false;
     const stopping = manager.shutdown().then(() => { stopped = true; });
     try {
       await turn();
       expect(stopped).toBe(false);
-    } finally { fixture.cleanup.resolve(); await stopping; }
+      expect(cancelled).toBe(false);
+    } finally { fixture.cleanup.resolve(); await Promise.all([stopping, cancel]); }
     expect(fixture.state.cleaned).toBe(true);
+    expect(cancelled).toBe(true);
   });
 
   it('holds the concurrency slot until cancelled execution finalizers complete', async () => {
@@ -107,11 +110,12 @@ describe('async task execution lifetime', () => {
     const manager = new AsyncTaskManager({ executor: fixture.executor, maxConcurrent: 1 });
     const first = await manager.submit('test.cleanup', {});
     await fixture.started.promise;
-    await manager.cancel(first);
+    const cancel = manager.cancel(first);
+    await expect.poll(async () => (await manager.getStatus(first))?.status).toBe('cancelled');
     const second = await manager.submit('test.cleanup', {});
     await turn();
     try { expect((await manager.getStatus(second))?.status).toBe('pending'); }
-    finally { fixture.cleanup.resolve(); await manager.shutdown(); }
+    finally { fixture.cleanup.resolve(); await Promise.all([cancel, manager.shutdown()]); }
   });
 
   it('joins an active reaper store sweep before stop resolves', async () => {

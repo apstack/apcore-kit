@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
 import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for serve() Features 1, 2, and 4:
@@ -458,8 +459,7 @@ describe("serve() output restoration", () => {
 
   it.each(["streamable-http", "sse"] as const)("does not redirect explicit %s bootstrap/output", async (transport) => {
     const stdout = process.stdout.write;
-    const executor = new CoreExecutor({
-      registry: new CoreRegistry(),
+    const executor = remoteTestEntry(new CoreRegistry(), {
       authorizer: new DenyAllAuthorizer(),
       auditSink: new InMemoryAuditSink(),
     });

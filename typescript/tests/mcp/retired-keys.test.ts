@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,8 +9,7 @@ import { asyncServe } from "../../src/mcp/index.js";
 const authenticator = { authenticate: async () => null };
 
 function governedExecutor(): Executor {
-  return new Executor({
-    registry: new Registry(),
+  return remoteTestEntry(new Registry(), {
     authorizer: new DenyAllAuthorizer(),
     auditSink: new InMemoryAuditSink(),
   });
@@ -38,7 +38,7 @@ describe("MCP startup rejects declared retired keys", () => {
     const path = join(directory, "apcore.yaml");
     writeFileSync(path, yaml);
     vi.stubEnv("APCORE_CONFIG_FILE", path);
-    await expect(asyncServe(governedExecutor(), { authenticator })).rejects.toMatchObject({
+    await expect(asyncServe(governedExecutor(), { hostConfig: true, authenticator })).rejects.toMatchObject({
       code: "CONFIG_INVALID",
       message: expect.stringContaining(retiredKey),
     });
@@ -51,7 +51,7 @@ describe("MCP startup rejects declared retired keys", () => {
     ["APCORE_MIDDLEWARE_ENABLED", "middleware"],
   ])("rejects %s env override as %s", async (envKey, retiredKey) => {
     vi.stubEnv(envKey, "custom");
-    await expect(asyncServe(governedExecutor(), { authenticator })).rejects.toMatchObject({
+    await expect(asyncServe(governedExecutor(), { hostConfig: true, authenticator })).rejects.toMatchObject({
       code: "CONFIG_INVALID",
       message: expect.stringContaining(retiredKey),
     });

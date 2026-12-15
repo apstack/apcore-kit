@@ -30,6 +30,7 @@ import {
   type Clock,
   type Context,
   type EntrySpec,
+  type ExecutionPolicy,
   type InvocationOutcome,
   type LifecycleOperation,
   type LifecycleReport,
@@ -232,22 +233,11 @@ export interface APCoreAppComponents {
   readonly prometheusServer: Server | null;
 }
 
-interface MutableExtensionConfig {
-  normalizers?: Array<(moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>>;
-  admissionGuards?: AdmissionGuard[];
-  resourceFactories?: ResourceFactory[];
-  unitOfWorkFactory?: UnitOfWorkFactory | null;
-  outcomeObservers?: OutcomeObserver[];
-}
-
-function mutableExtensionConfig(executor: Executor): MutableExtensionConfig {
-  return (executor as unknown as { governedConfig: MutableExtensionConfig }).governedConfig;
-}
-
-function validateAndSortExtensionGraph(executor: Executor, requireDependencies: boolean): void {
-  const cfg = mutableExtensionConfig(executor);
-  const factories = [...(cfg.resourceFactories ?? [])];
-  const uow = cfg.unitOfWorkFactory ?? null;
+function sortExtensionGraph(
+  factories: readonly ResourceFactory[],
+  uow: UnitOfWorkFactory | null | undefined,
+  requireDependencies: boolean,
+): ResourceFactory[] {
   const seen = new Map<string, ResourceFactory>();
   const depsMap = new Map<string, string[]>();
   for (const fac of factories) {
@@ -258,7 +248,7 @@ function validateAndSortExtensionGraph(executor: Executor, requireDependencies: 
     seen.set(kname, fac);
     depsMap.set(kname, (fac.dependsOn ?? []).map((d) => d.name));
   }
-  if (uow !== null) {
+  if (uow != null) {
     const uname = uow.injectKey.name;
     if (seen.has(uname)) {
       throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${uname}' for UnitOfWorkFactory in app.use()`);
@@ -277,7 +267,7 @@ function validateAndSortExtensionGraph(executor: Executor, requireDependencies: 
         }
       }
     }
-    if (uow !== null) {
+    if (uow != null) {
       for (const dep of uow.dependsOn ?? []) {
         if (!seen.has(dep.name)) {
           throw new ModuleError('CONFIG_INVALID', `Missing UnitOfWorkFactory dependency '${dep.name}'`);
@@ -302,7 +292,7 @@ function validateAndSortExtensionGraph(executor: Executor, requireDependencies: 
     ordered.push(seen.get(name)!);
   };
   for (const name of seen.keys()) dfs(name);
-  cfg.resourceFactories = ordered;
+  return ordered;
 }
 
 function mergeUniqueExtension<T>(registered: readonly T[] | undefined, explicit: readonly T[] | undefined): T[] {
@@ -365,13 +355,11 @@ export class APCoreApp {
     this._detachObservers = detachObservers;
   }
 
-  private _validateExtensionGraph(): void {
-    validateAndSortExtensionGraph(this.executor, false);
-  }
-
   private _freezeExtensions(): void {
     if (this._extensionsFrozen) return;
-    validateAndSortExtensionGraph(this.executor, true);
+    const cfg = this.executor.executionExtensions;
+    sortExtensionGraph(cfg.resourceFactories, cfg.unitOfWorkFactory, true);
+    this.executor.sealExecutionExtensions();
     this._extensionsFrozen = true;
   }
 
@@ -406,53 +394,43 @@ export class APCoreApp {
         'Legacy Middleware is retired in 0.3; use typed Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory, or OutcomeObserver with app.use()',
       );
     }
-    const cfg = (this.executor as unknown as { governedConfig: Record<string, unknown> }).governedConfig as {
-      normalizers: Array<(moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>>;
-      admissionGuards?: AdmissionGuard[];
-      resourceFactories?: ResourceFactory[];
-      unitOfWorkFactory?: UnitOfWorkFactory | null;
-      outcomeObservers?: OutcomeObserver[];
-    };
+    const cfg = this.executor.executionExtensions;
     if (obj['injectKey'] !== undefined && typeof obj['begin'] === 'function') {
       if (cfg.unitOfWorkFactory != null) {
         throw new ModuleError('CONFIG_INVALID', 'Duplicate UnitOfWorkFactory registered via app.use(); at most one committer is allowed');
       }
-      const prev = cfg.unitOfWorkFactory;
-      cfg.unitOfWorkFactory = extension as UnitOfWorkFactory;
-      try {
-        this._validateExtensionGraph();
-      } catch (err) {
-        cfg.unitOfWorkFactory = prev;
-        throw err;
-      }
+      const unitOfWorkFactory = extension as UnitOfWorkFactory;
+      sortExtensionGraph(cfg.resourceFactories, unitOfWorkFactory, false);
+      this.executor.configureExecutionExtensions({ unitOfWorkFactory });
       return this;
     }
     if (obj['injectKey'] !== undefined && typeof obj['open'] === 'function') {
-      const prev = [...(cfg.resourceFactories ?? [])];
-      cfg.resourceFactories = [...prev, extension as ResourceFactory];
-      try {
-        this._validateExtensionGraph();
-      } catch (err) {
-        cfg.resourceFactories = prev;
-        throw err;
-      }
+      this.executor.configureExecutionExtensions({
+        resourceFactories: sortExtensionGraph(
+          [...cfg.resourceFactories, extension as ResourceFactory], cfg.unitOfWorkFactory, false,
+        ),
+      });
       return this;
     }
     if (typeof obj['acquire'] === 'function') {
-      cfg.admissionGuards = [...(cfg.admissionGuards ?? []), extension as AdmissionGuard];
+      this.executor.configureExecutionExtensions({ admissionGuards: [...cfg.admissionGuards, extension as AdmissionGuard] });
       return this;
     }
     if (typeof obj['observe'] === 'function') {
-      cfg.outcomeObservers = [...(cfg.outcomeObservers ?? []), extension as OutcomeObserver];
+      this.executor.addOutcomeObserver(extension as OutcomeObserver);
       return this;
     }
     if (typeof obj['normalize'] === 'function') {
       const norm = obj['normalize'] as (moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>;
-      cfg.normalizers = [...(cfg.normalizers ?? []), (mid, inp, ctx) => norm.call(extension, mid, inp, ctx)];
+      this.executor.configureExecutionExtensions({
+        normalizers: [...cfg.normalizers, (mid, inp, ctx) => norm.call(extension, mid, inp, ctx)],
+      });
       return this;
     }
     if (typeof extension === 'function') {
-      cfg.normalizers = [...(cfg.normalizers ?? []), extension as (moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>];
+      this.executor.configureExecutionExtensions({
+        normalizers: [...cfg.normalizers, extension as (moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>],
+      });
       return this;
     }
     throw new ModuleError(
@@ -483,6 +461,7 @@ export class APCoreApp {
       identitySource?: unknown;
       approvalHandler?: ApprovalHandler | null;
       approvalAuditCoordinator?: ApprovalAuditCoordinator | null;
+      policy?: ExecutionPolicy | null;
       admissionGuards?: readonly AdmissionGuard[];
       resourceFactories?: readonly ResourceFactory[];
       unitOfWorkFactory?: UnitOfWorkFactory;
@@ -498,8 +477,9 @@ export class APCoreApp {
         : mode === 'public'
           ? null
           : this.authorizer;
-    const registered = mutableExtensionConfig(this.executor);
-    const bound = compileBoundEntry(
+    const registered = this.executor.executionExtensions;
+    const unitOfWorkFactory = opts.unitOfWorkFactory ?? registered.unitOfWorkFactory ?? undefined;
+    return compileBoundEntry(
       this.registry,
       entrySpec,
       Executor as unknown as new (o: Record<string, unknown>) => never,
@@ -510,22 +490,17 @@ export class APCoreApp {
         identitySource: opts.identitySource,
         approvalHandler: opts.approvalHandler ?? null,
         approvalAuditCoordinator: opts.approvalAuditCoordinator ?? null,
+        normalizers: registered.normalizers,
+        policy: opts.policy ?? null,
         admissionGuards: mergeUniqueExtension(registered.admissionGuards, opts.admissionGuards),
-        resourceFactories: mergeUniqueExtension(registered.resourceFactories, opts.resourceFactories),
-        unitOfWorkFactory: opts.unitOfWorkFactory ?? registered.unitOfWorkFactory ?? undefined,
+        resourceFactories: sortExtensionGraph(
+          mergeUniqueExtension(registered.resourceFactories, opts.resourceFactories), unitOfWorkFactory, true,
+        ),
+        unitOfWorkFactory,
         outcomeObservers: mergeUniqueExtension(registered.outcomeObservers, opts.outcomeObservers),
         clock: opts.clock ?? null,
       },
     );
-    const boundExecutor = bound.executor as unknown as Executor;
-    const boundCfg = (bound.executor as unknown as { governedConfig?: MutableExtensionConfig }).governedConfig;
-    if (boundCfg) {
-      if (registered.normalizers && registered.normalizers.length > 0) {
-        boundCfg.normalizers = [...registered.normalizers];
-      }
-      validateAndSortExtensionGraph(boundExecutor, true);
-    }
-    return bound;
   }
 
   /** Zero-config local application (PG-01): zero ACL probing, zero auto sysModules, audit_status='disabled'. */
@@ -912,7 +887,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     auditSink: options.auditSink,
     auditFailurePolicy: effectiveAuditFailurePolicy,
     admissionGuards: options.admissionGuards,
-    resourceFactories: options.resourceFactories,
+    resourceFactories: sortExtensionGraph(options.resourceFactories ?? [], options.unitOfWorkFactory, true),
     unitOfWorkFactory: options.unitOfWorkFactory,
     outcomeObservers: allObservers,
     approvalAuditCoordinator: options.approvalAuditCoordinator,
@@ -920,7 +895,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     localZeroConfig: effectiveLocalZeroConfig,
     auditDisabled: effectiveAuditDisabled,
   });
-  validateAndSortExtensionGraph(executor, true);
 
   // 8. Runtime EventEmitter attached via Core Observer hooks
   const detachObservers: Array<() => void> = [];

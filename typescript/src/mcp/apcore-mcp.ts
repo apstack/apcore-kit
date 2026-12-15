@@ -55,6 +55,8 @@ import type {
 
 /** Options for the APCoreMCP constructor. */
 export interface APCoreMCPOptions {
+  /** Opt into the host Config Bus for an explicitly supplied backend. */
+  hostConfig?: boolean;
   /** Authorization and audit providers used to assemble a registry backend. */
   governance?: ServeOptions["governance"];
   /** MCP server name. Default: "apcore-mcp" */
@@ -298,6 +300,7 @@ export class APCoreMCP {
       middleware: this._options.middleware,
       acl: this._options.acl,
       governance: this._options.governance,
+      hostConfig: this._options.hostConfig ?? this._extensionsDir !== undefined,
     };
   }
 
@@ -388,6 +391,7 @@ export class APCoreMCP {
       middleware: this._options.middleware,
       acl: this._options.acl,
       governance: this._options.governance,
+      hostConfig: this._options.hostConfig ?? this._extensionsDir !== undefined,
     };
 
     return asyncServe(backend, asyncOpts);

@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
 import { InMemoryPushNotificationStore } from "@a2a-js/sdk/server";
 import { Executor, Identity, InMemoryAuditSink, Registry } from "apcore-js";
 import { describe, it, expect, vi } from "vitest";
@@ -34,12 +35,8 @@ function governedFixture(empty = false) {
   if (!empty) {
     registry.register("echo", { description: "Echo", inputSchema: { type: "object" }, outputSchema: { type: "object" }, execute });
   }
-  const executor = new Executor({
-    registry,
-    authorizer: { authorize: () => ({ verdict: "allow" }) },
-    auditSink: new InMemoryAuditSink(),
-  });
-  return { executor, registry, execute };
+  const bound = remoteTestEntry(registry, { identitySource: auth });
+  return { bound, registry, execute };
 }
 
 describe("resolveRegistryAndExecutor", () => {
@@ -69,8 +66,8 @@ describe("resolveRegistryAndExecutor", () => {
 
 describe("asyncServe", () => {
   it("can enable 1.3 input media validation before executing a skill", async () => {
-    const { executor, execute } = governedFixture();
-    const app = await asyncServe(executor, { auth, validateInputModes: true });
+    const { bound, execute } = governedFixture();
+    const app = await asyncServe(bound, { auth, validateInputModes: true });
     const send = (mediaType: string) => request(app).post("/").set("A2A-Version", "1.0").set("Authorization", "Bearer fixture").send({
       jsonrpc: "2.0", id: "media", method: "SendMessage", params: {
         message: { messageId: "input", role: "ROLE_USER", metadata: { skillId: "echo" },
@@ -89,7 +86,7 @@ describe("asyncServe", () => {
   it("passes push configuration operations to the supplied SDK store", async () => {
     const pushNotificationStore = new InMemoryPushNotificationStore();
     const save = vi.spyOn(pushNotificationStore, "save");
-    const app = await asyncServe(governedFixture().executor, { auth, pushNotificationStore });
+    const app = await asyncServe(governedFixture().bound, { auth, pushNotificationStore });
     const card = await request(app).get("/.well-known/agent-card.json");
     expect(card.body.capabilities.pushNotifications).toBe(true);
     const rpc = (method: string, params: Record<string, unknown>) => request(app).post("/")
@@ -104,53 +101,53 @@ describe("asyncServe", () => {
     expect(save).toHaveBeenCalledWith(taskId, expect.anything(), expect.objectContaining({ url }));
   });
 
-  it("returns an Express app from executor", async () => {
-    const app = await asyncServe(governedFixture().executor, { auth });
+  it("returns an Express app from a verified bound entry", async () => {
+    const app = await asyncServe(governedFixture().bound, { auth });
     expect(app).toBeDefined();
     expect(typeof app.listen).toBe("function");
   });
 
-  it("returns an Express app from registry with executor property", async () => {
-    const { registry, executor } = governedFixture();
-    const app = await asyncServe(Object.assign(registry, { executor }), { auth });
-    expect(app).toBeDefined();
+  it("rejects an unbound executor even with authentication and audit configured", async () => {
+    const { registry } = governedFixture();
+    const executor = new Executor({ registry, authorizer: { authorize: () => ({ verdict: "allow" }) }, auditSink: new InMemoryAuditSink() });
+    await expect(asyncServe(Object.assign(registry, { executor }), { auth })).rejects.toThrow("BoundEntry");
   });
 
   it("throws ValueError for zero modules", async () => {
-    await expect(asyncServe(governedFixture(true).executor, { auth })).rejects.toThrow("zero modules");
+    await expect(asyncServe(governedFixture(true).bound, { auth })).rejects.toThrow("zero modules");
   });
 
   it("throws TypeError for invalid auth protocol", async () => {
     await expect(
-      asyncServe(governedFixture().executor, { auth: {} as any }),
+      asyncServe(governedFixture().bound, { auth: {} as any }),
     ).rejects.toThrow("auth missing required methods");
   });
 
   it("throws TypeError for invalid taskStore protocol", async () => {
     await expect(
-      asyncServe(governedFixture().executor, { auth, taskStore: {} as any }),
+      asyncServe(governedFixture().bound, { auth, taskStore: {} as any }),
     ).rejects.toThrow("taskStore missing required methods");
   });
 
   it("rejects an incomplete push notification store during setup", async () => {
-    await expect(asyncServe(governedFixture().executor, { auth, pushNotificationStore: {} as never }))
+    await expect(asyncServe(governedFixture().bound, { auth, pushNotificationStore: {} as never }))
       .rejects.toThrow("pushNotificationStore missing required methods: save, load, delete");
   });
 
   it("accepts valid auth and taskStore", async () => {
-    const { executor } = governedFixture();
+    const { bound } = governedFixture();
     const taskStore = {
       save: vi.fn(),
       load: vi.fn(),
     };
-    const app = await asyncServe(executor, { auth, taskStore });
+    const app = await asyncServe(bound, { auth, taskStore });
     expect(app).toBeDefined();
   });
 
   it("uses metadata fallbacks", async () => {
-    const { registry, executor } = governedFixture();
+    const { registry, bound } = governedFixture();
     Object.assign(registry, { config: { project: { name: "my-agent", version: "2.0.0", description: "My agent" } } });
-    const app = await asyncServe(executor, { auth });
+    const app = await asyncServe(bound, { auth });
     const card = await request(app).get("/.well-known/agent-card.json");
     expect(card.body).toMatchObject({ name: "my-agent", version: "2.0.0", description: "My agent" });
   });

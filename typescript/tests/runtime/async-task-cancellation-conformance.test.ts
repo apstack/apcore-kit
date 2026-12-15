@@ -48,10 +48,14 @@ function caseFor(id: string): CancellationCase {
   return found;
 }
 
-/** Occupies its slot forever; an unresolved promise keeps no timer alive. */
+/** Occupies its slot until the cancellation signal arrives. */
 const blockingExecutor: ExecutorProtocol = {
-  callAsync(): Promise<Record<string, unknown>> {
-    return new Promise(() => undefined);
+  callAsync(_id, _inputs, context): Promise<Record<string, unknown>> {
+    return new Promise((resolve) => {
+      const signal = context?.cancelToken?.signal;
+      if (signal?.aborted) resolve({});
+      else signal?.addEventListener("abort", () => resolve({}), { once: true });
+    });
   },
 };
 

@@ -9,9 +9,9 @@ import {
 } from "@a2a-js/sdk/server";
 import { jsonRpcHandler, agentCardHandler, restHandler } from "@a2a-js/sdk/server/express";
 
-import { ErrorFormatterRegistry } from "apcore-js";
+import { BoundEntry, ErrorFormatterRegistry, Executor, ModuleError } from "apcore-js";
 import { ErrorHistory, ErrorHistoryObserver } from "apcore-js/perception";
-import type { ArtifactLinkPolicy } from "../artifact-links.js";
+import { guardArtifactTrace, type ArtifactLinkPolicy } from "../artifact-links.js";
 
 import { SkillMapper } from "../adapters/skill-mapper.js";
 import { SchemaConverter } from "../adapters/schema.js";
@@ -210,6 +210,77 @@ function warnOnUnprotectedControlSurface(executor: unknown): void {
   }
 }
 
+/**
+ * Keep a BoundEntry on the dispatch path so closing it stops new requests.
+ * The proxy preserves Core Executor identity while routing dispatch through
+ * BoundEntry's open-checked methods.
+ */
+function guardBoundEntry(bound: BoundEntry): Executor {
+  const underlying = bound.executor;
+  if (!(underlying instanceof Executor) || !bound.remoteGovernanceReady) {
+    throw new TypeError("A2A serving requires a remote-governance-ready BoundEntry backed by Core");
+  }
+  const ensureOpen = (): void => {
+    if (bound.isClosed) {
+      throw new ModuleError(
+        'EXECUTION_CANCELLED',
+        `BoundEntry '${bound.scope.entryId}' is closed`,
+        {},
+        undefined,
+        undefined,
+        false,
+      );
+    }
+  };
+  const guardedCall = (
+    moduleId: string,
+    inputs?: Record<string, unknown> | null,
+    context?: unknown,
+    versionHint?: string | null,
+  ): Promise<Record<string, unknown>> => bound.call(moduleId, inputs, context, versionHint);
+  const guardedTrace = guardArtifactTrace(underlying, ensureOpen);
+  return new Proxy(underlying, {
+    get(target, prop) {
+      if (prop === 'callAsync' || prop === 'call') return guardedCall;
+      if (prop === 'callWithTrace') return guardedTrace;
+      if (prop === 'invoke') {
+        return (
+          moduleId: string,
+          inputs?: Record<string, unknown> | null,
+          context?: unknown,
+          versionHint?: string | null,
+        ) => bound.invoke(moduleId, inputs, context, versionHint);
+      }
+      if (prop === 'stream') {
+        const streamFn = Reflect.get(target, prop, target) as unknown;
+        if (typeof streamFn !== 'function') return streamFn;
+        return async function* (
+          moduleId: string,
+          inputs?: Record<string, unknown> | null,
+          context?: unknown,
+          versionHint?: string | null,
+        ) {
+          ensureOpen();
+          yield* streamFn.call(target, moduleId, inputs, context, versionHint);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+const assembleServer = Symbol();
+
+export function createLocalA2AServer(
+  factory: A2AServerFactory,
+  registry: Registry,
+  executor: ApCoreAgentExecutorOptions["executor"],
+  opts: A2AServerCreateOptions,
+): Promise<{ app: Express; agentCard: AgentCard }> {
+  return factory[assembleServer](registry, executor, opts, true);
+}
+
 export class A2AServerFactory {
   private schemaConverter = new SchemaConverter();
   private skillMapper = new SkillMapper(this.schemaConverter);
@@ -219,8 +290,28 @@ export class A2AServerFactory {
 
   async create(
     registry: Registry,
+    bound: BoundEntry,
+    opts: A2AServerCreateOptions,
+  ): Promise<{ app: Express; agentCard: AgentCard }> {
+    if (!(bound instanceof BoundEntry) || (bound.registry as unknown) !== registry) {
+      throw new TypeError("A2A serving requires a remote-governance-ready BoundEntry for the supplied registry");
+    }
+    const executor = guardBoundEntry(bound);
+    if (bound.scope.mode === "public") {
+      throw new TypeError("A2A network serving does not implement the required Public request limits and projection");
+    }
+    if (!opts.auth) {
+      throw new TypeError("Remote A2A requires authenticated requests");
+    }
+    return this[assembleServer](registry, executor, opts, false, bound.scope.multiTenant);
+  }
+
+  async [assembleServer](
+    registry: Registry,
     executor: ApCoreAgentExecutorOptions["executor"],
     opts: A2AServerCreateOptions,
+    local: boolean,
+    multiTenant = false,
   ): Promise<{ app: Express; agentCard: AgentCard }> {
     this.registry = registry;
 
@@ -381,6 +472,16 @@ export class A2AServerFactory {
 
     // Build Express app
     const app = express();
+    if (local) {
+      app.use((req, res, next) => {
+        const peer = req.socket.remoteAddress;
+        if (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") {
+          next();
+        } else {
+          res.sendStatus(403);
+        }
+      });
+    }
     app.use(express.json());
 
     const explorerPrefix = opts.explorerPrefix ?? "/explorer";
@@ -392,6 +493,7 @@ export class A2AServerFactory {
         createAuthMiddleware({
           authenticator: opts.auth,
           exemptPrefixes,
+          requirePartition: multiTenant,
         }),
       );
     }

@@ -19,6 +19,7 @@ import {
   UsageCollector,
   UsageObserver,
 } from "../../ops/index.js";
+import type { OutcomeObserver } from "apcore-js";
 import type { MetricsExporter } from "./transport.js";
 
 /** Collector and observer shapes returned from ops. */
@@ -28,7 +29,8 @@ export interface ObservabilityStack {
   /** Kit ops UsageCollector with `getSummary(period)` and `getModule(moduleId, period)`. */
   usageCollector: UsageCollector | undefined;
   /** OutcomeObserver instances already installed on the executor. */
-  middleware: unknown[];
+  middleware: OutcomeObserver[];
+  detach(): void;
 }
 
 /**
@@ -63,10 +65,19 @@ export async function installObservability(
   metricsCollector: MetricsExporter | boolean | undefined,
   observability: ObservabilityFlag | undefined,
 ): Promise<ObservabilityStack> {
+  const target = executor as {
+    addOutcomeObserver?(observer: OutcomeObserver): void;
+    removeOutcomeObserver?(observer: OutcomeObserver): void;
+  } | null | undefined;
   const stack: ObservabilityStack = {
     metricsCollector: undefined,
     usageCollector: undefined,
     middleware: [],
+    detach: () => {
+      for (const observer of stack.middleware.splice(0).reverse()) {
+        target?.removeOutcomeObserver?.(observer);
+      }
+    },
   };
 
   const obsObj = typeof observability === "object" && observability !== null ? observability : null;
@@ -90,11 +101,7 @@ export async function installObservability(
     return stack;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const executorAny = executor as any;
-  const addObserverFn = typeof executorAny.addOutcomeObserver === "function"
-    ? executorAny.addOutcomeObserver.bind(executorAny)
-    : null;
+  const addObserverFn = target?.addOutcomeObserver?.bind(target);
 
   if (!addObserverFn) {
     console.warn(
@@ -107,7 +114,6 @@ export async function installObservability(
     stack.metricsCollector = collector;
     if (addObserverFn) {
       const obs = new MetricsObserver(collector);
-      addObserverFn(obs);
       stack.middleware.push(obs);
     }
   }
@@ -119,10 +125,15 @@ export async function installObservability(
     stack.usageCollector = collector;
     if (addObserverFn) {
       const obs = new UsageObserver(collector);
-      addObserverFn(obs);
       stack.middleware.push(obs);
     }
   }
 
-  return stack;
+  try {
+    for (const observer of stack.middleware) addObserverFn?.(observer);
+    return stack;
+  } catch (error) {
+    stack.detach();
+    throw error;
+  }
 }

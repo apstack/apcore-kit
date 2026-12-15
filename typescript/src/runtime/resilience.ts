@@ -38,6 +38,7 @@ interface BucketRecord {
   window: boolean[];
   openedAtMs: number | null;
   probeInFlight: boolean;
+  unsettledPermits: number;
 }
 
 export class CircuitBreakerGuard implements AdmissionGuard {
@@ -89,59 +90,48 @@ export class CircuitBreakerGuard implements AdmissionGuard {
     return `${partitionId || "default"}\u0000${moduleId}\u0000${callerId ?? ""}`;
   }
 
-  private _getBucket(key: string): BucketRecord {
+  private _getBucket(key: string): BucketRecord | undefined {
     let rec = this._buckets.get(key);
     if (rec) {
-      // Refresh insertion order so eviction drops the least-recently-used bucket.
       this._buckets.delete(key);
       this._buckets.set(key, rec);
       return rec;
     }
     if (this._buckets.size >= this._maxBuckets) {
-      this._evictOneBucket();
+      // Never drop an open circuit, outstanding probe, or pending outcome.
+      for (const [candidateKey, candidate] of this._buckets) {
+        if (candidate.state === CircuitBreakerState.CLOSED && candidate.unsettledPermits === 0) {
+          this._buckets.delete(candidateKey);
+          break;
+        }
+      }
+      if (this._buckets.size >= this._maxBuckets) return undefined;
     }
     rec = {
       state: CircuitBreakerState.CLOSED,
       window: [],
       openedAtMs: null,
       probeInFlight: false,
+      unsettledPermits: 0,
     };
     this._buckets.set(key, rec);
     return rec;
   }
 
-  private _evictOneBucket(): void {
-    for (const [candidateKey, candidate] of this._buckets) {
-      if (
-        candidate.state === CircuitBreakerState.CLOSED &&
-        candidate.window.length === 0 &&
-        !candidate.probeInFlight
-      ) {
-        this._buckets.delete(candidateKey);
-        return;
-      }
-    }
-    const oldest = this._buckets.keys().next().value;
-    if (oldest !== undefined) {
-      this._buckets.delete(oldest);
-    }
-  }
-
-  private _maybeHalfOpen(rec: BucketRecord): void {
-    if (rec.state !== CircuitBreakerState.OPEN || rec.openedAtMs === null) return;
-    if (this._clock.monotonicMs() - rec.openedAtMs >= this._recoveryWindowMs) {
-      rec.state = CircuitBreakerState.HALF_OPEN;
-    }
+  private _effectiveState(rec: BucketRecord): CircuitBreakerState {
+    const recoverable = rec.state === CircuitBreakerState.OPEN && rec.openedAtMs !== null &&
+      this._clock.monotonicMs() - rec.openedAtMs >= this._recoveryWindowMs;
+    return recoverable ? CircuitBreakerState.HALF_OPEN : rec.state;
   }
 
   getState(moduleId: string, callerId?: string | null, partitionId = "default"): CircuitBreakerState {
-    const rec = this._getBucket(this._bucketKey(partitionId, moduleId, callerId ?? null));
-    this._maybeHalfOpen(rec);
-    return rec.state;
+    const rec = this._buckets.get(this._bucketKey(partitionId, moduleId, callerId ?? null));
+    return rec ? this._effectiveState(rec) : CircuitBreakerState.CLOSED;
   }
 
   reset(moduleId: string, callerId?: string | null, partitionId = "default"): void {
-    const rec = this._getBucket(this._bucketKey(partitionId, moduleId, callerId ?? null));
+    const rec = this._buckets.get(this._bucketKey(partitionId, moduleId, callerId ?? null));
+    if (!rec) return;
     rec.state = CircuitBreakerState.CLOSED;
     rec.window.length = 0;
     rec.openedAtMs = null;
@@ -152,8 +142,10 @@ export class CircuitBreakerGuard implements AdmissionGuard {
     const partitionId = view.partitionId || "default";
     const key = this._bucketKey(partitionId, view.moduleId, view.callerId);
     const rec = this._getBucket(key);
-    this._maybeHalfOpen(rec);
-
+    if (!rec) {
+      throw new CircuitBreakerOpenError(view.moduleId, view.callerId ?? undefined);
+    }
+    rec.state = this._effectiveState(rec);
     if (rec.state === CircuitBreakerState.OPEN) {
       throw new CircuitBreakerOpenError(view.moduleId, view.callerId ?? undefined);
     }
@@ -166,55 +158,65 @@ export class CircuitBreakerGuard implements AdmissionGuard {
       isProbe = true;
     }
 
+    rec.unsettledPermits += 1;
     let recorded = false;
     let released = false;
+    let retired = false;
     const self = this;
+    const retire = (): void => {
+      if (retired || !recorded || !released) return;
+      retired = true;
+      rec.unsettledPermits -= 1;
+      if (isProbe) rec.probeInFlight = false;
+    };
 
     return {
       recordOutcome(facts: PermitOutcomeFacts): void {
         if (recorded) return;
         recorded = true;
-        if (!facts.dispatched) {
-          // EX-03: Pre-dispatch aborts never pollute circuit breaker window/state.
-          return;
-        }
-        const isSuccess =
-          facts.moduleOutcome === "ok" &&
-          facts.errorCode === null &&
-          (facts.commitState === "committed" || facts.commitState === "not_applicable");
-
-        rec.window.push(isSuccess);
-        while (rec.window.length > self._windowSize) rec.window.shift();
-        const errors = rec.window.filter((ok) => !ok).length;
-        const rate = rec.window.length > 0 ? errors / rec.window.length : 0;
-
-        if (isSuccess) {
-          if (rec.state === CircuitBreakerState.HALF_OPEN && isProbe) {
-            rec.state = CircuitBreakerState.CLOSED;
-            rec.window.length = 0;
-            rec.openedAtMs = null;
-            self._emit("apcore.circuit.closed", partitionId, view.moduleId, view.callerId, 0, "info");
+        try {
+          if (!facts.dispatched) {
+            // EX-03: Pre-dispatch aborts never pollute circuit breaker window/state.
+            return;
           }
-        } else if (rec.state === CircuitBreakerState.HALF_OPEN && isProbe) {
-          rec.state = CircuitBreakerState.OPEN;
-          rec.openedAtMs = self._clock.monotonicMs();
-          self._emit("apcore.circuit.opened", partitionId, view.moduleId, view.callerId, rate, "warn");
-        } else if (
-          rec.state === CircuitBreakerState.CLOSED &&
-          rec.window.length >= self._minSamples &&
-          rate >= self._openThreshold
-        ) {
-          rec.state = CircuitBreakerState.OPEN;
-          rec.openedAtMs = self._clock.monotonicMs();
-          self._emit("apcore.circuit.opened", partitionId, view.moduleId, view.callerId, rate, "warn");
+          const isSuccess =
+            facts.moduleOutcome === "ok" &&
+            facts.errorCode === null &&
+            (facts.commitState === "committed" || facts.commitState === "not_applicable");
+
+          rec.window.push(isSuccess);
+          while (rec.window.length > self._windowSize) rec.window.shift();
+          const errors = rec.window.filter((ok) => !ok).length;
+          const rate = rec.window.length > 0 ? errors / rec.window.length : 0;
+
+          if (isSuccess) {
+            if (rec.state === CircuitBreakerState.HALF_OPEN && isProbe) {
+              rec.state = CircuitBreakerState.CLOSED;
+              rec.window.length = 0;
+              rec.openedAtMs = null;
+              self._emit("apcore.circuit.closed", partitionId, view.moduleId, view.callerId, 0, "info");
+            }
+          } else if (rec.state === CircuitBreakerState.HALF_OPEN && isProbe) {
+            rec.state = CircuitBreakerState.OPEN;
+            rec.openedAtMs = self._clock.monotonicMs();
+            self._emit("apcore.circuit.opened", partitionId, view.moduleId, view.callerId, rate, "warn");
+          } else if (
+            rec.state === CircuitBreakerState.CLOSED &&
+            rec.window.length >= self._minSamples &&
+            rate >= self._openThreshold
+          ) {
+            rec.state = CircuitBreakerState.OPEN;
+            rec.openedAtMs = self._clock.monotonicMs();
+            self._emit("apcore.circuit.opened", partitionId, view.moduleId, view.callerId, rate, "warn");
+          }
+        } finally {
+          retire();
         }
       },
       releaseCapacity(): void {
         if (released) return;
         released = true;
-        if (isProbe) {
-          rec.probeInFlight = false;
-        }
+        retire();
       },
     };
   }

@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -81,7 +82,7 @@ it("lists the authorized caller's tools and documentation from the live Core reg
     },
   ], "deny", audit);
   const coreAudit = new InMemoryAuditSink();
-  const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: coreAudit });
+  const executor = remoteTestEntry(registry, { authorizer: new ACLAuthorizer(acl), auditSink: coreAudit });
   const reader = createIdentity("reader", "user", ["reader"]);
   const observer = createIdentity("observer", "user", ["observer"]);
   const app = await asyncServe(executor as never, {

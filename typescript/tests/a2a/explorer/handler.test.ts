@@ -1,3 +1,4 @@
+import { createLocalA2AServer } from "../../../src/a2a/server/factory.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import express from "express";
 import request from "supertest";
@@ -538,7 +539,7 @@ describe("Explorer integration with A2AServerFactory", () => {
       callAsync: async () => ({ result: "ok" }),
     };
     const factory = new A2AServerFactory();
-    const { app } = await factory.create(registry, executor, {
+    const { app } = await createLocalA2AServer(factory, registry, executor, {
       name: "TestAgent",
       description: "Test",
       version: "1.0.0",

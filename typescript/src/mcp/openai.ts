@@ -18,21 +18,9 @@ export type { ConvertOptions, ConvertRegistryOptions } from "./converters/openai
 
 export interface ToOpenaiToolsOptions extends ConvertRegistryOptions {}
 
-function assertConvertedSchemas(tools: unknown[]): void {
-  for (const tool of tools) {
-    const fn = (tool as { function?: { name?: string; parameters?: Record<string, unknown> } }).function;
-    if (fn?.parameters) {
-      assertOpenAiStrictCompatible(fn.parameters, {
-        moduleId: fn.name ?? "openai-tool",
-        side: "input",
-      });
-    }
-  }
-}
-
 /**
  * Export apcore Registry modules as OpenAI-compatible tool definitions and
- * validate every generated schema against the shared Toolkit strict validator.
+ * validate strict schemas against the shared Toolkit strict validator.
  */
 export function toOpenaiTools(
   registryOrExecutor: RegistryOrExecutor,
@@ -40,6 +28,11 @@ export function toOpenaiTools(
 ): OpenAIToolDef[] {
   const converter = new OpenAIConverter();
   const tools = converter.convertRegistry(resolveRegistry(registryOrExecutor), options);
-  assertConvertedSchemas(tools);
+  for (const tool of tools) {
+    const fn = tool.function;
+    if (fn.strict === true) {
+      assertOpenAiStrictCompatible(fn.parameters, { moduleId: fn.name, side: "input" });
+    }
+  }
   return tools;
 }

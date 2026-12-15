@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
 import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for the public API: toOpenaiTools() and serve()
@@ -101,6 +102,19 @@ describe("toOpenaiTools()", () => {
     expect(tools[0].function.parameters["additionalProperties"]).toBe(false);
   });
 
+  it("preserves non-strict schema constraints in the OpenAI subpath", () => {
+    const descriptor = createDescriptor("test.note");
+    const registry = createMockRegistry({
+      "test.note": {
+        ...descriptor,
+        inputSchema: { type: "object", properties: { note: { type: "string", maxLength: 4 } } },
+      },
+    });
+
+    const [tool] = toOpenaiTools(registry, { strict: false });
+    expect(tool.function.parameters).toMatchObject({ properties: { note: { maxLength: 4 } } });
+  });
+
   it("supports prefix filtering", () => {
     const registry = createMockRegistry({
       "image.resize": createDescriptor("image.resize"),
@@ -168,7 +182,7 @@ describe("ErrorCodes", () => {
 });
 
 function networkExecutor() {
-  return new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+  return remoteTestEntry(new CoreRegistry(), { authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
 }
 const authenticator = { authenticate: async () => null };
 

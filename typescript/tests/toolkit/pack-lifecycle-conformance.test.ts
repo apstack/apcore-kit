@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PackError, PackManager } from "../../src/packs/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -85,5 +85,31 @@ describe("lifecycle_state_machine.json", () => {
         expect((error as PackError).code).toBe(expected.error);
       }
     }
+  });
+});
+
+describe("pack validity at lifecycle transitions", () => {
+  it("samples the production clock again before staging a checked candidate", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(RES.now_utc));
+      const manager = new PackManager({ sources: RES.sources });
+      manager.check(RES.catalog_json.base, { saveCandidate: "candidate" });
+      vi.setSystemTime(new Date("2026-12-20T00:02:00Z"));
+      expect(() => manager.stage("candidate")).toThrow(expect.objectContaining({ code: "PACK_MANIFEST_EXPIRED" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses activation and rollback once a staged entry has expired", () => {
+    const manager = new PackManager({ sources: RES.sources, nowUtc: RES.now_utc });
+    manager.check(RES.catalog_json.base, { saveCandidate: "candidate" });
+    manager.stage("candidate");
+    manager.setClock("2027-01-05T00:02:00Z");
+    expect(() => manager.activate("acme/prompts-core", 10, true))
+      .toThrow(expect.objectContaining({ code: "PACK_MANIFEST_EXPIRED" }));
+    expect(() => manager.rollback("acme/prompts-core", 10, true))
+      .toThrow(expect.objectContaining({ code: "PACK_MANIFEST_EXPIRED" }));
   });
 });

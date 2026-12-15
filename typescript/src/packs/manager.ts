@@ -19,6 +19,25 @@ function safeInt(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > SAFE_INTEGER) fail("PACK_INVALID_MANIFEST", "unsafe integer");
   return value;
 }
+const CLOCK_SKEW_MS = 60_000;
+
+function timestamp(value: unknown): number {
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(time)) fail("PACK_INVALID_MANIFEST", "invalid timestamp");
+  return time;
+}
+
+function timeWindow(issuedAt: unknown, expiresAt: unknown): readonly [number, number] {
+  const issued = timestamp(issuedAt);
+  const expires = timestamp(expiresAt);
+  if (issued >= expires) fail("PACK_INVALID_MANIFEST", "invalid window");
+  return [issued, expires];
+}
+
+function withinWindow(now: number, [issued, expires]: readonly [number, number]): boolean {
+  return now >= issued - CLOCK_SKEW_MS && now <= expires + CLOCK_SKEW_MS;
+}
+
 function unsignedHash(document: Record<string, any>): string {
   const payload = { ...document };
   delete payload.signature;
@@ -52,7 +71,7 @@ function compatible(host: string, range: string): boolean {
 export class PackManager {
   readonly sources: Record<string, any>[];
   hostApiVersion: string;
-  nowUtc: string;
+  private _nowUtcOverride: string | undefined;
   sourceOverrides: Record<string, any>;
   allowedNamespaces: string[] | null;
   catalogWatermarks = new Map<string, [number, string]>();
@@ -64,7 +83,8 @@ export class PackManager {
   installOrder: string[] = [];
   history: Record<string, Record<number, any>> = {};
   pinnedSources = new Set<string>();
-  leaseNames: Record<string, string> = {};
+  private readonly leaseDigests = new Map<string, readonly string[]>();
+  get leaseNames(): Readonly<Record<string, readonly string[]>> { return Object.fromEntries(this.leaseDigests); }
   leases = 0;
   offline = false;
   offlinePolicy = "strict";
@@ -82,13 +102,26 @@ export class PackManager {
   }) {
     this.sources = options.sources;
     this.hostApiVersion = options.hostApiVersion ?? "0.2.0";
-    this.nowUtc = options.nowUtc ?? "2026-12-07T12:00:00Z";
+    if (options.nowUtc !== undefined) this.setClock(options.nowUtc);
     this.sourceOverrides = options.sourceOverrides ?? {};
     this.allowedNamespaces = options.allowedNamespaces ?? null;
   }
 
+  get nowUtc(): string {
+    return this._nowUtcOverride ?? new Date().toISOString();
+  }
+
+  set nowUtc(nowUtc: string) {
+    this.setClock(nowUtc);
+  }
+
   setClock(nowUtc: string): void {
-    this.nowUtc = nowUtc;
+    timestamp(nowUtc);
+    this._nowUtcOverride = nowUtc;
+  }
+
+  private assertEntryWindow(entry: Record<string, unknown>, now = timestamp(this.nowUtc)): void {
+    if (!withinWindow(now, timeWindow(entry.issued_at, entry.expires_at))) fail("PACK_MANIFEST_EXPIRED");
   }
 
   private source(sourceId: string): Record<string, any> {
@@ -115,11 +148,9 @@ export class PackManager {
     verifyEnvelope(document, source, "catalog", this.sourceOverrides);
     if (document.schema_version !== "1.0") fail("PACK_INVALID_MANIFEST", "schema version");
     const catalogSeq = safeInt(document.sequence);
-    const now = Date.parse(this.nowUtc);
-    const issued = Date.parse(document.issued_at);
-    const expires = Date.parse(document.expires_at);
-    if (issued > expires) fail("PACK_INVALID_MANIFEST", "invalid window");
-    if (now + 60_000 < issued || now > expires + 60_000) fail("PACK_MANIFEST_EXPIRED");
+    const now = timestamp(this.nowUtc);
+    const catalogWindow = timeWindow(document.issued_at, document.expires_at);
+    if (!withinWindow(now, catalogWindow)) fail("PACK_MANIFEST_EXPIRED");
     const unsigned = unsignedHash(document);
     const previous = this.catalogWatermarks.get(sourceId);
     if (previous) {
@@ -148,9 +179,7 @@ export class PackManager {
       if (!artifact || typeof artifact !== "object" || Object.keys(artifact).some((key) => !KNOWN_ARTIFACT.has(key))) fail("PACK_INVALID_MANIFEST", "artifact");
       safeInt(artifact.size_bytes);
       if (artifact.encrypted && !artifact.plaintext_sha256) fail("PACK_INVALID_MANIFEST", "missing plaintext digest");
-      const eIssued = Date.parse(entry.issued_at);
-      const eExpires = Date.parse(entry.expires_at);
-      if (eIssued > eExpires) fail("PACK_INVALID_MANIFEST", "entry window");
+      const entryWindow = timeWindow(entry.issued_at, entry.expires_at);
       const key = `${sourceId}\u0000${packId}`;
       const prevEntry = this.entryWatermarks.get(key);
       const digest = entryHash(entry);
@@ -159,7 +188,7 @@ export class PackManager {
         if (entrySeq === prevEntry[0] && digest !== prevEntry[1]) fail("PACK_SEQUENCE_CONFLICT");
       }
       if (entrySeq > (prevEntry?.[0] ?? -1)) this.entryWatermarks.set(key, [entrySeq, digest]);
-      if (now + 60_000 < eIssued || now > eExpires + 60_000) {
+      if (!withinWindow(now, entryWindow)) {
         diagnostic = "PACK_MANIFEST_EXPIRED";
         continue;
       }
@@ -178,7 +207,10 @@ export class PackManager {
       }
     }
     if (options.saveCandidate && candidates.length > 0) {
-      const candidate = { ...candidates[0], _evidence_key: document.signature?.key_id ?? "active" };
+      const candidate = {
+        ...candidates[0], _evidence_key: document.signature?.key_id ?? "active",
+        _source_id: sourceId, _catalog_issued_at: document.issued_at, _catalog_expires_at: document.expires_at,
+      };
       this.candidates[options.saveCandidate] = candidate;
     }
     const result: Record<string, any> = {
@@ -202,10 +234,16 @@ export class PackManager {
 
   stage(candidateRef: string, sourceId = "official"): Record<string, any> {
     const candidate = this.candidates[candidateRef];
-    if (!candidate) fail("PACK_STALE_CANDIDATE");
+    if (!candidate || candidate._source_id !== sourceId) fail("PACK_STALE_CANDIDATE");
     const key = `${sourceId}\u0000${candidate.id}`;
     if (this.entryWatermarks.get(key)?.[1] !== entryHash(candidate)) fail("PACK_STALE_CANDIDATE");
-    const stored = { ...candidate, _source_id: sourceId };
+    const now = timestamp(this.nowUtc);
+    if (!withinWindow(now, timeWindow(candidate._catalog_issued_at, candidate._catalog_expires_at))) {
+      fail("PACK_MANIFEST_EXPIRED");
+    }
+    this.assertEntryWindow(candidate, now);
+    if (!compatible(this.hostApiVersion, candidate.compat_range ?? "")) fail("PACK_INCOMPATIBLE_HOST");
+    const stored = { ...candidate };
     this.staged[stored.id] = stored;
     this.history[stored.id] ??= {};
     this.history[stored.id]![stored.sequence] = stored;
@@ -217,10 +255,12 @@ export class PackManager {
   }
 
   activate(packId: string, sequence: number, consentGranted = false): Record<string, any> {
-    const watermark = this.entryWatermarks.get(`official\u0000${packId}`)?.[0] ?? 0;
-    if (sequence < watermark) fail("PACK_ROLLBACK_DETECTED");
     const candidate = this.staged[packId];
+    const watermark = this.entryWatermarks.get(`${candidate?._source_id ?? "official"}\u0000${packId}`)?.[0] ?? 0;
+    if (sequence < watermark) fail("PACK_ROLLBACK_DETECTED");
     if (!candidate || candidate.sequence !== sequence) fail("PACK_STALE_CANDIDATE");
+    this.assertEntryWindow(candidate);
+    if (!compatible(this.hostApiVersion, candidate.compat_range ?? "")) fail("PACK_INCOMPATIBLE_HOST");
     if (!consentGranted && candidate.permissions?.length) fail("PACK_CONSENT_REQUIRED");
     const revokedKeys = new Set(this.source(candidate._source_id ?? "official").revoked_key_ids ?? []);
     if (revokedKeys.has(candidate._evidence_key)) fail("PACK_KEY_REVOKED");
@@ -233,6 +273,7 @@ export class PackManager {
     const candidate = this.history[packId]?.[sequence];
     if (!candidate) fail("PACK_STALE_CANDIDATE");
     if (candidate._revoked) fail("PACK_REVOKED");
+    this.assertEntryWindow(candidate);
     const current = this.selected[packId];
     const currentPerms = new Set(current?.permissions ?? []);
     const added = (candidate.permissions ?? []).filter((perm: string) => !currentPerms.has(perm));
@@ -249,14 +290,16 @@ export class PackManager {
   snapshot(packIds: string[]): Record<string, any> {
     if (this.indexCorrupted) fail("PACK_INDEX_CORRUPTED");
     if (this.lockBlocked) fail("PACK_LOCK_TIMEOUT");
-    const now = Date.parse(this.nowUtc);
+    const now = timestamp(this.nowUtc);
     const digests: string[] = [];
     let stale = false;
     for (const packId of packIds) {
       const candidate = this.selected[packId];
       if (!candidate) fail("PACK_NOT_FOUND");
       if (candidate._revoked) fail("PACK_REVOKED");
-      const expired = now > Date.parse(candidate.expires_at);
+      const [issued, expires] = timeWindow(candidate.issued_at, candidate.expires_at);
+      if (now < issued - CLOCK_SKEW_MS) fail("PACK_MANIFEST_EXPIRED");
+      const expired = now > expires;
       if (this.offline) {
         if (expired && this.offlinePolicy !== "allow_stale_offline") fail("PACK_MANIFEST_EXPIRED");
         if (this.offlinePolicy !== "allow_stale_offline") fail("PACK_DOWNLOAD_FAILED");
@@ -271,21 +314,21 @@ export class PackManager {
 
   acquireLease(name: string, packIds: string[]): Record<string, any> {
     const result = this.snapshot(packIds);
-    this.leaseNames[name] = result.snapshot_digests[0];
+    if (this.leaseDigests.has(name)) fail("PACK_INVALID_MANIFEST", "a lease already exists for this name");
+    this.leaseDigests.set(name, Object.freeze([...result.snapshot_digests]));
     this.leases++;
     return { ...result, lease_count: this.leases };
   }
 
   release(name: string): void {
-    if (name in this.leaseNames) {
-      delete this.leaseNames[name];
+    if (this.leaseDigests.delete(name)) {
       this.leases = Math.max(0, this.leases - 1);
     }
   }
 
   prune(referenced: string[] = []): Record<string, any> {
     if (this.indexCorrupted) fail("PACK_INDEX_CORRUPTED");
-    const referencedSet = new Set([...referenced, ...Object.values(this.leaseNames)]);
+    const referencedSet = new Set([...referenced, ...Array.from(this.leaseDigests.values()).flat()]);
     const selected = new Set(Object.values(this.selected).map((candidate: any) => candidate.artifact.sha256));
     const present: string[] = [];
     const absent: string[] = [];

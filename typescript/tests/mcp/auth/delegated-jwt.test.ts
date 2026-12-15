@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -28,15 +29,14 @@ function token(claims: Record<string, unknown> = {}, secret = key): string {
 }
 
 const auth = new JWTAuthenticator({
-  key, issuer, audience, requireAuth: false,
+  key, issuer, audience, requireAuth: true,
   delegatedClaims: { scpClaim: "scp", actorRolesClaim: "actorRoles" },
   claimMapping: { attrs: ["act"] },
 });
 
-function governedExecutor(registry: Registry, rules: readonly ACLRule[]): Executor {
+function governedExecutor(registry: Registry, rules: readonly ACLRule[]) {
   return new Executor({
     registry,
-    governed: true,
     authorizer: new ACLAuthorizer(new ACL(rules)),
     auditSink: new InMemoryAuditSink(),
   });
@@ -94,8 +94,7 @@ describe("delegated MCP JWT", () => {
     });
     const store = new InMemoryApprovalStore();
     const audit = new InMemoryAuditSink();
-    const executor = new Executor({
-      registry, governed: true, auditSink: audit,
+    const executor = remoteTestEntry(registry, { auditSink: audit,
       authorizer: new ACLAuthorizer(new ACL([{
         callers: ["@external"], targets: [moduleId], effect: "allow", conditions: { scopes: ["read"] },
       }])),
@@ -189,9 +188,11 @@ describe("delegated MCP JWT", () => {
       },
     });
     vi.stubEnv("APCORE_MAX_SCOPED_HTTP_SESSIONS", "1");
-    const executor = governedExecutor(registry, [{
-      callers: ["@external"], targets: [moduleId, backgroundId], effect: "allow", conditions: { scopes: ["read"] },
-    }]);
+    const executor = remoteTestEntry(registry, {
+      authorizer: new ACLAuthorizer(new ACL([{
+        callers: ["@external"], targets: [moduleId, backgroundId], effect: "allow", conditions: { scopes: ["read"] },
+      }])),
+    });
     const app = await asyncServe(executor, { async: true, authenticator: auth });
     const http = createServer(app.handler);
     const first = new Client({ name: "first", version: "1" });

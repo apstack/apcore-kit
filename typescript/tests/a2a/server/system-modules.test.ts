@@ -17,7 +17,7 @@ import { ExecutionPolicy, Executor, Registry, module as apcoreModule } from "apc
 import { Config } from "../../../src/config/index.js";
 import { registerSysModules } from "../../../src/ops/index.js";
 import { Type } from "@sinclair/typebox";
-import { A2AServerFactory } from "../../../src/a2a/server/factory.js";
+import { A2AServerFactory, createLocalA2AServer } from "../../../src/a2a/server/factory.js";
 
 const baseOpts = {
   name: "agent",
@@ -53,7 +53,7 @@ const systemIds = (registry: Registry): string[] =>
 
 const create = async (registry: Registry, executor: unknown, opts: Record<string, unknown> = {}) =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  new A2AServerFactory().create(registry as any, executor as any, { ...baseOpts, ...opts } as any);
+  createLocalA2AServer(new A2AServerFactory(), registry as any, executor as any, { ...baseOpts, ...opts } as any);
 
 afterEach(() => {
   vi.restoreAllMocks();

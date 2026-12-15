@@ -61,7 +61,7 @@ export class InMemoryTaskStore implements TaskStore {
   private readonly _data: Map<string, TaskInfo> = new Map();
 
   async save(task: TaskInfo): Promise<void> {
-    this._data.set(task.taskId, task);
+    this._data.set(task.taskId, structuredClone(task));
   }
 
   async get(taskId: string): Promise<TaskInfo | null> {
@@ -133,6 +133,7 @@ interface InternalTask {
   // Web-API await point inside the executing module — not merely a cooperative
   // flag.
   cancelToken: CancelToken;
+  worker?: Promise<void>;
 }
 
 export interface ExecutorProtocol {
@@ -272,7 +273,7 @@ export class AsyncTaskManager {
     const info = await this._store.get(taskId);
     if (!info) return null;
     this._assertOwner(info, callerId);
-    return { ...info };
+    return structuredClone(info);
   }
 
   /**
@@ -301,7 +302,7 @@ export class AsyncTaskManager {
    * Web-API I/O (`fetch`, `setTimeout`, Web Streams) participate in real abort.
    */
   async cancel(taskId: string, callerId?: string | null): Promise<boolean> {
-    return this._transition(taskId, async () => {
+    const transition = await this._transition(taskId, async () => {
       let info = await this._store.get(taskId);
       if (info) this._assertOwner(info, callerId);
       if (this._pendingTerminals.has(taskId)) {
@@ -315,7 +316,7 @@ export class AsyncTaskManager {
       }
       if (!info || (info.status !== TaskStatus.PENDING && info.status !== TaskStatus.RUNNING)) {
         this._pendingTerminals.delete(taskId);
-        return false;
+        return { cancelled: false } as const;
       }
 
       // Commit the cancellation before stopping the worker. If the store
@@ -330,8 +331,10 @@ export class AsyncTaskManager {
         internal.cancelToken.cancel();
       }
 
-      return true;
+      return { cancelled: true, worker: internal?.worker } as const;
     });
+    if (transition.cancelled) await transition.worker;
+    return transition.cancelled;
   }
 
   private _assertOwner(info: TaskInfo, callerId?: string | null): void {
@@ -348,7 +351,7 @@ export class AsyncTaskManager {
   async listTasks(status?: string): Promise<TaskInfo[]> {
     const items = await this._store.list(status as TaskStatus | undefined);
     this._retryPendingTerminals();
-    return items.map(t => ({ ...t }));
+    return items.map(item => structuredClone(item));
   }
 
   /**
@@ -636,16 +639,25 @@ export class AsyncTaskManager {
     return Promise.resolve(handle);
   }
 
-  private _acquireSlot(): Promise<void> {
+  private _acquireSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false);
     if (this._runningCount < this._maxConcurrent) {
       this._runningCount++;
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
-    return new Promise<void>((resolve) => {
-      this._waitQueue.push(() => {
+    return new Promise<boolean>((resolve) => {
+      const ready = () => {
+        signal.removeEventListener("abort", cancel);
         this._runningCount++;
-        resolve();
-      });
+        resolve(true);
+      };
+      const cancel = () => {
+        const index = this._waitQueue.indexOf(ready);
+        if (index !== -1) this._waitQueue.splice(index, 1);
+        resolve(false);
+      };
+      this._waitQueue.push(ready);
+      signal.addEventListener("abort", cancel, { once: true });
     });
   }
 
@@ -675,10 +687,9 @@ export class AsyncTaskManager {
       try {
         // eslint-disable-next-line no-constant-condition
         while (true) {
-          await this._acquireSlot();
-          slotHeld = true;
+          slotHeld = await this._acquireSlot(cancelToken.signal);
 
-          if (cancelToken.isCancelled) {
+          if (!slotHeld || cancelToken.isCancelled) {
             const info = await this._store.get(taskId);
             if (info !== null && !TERMINAL_STATUSES.has(info.status)) {
               await this._publishTerminal({ ...info, status: TaskStatus.CANCELLED, completedAt: Date.now() / 1000 }, internal);
@@ -769,6 +780,7 @@ export class AsyncTaskManager {
     };
 
     const worker = run();
+    internal.worker = worker;
     this._workers.add(worker);
     void worker.then(() => { this._workers.delete(worker); });
   }

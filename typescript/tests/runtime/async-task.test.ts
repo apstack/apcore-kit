@@ -1,3 +1,4 @@
+import { setTimeout as waitAbortable } from "node:timers/promises";
 import { describe, it, expect, vi } from 'vitest';
 import { Type } from '@sinclair/typebox';
 import { AsyncTaskManager, TaskStatus, InMemoryTaskStore, TaskRetryConfig } from 'apcore-kit/runtime';
@@ -31,9 +32,9 @@ function createRegistry(): Registry {
   });
 
   const slowModule = new FunctionModule({
-    execute: async (inputs) => {
+    execute: async (inputs, context) => {
       const ms = (inputs['delay'] as number) ?? 1000;
-      await new Promise((resolve) => setTimeout(resolve, ms));
+      await waitAbortable(ms, undefined, { signal: context.cancelToken?.signal });
       return { done: true };
     },
     moduleId: 'test.slow',
@@ -395,6 +396,22 @@ describe('AsyncTaskManager', () => {
   });
 
   describe('getStatus', () => {
+    it('returns detached nested results from status, list and result operations', async () => {
+      const result = { nested: { label: 'original' } };
+      const manager = new AsyncTaskManager({ callAsync: async () => result });
+      const taskId = await manager.submit('test.snapshot', {});
+      await expect.poll(async () => (await manager.getStatus(taskId))?.status).toBe(TaskStatus.COMPLETED);
+      result.nested.label = 'module mutation';
+      const status = await manager.getStatus(taskId);
+      (status!.result!.nested as typeof result.nested).label = 'status mutation';
+      const [listed] = await manager.listTasks();
+      (listed!.result!.nested as typeof result.nested).label = 'list mutation';
+      const read = await manager.getResult(taskId);
+      (read.nested as typeof result.nested).label = 'result mutation';
+      expect(await manager.getResult(taskId)).toEqual({ nested: { label: 'original' } });
+      await manager.shutdown();
+    });
+
     it('returns null for unknown task', async () => {
       const { manager } = createManager();
       expect(await manager.getStatus('nonexistent')).toBeNull();

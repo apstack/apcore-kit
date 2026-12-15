@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
 import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for APCoreMCP unified class.
@@ -264,7 +265,7 @@ describe("APCoreMCP bootstrap output ownership", () => {
 
   it.each(["streamable-http", "sse"] as const)("leaves explicit %s class setup on ordinary stdout", async (transport) => {
     const stdout = process.stdout.write;
-    const executor = new CoreExecutor({ registry: new CoreRegistry(), authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+    const executor = remoteTestEntry(new CoreRegistry(), { authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
     const mcp = new APCoreMCP(executor, { async: false, authenticator: { authenticate: async () => null } });
     await mcp.serve({ transport, onStartup: () => { expect(process.stdout.write).toBe(stdout); } });
     expect(process.stdout.write).toBe(stdout);

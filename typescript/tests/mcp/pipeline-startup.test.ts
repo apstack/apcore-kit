@@ -1,8 +1,10 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { APCore, DenyAllAuthorizer, Executor, InMemoryAuditSink, Registry } from 'apcore-js';
-import { asyncServe } from 'apcore-kit/mcp';
+import { asyncServe, InMemoryApprovalStore } from 'apcore-kit/mcp';
+import { TransportManager } from '../../src/mcp/server/transport.js';
 import { ACL } from '../../src/config/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,28 +34,70 @@ describe('MCP startup pipeline validation with a prebuilt Executor', () => {
     async (value) => {
       configure(value);
       const executor = new Executor({ registry: new Registry(), governed: true });
-      await expect(asyncServe(executor, { authenticator })).rejects.toMatchObject({
+      await expect(asyncServe(executor, { authenticator, hostConfig: true })).rejects.toMatchObject({
         code: 'CONFIG_INVALID',
         message: expect.stringContaining('mcp.pipeline'),
       });
     },
   );
 
-  it.each([false, true])('preserves the prebuilt authorizer with a YAML ACL (APCore client: %s)', async (useClient) => {
+  it('preserves a bound authorizer with a YAML ACL', async () => {
     const path = join(directory, 'apcore.yaml');
     writeFileSync(path, 'apcore: {version: "1.0.0", project: {name: mcp-test}}\nmcp:\n  acl: {default_effect: allow}\n');
     vi.stubEnv('APCORE_CONFIG_FILE', path);
 
-    const authorizer = new DenyAllAuthorizer();
-    const executor = new Executor({ registry: new Registry(), governed: true, authorizer, auditSink: new InMemoryAuditSink() });
-    const backend = useClient ? new APCore({ executor }) : executor;
-    const app = await asyncServe(backend, { authenticator });
-    try {
-      expect(executor.governedConfig?.authorizer).toBe(authorizer);
-    } finally {
-      await app.close();
-    }
+    const bound = remoteTestEntry(new Registry(), { authorizer: new DenyAllAuthorizer() });
+    const app = await asyncServe(bound, { authenticator, hostConfig: true });
+    await app.close();
 
-    await expect(asyncServe(backend, { acl: new ACL(), authenticator })).rejects.toThrow(/authorizer/i);
+    await expect(asyncServe(bound, { acl: new ACL(), authenticator, hostConfig: true })).rejects.toThrow(/authorizer/i);
+  });
+});
+
+describe('embedded MCP lifecycle', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('leaves unrelated host YAML untouched by default', async () => {
+    vi.stubEnv('APCORE_CONFIG_FILE', '/missing-mcp-test-config.yaml');
+    const bound = remoteTestEntry(new Registry());
+    const app = await asyncServe(bound, { authenticator });
+    await app.close();
+  });
+
+  it('stops an approval sweep and removes serving observers after startup fails', async () => {
+    const bound = remoteTestEntry(new Registry());
+    const executor = bound.executor as Executor;
+    const observers = executor.executionExtensions.outcomeObservers;
+    const store = new InMemoryApprovalStore();
+    const start = vi.spyOn(store, 'start');
+    const stop = vi.spyOn(store, 'stop');
+    const failure = new Error('fixture app startup failed');
+    vi.spyOn(TransportManager.prototype, 'buildStreamableHttpApp').mockRejectedValueOnce(failure);
+    await expect(asyncServe(bound, { authenticator, observability: true, approvalStore: store }))
+      .rejects.toBe(failure);
+    expect(start).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(executor.executionExtensions.outcomeObservers).toEqual(observers);
+  });
+
+  it('detaches shared executor observers even when closing the transport fails', async () => {
+    const bound = remoteTestEntry(new Registry());
+    const executor = bound.executor as Executor;
+    const observers = executor.executionExtensions.outcomeObservers;
+    const failure = new Error('fixture transport close failed');
+    const closeTransport = vi.fn().mockRejectedValue(failure);
+    vi.spyOn(TransportManager.prototype, 'buildStreamableHttpApp').mockResolvedValueOnce({
+      handler: vi.fn(), close: closeTransport,
+    });
+    const app = await asyncServe(bound, { authenticator, observability: true });
+    expect(executor.executionExtensions.outcomeObservers).toHaveLength(observers.length + 2);
+    const closing = app.close();
+    expect(app.close()).toBe(closing);
+    await expect(closing).rejects.toBe(failure);
+    expect(closeTransport).toHaveBeenCalledOnce();
+    expect(executor.executionExtensions.outcomeObservers).toEqual(observers);
   });
 });

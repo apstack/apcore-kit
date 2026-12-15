@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,7 +31,7 @@ async function fixture(multiRound: MultiRoundOptions | undefined, run: (base: UR
     outputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
     execute,
   }, "1.0.0");
-  const executor = new Executor({ registry, auditSink: new InMemoryAuditSink(), authorizer: new ACLAuthorizer(new ACL([
+  const executor = remoteTestEntry(registry, { auditSink: new InMemoryAuditSink(), authorizer: new ACLAuthorizer(new ACL([
     { effect: "allow", callers: ["@external"], targets: ["example.echo"], conditions: { roles: ["reader"] } },
   ], "deny")) });
   const app = await new APCoreMCP(executor, {

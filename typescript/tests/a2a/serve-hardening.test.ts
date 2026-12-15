@@ -1,4 +1,4 @@
-import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, compileBoundEntry, createAnnotations, createApprovalResult, type ApprovalHandler, type ApprovalRequest } from "apcore-js";
+import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, compileBoundEntry, createAnnotations, createApprovalResult, type ApprovalHandler, type ApprovalRequest, type Context } from "apcore-js";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { asyncServe, serve } from "../../src/a2a/serve.js";
@@ -38,6 +38,7 @@ const auth = {
 };
 const authorizer = {
   authorize: () => ({ verdict: "allow" as const }),
+  checkVisibility: () => ({ visible: true, accessHint: "allowed" as const }),
 };
 
 describe("A2A local startup and governance", () => {
@@ -100,18 +101,15 @@ describe("A2A local startup and governance", () => {
       registry,
       {
         entryId: "a2a-bound",
-        mode: "public",
+        mode: "authorized",
         remote: true,
         audit: "required",
-        sinkPresent: true,
-        publicCatalogueState: "exact_public_readonly",
-        publicOpenWorld: false,
         allowedTargets: ["echo"],
       },
       Executor as never,
-      { auditSink: sink },
+      { auditSink: sink, authorizer, identitySource: auth },
     );
-    const app = await asyncServe(bound);
+    const app = await asyncServe(bound, { auth });
     const first = await sendMessage(app, "1", "echo");
     expect(first.body.error).toBeUndefined();
     expect(first.body.result?.task?.status?.state).toBe("TASK_STATE_COMPLETED");
@@ -154,13 +152,11 @@ describe("A2A approval binding propagation", () => {
         return { consumed: false, status: "rejected" };
       },
     };
-    const executor = new Executor({
-      registry,
-      authorizer,
-      auditSink: new InMemoryAuditSink(),
-      approvalHandler: handler,
-    });
-    const app = await asyncServe(executor, { auth });
+    const bound = compileBoundEntry(
+      registry, { mode: "authorized", remote: true, audit: "required" }, Executor as never,
+      { authorizer, auditSink: new InMemoryAuditSink(), approvalHandler: handler, identitySource: auth },
+    );
+    const app = await asyncServe(bound, { auth });
     const response = await sendMessage(app, "1", "demo.approved");
     expect(response.body.error).toBeUndefined();
     expect(executed.count).toBe(1);
@@ -184,5 +180,90 @@ describe("A2A approval binding propagation", () => {
     expect(typeof binding.canonicalArgsDigest).toBe("string");
     expect(typeof binding.registrationGeneration).toBe("number");
     expect(typeof binding.digestEncodingVersion).toBe("string");
+  });
+});
+
+describe("A2A remote entry modes", () => {
+  it("rejects a compiled Public entry until transport limits are available", async () => {
+    const registry = new Registry();
+    registry.register("echo", {
+      ...makeModule(), annotations: createAnnotations({ readonly: true, openWorld: false }),
+    }, undefined, {});
+    const bound = compileBoundEntry(
+      registry,
+      { mode: "public", remote: true, allowedTargets: ["echo"], audit: "required",
+        publicCatalogueState: "exact_public_readonly", publicOpenWorld: false },
+      Executor as never,
+      { auditSink: new InMemoryAuditSink() },
+    );
+    await expect(asyncServe(bound, { auth })).rejects.toThrow("required Public request limits");
+  });
+
+  it("admits only a verified tenant and passes it to Core", async () => {
+    const registry = new Registry();
+    const dispatches: unknown[] = [];
+    registry.register("tenant.echo", {
+      ...makeModule(),
+      execute(_args: unknown, context?: Context) {
+        dispatches.push(context?.identity?.attrs["partition_id"]);
+        return { result: "ok" };
+      },
+    }, undefined, {});
+    const tenantAuth = {
+      ...auth,
+      authenticate: (headers: Record<string, string>) => {
+        if (headers.authorization === "Bearer identified") {
+          return new Identity("reviewer", "user", [], { partition_id: "tenant-a" });
+        }
+        return auth.authenticate(headers);
+      },
+    };
+    const bound = compileBoundEntry(
+      registry,
+      { mode: "authorized", remote: true, multiTenant: true, hasPartitionSource: true, audit: "required" },
+      Executor as never,
+      { auditSink: new InMemoryAuditSink(), authorizer, identitySource: tenantAuth },
+    );
+    const app = await asyncServe(bound, { auth: tenantAuth });
+    expect((await sendMessage(app, "1", "tenant.echo")).status).toBe(403);
+    expect(dispatches).toEqual([]);
+    const accepted = await sendMessage(app, "2", "tenant.echo").set("Authorization", "Bearer identified");
+    expect(accepted.body.result?.task?.status?.state).toBe("TASK_STATE_COMPLETED");
+    expect(dispatches).toEqual(["tenant-a"]);
+  });
+
+  it("returns the pending status and public Core correlation reference on the wire", async () => {
+    const registry = new Registry();
+    const executed = { count: 0 };
+    registry.register("needs.approval", {
+      ...makeModule(executed), annotations: createAnnotations({ requiresApproval: true }),
+    }, undefined, {});
+    const handler: ApprovalHandler = {
+      async requestApproval() {
+        return createApprovalResult({ status: "pending", approvalId: "private-fixture", auditId: "public-reference" });
+      },
+      async verifyApproval() { return { valid: false, status: "rejected" }; },
+      async consumeApproval() { return { consumed: false, status: "rejected" }; },
+    };
+    const bound = compileBoundEntry(
+      registry, { mode: "authorized", remote: true, audit: "required" }, Executor as never,
+      {
+        authorizer, identitySource: auth, auditSink: new InMemoryAuditSink(), approvalHandler: handler,
+        approvalAuditCoordinator: {
+          async confirmApprovalAudit() { return { confirmed: true, gateState: "confirmed" }; },
+        },
+      },
+    );
+    const app = await asyncServe(bound, { auth });
+    const result = await sendMessage(app, "1", "needs.approval");
+    const task = result.body.result?.task;
+    expect(task?.status?.state).toBe("TASK_STATE_INPUT_REQUIRED");
+    expect(task?.metadata?.apcore?.approval_correlation_id).toBe("public-reference");
+    expect(JSON.stringify(task)).not.toContain("private-fixture");
+    const fetched = await request(app).post("/").set("A2A-Version", "1.0").set("Authorization", "Bearer fixture").send({
+      jsonrpc: "2.0", id: "fetch-task", method: "GetTask", params: { id: task.id },
+    });
+    expect(fetched.body.result?.metadata?.apcore?.approval_correlation_id).toBe("public-reference");
+    expect(executed.count).toBe(0);
   });
 });

@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -31,7 +32,7 @@ it("serves 2026-07-28 and 2025 clients at the same governed HTTP endpoint", asyn
     (_id, _descriptor, context) => context.identity?.id === caller.id
       ? { visible: true, accessHint: "allowed" } : { visible: false, accessHint: "denied" },
   );
-  const app = await asyncServe(new Executor({ registry, governed: true, authorizer, auditSink: audit }), {
+  const app = await asyncServe(remoteTestEntry(registry, { authorizer, auditSink: audit }), {
     name: "revision-test",
     async: false,
     authenticator: { authenticate: (requestHeaders) => requestHeaders.authorization === headers.Authorization ? caller : null },

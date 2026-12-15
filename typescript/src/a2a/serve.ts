@@ -1,11 +1,11 @@
 import http from "node:http";
-import { BoundEntry, Executor, ModuleError, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
+import { BoundEntry, compileBoundEntry, Executor, ModuleError, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
 import type { Express } from "express";
-import { A2AServerFactory } from "./server/factory.js";
+import { A2AServerFactory, createLocalA2AServer } from "./server/factory.js";
 import type { Registry } from "./adapters/agent-card.js";
 import type { Authenticator } from "./auth/types.js";
 import type { PushNotificationStore, TaskStore } from "@a2a-js/sdk/server";
-import { guardArtifactTrace, type ArtifactLinkPolicy } from "./artifact-links.js";
+import type { ArtifactLinkPolicy } from "./artifact-links.js";
 
 const A2A_NAMESPACE = "apcore-a2a";
 const DEFAULT_EXECUTION_TIMEOUT = 300; // seconds (matches the registered namespace default)
@@ -142,66 +142,6 @@ async function ensureExecutor(
   return { registry: resolved.registry, executor: executor as unknown as ExecutorLike };
 }
 
-/**
- * Keep a BoundEntry on the dispatch path so closing it stops new requests.
- * The proxy preserves Core Executor identity while routing dispatch through
- * BoundEntry's open-checked methods.
- */
-function guardBoundEntry(bound: BoundEntry): ExecutorLike {
-  const underlying = bound.executor;
-  const config = (underlying as { governedConfig?: { entryScope?: unknown } }).governedConfig;
-  if (!(underlying instanceof Executor) || config?.entryScope !== bound.scope) {
-    throw new TypeError("A2A serving requires a BoundEntry backed by a Core Executor with the same scope");
-  }
-  const ensureOpen = (): void => {
-    if (bound.isClosed) {
-      throw new ModuleError(
-        'EXECUTION_CANCELLED',
-        `BoundEntry '${bound.scope.entryId}' is closed`,
-        {},
-        undefined,
-        undefined,
-        false,
-      );
-    }
-  };
-  const guardedCall = (
-    moduleId: string,
-    inputs?: Record<string, unknown> | null,
-    context?: unknown,
-    versionHint?: string | null,
-  ): Promise<Record<string, unknown>> => bound.call(moduleId, inputs, context, versionHint);
-  const guardedTrace = guardArtifactTrace(underlying, ensureOpen);
-  return new Proxy(underlying, {
-    get(target, prop) {
-      if (prop === 'callAsync' || prop === 'call') return guardedCall;
-      if (prop === 'callWithTrace') return guardedTrace;
-      if (prop === 'invoke') {
-        return (
-          moduleId: string,
-          inputs?: Record<string, unknown> | null,
-          context?: unknown,
-          versionHint?: string | null,
-        ) => bound.invoke(moduleId, inputs, context, versionHint);
-      }
-      if (prop === 'stream') {
-        const streamFn = Reflect.get(target, prop, target) as unknown;
-        if (typeof streamFn !== 'function') return streamFn;
-        return async function* (
-          moduleId: string,
-          inputs?: Record<string, unknown> | null,
-          context?: unknown,
-          versionHint?: string | null,
-        ) {
-          ensureOpen();
-          yield* streamFn.call(target, moduleId, inputs, context, versionHint);
-        };
-      }
-      return Reflect.get(target, prop, target);
-    },
-  }) as unknown as ExecutorLike;
-}
-
 function assertNoRetiredConfigKeys(config: import("../config/index.js").Config): void {
   for (const [retiredKey, replacement] of [
     ["mcp.pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
@@ -231,30 +171,30 @@ async function buildApp(
   mode: "embedded" | "standalone-local" | "standalone-remote",
 ): Promise<Express> {
   const local = mode === "standalone-local" && opts.auth === undefined;
-  let effectiveInput = registryOrExecutor;
+  assertMethods("auth", opts.auth, ["authenticate", "securitySchemes"]);
+  let bound: BoundEntry | undefined;
+  let executor: ExecutorLike | undefined;
+  let registry: RegistryWithConfig;
   if (registryOrExecutor instanceof BoundEntry) {
-    if (registryOrExecutor.isClosed) {
-      throw new TypeError(`BoundEntry '${registryOrExecutor.scope.entryId}' is closed`);
-    }
-    if (!registryOrExecutor.scope.remote) {
-      throw new TypeError("A2A serving does not permit a local BoundEntry");
-    }
-    effectiveInput = guardBoundEntry(registryOrExecutor);
-  }
-  const { registry, executor } = await ensureExecutor(
-    resolveRegistryAndExecutor(effectiveInput),
-    opts.governance,
-    local,
-  );
-  if (!local && (!(executor instanceof Executor) || !executor.remoteGovernanceReady)) {
-    throw new TypeError(
-      "A2A serving requires a remote-governance-ready Executor or BoundEntry (non-permissive Authorizer and real AuditSink with audit enabled)",
-    );
-  }
-  if (!local && !opts.auth) {
-    const isPublicBound = registryOrExecutor instanceof BoundEntry && registryOrExecutor.scope.mode === "public";
-    if (!isPublicBound) {
-      throw new TypeError("Remote A2A requires authenticated requests and a Core executor with a non-permissive authorizer");
+    if (opts.governance !== undefined) throw new TypeError("Configure governance on the supplied A2A BoundEntry");
+    bound = registryOrExecutor;
+    registry = bound.registry as RegistryWithConfig;
+  } else {
+    const resolved = resolveRegistryAndExecutor(registryOrExecutor);
+    registry = resolved.registry;
+    if (local) {
+      ({ executor } = await ensureExecutor(resolved, opts.governance, true));
+    } else {
+      if (typeof resolved.executor.callAsync === "function" || opts.governance === undefined) {
+        throw new TypeError("A2A serving requires a remote-governance-ready BoundEntry or a registry with explicit governance");
+      }
+      if (opts.auth === undefined) throw new TypeError("Remote A2A requires authenticated requests");
+      bound = compileBoundEntry(
+        registry as unknown as CoreRegistry,
+        { entryId: A2A_NAMESPACE, remote: true, mode: "authorized", audit: "required" },
+        Executor as never,
+        { ...opts.governance, identitySource: opts.auth },
+      );
     }
   }
 
@@ -276,12 +216,11 @@ async function buildApp(
     (projectConfig.description as string) ??
     `apcore agent with ${modules.length} skills`;
 
-  assertMethods("auth", opts.auth, ["authenticate", "securitySchemes"]);
   assertMethods("taskStore", opts.taskStore, ["save", "load"]);
   assertMethods("pushNotificationStore", opts.pushNotificationStore, ["save", "load", "delete"]);
 
   const factory = new A2AServerFactory();
-  const { app } = await factory.create(registry, executor, {
+  const options = {
     name: resolvedName,
     description: resolvedDescription,
     version: resolvedVersion,
@@ -300,7 +239,10 @@ async function buildApp(
     sysModules: opts.sysModules,
     discloseRefusalReason: opts.discloseRefusalReason,
     observeExecutions: mode !== "embedded" || opts.metrics === true || opts.sysModules === true,
-  });
+  };
+  const { app } = bound
+    ? await factory.create(registry, bound, options)
+    : await createLocalA2AServer(factory, registry, executor!, options);
 
   return app;
 }

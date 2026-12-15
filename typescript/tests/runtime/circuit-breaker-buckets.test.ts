@@ -1,3 +1,4 @@
+import { FakeClock, type PermitOutcomeFacts } from "apcore-js";
 import { describe, expect, it } from "vitest";
 import { CircuitBreakerGuard, CircuitBreakerState } from "../../src/runtime/index.js";
 
@@ -24,6 +25,32 @@ describe("CircuitBreakerGuard bucket bounds", () => {
     guard.getState("fresh", "c", "p");
     expect(guard.bucketCount).toBeLessThanOrEqual(2);
     expect(guard.getState("busy", "c", "p")).toBe(CircuitBreakerState.OPEN);
+  });
+
+  it("keeps an unsettled half-open probe at the capacity limit", () => {
+    const clock = new FakeClock(0);
+    const guard = new CircuitBreakerGuard({
+      clock, maxBuckets: 1, minSamples: 1, openThreshold: 1, recoveryWindowMs: 20,
+    });
+    const first = { moduleId: "module.test", callerId: null, partitionId: "first", context: {} } as never;
+    const second = { ...first as object, partitionId: "second", moduleId: "module.test" } as never;
+    const failure: PermitOutcomeFacts = {
+      dispatched: true, executionState: "executed", moduleOutcome: "error",
+      errorCode: "MODULE_EXECUTE_ERROR", commitState: "not_applicable", auditStatus: "recorded",
+      timedOut: false, cancelled: false,
+    };
+    const initial = guard.acquire(first);
+    initial.recordOutcome(failure);
+    initial.releaseCapacity();
+    clock.advance(20);
+    const probe = guard.acquire(first);
+    probe.releaseCapacity();
+    expect(guard.getState("module.test", null, "second")).toBe(CircuitBreakerState.CLOSED);
+    expect(guard.bucketCount).toBe(1);
+    expect(() => guard.acquire(second)).toThrow();
+    expect(() => guard.acquire(first)).toThrow();
+    probe.recordOutcome(failure);
+    expect(guard.getState("module.test", null, "first")).toBe(CircuitBreakerState.OPEN);
   });
 
   it("rejects an invalid maxBuckets", () => {

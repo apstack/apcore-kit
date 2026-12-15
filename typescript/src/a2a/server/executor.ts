@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CancelToken, Context, auditRecoveryToDetails } from "apcore-js";
+import { ApprovalPendingError, CancelToken, Context, auditRecoveryToDetails } from "apcore-js";
 import type { AuditRecoveryPayload, PipelineTrace } from "apcore-js";
 import { Artifact, Part, Role, TaskState } from "@a2a-js/sdk";
 import type { Message, TaskStatus } from "@a2a-js/sdk";
@@ -349,7 +349,15 @@ export class ApCoreAgentExecutor implements AgentExecutor {
         return;
       }
       if (code === "APPROVAL_PENDING") {
-        this.publishOutcome(task, eventBus, "working", "input-required", String(e));
+        const correlationId = e instanceof ApprovalPendingError
+          ? e.details["approval_correlation_id"]
+          : undefined;
+        const publicId = typeof correlationId === "string" && correlationId ? correlationId : undefined;
+        this.publishOutcome(
+          task, eventBus, "working", "input-required",
+          "Approval required",
+          publicId ? { apcore: { approval_correlation_id: publicId } } : undefined,
+        );
         return;
       }
       if (isGovernanceRefusal(code)) {

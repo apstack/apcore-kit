@@ -9,8 +9,8 @@
 
 import { createNodeHandler, type Tool as UITool } from "mcp-embedded-ui";
 import {
-  APCore as CoreClient, BoundEntry, Executor as CoreExecutor, ModuleError,
-  type ApprovalHandler, type AuditSink, type Authorizer, type Registry as CoreRegistry,
+  APCore as CoreClient, BoundEntry, compileBoundEntry, Executor as CoreExecutor, ModuleError,
+  type ApprovalHandler, type AuditSink, type Authorizer, type OutcomeObserver, type Registry as CoreRegistry,
 } from "apcore-js";
 import type { MCPArtifactStore } from "./artifacts.js";
 import type { MultiRoundOptions } from "./server/multi-round.js";
@@ -22,7 +22,6 @@ import { ExecutionRouter } from "./server/router.js";
 import { RegistryListener } from "./server/listener.js";
 import { TransportManager } from "./server/transport.js";
 import { withStdioOutput, type StdioOutputLease } from "./server/stdio-output.js";
-import { loadMcpConfig } from "./config.js";
 import { registerMcpFormatter } from "./adapters/mcp-error-formatter.js";
 import type { MetricsExporter } from "./server/transport.js";
 import { installObservability, type ObservabilityFlag } from "./server/observability.js";
@@ -41,6 +40,7 @@ import { buildExplorerAuthHook } from "./auth/hooks.js";
 import type { ApprovalStore } from "./approval-store.js";
 import { StorageBackedApprovalHandler } from "./adapters/approval.js";
 import { ApprovalBridge } from "./server/approval-bridge.js";
+import { verifiedPartition } from "../internal/verified-partition.js";
 import { VERSION } from "../version.js";
 
 export { MCPArtifactStore } from "./artifacts.js";
@@ -150,7 +150,7 @@ function configuredScopedApproval(
 }
 
 function hasGovernedExecutor(backend: RegistryOrExecutor | undefined): boolean {
-  const executor = backend instanceof CoreClient ? backend.executor : backend;
+  const executor = backend instanceof CoreClient || backend instanceof BoundEntry ? backend.executor : backend;
   return executor instanceof CoreExecutor && executor.isGoverned;
 }
 
@@ -167,22 +167,54 @@ function requireNetworkAuthentication(
   }
 }
 
-function requireNetworkExecutor(executor: Executor): void {
-  const core: unknown =
-    executor instanceof BoundEntry
-      ? executor.executor
-      : executor instanceof CoreClient
-        ? executor.executor
-        : executor;
-  if (executor instanceof BoundEntry && !executor.scope.remote) {
-    throw new Error("Governed network serving does not permit a local BoundEntry");
+function scopeNetworkAuthenticator(
+  authenticator: Authenticator | undefined,
+  backend: RegistryOrExecutor,
+): Authenticator | undefined {
+  if (!authenticator || !(backend instanceof BoundEntry) || !backend.scope.multiTenant) {
+    return authenticator;
   }
-  if (!(core instanceof CoreExecutor) || !core.remoteGovernanceReady) {
-    throw new Error(
-      "Governed network serving requires a remote-governance-ready Executor or BoundEntry " +
-      "(non-permissive Authorizer and real AuditSink with audit enabled)",
-    );
+  return {
+    requireAuth: true,
+    rejectInvalidCredentials: true,
+    async authenticate(headers) {
+      const identity = await authenticator.authenticate(headers);
+      return verifiedPartition(identity) === null ? null : identity;
+    },
+  };
+}
+
+function guardBoundEntry(bound: BoundEntry, network: boolean): Executor {
+  const underlying = bound.executor;
+  if (!(underlying instanceof CoreExecutor) || bound.isClosed || !underlying.isBoundToEntryScope(bound.scope)) {
+    throw new Error("MCP serving requires an open BoundEntry with its compiled executor");
   }
+  if (network && !bound.remoteGovernanceReady) {
+    throw new Error("Governed network serving requires a remote-governance-ready BoundEntry");
+  }
+  if (network && bound.scope.mode === "public") {
+    throw new TypeError("MCP network serving does not implement the required Public request limits and projection");
+  }
+  const checkOpen = (): void => {
+    if (bound.isClosed) throw new ModuleError("EXECUTION_CANCELLED", "MCP BoundEntry is closed", {}, undefined, undefined, false);
+  };
+  return new Proxy(underlying, {
+    get(target, prop) {
+      if (prop === "call" || prop === "callAsync") return bound.call.bind(bound);
+      if (prop === "invoke") return bound.invoke.bind(bound);
+      if (prop === "validate") return bound.preflight.bind(bound);
+      const value: unknown = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      if (prop === "callWithTrace" || prop === "stream" || prop === "streamWithCompletion" ||
+          prop === "getCallableDescriptor" || prop === "listCallable") {
+        return (...args: unknown[]) => {
+          checkOpen();
+          return value.apply(target, args);
+        };
+      }
+      return value.bind(target);
+    },
+  }) as unknown as Executor;
 }
 
 interface RegistryGovernance {
@@ -207,6 +239,8 @@ export async function resolveExecutor(
     acl?: unknown;
     governance?: RegistryGovernance;
     local?: boolean;
+    identitySource?: Authenticator;
+    onDispose?: (dispose: () => void) => void;
   },
 ): Promise<Executor> {
   let governance = options?.governance;
@@ -222,35 +256,53 @@ export async function resolveExecutor(
   }
   let executor: Executor | undefined;
 
-  if ("call" in registryOrExecutor || "callAsync" in registryOrExecutor) {
-    if (governance) {
-      throw new Error("Configure governance on the supplied executor");
-    }
+  if (registryOrExecutor instanceof BoundEntry) {
+    if (governance) throw new Error("Configure governance on the supplied BoundEntry");
+    executor = guardBoundEntry(registryOrExecutor, options?.identitySource !== undefined);
+  } else if ("call" in registryOrExecutor || "callAsync" in registryOrExecutor) {
+    if (options?.identitySource) throw new Error("Governed network serving requires a remote-governance-ready BoundEntry for a supplied executor");
+    if (governance) throw new Error("Configure governance on the supplied executor");
     executor = registryOrExecutor as Executor;
   } else {
     const registry = registryOrExecutor as unknown as CoreRegistry;
-    executor = new CoreExecutor({
-      registry,
-      authorizer: governance?.authorizer ?? null,
-      auditSink: governance?.auditSink ?? null,
-      localZeroConfig: Boolean(options?.local) && !governance?.authorizer,
-      auditDisabled: (governance?.auditSink ?? null) === null,
-      approvalHandler: options?.approvalHandler as ApprovalHandler | undefined,
-    }) as unknown as Executor;
+    if (options?.identitySource) {
+      if (!governance?.auditSink) {
+        throw new Error("Governed network serving requires a remote-governance-ready BoundEntry or a registry with a non-permissive Authorizer and real AuditSink");
+      }
+      executor = guardBoundEntry(compileBoundEntry(
+        registry,
+        { entryId: "apcore-mcp", mode: "authorized", remote: true, audit: "required" },
+        CoreExecutor as never,
+        { ...governance, identitySource: options.identitySource, approvalHandler: options.approvalHandler as ApprovalHandler | undefined },
+      ), true);
+    } else {
+      executor = new CoreExecutor({
+        registry,
+        authorizer: governance?.authorizer ?? null,
+        auditSink: governance?.auditSink ?? null,
+        localZeroConfig: Boolean(options?.local) && !governance?.authorizer,
+        auditDisabled: (governance?.auditSink ?? null) === null,
+        approvalHandler: options?.approvalHandler as ApprovalHandler | undefined,
+      }) as unknown as Executor;
+    }
   }
 
   const observers = options?.middleware ?? [];
   if (observers.length > 0) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const addObsFn = (executor as any).addOutcomeObserver;
-    for (const obs of observers) {
-      if (obs && typeof (obs as { observe?: unknown }).observe === "function" && typeof addObsFn === "function") {
-        addObsFn.call(executor, obs);
-      } else {
-        throw new Error(
-          "Legacy Middleware is retired in APCore 0.35; supply Step 11 OutcomeObserver instances instead",
-        );
-      }
+    const target = executor as Executor & {
+      addOutcomeObserver?(observer: OutcomeObserver): void;
+      removeOutcomeObserver?(observer: OutcomeObserver): void;
+    };
+    if (!target.addOutcomeObserver || observers.some((value) =>
+      typeof (value as Partial<OutcomeObserver> | null)?.observe !== "function"
+    )) {
+      throw new Error("Legacy Middleware is retired in APCore 0.35; supply Step 11 OutcomeObserver instances instead");
+    }
+    for (const supplied of observers as OutcomeObserver[]) {
+      // Own a separate registration even when the caller already attached this observer.
+      const registration: OutcomeObserver = { observe: (outcome) => supplied.observe(outcome) };
+      options?.onDispose?.(() => target.removeOutcomeObserver?.(registration));
+      target.addOutcomeObserver(registration);
     }
   }
 
@@ -483,7 +535,7 @@ async function loadConfigBusOverrides(
   callerMiddleware: unknown[] | undefined,
   callerAcl: unknown | undefined,
   usePrebuiltAuthorizer: boolean,
-  _backend: RegistryOrExecutor | undefined,
+  hostConfig: boolean,
 ): Promise<{
   combinedMiddleware: unknown[];
   effectiveAcl: unknown | null;
@@ -491,9 +543,13 @@ async function loadConfigBusOverrides(
   projectRoot?: string;
   configBusDefaults: ConfigBusDefaults;
 }> {
-  let configMiddleware: unknown[] = [];
   let configAcl: unknown | null = null;
   const configBusDefaults: ConfigBusDefaults = {};
+  const combinedMiddleware = callerMiddleware ?? [];
+  if (!hostConfig) {
+    return { combinedMiddleware, effectiveAcl: callerAcl ?? null, configOpenapi: null, configBusDefaults };
+  }
+  const { loadMcpConfig } = await import("./config.js");
   const config = loadMcpConfig();
   const getConfiguredValue = (key: string): unknown => {
     if (typeof config.getConfigured === "function") return config.getConfigured(key);
@@ -556,11 +612,6 @@ async function loadConfigBusOverrides(
   configBusDefaults.explorerPrefix = readStr("mcp.explorer_prefix");
   configBusDefaults.requireAuth = readBool("mcp.require_auth");
 
-  const combinedMiddleware: unknown[] = [...configMiddleware];
-  if (callerMiddleware && callerMiddleware.length > 0) {
-    combinedMiddleware.push(...callerMiddleware);
-  }
-
   // Caller-supplied ACL wins over Config Bus.
   const effectiveAcl = callerAcl !== undefined ? callerAcl : configAcl;
 
@@ -601,6 +652,8 @@ function validateServeOptions(options: {
 
 /** Common options shared by serve() and asyncServe(). */
 export interface BaseServeOptions {
+  /** Opt into host configuration for an explicitly supplied in-memory backend. */
+  hostConfig?: boolean;
   /** MCP server name. Default: "apcore-mcp" */
   name?: string;
   /** MCP server version. Default: package version */
@@ -645,9 +698,8 @@ export interface BaseServeOptions {
   /** Optional authenticator for request authentication (HTTP transports only). */
   authenticator?: Authenticator;
   /**
-   * If true (default), unauthenticated requests are rejected with 401.
-   * If false, requests proceed without identity (permissive mode).
-   * Overrides the authenticator's own requireAuth when set explicitly.
+   * Network serving requires mandatory authentication. Set this to true
+   * when the supplied authenticator defaults to permissive mode.
    */
   requireAuth?: boolean;
   /** Custom paths exempt from authentication. Default: ["/health", "/metrics"] */
@@ -713,6 +765,16 @@ export interface BaseServeOptions {
    * fine-grained tuning.
    */
   async?: boolean | { enabled?: boolean; maxConcurrent?: number; maxTasks?: number };
+}
+
+type McpDisposer = () => void | Promise<void>;
+
+async function disposeMcpResources(disposers: McpDisposer[]): Promise<void> {
+  const failures: unknown[] = [];
+  for (const dispose of disposers.splice(0).reverse()) {
+    try { await dispose(); } catch (error) { failures.push(error); }
+  }
+  if (failures.length > 0) throw failures[0];
 }
 
 /** Options for serve() */
@@ -819,7 +881,7 @@ async function serveInternal(
     await loadConfigBusOverrides(
       callerMiddleware, callerAcl,
       options.governance !== undefined || hasGovernedExecutor(registryOrExecutor),
-      registryOrExecutor,
+      options.hostConfig ?? registryOrExecutor === undefined,
     );
 
   const transport = optTransport ?? configBusDefaults.transport ?? "stdio";
@@ -877,8 +939,8 @@ async function serveInternal(
   validateServeOptions({ name, tags, prefix, explorer, explorerPrefix });
 
   let asyncBridge: AsyncTaskBridge | null = null;
-  let approvalStoreStarted = false;
-  let listener: RegistryListener | undefined;
+  const networkAuth = scopeNetworkAuthenticator(authenticator, resolvedBackend);
+  const disposers: McpDisposer[] = [];
   try {
     // Apply log-level suppression (post-resolution so Config Bus values apply).
     if (logLevel) {
@@ -898,8 +960,9 @@ async function serveInternal(
       acl: effectiveAcl,
       governance: options.governance,
       local: transport === "stdio",
+      identitySource: transport === "stdio" ? undefined : networkAuth,
+      onDispose: (dispose) => disposers.push(dispose),
     });
-    if (transport !== "stdio") requireNetworkExecutor(executor);
 
     // apstack/apcore-mcp#15(b): ACL/approval/policy are fully wired by
     // this point (resolveExecutor above). Warn — before the server actually
@@ -930,8 +993,8 @@ async function serveInternal(
     // Phase B: start the store's background sweep before the transport binds so
     // resolved/abandoned records are reclaimed. Stopped in the finally below.
     if (approvalStore && typeof approvalStore.start === "function") {
+      disposers.push(() => approvalStore.stop?.());
       approvalStore.start();
-      approvalStoreStarted = true;
     }
 
     // ── F-044: observability auto-wire (metrics + usage middleware) ──────
@@ -940,6 +1003,7 @@ async function serveInternal(
       metricsCollector,
       observabilityFlag,
     );
+    disposers.push(obsStack.detach);
     const resolvedMetricsCollector = obsStack.metricsCollector;
 
     await registerMcpFormatter();
@@ -964,6 +1028,7 @@ async function serveInternal(
               .getDefinition?.(moduleId) ?? null,
         })
       : null;
+    disposers.push(async () => { await asyncBridge?.manager.shutdown?.(); });
 
     // Build MCP server components
     const factory = new MCPServerFactory({ artifactStore: options.artifactStore, multiRound: options.multiRound });
@@ -991,7 +1056,8 @@ async function serveInternal(
 
     // Start dynamic tool registration listener if enabled
     if (options.dynamic) {
-      listener = new RegistryListener(registry, factory);
+      const listener = new RegistryListener(registry, factory);
+      disposers.push(() => listener.stop());
       listener.start();
       console.info("Dynamic tool registration enabled via RegistryListener");
     }
@@ -1022,8 +1088,8 @@ async function serveInternal(
     if (asyncBridge && typeof transportManager.setAsyncTaskBridge === "function") {
       transportManager.setAsyncTaskBridge(asyncBridge);
     }
-    if (authenticator) {
-      transportManager.setAuthenticator(authenticator);
+    if (networkAuth) {
+      transportManager.setAuthenticator(networkAuth);
       transportManager.setScopedServerFactory?.(createSessionServer);
     }
     if (requireAuth !== undefined) {
@@ -1037,8 +1103,8 @@ async function serveInternal(
     const transportLower = transport.toLowerCase();
     if (explorer && (transportLower === "streamable-http" || transportLower === "sse")) {
       // Build auth hook for POST (tool execution) calls
-      const authHook = authenticator
-        ? buildExplorerAuthHook(authenticator, { requireAuth })
+      const authHook = networkAuth
+        ? buildExplorerAuthHook(networkAuth, { requireAuth })
         : undefined;
 
       const explorerNodeHandler = createNodeHandler(
@@ -1069,18 +1135,11 @@ async function serveInternal(
     console.info = origInfo;
     console.warn = origWarn;
     console.error = origError;
-    if (asyncBridge?.manager.shutdown) {
-      try {
-        await asyncBridge.manager.shutdown();
-      } catch (err) {
-        origWarn("[apcore-mcp] AsyncTaskManager shutdown failed:", err);
-      }
+    try {
+      await disposeMcpResources(disposers);
+    } finally {
+      await onShutdown?.();
     }
-    listener?.stop();
-    if (approvalStoreStarted && approvalStore && typeof approvalStore.stop === "function") {
-      approvalStore.stop();
-    }
-    await onShutdown?.();
   }
 }
 
@@ -1177,21 +1236,13 @@ export async function asyncServe(
       ? new StorageBackedApprovalHandler(approvalStore, { notifyCallback: approvalNotify })
       : undefined);
 
-  // Save original console methods before suppression. Suppression itself
-  // happens AFTER Config Bus resolution so that `mcp.log_level` from YAML or
-  // `APCORE_MCP_LOG_LEVEL` from env can drive it. [D9-002]
-  const origDebug = console.debug;
-  const origInfo = console.info;
-  const origWarn = console.warn;
-  const origError = console.error;
-
   // ── F-040: YAML Pipeline Config via Config Bus ─────────────────────
   if ("strategy" in options) throw new Error("MCP uses the fixed governed pipeline");
   const { combinedMiddleware, effectiveAcl, configOpenapi, projectRoot, configBusDefaults } =
     await loadConfigBusOverrides(
       callerMiddleware, callerAcl,
       options.governance !== undefined || hasGovernedExecutor(registryOrExecutor),
-      registryOrExecutor,
+      options.hostConfig ?? registryOrExecutor === undefined,
     );
 
   // PRD F-054 Acceptance Criterion 1: `mcp.openapi.spec` alone, with no
@@ -1239,199 +1290,172 @@ export async function asyncServe(
   // Config-Bus-resolved values.
   validateServeOptions({ name, tags, prefix, explorer, explorerPrefix });
 
-  requireNetworkAuthentication(authenticator, requireAuth, exemptPaths);
-  const scopedApproval = configuredScopedApproval(effectiveApprovalHandler, resolvedBackend);
+  const networkAuth = scopeNetworkAuthenticator(authenticator, resolvedBackend);
+  const disposers: McpDisposer[] = [];
+  try {
+    requireNetworkAuthentication(authenticator, requireAuth, exemptPaths);
+    const scopedApproval = configuredScopedApproval(effectiveApprovalHandler, resolvedBackend);
 
-  const registry = resolveRegistry(resolvedBackend);
-  const executor = await resolveExecutor(resolvedBackend, {
-    approvalHandler: scopedApproval?.handler ?? effectiveApprovalHandler,
-    middleware: combinedMiddleware,
-    acl: effectiveAcl,
-    governance: options.governance,
-  });
-  requireNetworkExecutor(executor);
-  const governanceState = tryGovernanceState(executor);
-  if (scopedApproval && (!governanceState?.builtinApprovalGateWired || !governanceState.approvalHandlerConfigured)) {
-    throw new Error("Phase B requires a wired Core approval gate");
-  }
+    const registry = resolveRegistry(resolvedBackend);
+    const executor = await resolveExecutor(resolvedBackend, {
+      approvalHandler: scopedApproval?.handler ?? effectiveApprovalHandler,
+      middleware: combinedMiddleware,
+      acl: effectiveAcl,
+      governance: options.governance,
+      identitySource: networkAuth,
+      onDispose: (dispose) => disposers.push(dispose),
+    });
+    const governanceState = tryGovernanceState(executor);
+    if (scopedApproval && (!governanceState?.builtinApprovalGateWired || !governanceState.approvalHandlerConfigured)) {
+      throw new Error("Phase B requires a wired Core approval gate");
+    }
 
-  // Apply log-level suppression (post-resolution so Config Bus values apply).
-  if (logLevel) {
-    const levels = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
-    const minLevel = levels.indexOf(logLevel);
-    if (minLevel > 0) console.debug = () => { };
-    if (minLevel > 1) console.info = () => { };
-    if (minLevel > 2) console.warn = () => { };
-    if (minLevel > 3) console.error = () => { };
-  }
+    const logLevelIndex = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"].indexOf(logLevel ?? "INFO");
+    if (logLevelIndex <= 2) {
+      const controlWarning = governanceState && formatUnprotectedControlSurfaceWarning(governanceState);
+      if (controlWarning) console.warn(controlWarning);
+      const findings = tryValidateAclRules(effectiveAcl);
+      const aclWarning = findings && formatAclNeverMatchesWarnings(findings);
+      if (aclWarning) console.warn(aclWarning);
+    }
 
-  // apstack/apcore-mcp#15(b): see serve() for rationale — warn before
-  // the app is built when system.control.* is reachable with no recognised
-  // gate. Warning only; never blocks startup.
-  if (governanceState) {
-    const warning = formatUnprotectedControlSurfaceWarning(governanceState);
-    if (warning) origWarn(warning);
-  }
+    // Phase B: start the store's background sweep. Stopped in the wrapped close().
+    if (approvalStore && typeof approvalStore.start === "function") {
+      disposers.push(() => approvalStore.stop?.());
+      approvalStore.start();
+    }
 
-  // FR-ACL-004 / §6.2.1 tier 2: report ACL rules that loaded cleanly and can
-  // protect nothing (e.g. ["$not", "*"]) — a well-formed pattern array that
-  // matches no legal module ID. Same placement and advisory contract as the
-  // governance-state warning above: never blocks startup, uses origWarn so
-  // it survives `logLevel` suppression.
-  const aclFindings = tryValidateAclRules(effectiveAcl);
-  if (aclFindings) {
-    const warning = formatAclNeverMatchesWarnings(aclFindings);
-    if (warning) origWarn(warning);
-  }
-
-  // Phase B: start the store's background sweep. Stopped in the wrapped close().
-  if (approvalStore && typeof approvalStore.start === "function") {
-    approvalStore.start();
-  }
-
-  // ── F-044: observability auto-wire ───────────────────────────────────
-  const obsStack = await installObservability(
-    executor,
-    metricsCollector,
-    observabilityFlag,
-  );
-  const resolvedMetricsCollector = obsStack.metricsCollector;
-
-  // Register MCP config namespace and error formatter (idempotent)
-  await registerMcpFormatter();
-
-  // Build output schema map for redaction
-  const outputSchemaMap = buildOutputSchemaMap(registry);
-
-  // ── F-043: AsyncTaskBridge ───────────────────────────────────────────
-  const asyncOpt = typeof asyncFlag === "object" ? asyncFlag : null;
-  const asyncEnabled = asyncFlag === undefined ? true : asyncFlag !== false;
-  const asyncBridge: AsyncTaskBridge | null = asyncEnabled
-    ? await createAsyncTaskBridge(executor, {
-        enabled: true,
-        maxConcurrent: asyncOpt?.maxConcurrent,
-        maxTasks: asyncOpt?.maxTasks,
-        outputSchemaMap,
-        // [A-D-008]: enable ASYNC_MODULE_NOT_ASYNC enforcement on
-        // __apcore_task_submit by giving the bridge a way to fetch the
-        // descriptor for a module id.
-        descriptorLookup: (moduleId: string) =>
-          (registry as { getDefinition?: (id: string) => ModuleDescriptor | null | undefined })
-            .getDefinition?.(moduleId) ?? null,
-      })
-    : null;
-
-  // Build MCP server components
-  const factory = new MCPServerFactory({ artifactStore: options.artifactStore, multiRound: options.multiRound });
-  // apstack/apcore-mcp#16 phase A: advertise `org.apstack/management`
-  // in `initialize` capabilities only for surfaces actually registered.
-  const managementSurfaces = computeManagementSurfaces(registry);
-  let tools = factory.buildTools(registry, { tags, prefix });
-  tools = factory.attachAsyncMetaTools(tools, asyncBridge ?? undefined);
-  const router = new ExecutionRouter(executor, {
-    validateInputs,
-    outputFormatter,
-    outputFormat,
-    redactOutput,
-    outputSchemaMap,
-    trace,
-    asyncTaskBridge: asyncBridge ?? undefined,
-  });
-  const registerServerHandlers = <T extends ApplicationServer>(server: T): T => {
-    factory.registerHandlers(server, tools, router, scopedApproval ? { approvalBridge: scopedApproval.bridge } : undefined);
-    factory.registerResourceHandlers(server, registry, router);
-    return server;
-  };
-  const createSessionServer = () => registerServerHandlers(factory.createServer(name, version, managementSurfaces, asyncBridge));
-  const server = createSessionServer();
-
-  // Start dynamic tool registration listener if enabled. The embedded handler
-  // has no explicit stop hook, so the listener's teardown is wired into the
-  // returned close() below. [item 3]
-  let registryListener: RegistryListener | null = null;
-  if (dynamic) {
-    registryListener = new RegistryListener(registry, factory);
-    registryListener.start();
-    console.info("Dynamic tool registration enabled via RegistryListener");
-  }
-
-  console.info(
-    `Building MCP app '${name}' v${version} with ${tools.length} tools`,
-  );
-
-  // Configure transport manager
-  const transportManager = new TransportManager();
-  transportManager.setModernServerFactory?.(() =>
-    registerServerHandlers(factory.createModernServer(name, version, managementSurfaces, asyncBridge)));
-  transportManager.setModuleCount(tools.length);
-  if (resolvedMetricsCollector) {
-    transportManager.setMetricsCollector(resolvedMetricsCollector);
-  }
-  if (obsStack.usageCollector) {
-    transportManager.setUsageCollector(obsStack.usageCollector);
-  }
-  // [A-D-018] Same wiring as serve() — transport-level disconnect
-  // triggers cooperative cancellation of session-bound async tasks.
-  if (asyncBridge && typeof transportManager.setAsyncTaskBridge === "function") {
-    transportManager.setAsyncTaskBridge(asyncBridge);
-  }
-  if (authenticator) {
-    transportManager.setAuthenticator(authenticator);
-    transportManager.setScopedServerFactory?.(createSessionServer);
-  }
-  if (requireAuth !== undefined) {
-    transportManager.setRequireAuth(requireAuth);
-  }
-  if (exemptPaths) {
-    transportManager.setExemptPaths(exemptPaths);
-  }
-
-  // Mount explorer
-  if (explorer) {
-    const authHook = authenticator
-      ? buildExplorerAuthHook(authenticator, { requireAuth })
-      : undefined;
-
-    const explorerNodeHandler = createNodeHandler(
-      tools as UITool[],
-      async (name: string, args: Record<string, unknown>) => router.handleCall(name, args),
-      {
-        prefix: explorerPrefix,
-        allowExecute,
-        authHook,
-        title: explorerTitle,
-        projectName: explorerProjectName,
-        projectUrl: explorerProjectUrl,
-      },
+    // ── F-044: observability auto-wire ───────────────────────────────────
+    const obsStack = await installObservability(
+      executor,
+      metricsCollector,
+      observabilityFlag,
     );
-    transportManager.setExplorer(explorerNodeHandler, explorerPrefix);
-    console.info(`Tool Explorer enabled at ${explorerPrefix}`);
-  }
+    disposers.push(obsStack.detach);
+    const resolvedMetricsCollector = obsStack.metricsCollector;
 
-  // Build the embeddable HTTP handler, wrapping close() to restore console methods
-  const app = await transportManager.buildStreamableHttpApp(server, { endpoint });
-  const originalClose = app.close;
-  app.close = async () => {
-    await originalClose();
-    if (registryListener) {
-      registryListener.stop();
+    // Register MCP config namespace and error formatter (idempotent)
+    await registerMcpFormatter();
+
+    // Build output schema map for redaction
+    const outputSchemaMap = buildOutputSchemaMap(registry);
+
+    // ── F-043: AsyncTaskBridge ───────────────────────────────────────────
+    const asyncOpt = typeof asyncFlag === "object" ? asyncFlag : null;
+    const asyncEnabled = asyncFlag === undefined ? true : asyncFlag !== false;
+    const asyncBridge: AsyncTaskBridge | null = asyncEnabled
+      ? await createAsyncTaskBridge(executor, {
+          enabled: true,
+          maxConcurrent: asyncOpt?.maxConcurrent,
+          maxTasks: asyncOpt?.maxTasks,
+          outputSchemaMap,
+          // [A-D-008]: enable ASYNC_MODULE_NOT_ASYNC enforcement on
+          // __apcore_task_submit by giving the bridge a way to fetch the
+          // descriptor for a module id.
+          descriptorLookup: (moduleId: string) =>
+            (registry as { getDefinition?: (id: string) => ModuleDescriptor | null | undefined })
+              .getDefinition?.(moduleId) ?? null,
+        })
+      : null;
+    disposers.push(async () => { await asyncBridge?.manager.shutdown?.(); });
+
+    // Build MCP server components
+    const factory = new MCPServerFactory({ artifactStore: options.artifactStore, multiRound: options.multiRound });
+    // apstack/apcore-mcp#16 phase A: advertise `org.apstack/management`
+    // in `initialize` capabilities only for surfaces actually registered.
+    const managementSurfaces = computeManagementSurfaces(registry);
+    let tools = factory.buildTools(registry, { tags, prefix });
+    tools = factory.attachAsyncMetaTools(tools, asyncBridge ?? undefined);
+    const router = new ExecutionRouter(executor, {
+      validateInputs,
+      outputFormatter,
+      outputFormat,
+      redactOutput,
+      outputSchemaMap,
+      trace,
+      asyncTaskBridge: asyncBridge ?? undefined,
+    });
+    const registerServerHandlers = <T extends ApplicationServer>(server: T): T => {
+      factory.registerHandlers(server, tools, router, scopedApproval ? { approvalBridge: scopedApproval.bridge } : undefined);
+      factory.registerResourceHandlers(server, registry, router);
+      return server;
+    };
+    const createSessionServer = () => registerServerHandlers(factory.createServer(name, version, managementSurfaces, asyncBridge));
+    const server = createSessionServer();
+
+    // Start dynamic tool registration listener if enabled. The embedded handler
+    // has no explicit stop hook, so the listener's teardown is wired into the
+    // returned close() below. [item 3]
+    if (dynamic) {
+      const registryListener = new RegistryListener(registry, factory);
+      disposers.push(() => registryListener.stop());
+      registryListener.start();
     }
-    if (asyncBridge?.manager.shutdown) {
-      try {
-        await asyncBridge.manager.shutdown();
-      } catch (err) {
-        origWarn("[apcore-mcp] AsyncTaskManager shutdown failed:", err);
-      }
+    if (logLevelIndex <= 1) {
+      console.info(`Building MCP app '${name}' v${version} with ${tools.length} tools`);
     }
-    if (approvalStore && typeof approvalStore.stop === "function") {
-      approvalStore.stop();
+
+    // Configure transport manager
+    const transportManager = new TransportManager();
+    transportManager.setModernServerFactory?.(() =>
+      registerServerHandlers(factory.createModernServer(name, version, managementSurfaces, asyncBridge)));
+    transportManager.setModuleCount(tools.length);
+    if (resolvedMetricsCollector) {
+      transportManager.setMetricsCollector(resolvedMetricsCollector);
     }
-    console.debug = origDebug;
-    console.info = origInfo;
-    console.warn = origWarn;
-    console.error = origError;
-  };
-  return app;
+    if (obsStack.usageCollector) {
+      transportManager.setUsageCollector(obsStack.usageCollector);
+    }
+    // [A-D-018] Same wiring as serve() — transport-level disconnect
+    // triggers cooperative cancellation of session-bound async tasks.
+    if (asyncBridge && typeof transportManager.setAsyncTaskBridge === "function") {
+      transportManager.setAsyncTaskBridge(asyncBridge);
+    }
+    if (networkAuth) {
+      transportManager.setAuthenticator(networkAuth);
+      transportManager.setScopedServerFactory?.(createSessionServer);
+    }
+    if (requireAuth !== undefined) {
+      transportManager.setRequireAuth(requireAuth);
+    }
+    if (exemptPaths) {
+      transportManager.setExemptPaths(exemptPaths);
+    }
+
+    // Mount explorer
+    if (explorer) {
+      const authHook = networkAuth
+        ? buildExplorerAuthHook(networkAuth, { requireAuth })
+        : undefined;
+
+      const explorerNodeHandler = createNodeHandler(
+        tools as UITool[],
+        async (name: string, args: Record<string, unknown>) => router.handleCall(name, args),
+        {
+          prefix: explorerPrefix,
+          allowExecute,
+          authHook,
+          title: explorerTitle,
+          projectName: explorerProjectName,
+          projectUrl: explorerProjectUrl,
+        },
+      );
+      transportManager.setExplorer(explorerNodeHandler, explorerPrefix);
+      console.info(`Tool Explorer enabled at ${explorerPrefix}`);
+    }
+
+    const app = await transportManager.buildStreamableHttpApp(server, { endpoint });
+    const originalClose = app.close.bind(app);
+    disposers.push(originalClose);
+    let closed: Promise<void> | undefined;
+    app.close = () => closed ??= disposeMcpResources(disposers);
+    return app;
+  } catch (error) {
+    try { await disposeMcpResources(disposers); } catch (cleanupError) {
+      console.warn("[apcore-mcp] App startup cleanup failed:", cleanupError);
+    }
+    throw error;
+  }
 }
 
 /** Options for toOpenaiTools() */

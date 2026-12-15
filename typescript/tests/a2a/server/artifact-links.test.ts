@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, STREAMING_MARKER, compileBoundEntry, createAnnotations, type Authorizer } from "apcore-js";
 import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { Type } from "@sinclair/typebox";
@@ -34,17 +35,22 @@ function downloadModule() {
   };
 }
 
+const entries = new WeakMap<Executor, ReturnType<typeof remoteTestEntry>>();
+
 function createExecutor(
   registry: Registry,
   authorizer: Authorizer = new ACLAuthorizer(
     new ACL({ rules: [{ callers: ["*"], targets: ["*"], effect: "allow" }], defaultEffect: "deny" }),
   ),
 ) {
-  return new Executor({ registry, authorizer, auditSink: new InMemoryAuditSink() });
+  const bound = remoteTestEntry(registry, { authorizer, identitySource: auth });
+  const executor = bound.executor as Executor;
+  entries.set(executor, bound);
+  return executor;
 }
 
 async function send(executor: Executor, options: AsyncServeOptions) {
-  const app = await asyncServe(executor, options);
+  const app = await asyncServe(entries.get(executor)!, options);
   const response = await request(app).post("/").set("A2A-Version", "1.0")
     .set("Authorization", "Bearer alice").send({
       jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: {
@@ -64,10 +70,12 @@ describe("hosted artifact links", () => {
       ...downloadModule(), execute, annotations: createAnnotations({ readonly: true, openWorld: false }),
     });
     const bound = compileBoundEntry(registry, {
-      entryId: "a2a-artifact-entry", mode: "public", remote: true, audit: "required",
-      sinkPresent: true, publicCatalogueState: "exact_public_readonly", publicOpenWorld: false,
+      entryId: "a2a-artifact-entry", mode: "authorized", remote: true, audit: "required",
       allowedTargets: [skill],
-    }, Executor as never, { auditSink: new InMemoryAuditSink() });
+    }, Executor as never, {
+      auditSink: new InMemoryAuditSink(), identitySource: auth,
+      authorizer: new ACLAuthorizer(new ACL({ rules: [{ callers: ["*"], targets: [skill], effect: "allow" }], defaultEffect: "deny" })),
+    });
     const app = await asyncServe(bound, { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
     const sendBound = (id: number) => request(app).post("/").set("A2A-Version", "1.0")
       .set("Authorization", "Bearer alice").send({
@@ -326,7 +334,7 @@ describe("hosted artifact links", () => {
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
     const registry = new Registry();
     await registry.register(skill, downloadModule());
-    await expect(asyncServe(createExecutor(registry), { artifactLinks })).rejects.toThrow("authenticated requests");
+    await expect(asyncServe(entries.get(createExecutor(registry))!, { artifactLinks })).rejects.toThrow("authenticated requests");
 
     const denied = await send(createExecutor(registry, new ACLAuthorizer(new ACL([], "deny"))), { auth, artifactLinks });
     expect(denied.status.state).toEqual("TASK_STATE_REJECTED");

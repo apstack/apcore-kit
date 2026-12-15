@@ -354,6 +354,7 @@ export async function main(): Promise<void> {
     // Launch the MCP server
     try {
       await serve(registry as never, {
+        hostConfig: true,
         transport: transport as "stdio" | "streamable-http" | "sse",
         host: values.host as string,
         port,

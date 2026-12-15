@@ -5,12 +5,12 @@
  * The protocol spec uses snake_case as canonical; this file maps to TypeScript idioms.
  */
 
-import type { Executor as CoreExecutor } from "apcore-js";
+import type { BoundEntry, Executor as CoreExecutor } from "apcore-js";
 
 // ─── Type Aliases ────────────────────────────────────────────────────────────
 
 export type JsonSchema = Record<string, unknown>;
-export type RegistryOrExecutor = Registry | Executor;
+export type RegistryOrExecutor = Registry | Executor | BoundEntry;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -148,7 +148,7 @@ export interface Executor {
 
 /** Extract the registry from a transport-independent backend. */
 export function resolveRegistry(backend: RegistryOrExecutor): Registry {
-  return "registry" in backend ? backend.registry : backend;
+  return "registry" in backend ? backend.registry as Registry : backend;
 }
 
 /** Structural subset of Core's optional completion API. */

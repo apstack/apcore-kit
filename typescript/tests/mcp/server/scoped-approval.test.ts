@@ -230,7 +230,7 @@ it("requires both mandatory authentication and a non-permissive authorizer for e
   const registry = new core.Registry();
   const executor = new core.Executor({ registry, authorizer: new core.AllowAllAuthorizer() });
   await expect(asyncServe(registry as never)).rejects.toThrow("mandatory authentication");
-  await expect(asyncServe(executor as never, { authenticator })).rejects.toThrow("non-permissive Authorizer");
+  await expect(asyncServe(executor as never, { authenticator })).rejects.toThrow("remote-governance-ready BoundEntry");
 });
 
 it.each([false, true])(

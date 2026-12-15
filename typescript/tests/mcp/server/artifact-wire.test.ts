@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -89,7 +90,7 @@ it.each(["legacy", "canonical", "size-mismatch", "media-mismatch", "over-limit",
       callers: ["@external"], targets: [moduleId], effect: "allow", description: "",
       conditions: { roles: ["renderer"] },
     }], "deny");
-    const executor = new Executor({ registry, authorizer: new ACLAuthorizer(acl), auditSink: new InMemoryAuditSink() });
+    const executor = remoteTestEntry(registry, { authorizer: new ACLAuthorizer(acl), auditSink: new InMemoryAuditSink() });
     const app = await asyncServe(executor as never, {
       async: false,
       artifactStore: store,

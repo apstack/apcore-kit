@@ -20,7 +20,7 @@ import { Executor, InMemoryAuditSink, Registry as CoreRegistry, createIdentity }
 import { ACL, ACLAuthorizer, type ACLRule } from "apcore-kit/config";
 import jwt from "jsonwebtoken";
 import { anonymousContext } from "../../../src/a2a/server/context.js";
-import { A2AServerFactory } from "../../../src/a2a/server/factory.js";
+import { A2AServerFactory, createLocalA2AServer } from "../../../src/a2a/server/factory.js";
 import { JWTAuthenticator } from "../../../src/a2a/auth/jwt.js";
 import type { Registry } from "../../../src/a2a/adapters/agent-card.js";
 import type { Authenticator } from "../../../src/a2a/auth/types.js";
@@ -61,7 +61,7 @@ const bearerIsPrincipal: Authenticator = {
 };
 
 async function makeApp(auth?: Authenticator, taskStore?: TaskStore): Promise<Express> {
-  const { app } = await new A2AServerFactory().create(
+  const { app } = await createLocalA2AServer(new A2AServerFactory(),
     makeRegistry(),
     { callAsync: vi.fn().mockResolvedValue({ result: "ok" }) },
     {
@@ -193,7 +193,7 @@ describe("verified delegated A2A task authority", () => {
       callers: ["@external"], targets: [skillId], effect: "allow",
       conditions: { scopes: ["write"], roles: ["runner"], subject_roles: ["subject-role"] },
     }]);
-    const { app } = await new A2AServerFactory().create(registry as never, executor, {
+    const { app } = await createLocalA2AServer(new A2AServerFactory(), registry as never, executor, {
       name: "Scoped Agent", description: "d", version: "1", url: "http://localhost",
       auth, pushNotifications: true,
     });
@@ -235,7 +235,7 @@ describe("verified delegated A2A task authority", () => {
       { callers: ["@external"], targets: [skillId], effect: "allow", conditions: { scopes: ["write"] } },
       { callers: ["@external"], targets: [readSkill], effect: "allow", conditions: { scopes: ["read"] } },
     ]);
-    const { app } = await new A2AServerFactory().create(registry as never, executor, {
+    const { app } = await createLocalA2AServer(new A2AServerFactory(), registry as never, executor, {
       name: "Scoped Agent", description: "d", version: "1", url: "http://localhost",
       auth, taskStore: new SingleRowStore(),
     });
@@ -433,7 +433,7 @@ it.each(["anonymous", "scoped"])("includes the exact status timestamp boundary i
     ...bearerIsPrincipal,
     authenticate: () => createIdentity(ALICE, "user", [], {}, { scopes: ["read"] }),
   } : undefined;
-  const { app } = await new A2AServerFactory().create(registry as never, executor, {
+  const { app } = await createLocalA2AServer(new A2AServerFactory(), registry as never, executor, {
     name: "Timestamp Agent", description: "d", version: "1", url: "http://localhost", auth,
   });
 

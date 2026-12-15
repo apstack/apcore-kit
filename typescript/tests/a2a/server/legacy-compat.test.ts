@@ -13,7 +13,7 @@
 import { describe, it, expect, vi } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
-import { A2AServerFactory } from "../../../src/a2a/server/factory.js";
+import { A2AServerFactory, createLocalA2AServer } from "../../../src/a2a/server/factory.js";
 import type { Registry } from "../../../src/a2a/adapters/agent-card.js";
 
 function makeRegistry(): Registry {
@@ -27,7 +27,7 @@ function makeRegistry(): Registry {
 }
 
 async function makeApp(callAsync = vi.fn().mockResolvedValue({ result: "ok" })): Promise<Express> {
-  const { app } = await new A2AServerFactory().create(
+  const { app } = await createLocalA2AServer(new A2AServerFactory(),
     makeRegistry(),
     { callAsync },
     { name: "Legacy Agent", description: "d", version: "1", url: "http://localhost" },
