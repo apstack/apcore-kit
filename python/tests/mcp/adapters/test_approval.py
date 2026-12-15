@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from apcore import Context
 from apcore.approval import ApprovalBinding, ApprovalRequest
+from apcore.approval_scope import ApprovalScope, canonicalize_authority_scope
 from apcore.module import ModuleAnnotations
 
 from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler
@@ -186,7 +187,8 @@ async def test_storage_approval_binds_current_delegated_authority() -> None:
 
     def request(identity: Identity) -> ApprovalRequest:
         authority = identity.authority_key()
-        binding = ApprovalBinding("registry", "test.run", "1.0.0", "default", 1, None, authority, "a" * 64)
+        scope = ApprovalScope("mcp", "default", canonicalize_authority_scope(), "test-policy")
+        binding = ApprovalBinding("registry", "test.run", "1.0.0", "default", 1, None, authority, "a" * 64, scope=scope)
         return ApprovalRequest(
             "test.run", {}, Context.create(identity), ModuleAnnotations(requires_approval=True),
             authority_key=authority,

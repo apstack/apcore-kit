@@ -1080,23 +1080,6 @@ let cli = create_cli(CliConfig {
 cli.run();
 ```
 
-### 10.7 Go
-
-```go
-import "github.com/aipartnerup/apcore-cli-go"
-
-cli := apcorecli.CreateCli(apcorecli.CliConfig{
-    Registry: app.Registry,
-    Executor: app.Executor,
-    Apcli: &apcorecli.ApcliConfig{
-        Mode:       apcorecli.ApcliModeExclude,
-        Exclude:    []string{"init", "describe-pipeline"},
-        DisableEnv: true,
-    },
-})
-cli.Run()
-```
-
 ---
 
 ## 11. Migration (Breaking Change)

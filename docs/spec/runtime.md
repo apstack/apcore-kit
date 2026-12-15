@@ -93,8 +93,10 @@ Status and list methods return **snapshots**, not live handles. Mutating a retur
 Concurrency and capacity:
 
 - `max_concurrent` bounds simultaneously executing tasks.
-- `max_tasks` bounds stored task records. A submit at capacity **MUST** fail with
-  `TASK_LIMIT_EXCEEDED`.
+- `max_tasks` bounds active task records in `pending` or `running` state. A submit
+  at capacity **MUST** fail with `TASK_LIMIT_EXCEEDED`. Completed, failed and
+  cancelled records do not consume capacity. The host controls terminal record
+  retention through cleanup, the reaper or its store's retention policy.
 - A `TaskStore` may be injected for external persistence. A store failure surfaces as
   `TASK_STORE_UNAVAILABLE`.
 - `REAPER_ALREADY_RUNNING` is returned when a reaper is already active.
@@ -132,7 +134,7 @@ are retired.
 | `TASK_LIMIT_EXCEEDED` | `max_tasks` reached |
 | `TASK_STORE_UNAVAILABLE` | Injected store cannot read/write |
 | `REAPER_ALREADY_RUNNING` | `start_reaper` called twice |
-| `CIRCUIT_BREAKER_OPEN` | Resilience middleware rejects a task call |
+| `CIRCUIT_BREAKER_OPEN` | `CircuitBreakerGuard` rejects a task call |
 | `ASYNC_TASK_NOT_FOUND` | Surface asks about an unknown task ID |
 | `ASYNC_CAPACITY_EXCEEDED` | Surface-level capacity refusal |
 | `ASYNC_MODULE_NOT_ASYNC` | MCP bridge submits a module without an async hint |
@@ -202,10 +204,10 @@ attempt's audit has settled.
 | `strategy` | `exponential` | `exponential` or `fixed` |
 | `base_delay_ms` | `100` | Initial delay |
 | `max_delay_ms` | `5000` | Exponential cap |
-| `jitter` | `true` | Randomise the delay |
+| `jitter` | `false` | Randomise the delay (opt-in) |
 
 `fixed` uses `base_delay_ms` every time; `exponential` doubles per attempt up to the
-cap. Jitter multiplies by a value in `[0.5, 1.5)`.
+cap. When `jitter` is enabled, it multiplies the delay by a value in `[0.5, 1.5)`.
 
 ### 8.3 Logging
 

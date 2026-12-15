@@ -1,4 +1,4 @@
-"""APCore Kit `runtime` layer: AsyncTaskManager, resilience middlewares, minimal in-memory
+"""APCore Kit `runtime` layer: AsyncTaskManager, resilience guards/drivers, minimal in-memory
 EventEmitter, and ManagedReloader.
 
 Depends strictly on `apcore` (Core) — zero `config`, `ops`, `toolkit`, `packs`, `app`, or surface imports.

@@ -1,5 +1,5 @@
 /**
- * Structured ContextLogger, RedactionConfig, and ObsLoggingMiddleware for `apcore-kit/ops`.
+ * Structured ContextLogger, RedactionConfig, and LoggingObserver for `apcore-kit/ops`.
  *
  * Preserves correlation fields (`trace_id`, `span_id`, `caller_id`, `module_id`, `target_id`)
  * unconditionally regardless of redaction rules.
@@ -128,7 +128,7 @@ function stringifyLogEntry(entry: Record<string, unknown>): string {
 }
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
-export type LogSink = (level: "info" | "warn" | "error", message: string, fields: Record<string, unknown>) => void;
+export type LogSink = (level: "info" | "warn" | "error" | "fatal", message: string, fields: Record<string, unknown>) => void;
 
 export interface ContextLoggerOptions {
   sink?: LogSink;
@@ -176,7 +176,7 @@ export class ContextLogger {
     const extra = this._options.redactSensitive === false ? merged : this._redaction.redactMapping(merged);
     if (LEVELS[level] < this._level) return extra;
 
-    if (level === "info" || level === "warn" || level === "error") {
+    if (level === "info" || level === "warn" || level === "error" || level === "fatal") {
       this._options.sink?.(level, message, extra);
     }
     const output = this._options.output;

@@ -12,7 +12,7 @@ import { ACLAuthorizer, Config, type ACL } from "../config/index.js";
 import { exitCodeForError, InvalidCliInputError } from "./errors.js";
 import { exitWith } from "./exit.js";
 import { ConfigResolver, registerConfigNamespace } from "./config.js";
-import { loadAclOrExit, noteNoAclConfigured, resolveAclRoot } from "./acl-loader.js";
+import { GLOBAL_ACL_FILENAME, loadAclOrExit, noteNoAclConfigured, resolveAclRoot } from "./acl-loader.js";
 import { registerOpenapiCommand } from "./openapi-cmd.js";
 import { registerLoginCommand } from "./security/device-login.js";
 import { warn as logWarn } from "./logger.js";
@@ -64,7 +64,7 @@ function createHost(config?: Config, standalone = false): CliHost {
   };
 }
 
-function resolveHostAcl(
+export function resolveHostAcl(
   aclOption: string | object | undefined,
   registryInjected: boolean,
   executorInjected: boolean,
@@ -92,16 +92,23 @@ function resolveHostAcl(
       resolver = null;
     }
     const configured = config;
-    const declaredAcl = configured?.getDeclared("acl.root");
+    const declaredAcl = configured?.getConfigured("acl.root");
     if (configured && (flagPath === "" ||
       (flagPath === undefined && declaredAcl !== undefined && (typeof declaredAcl !== "string" || !declaredAcl.trim())))) {
       throw new ConfigError("ACL root must be a non-empty path");
     }
     const envAcl = process.env.APCORE_ACL_ROOT?.trim() || undefined;
-    const explicitAcl = Boolean(flagPath || envAcl || declaredAcl !== undefined);
-    const root = configured
+    let root = configured
       ? flagPath ?? envAcl ?? (declaredAcl !== undefined ? (configured.resolvePath("acl.root") ?? null) : null)
       : resolver ? resolveAclRoot(resolver, flagPath) : flagPath ?? null;
+    if (root === null && configured) {
+      // Conventional Tier 4 layout: use ./acl relative to the project root only
+      // when the standard policy file actually exists.
+      const conventionalDir = path.join(configured.projectRoot, "acl");
+      if (existsSync(path.join(conventionalDir, GLOBAL_ACL_FILENAME))) {
+        root = conventionalDir;
+      }
+    }
     if (root !== null) {
       // The resolver is threaded through so `acl.audit.*` (FE-14 §4.8) is read
       // from the same `apcore.yaml` the root came from, rather than a second
@@ -109,10 +116,6 @@ function resolveHostAcl(
       const [loaded, source] = loadAclOrExit(root, resolver);
       cliAcl = loaded;
       aclSource = source;
-      if (loaded === null) {
-        if (configured && explicitAcl) throw new ConfigNotFoundError(`No ACL policy found at '${root}'`);
-        noteNoAclConfigured(root);
-      }
     } else {
       noteNoAclConfigured(null);
     }

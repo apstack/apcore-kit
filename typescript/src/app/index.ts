@@ -172,7 +172,7 @@ export interface CreateAppOptions {
   localZeroConfig?: boolean;
   /** Explicitly disable audit writes (valid only in local/public explicit policies). */
   auditDisabled?: boolean;
-  /** Enable `AsyncTaskManager` (default: `true`). */
+  /** Enable `AsyncTaskManager` (default: `false`). */
   enableAsyncTasks?: boolean;
   /** Options forwarded to `AsyncTaskManager`. */
   asyncTaskOptions?: AsyncTaskManagerOptions;
@@ -180,19 +180,19 @@ export interface CreateAppOptions {
   candidateLoader?: CandidateLoader;
   /** Additional options for `ManagedReloader` (excluding `candidateLoader`). */
   reloaderOptions?: Omit<ManagedReloaderOptions, 'candidateLoader'>;
-  /** Enable in-memory `EventEmitter` attached to Registry and Executor (default: `true`). */
+  /** Enable in-memory `EventEmitter` attached to Registry and Executor (default: `false`). */
   enableEvents?: boolean;
-  /** Register `ops` system modules into `Registry` (default: `true`). */
+  /** Register `ops` system modules into `Registry` (default: `false`, or `true` when `sys_modules.enabled` is declared true). */
   registerSysModules?: boolean;
   /** Include control-plane system modules (`toggle_feature`, `update_config`, `reload_module`). Default: `true`. */
   includeControlSysModules?: boolean;
-  /** Enable `MetricsCollector` + `MetricsMiddleware` (default: `true`). */
+  /** Enable `MetricsCollector` + `MetricsObserver` (default: `false`). */
   enableMetrics?: boolean;
-  /** Enable `UsageCollector` + `UsageMiddleware` (default: `true`). */
+  /** Enable `UsageCollector` + `UsageObserver` (default: `false`, or `true` when `sys_modules.usage.enabled` is declared true). */
   enableUsage?: boolean;
   /** Optional `UsageExporter` (defaults to `NoopUsageExporter`). */
   usageExporter?: UsageExporter;
-  /** Enable `ContextLogger` + `ObsLoggingMiddleware` (default: `false`). */
+  /** Enable `ContextLogger` + `LoggingObserver` (default: `false`). */
   enableContextLogging?: boolean;
   /** Options for `ContextLogger`. */
   contextLoggerOptions?: ContextLoggerOptions;
@@ -232,6 +232,87 @@ export interface APCoreAppComponents {
   readonly prometheusServer: Server | null;
 }
 
+interface MutableExtensionConfig {
+  normalizers?: Array<(moduleId: string, inputs: Record<string, unknown>, context: Context) => Record<string, unknown>>;
+  admissionGuards?: AdmissionGuard[];
+  resourceFactories?: ResourceFactory[];
+  unitOfWorkFactory?: UnitOfWorkFactory | null;
+  outcomeObservers?: OutcomeObserver[];
+}
+
+function mutableExtensionConfig(executor: Executor): MutableExtensionConfig {
+  return (executor as unknown as { governedConfig: MutableExtensionConfig }).governedConfig;
+}
+
+function validateAndSortExtensionGraph(executor: Executor, requireDependencies: boolean): void {
+  const cfg = mutableExtensionConfig(executor);
+  const factories = [...(cfg.resourceFactories ?? [])];
+  const uow = cfg.unitOfWorkFactory ?? null;
+  const seen = new Map<string, ResourceFactory>();
+  const depsMap = new Map<string, string[]>();
+  for (const fac of factories) {
+    const kname = fac.injectKey.name;
+    if (seen.has(kname)) {
+      throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${kname}' registered in app.use()`);
+    }
+    seen.set(kname, fac);
+    depsMap.set(kname, (fac.dependsOn ?? []).map((d) => d.name));
+  }
+  if (uow !== null) {
+    const uname = uow.injectKey.name;
+    if (seen.has(uname)) {
+      throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${uname}' for UnitOfWorkFactory in app.use()`);
+    }
+    for (const dep of uow.dependsOn ?? []) {
+      if (dep.name === uname) {
+        throw new ModuleError('CONFIG_INVALID', `Cyclic dependency on InjectKey '${dep.name}' for UnitOfWorkFactory`);
+      }
+    }
+  }
+  if (requireDependencies) {
+    for (const fac of factories) {
+      for (const dep of fac.dependsOn ?? []) {
+        if (!seen.has(dep.name)) {
+          throw new ModuleError('CONFIG_INVALID', `Missing ResourceFactory dependency '${dep.name}'`);
+        }
+      }
+    }
+    if (uow !== null) {
+      for (const dep of uow.dependsOn ?? []) {
+        if (!seen.has(dep.name)) {
+          throw new ModuleError('CONFIG_INVALID', `Missing UnitOfWorkFactory dependency '${dep.name}'`);
+        }
+      }
+    }
+  }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const ordered: ResourceFactory[] = [];
+  const dfs = (name: string): void => {
+    if (visiting.has(name)) {
+      throw new ModuleError('CONFIG_INVALID', `Cyclic ResourceFactory dependency detected involving '${name}'`);
+    }
+    if (visited.has(name) || !seen.has(name)) return;
+    visiting.add(name);
+    for (const dep of depsMap.get(name) ?? []) {
+      if (seen.has(dep)) dfs(dep);
+    }
+    visiting.delete(name);
+    visited.add(name);
+    ordered.push(seen.get(name)!);
+  };
+  for (const name of seen.keys()) dfs(name);
+  cfg.resourceFactories = ordered;
+}
+
+function mergeUniqueExtension<T>(registered: readonly T[] | undefined, explicit: readonly T[] | undefined): T[] {
+  const merged: T[] = [];
+  for (const item of [...(registered ?? []), ...(explicit ?? [])]) {
+    if (!merged.includes(item)) merged.push(item);
+  }
+  return merged;
+}
+
 /**
  * Full-stack APCore host application container returned by {@link createApp}.
  */
@@ -259,6 +340,7 @@ export class APCoreApp {
   private _shutdownOperation: LifecycleOperation | undefined;
   private _eventFlushTimeoutMs = 5_000;
   private _closeOperation: Promise<void> | undefined;
+  private _taskShutdownOperation: Promise<void> | undefined;
   private _extensionsFrozen = false;
 
   constructor(components: APCoreAppComponents, detachObservers: Array<() => void>) {
@@ -284,74 +366,17 @@ export class APCoreApp {
   }
 
   private _validateExtensionGraph(): void {
-    const cfg = (this.executor as unknown as { governedConfig: Record<string, unknown> }).governedConfig as {
-      resourceFactories?: ResourceFactory[];
-      unitOfWorkFactory?: UnitOfWorkFactory | null;
-    };
-    const factories = [...(cfg.resourceFactories ?? [])];
-    const uow = cfg.unitOfWorkFactory ?? null;
-    const seen = new Map<string, ResourceFactory>();
-    const depsMap = new Map<string, string[]>();
-    for (const fac of factories) {
-      const kname = fac.injectKey.name;
-      if (seen.has(kname)) {
-        throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${kname}' registered in app.use()`);
-      }
-      seen.set(kname, fac);
-      depsMap.set(kname, (fac.dependsOn ?? []).map((d) => d.name));
-    }
-    if (uow !== null) {
-      const uname = uow.injectKey.name;
-      if (seen.has(uname)) {
-        throw new ModuleError('CONFIG_INVALID', `Duplicate InjectKey '${uname}' for UnitOfWorkFactory in app.use()`);
-      }
-      for (const dep of uow.dependsOn ?? []) {
-        if (dep.name === uname) {
-          throw new ModuleError('CONFIG_INVALID', `Cyclic dependency on InjectKey '${dep.name}' for UnitOfWorkFactory`);
-        }
-      }
-    }
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
-    const ordered: ResourceFactory[] = [];
-    const dfs = (name: string): void => {
-      if (visiting.has(name)) {
-        throw new ModuleError('CONFIG_INVALID', `Cyclic ResourceFactory dependency detected involving '${name}'`);
-      }
-      if (visited.has(name) || !seen.has(name)) return;
-      visiting.add(name);
-      for (const dep of depsMap.get(name) ?? []) {
-        if (seen.has(dep)) dfs(dep);
-      }
-      visiting.delete(name);
-      visited.add(name);
-      ordered.push(seen.get(name)!);
-    };
-    for (const name of seen.keys()) dfs(name);
-    cfg.resourceFactories = ordered;
+    validateAndSortExtensionGraph(this.executor, false);
   }
 
   private _freezeExtensions(): void {
     if (this._extensionsFrozen) return;
-    const cfg = (this.executor as unknown as { governedConfig: Record<string, unknown> }).governedConfig as {
-      resourceFactories?: readonly ResourceFactory[];
-      unitOfWorkFactory?: UnitOfWorkFactory | null;
-    };
-    const known = new Set((cfg.resourceFactories ?? []).map((f) => f.injectKey.name));
-    for (const fac of cfg.resourceFactories ?? []) {
-      for (const dep of fac.dependsOn ?? []) {
-        if (!known.has(dep.name)) {
-          throw new ModuleError('CONFIG_INVALID', `Missing ResourceFactory dependency '${dep.name}'`);
-        }
-      }
-    }
-    if (cfg.unitOfWorkFactory) {
-      for (const dep of cfg.unitOfWorkFactory.dependsOn ?? []) {
-        if (!known.has(dep.name)) {
-          throw new ModuleError('CONFIG_INVALID', `Missing UnitOfWorkFactory dependency '${dep.name}'`);
-        }
-      }
-    }
+    validateAndSortExtensionGraph(this.executor, true);
+    this._extensionsFrozen = true;
+  }
+
+  /** @internal Mark the app as having started execution so extensions freeze. */
+  _markExecutionStarted(): void {
     this._extensionsFrozen = true;
   }
 
@@ -361,7 +386,7 @@ export class APCoreApp {
    * unknown objects, and post-execution mutation.
    */
   use(extension: unknown): this {
-    if (this._extensionsFrozen) {
+    if (this._extensionsFrozen || this.executor.activeAttemptsCount > 0) {
       throw new ModuleError('CONFIG_INVALID', 'Cannot register extensions via app.use() after execution or binding has started');
     }
     if (extension === null || extension === undefined) {
@@ -473,7 +498,8 @@ export class APCoreApp {
         : mode === 'public'
           ? null
           : this.authorizer;
-    return compileBoundEntry(
+    const registered = mutableExtensionConfig(this.executor);
+    const bound = compileBoundEntry(
       this.registry,
       entrySpec,
       Executor as unknown as new (o: Record<string, unknown>) => never,
@@ -484,13 +510,22 @@ export class APCoreApp {
         identitySource: opts.identitySource,
         approvalHandler: opts.approvalHandler ?? null,
         approvalAuditCoordinator: opts.approvalAuditCoordinator ?? null,
-        admissionGuards: opts.admissionGuards,
-        resourceFactories: opts.resourceFactories,
-        unitOfWorkFactory: opts.unitOfWorkFactory,
-        outcomeObservers: opts.outcomeObservers,
+        admissionGuards: mergeUniqueExtension(registered.admissionGuards, opts.admissionGuards),
+        resourceFactories: mergeUniqueExtension(registered.resourceFactories, opts.resourceFactories),
+        unitOfWorkFactory: opts.unitOfWorkFactory ?? registered.unitOfWorkFactory ?? undefined,
+        outcomeObservers: mergeUniqueExtension(registered.outcomeObservers, opts.outcomeObservers),
         clock: opts.clock ?? null,
       },
     );
+    const boundExecutor = bound.executor as unknown as Executor;
+    const boundCfg = (bound.executor as unknown as { governedConfig?: MutableExtensionConfig }).governedConfig;
+    if (boundCfg) {
+      if (registered.normalizers && registered.normalizers.length > 0) {
+        boundCfg.normalizers = [...registered.normalizers];
+      }
+      validateAndSortExtensionGraph(boundExecutor, true);
+    }
+    return bound;
   }
 
   /** Zero-config local application (PG-01): zero ACL probing, zero auto sysModules, audit_status='disabled'. */
@@ -553,6 +588,9 @@ export class APCoreApp {
 
     this._eventFlushTimeoutMs = eventFlushTimeoutMs ?? this._eventFlushTimeoutMs;
     const emitter = this._closeOperation ? null : this.eventEmitter;
+    // Stop owned task admission immediately so draining cannot wait for work
+    // whose cancellation would otherwise happen only after the registry drain.
+    void this._stopTasks().catch(() => {});
     let terminal: LifecycleReport | undefined;
     const completion = this._finishShutdown(source, emitter).then((report) => { terminal = report; });
     const snapshot = (): LifecycleReport => terminal ?? Object.freeze({
@@ -583,8 +621,10 @@ export class APCoreApp {
   private async _finishShutdown(source: LifecycleOperation, emitter: EventEmitter | null): Promise<LifecycleReport> {
     const report = await source.wait();
     let eventFlush: LifecycleReport['eventFlush'] = 'not_applicable';
-    try {
-      if (emitter) {
+    let error = report.error;
+    let failed = false;
+    if (emitter) {
+      try {
         emitter.emit({
           eventType: 'apcore.client.shutdown_resources_completed',
           moduleId: 'system',
@@ -598,23 +638,33 @@ export class APCoreApp {
           },
         });
         eventFlush = await waitForCompletion(emitter.shutdown(), this._eventFlushTimeoutMs) ? 'completed' : 'timeout';
+      } catch (failure) {
+        failed = true;
+        eventFlush = 'timeout';
+        error ??= {
+          code: failure instanceof ModuleError ? failure.code : ErrorCodes.GENERAL_INTERNAL_ERROR,
+          phase: 'event_flush',
+        };
       }
-      await (this._closeOperation ?? this._releaseResources());
-      return Object.freeze({ ...report, eventFlush });
-    } catch (error) {
-      return Object.freeze({
-        ...report,
-        status: 'failed',
-        eventFlush: emitter && eventFlush === 'not_applicable' ? 'timeout' : eventFlush,
-        error: report.error ?? {
-          code: error instanceof ModuleError ? error.code : ErrorCodes.GENERAL_INTERNAL_ERROR,
-          phase: 'event_flush' as const,
-        },
-      });
     }
+    try {
+      await (this._closeOperation ?? this._releaseResources());
+    } catch (failure) {
+      failed = true;
+      error ??= {
+        code: failure instanceof ModuleError ? failure.code : ErrorCodes.GENERAL_INTERNAL_ERROR,
+        phase: 'shutdown',
+      };
+    }
+    return Object.freeze({ ...report, status: failed ? 'failed' : report.status, eventFlush, error });
+  }
+
+  private _stopTasks(): Promise<void> {
+    return this._taskShutdownOperation ??= Promise.resolve().then(() => this.asyncTaskManager?.shutdown());
   }
 
   private async _closeResources(): Promise<void> {
+    void this._stopTasks().catch(() => {});
     try {
       await this.eventEmitter?.shutdown();
     } finally {
@@ -623,18 +673,17 @@ export class APCoreApp {
   }
 
   private async _releaseResources(): Promise<void> {
-    for (const detach of this._detachObservers) {
-      detach();
-    }
-    this._detachObservers.length = 0;
-
     const prometheusServer = this.prometheusServer;
-    await Promise.all([
+    const results = await Promise.allSettled([
+      this._stopTasks(),
+      ...this._detachObservers.splice(0).map((detach) => Promise.resolve().then(detach)),
       Promise.resolve().then(() => this.usageExporter.shutdown()),
       prometheusServer?.listening && new Promise<void>((resolveClose, rejectClose) => {
         prometheusServer.close((err) => (err ? rejectClose(err) : resolveClose()));
       }),
     ]);
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 }
 
@@ -732,6 +781,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
       );
     }
     effectiveAuditDisabled = false;
+    effectiveAuditFailurePolicy = 'fail_closed';
   } else if (effectiveAuditDecl === 'best_effort') {
     if (!sinkPresent) {
       throw new AssemblyConfigError(
@@ -753,7 +803,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
         ? Config.load(options.config)
         : new Config({});
 
-  const declaredAclRoot = config.getDeclared<string>('acl.root');
+  const declaredAclRoot = config.getConfigured<string>('acl.root');
   const explicitAclRoot =
     typeof declaredAclRoot === 'string' && declaredAclRoot.trim() !== '' ? declaredAclRoot : null;
 
@@ -819,7 +869,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     ['pipeline', 'Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver'],
     ['middleware', 'typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers'],
   ] as const) {
-    if (config.getDeclared(retiredKey) !== undefined) {
+    if (config.getConfigured(retiredKey) !== undefined) {
       throw new ModuleError(
         'CONFIG_INVALID',
         `Retired configuration key '${retiredKey}' is not supported in APCore Kit 0.3. Use ${replacement} instead.`,
@@ -835,7 +885,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     allObservers.push(new MetricsObserver(metricsCollector));
   }
 
-  const declaredUsage = config.getDeclared<boolean>('sys_modules.usage.enabled') === true;
+  const declaredUsage = config.getConfigured<boolean>('sys_modules.usage.enabled') === true;
   const enableUsage = options.enableUsage ?? declaredUsage;
   const usageCollector = enableUsage ? new UsageCollector() : null;
   if (usageCollector) {
@@ -870,6 +920,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     localZeroConfig: effectiveLocalZeroConfig,
     auditDisabled: effectiveAuditDisabled,
   });
+  validateAndSortExtensionGraph(executor, true);
 
   // 8. Runtime EventEmitter attached via Core Observer hooks
   const detachObservers: Array<() => void> = [];
@@ -901,7 +952,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
   const toggleState = options.toggleState ?? new ToggleState();
   const usageExporter = options.usageExporter ?? new NoopUsageExporter();
 
-  const declaredSysModules = config.getDeclared<boolean>('sys_modules.enabled') === true;
+  const declaredSysModules = config.getConfigured<boolean>('sys_modules.enabled') === true;
   let sysModules: string[] = [];
   if (options.registerSysModules ?? declaredSysModules) {
     sysModules = await registerSysModules(registry, {
@@ -933,7 +984,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     });
   }
 
-  return new APCoreApp(
+  const app = new APCoreApp(
     {
       errorCodeRegistry,
       config,
@@ -956,4 +1007,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<APCoreA
     },
     detachObservers,
   );
+  app.executor.addObserver(() => {
+    app._markExecutionStarted();
+  });
+  return app;
 }

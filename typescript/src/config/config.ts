@@ -11,7 +11,7 @@ import {
   negotiateDocumentVersion,
 } from 'apcore-js';
 import { ConfigError, ConfigEnvMapConflictError, ConfigEnvPrefixConflictError, ConfigNamespaceDuplicateError, ConfigNamespaceReservedError, ConfigNotFoundError } from './errors.js';
-import { FRAMEWORK_CONFIG_KEYS, PATH_TYPED_CONFIG_KEYS } from "./config-key-surface.js";
+import { PATH_TYPED_CONFIG_KEYS, collectUndeclaredFrameworkKeys } from "./config-key-surface.js";
 
 interface NamespaceRegistration {
   name: string;
@@ -195,27 +195,6 @@ function isSafeConfigPath(key: string): boolean {
   return key.split(".").every((part) => part && !["__proto__", "constructor", "prototype"].includes(part));
 }
 
-const closedConfigPaths = new Set<string>(FRAMEWORK_CONFIG_KEYS);
-const closedConfigBranches = new Set<string>();
-for (const key of closedConfigPaths) {
-  for (let end = key.lastIndexOf("."); end !== -1; end = key.lastIndexOf(".", end - 1)) {
-    closedConfigBranches.add(key.slice(0, end));
-  }
-}
-
-function collectUnknownFrameworkKeys(data: Record<string, unknown>, prefix = ""): string[] {
-  const unknown: string[] = [];
-  for (const [key, value] of Object.entries(data)) {
-    const fullKey = prefix ? `${prefix}.${key}` : key;
-    if (closedConfigBranches.has(fullKey)) {
-      if (isPlainObject(value)) unknown.push(...collectUnknownFrameworkKeys(value, fullKey));
-    } else if (prefix && !closedConfigPaths.has(fullKey)) {
-      unknown.push(fullKey);
-    }
-  }
-  return unknown;
-}
-
 for (const [name, envPrefix] of [
   ["observability", "APCORE_OBSERVABILITY"],
   ["sys_modules", "APCORE_SYS"],
@@ -238,7 +217,8 @@ function mappedNamespaceOwner(envKey: string): string | undefined {
 
 export class Config {
   private _data: Record<string, unknown>;
-  private readonly _declared: Record<string, unknown>;
+  private _declared: Record<string, unknown>;
+  private _runtimeConfigured = new Set<string>();
   private readonly _namespaces = new Map<string, Record<string, unknown>>();
   private readonly _projectRoot: string;
   private _sourcePath: string | null = null;
@@ -247,26 +227,58 @@ export class Config {
   private _namespaceMode = false;
 
   constructor(data?: Record<string, unknown>, projectRoot?: string) {
-    this._declared = deepClone(data ?? {});
-    this._data = deepMerge(DEFAULT_DATA as Record<string, unknown>, data ?? {});
+    const incoming = deepClone(data ?? {});
+    const framework = incoming.apcore;
+    if (isPlainObject(framework)) {
+      this._namespaceMode = true;
+      this._declared = deepMerge(incoming, framework);
+    } else {
+      this._declared = incoming;
+    }
+    this._data = deepMerge(DEFAULT_DATA as Record<string, unknown>, this._declared);
     this._projectRoot = path.resolve(projectRoot ?? process.cwd());
+  }
+
+  private _readNested(root: Record<string, unknown>, dotted: string): unknown {
+    let cur: unknown = root;
+    for (const part of dotted.split(".")) {
+      if (!isPlainObject(cur) || !(part in cur)) return undefined;
+      cur = cur[part];
+    }
+    return cur;
   }
 
   /** Return a value only if it was explicitly declared in the authored document/data (excluding defaults). */
   getDeclared<T = unknown>(key: string): T | undefined {
-    const read = (root: Record<string, unknown>, dotted: string): unknown => {
-      let cur: unknown = root;
-      for (const part of dotted.split(".")) {
-        if (!isPlainObject(cur) || !(part in cur)) return undefined;
-        cur = cur[part];
-      }
-      return cur;
-    };
-    const direct = read(this._declared, key);
+    const direct = this._readNested(this._declared, key);
     if (direct !== undefined) return direct as T;
     if (this._namespaceMode) {
-      const nsVal = read(this._declared, `apcore.${key}`);
+      const nsVal = this._readNested(this._declared, `apcore.${key}`);
       if (nsVal !== undefined) return nsVal as T;
+    }
+    return undefined;
+  }
+
+  /**
+   * Read a value that was declared in the document, written by the environment,
+   * or set programmatically, excluding SDK defaults merged beneath it.
+   *
+   * Mirrors Python's `_get_configured` and Rust's declared+set view: env
+   * overrides and `Config.set()` count as configuration even though they are
+   * not part of the authored document snapshot.
+   */
+  getConfigured<T = unknown>(key: string): T | undefined {
+    const paths = this._namespaceMode ? [key, `apcore.${key}`] : [key];
+    for (const candidate of paths) {
+      const configured = this._readNested(this._declared, candidate) !== undefined ||
+        [...this._runtimeConfigured].some((changed) =>
+          candidate === changed ||
+          candidate.startsWith(`${changed}.`) ||
+          changed.startsWith(`${candidate}.`),
+        );
+      if (configured) {
+        return this._readNested(this._data, candidate) as T | undefined;
+      }
     }
     return undefined;
   }
@@ -448,15 +460,15 @@ export class Config {
     for (const ns of GLOBAL_NS_REGISTRY.values()) {
       const current = cfg.get(ns.name);
       if (current === undefined && (!resolvedPath || framework !== undefined)) {
-        cfg.set(ns.name, { ...ns.defaults });
+        cfg._setValue(ns.name, { ...ns.defaults }, false);
       } else if (isPlainObject(current) && (!resolvedPath || framework !== undefined)) {
-        cfg.set(ns.name, deepMerge(ns.defaults, current as Record<string, unknown>));
+        cfg._setValue(ns.name, deepMerge(ns.defaults, current as Record<string, unknown>), false);
       }
     }
     cfg._applyEnvironment(env, isPlainObject(framework));
     if (strict) {
       const data = isPlainObject(framework) ? cfg.namespace("apcore") : cfg.toJSON();
-      const unknown = collectUnknownFrameworkKeys(data).sort();
+      const unknown = collectUndeclaredFrameworkKeys(data);
       const errors = [
         ...unregistered.map((key) => `Unknown namespace '${key}'`),
         ...unknown.map((key) => `Unknown key '${key}'`),
@@ -529,12 +541,15 @@ export class Config {
     for (const [name, defaults] of this._namespaces) {
       const current = next.get(name);
       if (current === undefined) {
-        next.set(name, defaults);
+        next._setValue(name, defaults, false);
       } else if (isPlainObject(current)) {
-        next.set(name, deepMerge(defaults, current));
+        next._setValue(name, deepMerge(defaults, current), false);
       }
     }
     this._data = next._data;
+    this._declared = next._declared;
+    this._namespaceMode = next._namespaceMode;
+    this._runtimeConfigured = new Set(next._runtimeConfigured);
   }
 
   private _applyEnvironment(env: Record<string, string | undefined>, namespaceMode: boolean): void {
@@ -595,6 +610,10 @@ export class Config {
   }
 
   set(key: string, value: unknown): void {
+    this._setValue(key, value, true);
+  }
+
+  private _setValue(key: string, value: unknown, trackConfigured: boolean): void {
     if (!isSafeConfigPath(key)) {
       throw new ConfigError(`Invalid configuration key: '${key}'`);
     }
@@ -609,6 +628,9 @@ export class Config {
       cur = cur[part] as Record<string, unknown>;
     }
     cur[parts[parts.length - 1]!] = deepClone(value);
+    if (trackConfigured) {
+      this._runtimeConfigured.add(key);
+    }
     if (
       this._namespaceMode &&
       parts[0] !== "apcore" &&
@@ -623,7 +645,11 @@ export class Config {
         if (!isPlainObject(next)) apcoreCur[part] = {};
         apcoreCur = apcoreCur[part] as Record<string, unknown>;
       }
+      const fullKey = `apcore.${key}`;
       apcoreCur[parts[parts.length - 1]!] = deepClone(value);
+      if (trackConfigured) {
+        this._runtimeConfigured.add(fullKey);
+      }
     }
   }
 

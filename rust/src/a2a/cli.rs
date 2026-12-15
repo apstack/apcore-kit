@@ -378,6 +378,9 @@ fn select_source(cli: &Cli) -> Result<Selected, String> {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    // Direct A2A startup applies the same retired-key rejection as App and MCP.
+    let startup_config = crate::config::Config::discover()?;
+    crate::config::reject_retired_config_keys(&startup_config)?;
     // The backend source may come from the Config Bus, so the usage check has
     // to consult it — otherwise a valid `apcore-a2a.openapi.spec` in the config
     // file would be rejected for naming no flag.

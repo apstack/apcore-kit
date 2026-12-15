@@ -10,7 +10,7 @@
 import { assertOpenAiStrictCompatible } from "../toolkit/openai-strict.js";
 import { OpenAIConverter } from "./converters/openai.js";
 import type { ConvertRegistryOptions } from "./converters/openai.js";
-import { resolveRegistry } from "./index.js";
+import { resolveRegistry } from "./types.js";
 import type { OpenAIToolDef, RegistryOrExecutor } from "./types.js";
 
 export { OpenAIConverter };

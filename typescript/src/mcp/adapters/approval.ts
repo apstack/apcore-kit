@@ -13,6 +13,7 @@ import {
   type ApprovalVerification,
   type ApprovalHandler,
 } from "apcore-js";
+import type { ApprovalAuditCoordinator } from "apcore-js/core";
 import { canIssueApprovalReply, hasGovernedApprovalInvocation, recordPendingApproval } from "../approval-reply.js";
 import { supportsGovernedApprovalStore } from "../approval-store.js";
 import { MCP_ELICIT_KEY } from "../helpers.js";
@@ -25,6 +26,8 @@ export interface ApprovalRequest {
   callerId?: string | null;
   authorityKey?: string;
   binding?: ApprovalBinding;
+  attemptId?: string;
+  auditRequired?: boolean;
   context?: {
     data?: Record<string, unknown>;
     identity?: ApprovalIdentity | null;
@@ -116,11 +119,13 @@ export class ElicitationApprovalHandler implements ApprovalHandler {
 
     // action === "accept": honor an explicit approve=false from the form;
     // clients that render no field send none, so accept itself means approval.
+    // Only a literal boolean `true` counts as approval: truthy containers such
+    // as `[]` or `{}` must fail closed rather than approving by coercion.
     const content = result.content;
-    const approve =
-      content && typeof content.approve !== "undefined" ? Boolean(content.approve) : true;
-    if (!approve) {
-      return { status: "rejected", reason: "User declined approval" };
+    if (content && Object.hasOwn(content, "approve") && content.approve !== undefined) {
+      if (content.approve !== true) {
+        return { status: "rejected", reason: "User declined approval" };
+      }
     }
     return { status: "approved" };
   }
@@ -224,7 +229,7 @@ export class StorageBackedApprovalHandler {
 
   /** Bind the provider to the server's private foreground response path. */
   forMcpServer(): Pick<StorageBackedApprovalHandler,
-    "checkApprovalForPrincipal" | "supportsAuthorityScope"> & ApprovalHandler {
+    "checkApprovalForPrincipal" | "supportsAuthorityScope"> & ApprovalHandler & ApprovalAuditCoordinator {
     const isForeground = (request: ApprovalRequest) => canIssueApprovalReply(
       request.moduleId, request.callerId ?? request.context?.callerId ?? null, request.context?.data,
     );
@@ -237,6 +242,9 @@ export class StorageBackedApprovalHandler {
       checkApprovalForPrincipal: this.checkApprovalForPrincipal.bind(this),
       verifyApproval: (credential, binding) => this.verifyApproval(credential, binding),
       consumeApproval: (credential, binding) => this.consumeApproval(credential, binding),
+      confirmApprovalAudit: async (correlationId, attemptId, auditId, receipt) =>
+        await this.store.confirmApprovalAudit?.(correlationId, attemptId, auditId, receipt)
+          ?? { confirmed: false, gateState: "failed" },
     };
   }
 
@@ -256,7 +264,11 @@ export class StorageBackedApprovalHandler {
       scope = invocationScope(request);
       auditId = randomUUID();
       credential = `${auditId}.${randomBytes(32).toString("hex")}`;
-      await this.store.saveScopedPending(auditId, sha256(credential), scope);
+      if (request.auditRequired && (!request.attemptId || !this.store.confirmApprovalAudit)) {
+        return rejected("Approval store lacks required audit gating");
+      }
+      await this.store.saveScopedPending(auditId, sha256(credential), scope,
+        request.auditRequired ? request.attemptId : undefined);
     } catch {
       console.warn("[apcore-mcp] Approval could not be recorded");
       return rejected("Approval could not be recorded");

@@ -19,9 +19,12 @@
   `LoggingMiddleware`, `MetricsMiddleware`, `ObsLoggingMiddleware`,
   `UsageMiddleware`), `builtin_middleware_factories`,
   `MiddlewareFactoryRegistry`, the typed `mcp.pipeline` compiler, and
-  `register_step_type` are removed with no compatibility shim. Use Core's
-  Step 8 `AdmissionGuard`, Step 9 `ResourceFactory` /
-  `UnitOfWorkFactory`, and Step 11 `OutcomeObserver` extensions instead.
+  `register_step_type` are retired with no compatibility shim on any public
+  SDK surface: `apcore_kit.runtime`, `apcore-kit/runtime`,
+  `apcore_kit::runtime`, and the `ops` packages expose only the remaining
+  state/configuration vocabulary and typed extensions. Use Core's Step 8
+  `AdmissionGuard`, Step 9 `ResourceFactory` / `UnitOfWorkFactory`, and
+  Step 11 `OutcomeObserver` extensions instead.
 - Reject a declared `mcp.pipeline`, `pipeline`, `middleware`, or
   `mcp.middleware` key at App and MCP startup with `CONFIG_INVALID`,
   including an empty array or `null`. Namespace defaults alone do not fail

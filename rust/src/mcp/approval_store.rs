@@ -233,6 +233,28 @@ pub trait ApprovalStore: Send + Sync + 'static {
         .into())
     }
 
+    /// Store a grant that remains unusable until the specified attempt's audit is confirmed.
+    async fn save_governed_with_audit(
+        &self,
+        audit_id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+        principal: Option<&ApprovalPrincipal>,
+        authority_key: Option<&str>,
+        audit_attempt_id: Option<&str>,
+    ) -> StoreResult<()> {
+        if audit_attempt_id.is_some() {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "audit-gated approval unavailable").into());
+        }
+        self.save_governed_pending(audit_id, verifier, binding, principal, authority_key).await
+    }
+
+    async fn confirm_governed_audit(
+        &self, _correlation_id: &str, _attempt_id: &str, _audit_id: &str, _receipt: Option<&str>,
+    ) -> StoreResult<bool> {
+        Ok(false)
+    }
+
     /// Read-only match of the verifier and exact binding for an approved, unexpired grant.
     /// Expiry uses the store's clock so persistent grants survive executor restarts.
     async fn verify_governed(
@@ -283,6 +305,8 @@ struct ScopedApproval {
     verifier: Option<ApprovalVerifier>,
     scope: StoredScope,
     authority_key: Option<String>,
+    audit_attempt_id: Option<String>,
+    audit_confirmation: Option<(String, Option<String>)>,
 }
 
 enum StoredScope {
@@ -309,6 +333,7 @@ impl InternalRecord {
         }
         self.scoped.as_ref().is_some_and(|scoped| {
             matches!(&scoped.scope, StoredScope::Governed { binding: stored, .. } if stored == binding)
+                && (scoped.audit_attempt_id.is_none() || scoped.audit_confirmation.is_some())
                 && scoped.verifier.as_ref().is_some_and(|stored| bool::from(stored.ct_eq(verifier)))
         })
     }
@@ -338,6 +363,7 @@ impl InternalRecord {
 /// The optional background sweep removes expired records that are never read.
 pub struct InMemoryApprovalStore {
     records: Arc<Mutex<HashMap<String, InternalRecord>>>,
+    revocation_epochs: Mutex<HashMap<String, u64>>,
     resolved_ttl: Duration,
     pending_ttl: Duration,
     max_records: usize,
@@ -351,10 +377,33 @@ impl InMemoryApprovalStore {
     pub fn with_options(resolved_ttl: Duration, pending_ttl: Duration, max_records: usize) -> Self {
         Self {
             records: Arc::new(Mutex::new(HashMap::new())),
+            revocation_epochs: Mutex::new(HashMap::new()),
             resolved_ttl,
             pending_ttl,
             max_records,
         }
+    }
+
+    /// Advance the epoch for a trusted partition in this store.
+    pub async fn bump_revocation_epoch(&self, partition_id: &str) -> StoreResult<u64> {
+        let mut epochs = self.revocation_epochs.lock().await;
+        let epoch = epochs.get(partition_id).copied().unwrap_or(0);
+        if epoch >= (1 << 53) - 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Approval revocation epoch exhausted",
+            )
+            .into());
+        }
+        let next = epoch + 1;
+        epochs.insert(partition_id.to_owned(), next);
+        Ok(next)
+    }
+
+    fn epoch_matches(epochs: &HashMap<String, u64>, binding: &ApprovalBinding) -> bool {
+        binding.scope.as_ref().is_some_and(|scope| {
+            scope.revocation_epoch == epochs.get(&scope.partition_id).copied().unwrap_or(0)
+        })
     }
 
     /// Start a background sweep task. Call once from async context.
@@ -448,6 +497,8 @@ impl InMemoryApprovalStore {
                 verifier: Some(*verifier),
                 scope: StoredScope::Legacy(scope.clone()),
                 authority_key: authority_key.map(str::to_owned),
+                audit_attempt_id: None,
+                audit_confirmation: None,
             }),
         )
         .await
@@ -628,6 +679,18 @@ impl ApprovalStore for InMemoryApprovalStore {
         principal: Option<&ApprovalPrincipal>,
         authority_key: Option<&str>,
     ) -> StoreResult<()> {
+        self.save_governed_with_audit(audit_id, verifier, binding, principal, authority_key, None).await
+    }
+
+    async fn save_governed_with_audit(
+        &self,
+        audit_id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+        principal: Option<&ApprovalPrincipal>,
+        authority_key: Option<&str>,
+        audit_attempt_id: Option<&str>,
+    ) -> StoreResult<()> {
         self.insert_pending(
             audit_id,
             &binding.resolved_module_id,
@@ -638,9 +701,30 @@ impl ApprovalStore for InMemoryApprovalStore {
                     principal: principal.cloned(),
                 },
                 authority_key: authority_key.map(str::to_owned),
+                audit_attempt_id: audit_attempt_id.map(str::to_owned),
+                audit_confirmation: None,
             }),
         )
         .await
+    }
+
+    async fn confirm_governed_audit(
+        &self, correlation_id: &str, attempt_id: &str, audit_id: &str, receipt: Option<&str>,
+    ) -> StoreResult<bool> {
+        let mut records = self.records.lock().await;
+        let Some(scoped) = self.live_record(&mut records, correlation_id)
+            .and_then(|record| record.scoped.as_mut())
+        else {
+            return Ok(false);
+        };
+        let confirmation = (audit_id.to_owned(), receipt.map(str::to_owned));
+        if scoped.audit_attempt_id.as_deref() != Some(attempt_id)
+            || scoped.audit_confirmation.as_ref().is_some_and(|existing| existing != &confirmation)
+        {
+            return Ok(false);
+        }
+        scoped.audit_confirmation = Some(confirmation);
+        Ok(true)
     }
 
     async fn verify_governed(
@@ -649,6 +733,10 @@ impl ApprovalStore for InMemoryApprovalStore {
         verifier: &ApprovalVerifier,
         binding: &ApprovalBinding,
     ) -> StoreResult<bool> {
+        let epochs = self.revocation_epochs.lock().await;
+        if !Self::epoch_matches(&epochs, binding) {
+            return Ok(false);
+        }
         let records = self.records.lock().await;
         Ok(records.get(audit_id).is_some_and(|record| {
             !record.expired(Instant::now(), self.pending_ttl, self.resolved_ttl)
@@ -662,6 +750,11 @@ impl ApprovalStore for InMemoryApprovalStore {
         verifier: &ApprovalVerifier,
         binding: &ApprovalBinding,
     ) -> StoreResult<bool> {
+        // Keep the epoch lock through consumption so a bump cannot race the CAS.
+        let epochs = self.revocation_epochs.lock().await;
+        if !Self::epoch_matches(&epochs, binding) {
+            return Ok(false);
+        }
         let mut records = self.records.lock().await;
         let Some(record) = self.live_record(&mut records, audit_id) else {
             return Ok(false);

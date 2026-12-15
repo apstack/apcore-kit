@@ -337,6 +337,8 @@ async fn canceled_a2a_stream_persists_the_settled_outcome_audit_failure() {
     let recovery = &metadata["apcore"]["recovery"];
     assert_eq!(recovery["error_code"], "AUDIT_POST_COMMIT_FAILED");
     assert_eq!(recovery["audit_status"], "post_commit_failed");
+    assert_eq!(recovery["execution_state"], "unknown");
+    assert!(recovery["executed"].is_null(), "{recovery}");
     assert_eq!(recovery["module_outcome"], "cancelled");
     assert_eq!(recovery["retryable"], false);
 
@@ -553,6 +555,7 @@ async fn governed_a2a_projects_audit_recovery_to_tasks_and_streams() {
                 allowed_targets: None,
                 policy_revision: String::new(),
                 revocation_epoch: 0,
+                partition_revocation_epochs: Default::default(),
                 local_instance_scope_id: None,
             });
         }
@@ -1686,6 +1689,23 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
     }
 
     #[async_trait]
+    impl apcore::ApprovalAuditCoordinator for HostReview {
+        async fn confirm_approval_audit(
+            &self,
+            _correlation_id: &str,
+            _attempt_id: &str,
+            _audit_id: &str,
+            _receipt: Option<&str>,
+        ) -> Result<apcore::AuditGateConfirmResult, ModuleError> {
+            Ok(apcore::AuditGateConfirmResult {
+                confirmed: true,
+                gate_state: apcore::ApprovalAuditGateState::Confirmed,
+                reason: None,
+            })
+        }
+    }
+
+    #[async_trait]
     impl ApprovalHandler for HostReview {
         async fn request_approval(
             &self,
@@ -1737,6 +1757,7 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
     ))));
     governance.audit_sink = Some(audit.clone());
     governance.approval_handler = Some(approval.clone());
+    governance.approval_audit_coordinator = Some(approval.clone());
     let config = APCoreA2AConfig {
         governance: Some(governance),
         authenticator: Some(apcore_kit::a2a::HostAuthenticator::new(Arc::new(TestAuth))),
@@ -1758,6 +1779,18 @@ async fn governed_a2a_approval_resumes_without_exposing_the_credential() {
     );
     let task_id = task["id"].as_str().unwrap();
     let binding = approval.pending.lock().unwrap().take().unwrap();
+    assert!(!binding.registry_namespace.is_empty());
+    assert_eq!(binding.resolved_module_id, "test.echo");
+    assert_eq!(binding.module_version, "1.0.0");
+    assert!(!binding.version_slot.is_empty());
+    assert!(binding.registration_generation >= 1);
+    assert_eq!(binding.caller_id, None);
+    assert_eq!(binding.identity_projection.as_deref(), Some("[\"test\",\"u1\"]"));
+    assert!(!binding.canonical_args_digest.is_empty());
+    assert_eq!(
+        binding.digest_encoding_version,
+        apcore::ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION
+    );
     let credential = approval.grants.last_issued_credential().unwrap();
     assert!(!pending.to_string().contains(&credential));
     let stored = versioned_rpc(
@@ -1913,12 +1946,19 @@ async fn governed_network_serving_requires_an_authenticator() {
 
 #[tokio::test]
 async fn network_serving_rejects_legacy_or_unconfigured_executors() {
+    let mut permissive = GovernedConfig::default();
+    permissive.authorizer = Some(Arc::new(AllowAllAuthorizer));
+    permissive.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
     let sources = [
         BackendSource::Registry(echo_registry()),
         BackendSource::Executor(Arc::new(Executor::new_default(echo_registry()))),
         BackendSource::Executor(Arc::new(Executor::in_memory_governed(
             echo_registry(),
             GovernedConfig::default(),
+        ))),
+        BackendSource::Executor(Arc::new(Executor::in_memory_governed(
+            echo_registry(),
+            permissive,
         ))),
     ];
     for source in sources {
@@ -4645,4 +4685,173 @@ async fn a2a_sdk_version_can_be_selected_in_the_query() {
     assert!(page.tasks.is_empty());
     let conflict = body_json(app.oneshot(request(Some("0.3"))).await.unwrap()).await;
     assert_eq!(conflict["error"]["code"], -32009);
+}
+
+fn remote_public_bound_entry() -> Arc<apcore::entry::BoundEntry> {
+    use apcore::audit::InMemoryAuditSink;
+    use apcore::entry::{
+        AuditDeclaration, EntryAccessMode, EntrySpec, PublicCatalogueState,
+    };
+    use apcore::module::ModuleAnnotations;
+    use apcore::registry::ModuleDescriptor;
+
+    struct ReadOnlyEcho;
+
+    #[async_trait]
+    impl Module for ReadOnlyEcho {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn description(&self) -> &str {
+            "Read-only echo for public entry tests"
+        }
+        fn annotations(&self) -> ModuleAnnotations {
+            ModuleAnnotations {
+                readonly: true,
+                open_world: false,
+                ..Default::default()
+            }
+        }
+        async fn execute(&self, inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
+            Ok(inputs)
+        }
+    }
+
+    let registry = Arc::new(Registry::new());
+    let descriptor: ModuleDescriptor = serde_json::from_value(json!({
+        "module_id": "test.echo",
+        "description": "Read-only echo",
+        "input_schema": {"type": "object"},
+        "output_schema": {"type": "object"}
+    }))
+    .unwrap();
+    let mut descriptor = descriptor;
+    descriptor.annotations = Some(ModuleAnnotations {
+        readonly: true,
+        open_world: false,
+        ..Default::default()
+    });
+    registry
+        .register("test.echo", Box::new(ReadOnlyEcho), descriptor)
+        .unwrap();
+    let spec = EntrySpec {
+        entry_id: Some("a2a-bound-entry".into()),
+        mode: EntryAccessMode::Public,
+        remote: true,
+        audit: AuditDeclaration::BestEffort,
+        sink_present: true,
+        public_catalogue_state: PublicCatalogueState::ExactPublicReadonly,
+        public_open_world: Some(false),
+        allowed_targets: vec!["test.echo".into()],
+        ..EntrySpec::default()
+    };
+    let sink = Arc::new(InMemoryAuditSink::new(true, None));
+    Arc::new(
+        apcore::entry::compile_bound_entry(
+            registry,
+            &spec,
+            None,
+            Some(sink as Arc<dyn apcore::AuditSink>),
+            std::collections::HashMap::new(),
+        )
+        .expect("public bound entry compiles"),
+    )
+}
+
+#[tokio::test]
+async fn network_serving_accepts_a_remote_bound_entry() {
+    let entry = remote_public_bound_entry();
+    assert!(entry.executor().remote_governance_ready());
+    let config = APCoreA2AConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        url: String::new(),
+        ..Default::default()
+    };
+    let task = tokio::spawn(apcore_kit::a2a::async_serve_with_auth(
+        BackendSource::BoundEntry(entry),
+        config,
+        Some(Arc::new(TestAuth)),
+    ));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    if task.is_finished() {
+        let result = task.await.unwrap();
+        panic!("remote BoundEntry must be network-serveable, got {result:?}");
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn closing_a_bound_entry_stops_new_a2a_requests() {
+    let entry = remote_public_bound_entry();
+    let (app, _) = apcore_kit::a2a::build_app_with_auth(
+        BackendSource::BoundEntry(Arc::clone(&entry)),
+        APCoreA2AConfig {
+            url: "http://localhost:8000".into(),
+            ..Default::default()
+        },
+        Some(Arc::new(TestAuth)),
+    )
+    .await
+    .expect("bound entry builds a router");
+
+    let completed = versioned_rpc(
+        &app,
+        "Bearer good",
+        Some("1.0"),
+        "before-close",
+        "SendMessage",
+        versioned_send("test.echo", "before-close", false),
+    )
+    .await;
+    assert_eq!(
+        completed["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+        "{completed}"
+    );
+
+    entry.close();
+    let after_close = versioned_rpc(
+        &app,
+        "Bearer good",
+        Some("1.0"),
+        "after-close",
+        "SendMessage",
+        versioned_send("test.echo", "after-close", false),
+    )
+    .await;
+    let state = after_close["result"]["task"]["status"]["state"]
+        .as_str()
+        .or_else(|| after_close["error"]["message"].as_str());
+    assert!(
+        state != Some("TASK_STATE_COMPLETED"),
+        "closed BoundEntry must stop new requests: {after_close}"
+    );
+}
+
+#[test]
+fn standalone_a2a_rejects_declared_retired_config_keys() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        project.path().join("apcore.yaml"),
+        "pipeline: []\n",
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_apcore-a2a"))
+        .current_dir(project.path())
+        .env_remove("APCORE_CONFIG_FILE")
+        .env_remove("APCORE_JWT_SECRET")
+        .env_remove("APCORE_A2A_ACL_FILE")
+        .env_remove("APCORE_A2A_AUDIT_FILE")
+        .args(["--extensions-dir", "./ext"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("CONFIG_INVALID") && stderr.contains("pipeline"),
+        "{stderr}"
+    );
 }

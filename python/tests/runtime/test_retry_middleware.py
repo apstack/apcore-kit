@@ -50,7 +50,7 @@ class TestRetryRetirementAndDefaults:
         assert cfg.strategy == "exponential"
         assert cfg.base_delay_ms == 100
         assert cfg.max_delay_ms == 5000
-        assert cfg.jitter is False
+        assert cfg.jitter is True
 
         legacy_cfg = RetryConfig()
         assert legacy_cfg.max_retries == 3

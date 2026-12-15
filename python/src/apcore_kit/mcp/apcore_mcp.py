@@ -59,7 +59,12 @@ def _load_config_bus_overrides(
     load_pipeline: bool,
     load_acl: bool = True,
 ) -> dict[str, object]:
-    """Load middleware, authorizer and server settings for the fixed pipeline."""
+    """Load authorizer and server settings for the fixed governed pipeline.
+
+    Retired declarative ``mcp.pipeline`` / ``mcp.middleware`` / top-level
+    ``pipeline`` / ``middleware`` keys are rejected with ``CONFIG_INVALID`` at
+    MCP startup whenever declared (including empty arrays and null).
+    """
     config_middleware: list[object] = []
     config_acl: object | None = None
     scalars: dict[str, object] = {}
@@ -80,30 +85,12 @@ def _load_config_bus_overrides(
             "scalars": scalars,
         }
 
-    if load_pipeline:
-        pipeline_config = config.get("mcp.pipeline")
-        if pipeline_config is not None:
-            from apcore.errors import InvalidInputError
+    from apcore_kit._internal.retired_config import reject_retired_config_keys
 
-            raise InvalidInputError(
-                code="CONFIG_INVALID",
-                message=(
-                    "Retired configuration key 'mcp.pipeline' is not supported in APCore Kit 0.3. "
-                    "MCP uses the Core fixed 11-step governed pipeline."
-                ),
-            )
-
-    mw_config = config.get("mcp.middleware")
-    if mw_config is not None and mw_config != []:
-        from apcore.errors import InvalidInputError
-
-        raise InvalidInputError(
-            code="CONFIG_INVALID",
-            message=(
-                "Retired configuration key 'mcp.middleware' is not supported in APCore Kit 0.3. "
-                "Use typed AdmissionGuard / ResourceFactory / OutcomeObserver extensions instead."
-            ),
-        )
+    reject_retired_config_keys(
+        config,
+        skip_keys=frozenset() if load_pipeline else frozenset({"mcp.pipeline", "pipeline"}),
+    )
 
     acl_config = config.get("mcp.acl") if load_acl else None
     if acl_config:
@@ -458,7 +445,7 @@ class APCoreMCP:
             validate_inputs: Validate tool inputs against schemas before execution.
             metrics_collector: Pre-built ``MetricsExporter`` (back-compat) OR
                 the sentinel ``True`` / ``observability=True`` to auto-provision
-                apcore's default ``MetricsCollector`` + middleware.
+                apcore's default ``MetricsCollector`` + ``MetricsObserver``.
             authenticator: Optional Authenticator for JWT/token-based auth (HTTP only).
             require_auth: If True, unauthenticated requests receive 401.
             exempt_paths: Exact paths that bypass authentication.
@@ -474,20 +461,24 @@ class APCoreMCP:
                 ``apcore.redact_sensitive()``. Defaults to True.
             trace: Enable pipeline trace capture via ``call_async_with_trace()``.
             dynamic: Enable dynamic tool registration via RegistryListener.
-            middleware: Optional list of apcore ``Middleware`` instances appended
-                to any middleware declared under Config Bus ``mcp.middleware``.
+            middleware: Optional list of Step 11 ``OutcomeObserver`` instances
+                registered on the executor via ``add_outcome_observer``. The
+                retired Config Bus ``mcp.middleware`` key is rejected at startup
+                with ``CONFIG_INVALID``.
             acl: Optional Kit ACL for a registry-backed executor. It overrides
                 Config Bus ``mcp.acl``. Configure the authorizer on a governed
                 executor before supplying it.
             governance: Authorizer and fail-closed audit sink for a registry backend.
-            observability: When True, auto-install ``MetricsMiddleware`` +
-                ``UsageMiddleware`` using freshly provisioned collectors.
+            observability: When True, auto-install ``MetricsObserver`` +
+                ``UsageObserver`` using freshly provisioned collectors.
             async_tasks: Enable the AsyncTaskBridge meta tools.
             async_max_concurrent: Max concurrent async tasks.
             async_max_tasks: Max total async tasks tracked.
-            _load_pipeline_from_config: Internal flag — when False, Config Bus
-                ``mcp.pipeline`` is ignored (used by ``async_serve``-style entry
-                points where pipeline construction is the caller's job).
+            _load_pipeline_from_config: Internal compatibility flag retained
+                for callers of the legacy helper. Retired ``mcp.pipeline`` and
+                ``mcp.middleware`` keys fail startup with ``CONFIG_INVALID``
+                regardless; MCP always uses Core's fixed 11-step governed
+                pipeline.
         """
         _validate_common_kwargs(name=name, tags=tags, prefix=prefix, log_level=log_level)
         if log_level is not None:
@@ -544,8 +535,10 @@ class APCoreMCP:
             if isinstance(extensions_dir_or_backend, BoundEntry):
                 if extensions_dir_or_backend.is_closed:
                     raise ValueError(f"BoundEntry '{extensions_dir_or_backend.scope.entry_id}' is closed")
+                from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
                 self._bound_entry = extensions_dir_or_backend
-                backend = extensions_dir_or_backend.executor
+                backend = BoundEntryExecutor(extensions_dir_or_backend)
             else:
                 backend = extensions_dir_or_backend
             if openapi_config:
@@ -603,7 +596,7 @@ class APCoreMCP:
 
         # Observability auto-wiring. ``metrics_collector=True`` or
         # ``observability=True`` provisions apcore's default MetricsCollector +
-        # MetricsMiddleware (and UsageCollector + UsageMiddleware when
+        # MetricsObserver (and UsageCollector + UsageObserver when
         # ``observability`` is on). An existing MetricsExporter object is left
         # untouched.
         self._usage_collector: Any = None
@@ -793,7 +786,7 @@ class APCoreMCP:
 
         # [apstack/apcore-mcp#15(b)] Advisory-only startup check: warn
         # loudly if system.control.* is registered with no gate in front of
-        # it. Runs after the executor is fully assembled (middleware, ACL,
+        # it. Runs after the executor is fully assembled (typed extensions, ACL,
         # approval handler all wired above) and before the transport starts
         # listening.
         _warn_if_unprotected_control_surface(self._executor)

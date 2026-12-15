@@ -217,10 +217,13 @@ def _artifact_declaration(
     """Use a stable declaration from the registry the Core executor actually uses."""
     if not isinstance(identity.id, str) or not identity.id:
         return None
-    if type(executor) is not Executor or executor.registry is not registry:
+    from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
+    core_executor = executor.bound_entry.executor if isinstance(executor, BoundEntryExecutor) else executor
+    if type(core_executor) is not Executor or core_executor.registry is not registry:
         return None
     try:
-        if getattr(executor.call_async_with_trace, "__func__", None) is not Executor.call_async_with_trace:
+        if getattr(core_executor.call_async_with_trace, "__func__", None) is not Executor.call_async_with_trace:
             return None
         module, descriptor, generation = registry.resolve_slot_snapshot(skill_id)
         if callable(getattr(module, "stream", None)):

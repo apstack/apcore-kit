@@ -18,6 +18,7 @@ import type { ServeOptions } from "./index.js";
 import { withStdioOutput } from "./server/stdio-output.js";
 import { VERSION } from "../version.js";
 import type { Algorithm } from "jsonwebtoken";
+import { missingPeerDiagnostic } from "../internal/optional-peer.js";
 
 function printUsage(): void {
   console.log(`
@@ -126,6 +127,7 @@ export async function main(): Promise<void> {
   }
 
   const launch = async (): Promise<void> => {
+    if (isEntrypoint()) await import("../internal/core-peer-node.js");
     const core = await import("apcore-js");
     if (!("Registry" in core)) fail("apcore-mcp requires an apcore-js package that exports Registry.");
     const { Registry } = core;
@@ -371,6 +373,8 @@ export async function main(): Promise<void> {
         async: asyncEnabled,
       });
     } catch (error) {
+      const diagnostic = missingPeerDiagnostic("mcp", "apcore-mcp", error);
+      if (diagnostic) fail(diagnostic.message, 2);
       console.error("Server startup failed:", error);
       process.exit(2);
     }
@@ -393,10 +397,8 @@ function isEntrypoint(): boolean {
 
 if (isEntrypoint()) {
   main().catch((error: unknown) => {
-    if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
-      const peer = /^Cannot find package '([^']+)'/.exec(error.message)?.[1];
-      if (peer) fail(`apcore-mcp requires '${peer}'. Install this peer dependency to use the server.`, 2);
-    }
+    const diagnostic = missingPeerDiagnostic("mcp", "apcore-mcp", error);
+    if (diagnostic) fail(diagnostic.message, 2);
     console.error("Unexpected error:", error);
     process.exit(2);
   });

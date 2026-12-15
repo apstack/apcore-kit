@@ -281,7 +281,7 @@ class _MetricsState:
     These count A2A *task-state transitions* (submitted/working/completed/...)
     on the wire protocol, which is a distinct concern from apcore's per-module
     observability metrics (latency, error rates) collected via
-    ``ObsLoggingMiddleware`` / ``ErrorHistoryMiddleware``. The two are
+    ``LoggingObserver`` / ``ErrorHistoryObserver``. The two are
     intentionally separate: this surfaces A2A protocol state, apcore surfaces
     module-execution telemetry.
     """

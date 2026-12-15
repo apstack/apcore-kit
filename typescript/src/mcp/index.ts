@@ -28,6 +28,7 @@ import type { MetricsExporter } from "./server/transport.js";
 import { installObservability, type ObservabilityFlag } from "./server/observability.js";
 import { createAsyncTaskBridge, type AsyncTaskBridge } from "./server/async-task-bridge.js";
 import { computeManagementSurfaces } from "./server/system-surface.js";
+import { resolveRegistry } from "./types.js";
 import type {
   RegistryOrExecutor,
   Registry,
@@ -128,20 +129,7 @@ export { AnthropicConverter, OpenAIConverter } from "./converters/index.js";
 export type { ConvertOptions, ConvertRegistryOptions } from "./converters/openai.js";
 export type { BuildToolsOptions } from "./server/factory.js";
 
-/**
- * Extract Registry from either a Registry or Executor instance.
- *
- * If the argument has a `registry` property (i.e. it's an Executor),
- * returns that property. Otherwise assumes it's a Registry and returns it directly.
- */
-export function resolveRegistry(registryOrExecutor: RegistryOrExecutor): Registry {
-  if ("registry" in registryOrExecutor) {
-    // It's an Executor — get its registry
-    return (registryOrExecutor as Executor).registry;
-  }
-  // Assume it's a Registry
-  return registryOrExecutor as Registry;
-}
+export { resolveRegistry };
 
 function configuredScopedApproval(
   approvalHandler: unknown, backend: RegistryOrExecutor, transport?: string,
@@ -507,21 +495,23 @@ async function loadConfigBusOverrides(
   let configAcl: unknown | null = null;
   const configBusDefaults: ConfigBusDefaults = {};
   const config = loadMcpConfig();
-  const pipeline = config.get<Record<string, unknown>>("mcp.pipeline");
-  if (pipeline != null) {
-    throw new ModuleError(
-      "CONFIG_INVALID",
-      "Retired configuration key 'mcp.pipeline' is not supported in APCore Kit 0.3. " +
-        "Core uses the fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver.",
-    );
-  }
-  // Load declarative middleware from Config Bus (`mcp.middleware`).
-  const mwCfg = config.get("mcp.middleware");
-  if (Array.isArray(mwCfg) && mwCfg.length > 0) {
-    const { buildMiddlewareFromConfig } = await import(
-      "./middleware-builder.js"
-    );
-    configMiddleware = await buildMiddlewareFromConfig(mwCfg);
+  const getConfiguredValue = (key: string): unknown => {
+    if (typeof config.getConfigured === "function") return config.getConfigured(key);
+    if (typeof config.getDeclared === "function") return config.getDeclared(key);
+    return undefined;
+  };
+  for (const [retiredKey, replacement] of [
+    ["mcp.pipeline", "Core uses the fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
+    ["mcp.middleware", "typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers"],
+    ["pipeline", "Core uses the fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
+    ["middleware", "typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers"],
+  ] as const) {
+    if (getConfiguredValue(retiredKey) !== undefined) {
+      throw new ModuleError(
+        "CONFIG_INVALID",
+        `Retired configuration key '${retiredKey}' is not supported in APCore Kit 0.3. ${replacement}.`,
+      );
+    }
   }
   // A supplied Governed Executor owns its authorization policy.
   const aclCfg = usePrebuiltAuthorizer ? undefined : config.get("mcp.acl");
@@ -628,15 +618,16 @@ export interface BaseServeOptions {
    *
    * - Pass a concrete `MetricsExporter` instance to surface its output on
    *   the `/metrics` endpoint (existing behaviour).
-   * - Pass `true` to auto-instantiate apcore-js's `MetricsCollector` and
-   *   install `MetricsMiddleware` via `executor.use()`.
+   * - Pass `true` to auto-instantiate Kit ops' `MetricsCollector` and install
+   *   `MetricsObserver` via `executor.addOutcomeObserver()`.
    */
   metricsCollector?: MetricsExporter | boolean;
   /**
-   * Enable the full observability stack (metrics + usage middleware). When
-   * `true`, apcore-js's `MetricsCollector` + `MetricsMiddleware` AND
-   * `UsageCollector` + `UsageMiddleware` are auto-instantiated and installed
-   * on the executor. The transport exposes `/metrics` and `/usage` endpoints.
+   * Enable the full observability stack (metrics + usage observers). When
+   * `true`, Kit ops' `MetricsCollector` + `MetricsObserver` AND
+   * `UsageCollector` + `UsageObserver` are auto-instantiated and installed as
+   * Step 11 OutcomeObservers on the executor. The transport exposes `/metrics`
+   * and `/usage` endpoints.
    */
   observability?: ObservabilityFlag;
   /** Enable the browser-based Tool Explorer UI (HTTP transports only). Default: false */
@@ -703,10 +694,9 @@ export interface BaseServeOptions {
    */
   trace?: boolean;
   /**
-   * Optional list of apcore `Middleware` instances to install on the Executor
-   * via `executor.use()`. Appended to any middleware declared under Config
-   * Bus key `mcp.middleware`. Chain execution order is controlled by
-   * `Middleware.priority`, not insertion order.
+   * Optional list of Step 11 `OutcomeObserver` instances to install on the
+   * Executor via `executor.addOutcomeObserver()`. Declarative `mcp.middleware`
+   * config is retired and rejected at startup with CONFIG_INVALID.
    */
   middleware?: unknown[];
   /**

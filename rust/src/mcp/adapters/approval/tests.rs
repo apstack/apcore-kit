@@ -4,6 +4,11 @@ use crate::mcp::helpers::ElicitResult;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
+fn binding_scope() -> apcore::ApprovalScope {
+    apcore::ApprovalScope::try_new("mcp", "test-partition", apcore::AuthorityScope::default(), "test-policy", 0)
+        .unwrap()
+}
+
 fn scoped_request() -> ApprovalRequest {
     let mut request = ApprovalRequest::default();
     request.module_id = "sample.render".into();
@@ -38,7 +43,7 @@ fn refresh_binding(request: &mut ApprovalRequest) {
             .map(|who| json!([who.identity_type(), who.id(), who.authority_key()]).to_string()),
         canonical_args_digest: apcore::canonical_args_digest(&request.arguments).unwrap(),
         digest_encoding_version: ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION.into(),
-        scope: None,
+        scope: Some(binding_scope()),
     });
 }
 
@@ -66,7 +71,7 @@ async fn governed_approval_resumes_delegated_request_with_the_original_binding()
         ),
         canonical_args_digest: "digest".into(),
         digest_encoding_version: ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION.into(),
-        scope: None,
+        scope: Some(binding_scope()),
     };
     request.binding = Some(binding.clone());
     request.module_version = Some(binding.module_version.clone());
@@ -258,6 +263,28 @@ async fn approved_invocation_consumes_its_credential_once() {
         store.get_result(audit_id).await.unwrap().unwrap().status,
         ApprovalStatus::Approved
     );
+}
+
+#[tokio::test]
+async fn revocation_after_verification_blocks_governed_consumption() {
+    let store = Arc::new(crate::mcp::approval_store::InMemoryApprovalStore::new());
+    let handler = GovernedStorageBackedApprovalHandler::new(store.clone());
+    let mut request = scoped_request();
+    request.audit_required = true;
+    request.attempt_id = Some("draft-attempt".into());
+    let binding = request.binding.as_ref().unwrap();
+    let pending = handler.request_approval(&request).await.unwrap();
+    let audit_id = pending.audit_id.as_deref().unwrap();
+    let credential = pending.approval_id.as_deref().unwrap();
+    assert!(store.resolve(audit_id, true, None).await.unwrap());
+    assert!(!handler.consume_approval(credential, binding, 0).await.unwrap().consumed);
+    assert!(!handler.confirm_approval_audit(audit_id, "other-attempt", "audit", None).await.unwrap().confirmed);
+    assert!(handler.confirm_approval_audit(audit_id, "draft-attempt", "audit", None).await.unwrap().confirmed);
+    assert_eq!(store.bump_revocation_epoch("other").await.unwrap(), 1);
+    assert!(handler.verify_approval(credential, binding, 0).await.unwrap().valid);
+    assert_eq!(store.bump_revocation_epoch("test-partition").await.unwrap(), 1);
+    assert!(!handler.consume_approval(credential, binding, 0).await.unwrap().consumed);
+    assert!(!handler.verify_approval(credential, binding, 0).await.unwrap().valid);
 }
 
 #[tokio::test]

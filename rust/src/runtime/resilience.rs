@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use parking_lot::Mutex;
@@ -41,21 +41,28 @@ impl Default for CircuitBreakerGuardConfig {
     }
 }
 
+/// Default cap on tracked `(partition, module, caller)` circuit buckets.
+const DEFAULT_MAX_BUCKETS: usize = 10_000;
+/// Default idle TTL (ms) after which a CLOSED bucket may be evicted.
+const DEFAULT_BUCKET_IDLE_TTL_MS: i64 = 300_000;
+
 #[derive(Debug)]
 struct BucketRecord {
     state: CircuitBreakerState,
     window: VecDeque<bool>,
     opened_at_ms: Option<i64>,
     probe_in_flight: bool,
+    last_touched_ms: i64,
 }
 
 impl BucketRecord {
-    fn new() -> Self {
+    fn new(now_ms: i64) -> Self {
         Self {
             state: CircuitBreakerState::Closed,
             window: VecDeque::new(),
             opened_at_ms: None,
             probe_in_flight: false,
+            last_touched_ms: now_ms,
         }
     }
 
@@ -77,14 +84,51 @@ struct GuardShared {
     clock: Arc<dyn Clock>,
     emitter: Option<Arc<EventEmitter>>,
     buckets: Mutex<HashMap<(String, String, String), Arc<Mutex<BucketRecord>>>>,
+    max_buckets: AtomicUsize,
+    bucket_idle_ttl_ms: AtomicUsize,
 }
 
 impl GuardShared {
     fn get_bucket(&self, key: &(String, String, String)) -> Arc<Mutex<BucketRecord>> {
+        let now = self.clock.monotonic_ms();
         let mut map = self.buckets.lock();
-        map.entry(key.clone())
-            .or_insert_with(|| Arc::new(Mutex::new(BucketRecord::new())))
-            .clone()
+        if let Some(existing) = map.get(key) {
+            let bucket = Arc::clone(existing);
+            bucket.lock().last_touched_ms = now;
+            return bucket;
+        }
+        let idle_ttl = i64::try_from(self.bucket_idle_ttl_ms.load(Ordering::Relaxed)).unwrap_or(i64::MAX);
+        if idle_ttl > 0 {
+            map.retain(|_, bucket| {
+                let rec = bucket.lock();
+                !(rec.state == CircuitBreakerState::Closed
+                    && !rec.probe_in_flight
+                    && now.saturating_sub(rec.last_touched_ms) >= idle_ttl)
+            });
+        }
+        let max_buckets = self.max_buckets.load(Ordering::Relaxed);
+        if max_buckets > 0 && map.len() >= max_buckets {
+            let mut candidates: Vec<(bool, i64, (String, String, String))> = map
+                .iter()
+                .map(|(candidate_key, bucket)| {
+                    let rec = bucket.lock();
+                    (
+                        rec.state != CircuitBreakerState::Closed,
+                        rec.last_touched_ms,
+                        candidate_key.clone(),
+                    )
+                })
+                .collect();
+            // Prefer evicting CLOSED buckets, least-recently-touched first.
+            candidates.sort_by_key(|(not_closed, touched, _)| (*not_closed, *touched));
+            let remove_count = map.len() - max_buckets + 1;
+            for (_, _, candidate_key) in candidates.into_iter().take(remove_count) {
+                map.remove(&candidate_key);
+            }
+        }
+        let bucket = Arc::new(Mutex::new(BucketRecord::new(now)));
+        map.insert(key.clone(), Arc::clone(&bucket));
+        bucket
     }
 
     fn maybe_half_open(&self, rec: &mut BucketRecord) {
@@ -134,22 +178,75 @@ pub struct CircuitBreakerGuard {
 }
 
 impl CircuitBreakerGuard {
-    #[must_use]
+    /// Construct a circuit-breaker guard.
+    ///
+    /// # Errors
+    ///
+    /// Returns `CONFIG_INVALID` when `open_threshold` is outside `[0.0, 1.0]`,
+    /// `recovery_window_ms` is negative, `window_size` is zero, or
+    /// `min_samples` is zero.
     pub fn new(
         mut config: CircuitBreakerGuardConfig,
         clock: Option<Arc<dyn Clock>>,
         emitter: Option<Arc<EventEmitter>>,
-    ) -> Self {
-        config.window_size = config.window_size.max(1);
+    ) -> Result<Self, ModuleError> {
+        let invalid = |message: String| {
+            ModuleError::new(ErrorCode::official("CONFIG_INVALID"), message)
+        };
+        if !(0.0..=1.0).contains(&config.open_threshold) {
+            return Err(invalid(format!(
+                "open_threshold must be in [0.0, 1.0], got {}",
+                config.open_threshold
+            )));
+        }
+        if config.recovery_window_ms < 0 {
+            return Err(invalid(format!(
+                "recovery_window_ms must be >= 0, got {}",
+                config.recovery_window_ms
+            )));
+        }
+        if config.window_size == 0 {
+            return Err(invalid("window_size must be >= 1, got 0".to_string()));
+        }
+        if config.min_samples == 0 {
+            return Err(invalid("min_samples must be >= 1, got 0".to_string()));
+        }
         config.min_samples = config.min_samples.clamp(1, config.window_size);
-        Self {
+        Ok(Self {
             shared: Arc::new(GuardShared {
                 config,
                 clock: clock.unwrap_or_else(|| Arc::new(SystemClock::new())),
                 emitter,
                 buckets: Mutex::new(HashMap::new()),
+                max_buckets: AtomicUsize::new(DEFAULT_MAX_BUCKETS),
+                bucket_idle_ttl_ms: AtomicUsize::new(
+                    usize::try_from(DEFAULT_BUCKET_IDLE_TTL_MS).unwrap_or(usize::MAX),
+                ),
             }),
-        }
+        })
+    }
+
+    /// Configure bucket-map eviction limits.
+    ///
+    /// `max_buckets == 0` disables the size cap; `bucket_idle_ttl_ms <= 0`
+    /// disables idle eviction. Both default to a 10,000-bucket cap and a
+    /// 300,000 ms idle TTL for CLOSED buckets.
+    #[must_use]
+    pub fn with_bucket_limits(self, max_buckets: usize, bucket_idle_ttl_ms: i64) -> Self {
+        self.shared
+            .max_buckets
+            .store(max_buckets, Ordering::Relaxed);
+        self.shared.bucket_idle_ttl_ms.store(
+            usize::try_from(bucket_idle_ttl_ms.max(0)).unwrap_or(usize::MAX),
+            Ordering::Relaxed,
+        );
+        self
+    }
+
+    /// Number of tracked circuit buckets (for diagnostics and tests).
+    #[must_use]
+    pub fn bucket_count(&self) -> usize {
+        self.shared.buckets.lock().len()
     }
 
     #[must_use]
@@ -192,6 +289,7 @@ impl CircuitBreakerGuard {
         rec.window.clear();
         rec.opened_at_ms = None;
         rec.probe_in_flight = false;
+        rec.last_touched_ms = self.shared.clock.monotonic_ms();
     }
 }
 
@@ -223,6 +321,7 @@ impl AdmissionPermit for CircuitBreakerPermit {
 
         let emit_info = {
             let mut rec = self.bucket.lock();
+            rec.last_touched_ms = self.shared.clock.monotonic_ms();
             rec.window.push_back(is_success);
             while rec.window.len() > self.shared.config.window_size {
                 rec.window.pop_front();
@@ -264,6 +363,7 @@ impl AdmissionPermit for CircuitBreakerPermit {
         if self.is_probe {
             let mut rec = self.bucket.lock();
             rec.probe_in_flight = false;
+            rec.last_touched_ms = self.shared.clock.monotonic_ms();
         }
     }
 }
@@ -370,6 +470,8 @@ pub struct OuterRetryConfig {
     pub strategy: OuterRetryStrategy,
     pub base_delay_ms: i64,
     pub max_delay_ms: i64,
+    /// Multiply each positive delay by a random factor in `[0.5, 1.5)`.
+    pub jitter: bool,
 }
 
 impl Default for OuterRetryConfig {
@@ -379,8 +481,28 @@ impl Default for OuterRetryConfig {
             strategy: OuterRetryStrategy::Exponential,
             base_delay_ms: 100,
             max_delay_ms: 5000,
+            jitter: true,
         }
     }
+}
+
+/// Return a uniform random factor in `[0.5, 1.5)` without adding a dependency.
+fn jitter_multiplier() -> f64 {
+    use std::sync::atomic::AtomicU64;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static STATE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let state = STATE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed) ^ nanos;
+    let mut z = state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    #[allow(clippy::cast_precision_loss)]
+    let unit = (z >> 11) as f64 / ((1_u64 << 53) as f64);
+    0.5 + unit
 }
 
 #[derive(Debug, Clone)]
@@ -401,12 +523,20 @@ impl OuterRetryDriver {
     fn compute_delay_ms(&self, attempt_index: usize) -> i64 {
         let base = self.config.base_delay_ms.max(0);
         let cap = self.config.max_delay_ms.max(0);
-        match self.config.strategy {
+        let delay = match self.config.strategy {
             OuterRetryStrategy::Fixed => base,
             OuterRetryStrategy::Exponential => {
                 let shift = u32::try_from(attempt_index).unwrap_or(30).min(30);
                 base.saturating_mul(1_i64 << shift).min(cap)
             }
+        };
+        if self.config.jitter && delay > 0 {
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            {
+                ((delay as f64) * jitter_multiplier()) as i64
+            }
+        } else {
+            delay
         }
     }
 
@@ -469,5 +599,116 @@ impl OuterRetryDriver {
             last_outcome = Some(outcome);
         }
         Ok(last_outcome.expect("at least one attempt ran"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apcore::clock::FakeClock;
+
+    fn test_clock(start: i64) -> Arc<FakeClock> {
+        Arc::new(FakeClock::new(start, None))
+    }
+
+    fn guard_config(open_threshold: f64, recovery_window_ms: i64, window_size: usize, min_samples: usize) -> CircuitBreakerGuardConfig {
+        CircuitBreakerGuardConfig {
+            open_threshold,
+            recovery_window_ms,
+            window_size,
+            min_samples,
+        }
+    }
+
+    #[test]
+    fn circuit_breaker_new_rejects_out_of_range_fields() {
+        for (config, expected) in [
+            (guard_config(1.5, 100, 4, 2), "open_threshold"),
+            (guard_config(-0.1, 100, 4, 2), "open_threshold"),
+            (guard_config(f64::NAN, 100, 4, 2), "open_threshold"),
+            (guard_config(0.5, -1, 4, 2), "recovery_window_ms"),
+            (guard_config(0.5, 100, 0, 2), "window_size"),
+            (guard_config(0.5, 100, 4, 0), "min_samples"),
+        ] {
+            let err = CircuitBreakerGuard::new(config, None, None)
+                .expect_err("invalid circuit breaker config must fail closed");
+            assert_eq!(err.code, ErrorCode::official("CONFIG_INVALID"));
+            assert!(err.message.contains(expected), "{}", err.message);
+        }
+    }
+
+    #[test]
+    fn circuit_breaker_evicts_idle_closed_buckets() {
+        let clock = test_clock(0);
+        let guard = CircuitBreakerGuard::new(
+            guard_config(0.5, 100, 4, 2),
+            Some(Arc::clone(&clock) as Arc<dyn Clock>),
+            None,
+        )
+        .unwrap()
+        .with_bucket_limits(100, 1_000);
+        assert_eq!(guard.get_state("p", "m1", Some("c1")), CircuitBreakerState::Closed);
+        clock.advance(500);
+        assert_eq!(guard.get_state("p", "m2", Some("c1")), CircuitBreakerState::Closed);
+        clock.advance(600);
+        // Touch m2 so only m1 is idle beyond the TTL.
+        assert_eq!(guard.get_state("p", "m2", Some("c1")), CircuitBreakerState::Closed);
+        assert_eq!(guard.bucket_count(), 2);
+        assert_eq!(guard.get_state("p", "m3", Some("c1")), CircuitBreakerState::Closed);
+        assert_eq!(guard.bucket_count(), 2);
+        assert_eq!(guard.get_state("p", "m2", Some("c1")), CircuitBreakerState::Closed);
+    }
+
+    #[test]
+    fn circuit_breaker_bounds_tracked_bucket_count() {
+        let guard = CircuitBreakerGuard::new(
+            guard_config(0.5, 100, 4, 2),
+            Some(test_clock(0) as Arc<dyn Clock>),
+            None,
+        )
+        .unwrap()
+        .with_bucket_limits(3, 0);
+        for caller in 0..50 {
+            let caller = format!("caller-{caller}");
+            let _ = guard.get_state("p", "mod", Some(&caller));
+        }
+        assert_eq!(guard.bucket_count(), 3);
+    }
+
+    #[test]
+    fn outer_retry_jitter_is_enabled_by_default_and_bounded() {
+        let config = OuterRetryConfig::default();
+        assert!(config.jitter);
+        let driver = OuterRetryDriver::new(config, Some(test_clock(0) as Arc<dyn Clock>));
+        for _ in 0..200 {
+            let delay = driver.compute_delay_ms(0);
+            assert!((50..=150).contains(&delay), "delay {delay} outside jitter bounds");
+        }
+        let capped = OuterRetryDriver::new(
+            OuterRetryConfig {
+                max_retries: 2,
+                strategy: OuterRetryStrategy::Exponential,
+                base_delay_ms: 100,
+                max_delay_ms: 1000,
+                jitter: true,
+            },
+            Some(test_clock(0) as Arc<dyn Clock>),
+        );
+        for _ in 0..200 {
+            let delay = capped.compute_delay_ms(10);
+            assert!((500..=1500).contains(&delay), "delay {delay} outside jitter bounds");
+        }
+        let deterministic = OuterRetryDriver::new(
+            OuterRetryConfig {
+                max_retries: 2,
+                strategy: OuterRetryStrategy::Exponential,
+                base_delay_ms: 100,
+                max_delay_ms: 1000,
+                jitter: false,
+            },
+            Some(test_clock(0) as Arc<dyn Clock>),
+        );
+        assert_eq!(deterministic.compute_delay_ms(0), 100);
+        assert_eq!(deterministic.compute_delay_ms(10), 1000);
     }
 }

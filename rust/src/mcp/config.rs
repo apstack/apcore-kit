@@ -21,29 +21,26 @@ pub fn register_mcp_namespace() {
     let _ = mcp_defaults();
 }
 
-/// Attempt to read the `mcp.pipeline` configuration from the Config Bus.
+/// Attempt to read the declared `mcp.pipeline` configuration from the Config Bus.
 ///
-/// Returns `Some(Value)` if a "pipeline" key exists in the MCP namespace
-/// configuration, `None` otherwise. This is used by F-040 (YAML Pipeline
-/// Config) to load pipeline strategy from configuration files.
+/// Returns the host-declared value verbatim (including `null` or an empty
+/// array, which are still declarations), or `None` when the host did not
+/// declare the key. Retired-key rejection uses
+/// [`crate::config::reject_retired_config_keys`].
 pub fn get_pipeline_config() -> Option<serde_json::Value> {
-    // Discover the config (from file or defaults), then read the MCP namespace.
-    // Called once during build(), so the file-system discovery cost is acceptable.
     let config = Config::discover().ok()?;
-    config.get("mcp.pipeline").cloned().filter(|v| !v.is_null())
+    config.get_declared("mcp.pipeline").cloned()
 }
 
-/// Attempt to read the `mcp.middleware` configuration from the Config Bus.
+/// Attempt to read the declared `mcp.middleware` configuration from the Config Bus.
 ///
-/// Returns `Some(Value)` (expected to be a JSON array) if a "middleware" key
-/// exists in the MCP namespace configuration, `None` otherwise. Consumed by
-/// `middleware_builder::build_middleware_from_config` during `build()`.
+/// Returns the host-declared value verbatim (including `null` or an empty
+/// array), or `None` when the host did not declare the key. The retired-key
+/// check rejects every declared occurrence before
+/// `middleware_builder::build_middleware_from_config` runs.
 pub fn get_middleware_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
-    config
-        .get("mcp.middleware")
-        .cloned()
-        .filter(|v| !v.is_null() && v.as_array().is_some_and(|a| !a.is_empty()))
+    config.get_declared("mcp.middleware").cloned()
 }
 
 /// Attempt to read the `mcp.acl` configuration from the Config Bus.

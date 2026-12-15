@@ -19,6 +19,18 @@ const SCHEMA_APPLICATORS = [
   "dependentSchemas", "dependencies", "patternProperties",
 ];
 const schemaValidator = new SchemaValidator(false);
+const guardedTraceMethods = new WeakSet<Executor["callWithTrace"]>();
+
+/** Preserve trace provenance while enforcing the lifetime of an already-bound entry. */
+export function guardArtifactTrace(executor: Executor, ensureOpen: () => void): Executor["callWithTrace"] {
+  const callWithTrace = executor.callWithTrace;
+  const guarded: Executor["callWithTrace"] = (...args) => {
+    ensureOpen();
+    return callWithTrace.apply(executor, args);
+  };
+  if (callWithTrace === Executor.prototype.callWithTrace) guardedTraceMethods.add(guarded);
+  return guarded;
+}
 
 /** Download metadata issued by a trusted host. Expiry uses Unix seconds. */
 export interface HostedArtifact {
@@ -144,7 +156,8 @@ function snapshotIdentity(identity: Identity): Identity {
 export function captureArtifactDeclaration(registry: unknown, executor: unknown, skillId: string, identity: Identity | null) {
   if (!(executor instanceof Executor) || !executor.isGoverned ||
     !(registry instanceof Registry) || executor.registry !== registry ||
-    executor.callWithTrace !== Executor.prototype.callWithTrace || !(identity instanceof Identity) ||
+    (executor.callWithTrace !== Executor.prototype.callWithTrace && !guardedTraceMethods.has(executor.callWithTrace)) ||
+    !(identity instanceof Identity) ||
     typeof identity.id !== "string" || !identity.id) return null;
   try {
     const declaration = registry.captureOutputDeclaration(skillId);

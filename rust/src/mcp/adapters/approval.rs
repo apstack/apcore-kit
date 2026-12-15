@@ -12,7 +12,7 @@ use apcore::approval::{
     ApprovalVerification,
 };
 use apcore::errors::ModuleError;
-use apcore::{Context, ElicitationResult, ErrorCode};
+use apcore::{ApprovalAuditCoordinator, ApprovalAuditGateState, AuditGateConfirmResult, Context, ElicitationResult, ErrorCode};
 use async_trait::async_trait;
 use futures::FutureExt;
 use sha2::{Digest, Sha256};
@@ -387,6 +387,21 @@ impl fmt::Debug for GovernedStorageBackedApprovalHandler {
 }
 
 #[async_trait]
+impl ApprovalAuditCoordinator for GovernedStorageBackedApprovalHandler {
+    async fn confirm_approval_audit(
+        &self, correlation_id: &str, attempt_id: &str, audit_id: &str, receipt: Option<&str>,
+    ) -> Result<AuditGateConfirmResult, ModuleError> {
+        let confirmed = self.store.confirm_governed_audit(correlation_id, attempt_id, audit_id, receipt)
+            .await.unwrap_or(false);
+        Ok(AuditGateConfirmResult {
+            confirmed,
+            gate_state: if confirmed { ApprovalAuditGateState::Confirmed } else { ApprovalAuditGateState::Failed },
+            reason: None,
+        })
+    }
+}
+
+#[async_trait]
 impl ApprovalHandler for GovernedStorageBackedApprovalHandler {
     async fn request_approval(
         &self,
@@ -416,14 +431,23 @@ impl ApprovalHandler for GovernedStorageBackedApprovalHandler {
             .as_ref()
             .and_then(|context| context.identity.as_ref())
             .map(ApprovalPrincipal::from);
+        let audit_attempt_id = if request.audit_required {
+            let Some(attempt_id) = request.attempt_id.as_deref() else {
+                return Ok(rejected("Approval audit requires an attempt identifier"));
+            };
+            Some(attempt_id)
+        } else {
+            None
+        };
         if self
             .store
-            .save_governed_pending(
+            .save_governed_with_audit(
                 &audit_id,
                 &verifier,
                 binding,
                 principal.as_ref(),
                 request.authority_key().as_deref(),
+                audit_attempt_id,
             )
             .await
             .is_err()

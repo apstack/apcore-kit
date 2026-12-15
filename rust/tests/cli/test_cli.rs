@@ -451,12 +451,16 @@ impl apcore::Module for StrictStreamModule {
 impl apcore::StreamingModule for StrictStreamModule {
     fn stream_typed(&self, _inputs: Value, _ctx: &apcore::Context<Value>) -> apcore::ChunkStream {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let value = if matches!(self.mode.as_str(), "validation" | "legacy_validation") {
-            json!("invalid")
+        // Core 0.35 governed streaming validates every chunk and never emits
+        // an invalid one (see conformance/fixtures/stream_completion.json).
+        // A valid first chunk remains visible before the final invalid chunk
+        // fails the invocation.
+        let emitted = if matches!(self.mode.as_str(), "validation" | "legacy_validation") {
+            vec![Ok(json!({"value": 1})), Ok(json!({"value": "invalid"}))]
         } else {
-            json!(9)
+            vec![Ok(json!({"value": 9}))]
         };
-        let chunks = futures_util::stream::iter([Ok(json!({"value": value}))]);
+        let chunks = futures_util::stream::iter(emitted);
         if self.mode == "interrupt-stream" {
             use futures_util::StreamExt;
             return Box::pin(chunks.chain(futures_util::stream::once(async {
@@ -547,13 +551,13 @@ async fn strict_stream_retains_jsonl_and_audits_only_the_completed_outcome() {
         (
             "legacy_validation",
             45,
-            Some(json!("invalid")),
+            Some(json!(1)),
             "SCHEMA_VALIDATION_ERROR",
         ),
         (
             "validation",
             45,
-            Some(json!("invalid")),
+            Some(json!(1)),
             "SCHEMA_VALIDATION_ERROR",
         ),
         ("after", 0, Some(json!(9)), ""),

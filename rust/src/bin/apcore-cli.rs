@@ -580,8 +580,8 @@ async fn handle_exec(
 /// callback when `acl.audit.enabled` is on.
 ///
 /// Returns the file that was actually loaded, for display by `apcli acl list`
-/// and `apcli acl status`; `None` means no ACL is attached, which is the
-/// silent no-op case and never an error.
+/// and `apcli acl status`; `None` means no ACL root was configured at any tier,
+/// so the CLI starts without ACL enforcement.
 ///
 /// `audit_logger` is the same FE-05 logger the module-dispatch path uses, so
 /// ACL decisions land in `~/.apcore-cli/audit.jsonl` beside execution records.
@@ -589,7 +589,8 @@ async fn handle_exec(
 /// (`APCORE_CLI_AUDIT_DISABLE=1`), in which case no ACL callback is installed
 /// either — there would be nothing to write to.
 ///
-/// Exits 47 when a resolved ACL file exists but cannot be read or parsed.
+/// A resolved root whose policy file is missing, unreadable, or invalid exits
+/// 47 (fail-closed).
 fn load_dispatch_acl(
     raw_args: &[String],
     audit_logger: Option<apcore_kit::cli::AuditLogger>,
@@ -613,13 +614,9 @@ fn load_dispatch_acl(
             ));
             Some((acl, source))
         }
-        // Missing root or absent conventional file: silent, no enforcement.
-        Ok(None) => {
-            log_info(format_args!(
-                "No ACL found at '{root}'; enforcement is off."
-            ));
-            None
-        }
+        // Unreachable: load_cli_acl_with_audit loads fail-closed and never
+        // returns Ok(None) for a resolved root.
+        Ok(None) => unreachable!("load_cli_acl_with_audit never returns Ok(None)"),
         Err(e) => {
             eprintln!(
                 "Error: {}",

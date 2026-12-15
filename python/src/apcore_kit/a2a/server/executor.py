@@ -293,7 +293,14 @@ class ApCoreAgentExecutor(AgentExecutor):
                 global_deadline=global_deadline,
                 idempotency_key=key if isinstance(key, str) and key else None,
             )
-            if isinstance(self._executor, Executor) and self._executor.governance_state().governed_assembly:
+            from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
+            core_executor = (
+                self._executor.bound_entry.executor
+                if isinstance(self._executor, BoundEntryExecutor)
+                else self._executor
+            )
+            if isinstance(core_executor, Executor) and core_executor.governance_state().governed_assembly:
                 apcore_ctx = apcore_ctx.with_audit_diagnostic_capture()
                 run.audit_context = apcore_ctx
         except Exception:

@@ -31,6 +31,13 @@ impl Module for GreetMod {
     fn output_schema(&self) -> Value {
         json!({ "type": "object", "properties": { "msg": { "type": "string" } }, "required": ["msg"] })
     }
+    fn annotations(&self) -> apcore::ModuleAnnotations {
+        apcore::ModuleAnnotations {
+            readonly: true,
+            open_world: false,
+            ..Default::default()
+        }
+    }
     async fn execute(&self, inputs: Value, _ctx: &Context<Value>) -> Result<Value, ModuleError> {
         Ok(json!({ "msg": format!("hi {}", inputs["name"].as_str().unwrap_or("")) }))
     }
@@ -124,7 +131,7 @@ async fn w7_pg01_local_app_bind_and_circuit_breaker_guard() {
         },
         None,
         None,
-    ));
+    ).expect("valid circuit breaker config"));
     let cb_app = AppBuilder::local()
         .with_audit_sink(Arc::new(InMemoryAuditSink::new(true, None)))
         .with_admission_guard(guard)
@@ -297,4 +304,167 @@ async fn r5_use_extension_wr09_and_error_sanitization() {
     assert!(!snaps.last().unwrap().to_string().contains("SECRET_EXCEPTION_MARKER"));
     let safe = apcore::entry::project_safe_outcome_for_model(&out);
     assert!(!safe.to_string().contains("SECRET_EXCEPTION_MARKER"));
+}
+
+#[tokio::test]
+async fn bind_preserves_app_governed_extensions() {
+    use std::any::Any;
+    use std::sync::Mutex;
+
+    use apcore::entry::{AuditDeclaration, EntryAccessMode, EntrySpec, PublicCatalogueState};
+    use apcore::resources::{
+        AdmissionGuard, AdmissionPermit, AdmissionView, CloseReason, CommitResult,
+        CommitResultState, PermitOutcomeFacts, ReadonlyResourceMap, ResourceFactory, ResourceLease,
+        ResourceScope, RollbackResult, RollbackResultState, UnitOfWork, UnitOfWorkFactory,
+    };
+
+    #[derive(Debug)]
+    struct CountGuard(Arc<AtomicUsize>);
+
+    #[derive(Debug)]
+    struct CountPermit;
+
+    impl AdmissionPermit for CountPermit {
+        fn record_outcome(&self, _facts: &PermitOutcomeFacts) {}
+        fn release_capacity(&self) {}
+    }
+
+    impl AdmissionGuard for CountGuard {
+        fn acquire(&self, _view: &AdmissionView) -> Result<Box<dyn AdmissionPermit>, ModuleError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(CountPermit))
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountLease;
+
+    #[async_trait]
+    impl ResourceLease for CountLease {
+        fn value(&self) -> Arc<dyn Any + Send + Sync> {
+            Arc::new(())
+        }
+        async fn close(self: Box<Self>, _reason: CloseReason) -> Result<(), ModuleError> {
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountFactory(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl ResourceFactory for CountFactory {
+        fn inject_key_name(&self) -> &str {
+            "bound.resource"
+        }
+        async fn open(
+            &self,
+            _scope: &ResourceScope,
+            _resources: &ReadonlyResourceMap,
+        ) -> Result<Box<dyn ResourceLease>, ModuleError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(CountLease))
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountUow;
+
+    #[async_trait]
+    impl UnitOfWork for CountUow {
+        fn value(&self) -> Arc<dyn Any + Send + Sync> {
+            Arc::new(())
+        }
+        async fn commit(self: Box<Self>) -> CommitResult {
+            CommitResult {
+                state: CommitResultState::Committed,
+                diagnostic: None,
+            }
+        }
+        async fn rollback(self: Box<Self>) -> RollbackResult {
+            RollbackResult {
+                state: RollbackResultState::RolledBack,
+                diagnostic: None,
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountUowFactory(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl UnitOfWorkFactory for CountUowFactory {
+        fn inject_key_name(&self) -> &str {
+            "bound.tx"
+        }
+        async fn begin(
+            &self,
+            _scope: &ResourceScope,
+            _resources: &ReadonlyResourceMap,
+        ) -> Result<Box<dyn UnitOfWork>, ModuleError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(CountUow))
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct CaptureObserver(Mutex<usize>);
+
+    impl apcore::OutcomeObserver for CaptureObserver {
+        fn observe(&self, _redacted_outcome: &Value) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+
+    let guard_calls = Arc::new(AtomicUsize::new(0));
+    let resource_opens = Arc::new(AtomicUsize::new(0));
+    let uow_begins = Arc::new(AtomicUsize::new(0));
+    let observer = Arc::new(CaptureObserver::default());
+    let registry = Arc::new(apcore::Registry::new());
+    let mut greet_desc = desc("demo.greet");
+    greet_desc.annotations = Some(apcore::ModuleAnnotations {
+        readonly: true,
+        open_world: false,
+        ..Default::default()
+    });
+    registry
+        .register("demo.greet", Box::new(GreetMod), greet_desc)
+        .unwrap();
+
+    let app = AppBuilder::new()
+        .with_registry(Arc::clone(&registry))
+        .with_admission_guard(Arc::new(CountGuard(Arc::clone(&guard_calls))))
+        .with_resource_factory(Arc::new(CountFactory(Arc::clone(&resource_opens))))
+        .with_unit_of_work_factory(Arc::new(CountUowFactory(Arc::clone(&uow_begins))))
+        .with_outcome_observer(Arc::clone(&observer) as Arc<dyn apcore::OutcomeObserver>)
+        .build()
+        .expect("app builds");
+
+    let spec = EntrySpec {
+        entry_id: Some("bound-extension-entry".into()),
+        mode: EntryAccessMode::Public,
+        remote: true,
+        audit: AuditDeclaration::BestEffort,
+        sink_present: true,
+        public_catalogue_state: PublicCatalogueState::ExactPublicReadonly,
+        public_open_world: Some(false),
+        allowed_targets: vec!["demo.greet".into()],
+        ..EntrySpec::default()
+    };
+    let bound = app
+        .bind(
+            &spec,
+            None,
+            Some(Arc::new(InMemoryAuditSink::new(true, None))),
+        )
+        .expect("bind valid public entry");
+    let outcome = bound
+        .invoke("demo.greet", json!({"name": "world"}), None, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome.status, InvocationStatus::Succeeded);
+    assert_eq!(guard_calls.load(Ordering::SeqCst), 1, "admission guard preserved");
+    assert_eq!(resource_opens.load(Ordering::SeqCst), 1, "resource factory preserved");
+    assert_eq!(uow_begins.load(Ordering::SeqCst), 1, "unit-of-work factory preserved");
+    assert_eq!(*observer.0.lock().unwrap(), 1, "outcome observer preserved");
 }

@@ -41,7 +41,7 @@ The `apcore.*` prefix is reserved. Ecosystem packages **MUST NOT** emit events w
 
 ### 9.16.2 Canonical Core Event Types {#9162-canonical-core-event-types}
 
-The following are the canonical event type names, payload keys, and severity for all events emitted by apcore SDKs. Implementations **MUST** use these names, and **MUST NOT** emit the retired names in the second column. Each retired name either named two different events with different payloads (`module_health_changed`, `config_changed`), and is replaced by one canonical name per event, or broke the `apcore.<subsystem>.<event>` convention, where the subsystem segment names the **emitter**: registry events belong to `apcore.registry.*`, not `apcore.module.*`, and the threshold events belong to `apcore.health.*` — the health-monitoring `PlatformNotifyMiddleware` — because `error` and `latency` are categories, not subsystems. [features/event-system.md](https://apcore.apstack.org/features/event-system/#deprecation-legacy-event-names) lists each retired name with its replacement.
+The following are the canonical event type names, payload keys, and severity for all events emitted by apcore SDKs. Implementations **MUST** use these names, and **MUST NOT** emit the retired names in the second column. Each retired name either named two different events with different payloads (`module_health_changed`, `config_changed`), and is replaced by one canonical name per event, or broke the `apcore.<subsystem>.<event>` convention, where the subsystem segment names the **emitter**: registry events belong to `apcore.registry.*`, not `apcore.module.*`, and the threshold events belong to `apcore.health.*` — the Core health-monitoring `ThresholdAlertObserver`, which replaced the retired `PlatformNotifyMiddleware` — because `error` and `latency` are categories, not subsystems. [features/event-system.md](https://apcore.apstack.org/features/event-system/#deprecation-legacy-event-names) lists each retired name with its replacement.
 
 | Canonical Name | Retired name | Severity | Emitted by | Payload Keys |
 |----------------|--------------|----------|------------|--------------|
@@ -56,20 +56,25 @@ The following are the canonical event type names, payload keys, and severity for
 | `apcore.module.reloaded` | `config_changed` (reload usage) | `info` | `system.control.reload_module` | `module_id`, `previous_version`, `new_version` |
 | `apcore.config.updated` | `config_changed` (key-update usage) | `info` | `system.control.update_config` | `key`, `old_value`, `new_value` |
 | `apcore.config.reloaded` | — | `info` | `system.control.reload_module` with `reload_config: true`, in an implementation that offers it (D-44) | `reason` |
-| `apcore.health.error_threshold_exceeded` | `apcore.error.threshold_exceeded` | `error` | `PlatformNotifyMiddleware` | `module_id`, `error_rate`, `threshold` |
-| `apcore.health.latency_threshold_exceeded` | `apcore.latency.threshold_exceeded` | `warn` | `PlatformNotifyMiddleware` | `module_id`, `p99_latency_ms`, `threshold` |
-| `apcore.health.recovered` | `module_health_changed` (recovery usage) | `info` | `PlatformNotifyMiddleware` | `module_id`, `error_rate` |
+| `apcore.health.error_threshold_exceeded` | `apcore.error.threshold_exceeded` | `error` | No 0.3 SDK emitter (`ThresholdAlertObserver` delivers `on_alert` callbacks) | `module_id`, `error_rate`, `threshold` |
+| `apcore.health.latency_threshold_exceeded` | `apcore.latency.threshold_exceeded` | `warn` | No 0.3 SDK emitter (`ThresholdAlertObserver` delivers `on_alert` callbacks) | `module_id`, `p99_latency_ms`, `threshold` |
+| `apcore.health.recovered` | `module_health_changed` (recovery usage) | `info` | No 0.3 SDK emitter (`ThresholdAlertObserver` delivers `on_alert` callbacks) | `module_id`, `error_rate` |
 | `apcore.approval.decision` | — | `info` (approved/pending) / `warn` (rejected/timeout) | Approval Gate (§7) | `module_id`, `status`, `approved_by`, `reason`, `approval_id` (non-secret `audit_id` or null), `trace_id` |
 | `apcore.policy.override` | — | `info` | Approval Gate (§7) | `module_id`, `pattern`, `requires_approval`, `destructive`, `needs_approval`, `reason`, `trace_id` |
 | `apcore.acl.denied` | — | `warn` | ACL Check (§6) | `module_id`, `caller_id`, `reason`, `trace_id` |
 | `apcore.acl.audit` | — | `observability`-independent: the ACL file's `audit.log_level`, default `info` | ACL Check (§6) — the **default sink** of §6.3.2 only, never a supplied callback | all thirteen §6.3.1 `AuditEntry` fields, under their `snake_case` wire names |
 | `apcore.stream.post_validation_failed` | — | `error` | Executor (streaming Phase 3) | `error_type`, `message`, `trace_id` |
 | `apcore.registry.module_load_failed` | — | `error` | Registry | `module_id`, `callback_name`, `error_type`, `error_message` |
-| `apcore.circuit.opened` | — | `warn` | `CircuitBreakerMiddleware` | `module_id`, `caller_id`, `error_rate` |
-| `apcore.circuit.closed` | — | `info` | `CircuitBreakerMiddleware` | `module_id`, `caller_id`, `error_rate` |
+| `apcore.circuit.opened` | — | `warn` | `CircuitBreakerGuard` / `CircuitBreakerPermit` | `module_id`, `caller_id`, `error_rate` |
+| `apcore.circuit.closed` | — | `info` | `CircuitBreakerGuard` / `CircuitBreakerPermit` | `module_id`, `caller_id`, `error_rate` |
 | `apcore.subscriber.circuit_opened` | — | `warn` | Event delivery (per-subscriber breaker) | `subscriber_id`, `subscriber_type`, `consecutive_failures` |
 | `apcore.subscriber.circuit_closed` | — | `info` | Event delivery (per-subscriber breaker) | `subscriber_id`, `subscriber_type`, `recovery_attempt` |
 | `apcore.event.delivery_failed` | — | `error` | Event bus (dead-letter path) | `subscriber_type`, `subscriber_id`, `original_event`, `error`, `attempt_count`, `timestamp` — the full payload is specified in [features/event-system.md](https://apcore.apstack.org/features/event-system/#dead-letter-event-apcoreeventdelivery_failed) § Dead-Letter Event on Permanent Failure, which is authoritative |
+
+The `apcore.health.*` names remain canonical, but the retired `PlatformNotifyMiddleware` is
+not shipped in `0.3.x`: Core's `ThresholdAlertObserver` delivers threshold transitions through
+its `on_alert` callback rather than an `EventEmitter`. Circuit events are emitted by
+`CircuitBreakerGuard` (through its `CircuitBreakerPermit`) when an emitter is configured.
 
 The payloads of `apcore.subscriber.circuit_opened` and `apcore.subscriber.circuit_closed` **MUST** carry
 `subscriber_id`, the ID of the subscriber whose breaker changed state, beside `subscriber_type`: two

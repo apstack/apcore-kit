@@ -1,4 +1,5 @@
 import { Context, createApprovalRequest, type ApprovalBinding } from "apcore-js";
+import { canonicalizeAuthorityScope, createApprovalScope } from "apcore-js/core";
 import { describe, it, expect, vi } from "vitest";
 import {
   ElicitationApprovalHandler,
@@ -162,6 +163,10 @@ describe("StorageBackedApprovalHandler", () => {
     callerId: null,
     identityProjection: null,
     canonicalArgsDigest: "a".repeat(64),
+    scope: createApprovalScope({
+      entryId: "mcp", partitionId: "default",
+      authorityScope: canonicalizeAuthorityScope({}), approvalRequirementDigest: "test-policy",
+    }),
   };
 
   it("only issues a credential within the active tool invocation", async () => {
@@ -213,5 +218,36 @@ describe("StorageBackedApprovalHandler", () => {
     } finally {
       store.stop();
     }
+  });
+});
+
+describe("ElicitationApprovalHandler approve truthiness", () => {
+  const handler = new ElicitationApprovalHandler();
+
+  it.each([
+    ["empty array", []],
+    ["empty object", {}],
+    ["string false", "false"],
+    ["string true", "true"],
+    ["number 1", 1],
+    ["null", null],
+  ])("fails closed when accept carries %s as approve", async (_label, approve) => {
+    const elicitFn = vi.fn().mockResolvedValue({ action: "accept", content: { approve } });
+    const result = await handler.requestApproval({
+      moduleId: "test.module",
+      arguments: {},
+      context: { data: { [MCP_ELICIT_KEY]: elicitFn } },
+    });
+    expect(result.status).toBe("rejected");
+  });
+
+  it("accepts when content omits approve (minimal client)", async () => {
+    const elicitFn = vi.fn().mockResolvedValue({ action: "accept", content: {} });
+    const result = await handler.requestApproval({
+      moduleId: "test.module",
+      arguments: {},
+      context: { data: { [MCP_ELICIT_KEY]: elicitFn } },
+    });
+    expect(result.status).toBe("approved");
   });
 });

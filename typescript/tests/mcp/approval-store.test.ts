@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { InMemoryApprovalStore } from "../../src/mcp/approval-store.js";
+import { canonicalizeAuthorityScope, createApprovalScope } from "apcore-js/core";
 
 describe("InMemoryApprovalStore", () => {
   let store: InMemoryApprovalStore;
@@ -167,6 +168,10 @@ describe("scoped approval storage", () => {
     callerId: null,
     identityProjection: "identity-projection",
     canonicalArgsDigest: "a".repeat(64),
+    scope: createApprovalScope({
+      entryId: "mcp", partitionId: "test-partition",
+      authorityScope: canonicalizeAuthorityScope({}), approvalRequirementDigest: "test-policy",
+    }),
   };
   const scope = {
     principal: { type: "user", id: "operator" },
@@ -235,6 +240,20 @@ describe("scoped approval storage", () => {
       store.consumeGoverned(id, verifier, binding),
       store.consumeGoverned(id, verifier, binding),
     ])).toEqual([true, false]);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
+  });
+
+  it("rejects consumption after the verified partition is revoked", async () => {
+    const store = new InMemoryApprovalStore();
+    await store.saveScopedPending(id, verifier, scope, "draft-attempt");
+    await store.resolve(id, { approved: true });
+    expect(await store.consumeGoverned(id, verifier, binding)).toBe(false);
+    expect((await store.confirmApprovalAudit(id, "other-attempt", "audit")).confirmed).toBe(false);
+    expect((await store.confirmApprovalAudit(id, "draft-attempt", "audit")).confirmed).toBe(true);
+    expect(store.bumpRevocationEpoch("other")).toBe(1);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(true);
+    expect(store.bumpRevocationEpoch("test-partition")).toBe(1);
+    expect(await store.consumeGoverned(id, verifier, binding)).toBe(false);
     expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
   });
 });

@@ -8,12 +8,13 @@ description: "Observability specification for apcore-kit/ops and Core perception
 > in the 0.35 / 0.3 split.
 > **Split ownership:**
 > - **Core `perception/`** keeps the opt-in, pure-memory `ErrorHistory`,
->   `UsageCollector`, and `ThresholdAlertMiddleware`.
+>   `UsageCollector`, and `ThresholdAlertObserver`.
 > - **Core protocol** keeps W3C `trace_id` propagation and `x-sensitive` redaction.
 > - **`apcore-kit/ops`** owns structured logging (`ContextLogger`,
->   `ObsLoggingMiddleware`), metrics (`MetricsCollector`, `MetricsMiddleware`,
->   Prometheus rendering), and usage export (`NoopUsageExporter`,
->   `PeriodicUsageExporter`).
+>   `LoggingObserver`), metrics (`MetricsCollector`, `MetricsObserver`,
+>   Prometheus rendering), and usage export (`UsageObserver`,
+>   `NoopUsageExporter`, `PeriodicUsageExporter`). The Kit observers implement
+>   Core's Step 11 `OutcomeObserver`.
 > - **Retired:** bundled OTLP/tracing middleware, span processors, sampling policy,
 >   `StorageBackend`, and span-naming rules. Hosts use their own OpenTelemetry SDK and
 >   an `AuditSink` for durable governance records.
@@ -36,7 +37,7 @@ Configure the host SDK directly and pass the parsed W3C context through Core.
 
 ## 2. Structured Logging
 
-Kit provides `ContextLogger` and `ObsLoggingMiddleware`.
+Kit provides `ContextLogger` and `LoggingObserver`, a Step 11 `OutcomeObserver`.
 
 Logging shape:
 
@@ -57,9 +58,10 @@ Rules:
 1. Levels are the six names above.
 2. The record carries the protocol correlation fields when available: `trace_id`,
    `module_id`, and any caller/target IDs the surface provides.
-3. Sensitive values **MUST** be redacted before emission. A Kit logging middleware
-   **MUST** log `context.redacted_inputs` / `context.redacted_output`, never the raw
-   `inputs` / `output` it receives (D-131).
+3. Sensitive values **MUST** be redacted before emission. The Kit logging observer
+   **MUST** log only the settled, redacted fields (`redacted_inputs` /
+   `redacted_output`) delivered by Core's Step 11 observation, never raw
+   `inputs` / `output` (D-131).
 4. A field marked `x-sensitive` **MUST NOT** appear unredacted, whether or not a
    redaction configuration was supplied.
 5. Configured redaction (`obs.redaction.sensitive_keys`, `obs.redaction.regex_patterns`,
@@ -73,10 +75,10 @@ durable storage, or remote shipping.
 
 ## 3. Metrics
 
-Kit provides an in-memory `MetricsCollector`, a middleware that records call outcomes,
-and a Prometheus text renderer. It does not push metrics or own a scrape endpoint; a
-host wires the renderer into an HTTP listener (for example the toolkit's callback-based
-`prometheus-server`).
+Kit provides an in-memory `MetricsCollector`, a `MetricsObserver` (a Step 11
+`OutcomeObserver`) that records call outcomes, and a Prometheus text renderer. It does
+not push metrics or own a scrape endpoint; a host wires the renderer into an HTTP
+listener (for example the toolkit's callback-based `prometheus-server`).
 
 Canonical metric names and labels:
 
@@ -107,7 +109,7 @@ Rules:
    string and performs no I/O.
 
 The former `observability.metrics.*` configuration keys are deprecated and have no
-effect. A host constructs the collector and middleware explicitly.
+effect. A host constructs the collector and observer explicitly.
 
 ## 4. Usage Collection and Export
 
@@ -137,8 +139,8 @@ usage:
 
 Rules:
 
-1. Call data is recorded during the post-execution middleware phase; it **MUST NOT**
-   alter execution outcome.
+1. Call data is recorded by Step 11 `OutcomeObserver`s (for example `UsageObserver`);
+   it **MUST NOT** alter execution outcome.
 2. Buckets are UTC and hourly; the `system.usage.*` output contract is normative in the
    [System Module Specification](system-modules.md#usage-module-output-contract).
 3. `PeriodicUsageExporter` emits on a host-supplied interval and **MUST NOT** block or
@@ -190,4 +192,4 @@ Hosts that need these behaviours integrate their own SDK or transport.
 - [Runtime Specification](runtime.md)
 - [Event System Specification](events.md)
 - Core PROTOCOL_SPEC §10.5 (trace ID) and §10.6 (`x-sensitive` redaction)
-- Core `perception/` (ErrorHistory, UsageCollector, ThresholdAlertMiddleware)
+- Core `perception/` (ErrorHistory, UsageCollector, ThresholdAlertObserver)

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from apcore import Context, ModuleAnnotations, Registry
 from apcore.approval import ApprovalBinding, ApprovalRequest
+from apcore.approval_scope import ApprovalScope, canonicalize_authority_scope
 
 from apcore_kit.mcp.adapters.approval import StorageBackedApprovalHandler
 from apcore_kit.mcp.approval_store import InMemoryApprovalStore
@@ -231,7 +232,8 @@ class _FailingStore(InMemoryApprovalStore):
 
 
 def _make_approval_request(module_id="mod", arguments=None) -> ApprovalRequest:
-    binding = ApprovalBinding("registry", module_id, "1.2.3", "default", 1, None, None, "a" * 64)
+    scope = ApprovalScope("mcp", "default", canonicalize_authority_scope(), "test-policy")
+    binding = ApprovalBinding("registry", module_id, "1.2.3", "default", 1, None, None, "a" * 64, scope=scope)
     return ApprovalRequest(
         module_id=module_id,
         arguments=arguments or {},
@@ -242,6 +244,38 @@ def _make_approval_request(module_id="mod", arguments=None) -> ApprovalRequest:
         canonical_args_digest=binding.canonical_args_digest,
         binding=binding,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "mutated"),
+    [
+        ("registry_namespace", "other-catalog"),
+        ("resolved_module_id", "other.module"),
+        ("module_version", "9.9.9"),
+        ("version_slot", "blue"),
+        ("registration_generation", 99),
+        ("caller_id", "other-caller"),
+        ("identity_projection", "other-identity"),
+        ("canonical_args_digest", "b" * 64),
+        ("digest_encoding_version", "apcore-canon-v2"),
+    ],
+)
+async def test_final_scope_binds_all_nine_approval_fields(field: str, mutated: Any) -> None:
+    store = InMemoryApprovalStore()
+    handler = StorageBackedApprovalHandler(store)
+    request = _make_approval_request()
+    assert request.binding is not None
+    pending = await handler.request_approval(request)
+    assert pending.status == "pending"
+    assert await store.resolve(pending.audit_id, approved=True)
+
+    changed = replace(request.binding, **{field: mutated})
+    assert not (await handler.verify_approval(pending.approval_id, changed, 0)).valid
+    assert not (await handler.consume_approval(pending.approval_id, changed, 0)).consumed
+    # The unchanged binding is still intact and single-use consumable.
+    assert (await handler.verify_approval(pending.approval_id, request.binding, 0)).valid
+    assert (await handler.consume_approval(pending.approval_id, request.binding, 0)).consumed
 
 
 @pytest.mark.asyncio

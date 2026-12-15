@@ -231,7 +231,7 @@ def serve(
         output_format: Optional built-in output format name ("json", "csv", "jsonl").
         redact_output: Redact sensitive fields from tool outputs.
         trace: Enable pipeline trace capture.
-        middleware: Optional list of apcore ``Middleware`` instances.
+        middleware: Optional list of Step 11 ``OutcomeObserver`` instances.
         acl: Optional Kit ACL for a registry-backed executor. Configure the
             authorizer on a governed executor before supplying it.
         governance: Authorizer and fail-closed audit sink for a registry backend.

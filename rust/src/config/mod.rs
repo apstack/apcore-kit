@@ -14,6 +14,7 @@ pub mod config;
 pub mod errors;
 pub(crate) mod executor_settings;
 mod redaction;
+pub mod retired_keys;
 mod schemas;
 
 pub use acl::{
@@ -24,5 +25,6 @@ pub use config::{Config, EnvStyle, NamespaceRegistration};
 pub use errors::{register_config_error_codes, CONFIG_ERROR_CODES};
 pub use executor_settings::compile_executor_settings;
 pub use redaction::compile_redaction_config;
+pub use retired_keys::{reject_retired_config_keys, RETIRED_CONFIG_KEYS};
 #[doc(hidden)]
 pub use schemas::CONSTRAINED_CONFIG_KEYS;

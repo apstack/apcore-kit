@@ -13,8 +13,8 @@ The Kit re-exports Core, so one install is enough for an application. Core stays
 | Surface | What it does | Documentation | Shared conformance |
 | --- | --- | --- | --- |
 | Core (`core`) | Re-exports `apcore` / `apcore-js` so one dependency reaches the runtime | [Packages and imports](docs/reference/packages.md#core-through-the-kit) | [Core conformance](https://github.com/apstack/apcore/tree/main/conformance) |
-| Config (`config`) | YAML/ENV configuration bus, official ACL `Authorizer`, typed `mcp.pipeline` compiler, and host middleware factory registry | [Packages and imports](docs/reference/packages.md) | — |
-| Runtime (`runtime`) | Async task management, resilience/logging middleware, in-memory events, and managed reload | [Packages and imports](docs/reference/packages.md) | — |
+| Config (`config`) | YAML/ENV configuration bus, official ACL `Authorizer`, and rejection of declared retired pipeline/middleware keys | [Packages and imports](docs/reference/packages.md) | — |
+| Runtime (`runtime`) | Async task management, resilience primitives (`CircuitBreakerGuard`, `OuterRetryDriver`), in-memory events, and managed reload | [Packages and imports](docs/reference/packages.md) | — |
 | Ops (`ops`) | In-memory system modules, metrics and Prometheus rendering, structured logging, and usage export | [Packages and imports](docs/reference/packages.md) | — |
 | App (`app`) | `create_app` host composition over opted-in `config`, `runtime`, `ops`, and `toolkit` | [Packages and imports](docs/reference/packages.md) | — |
 | Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://apcore-kit.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |

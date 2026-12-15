@@ -374,11 +374,53 @@ async def test_async_serve_starlette_app_has_health_route():
 
 
 async def test_async_serve_with_executor():
-    """Passing an executor (has call_async) → resolves registry from executor.registry."""
+    """Passing a governed Core Executor resolves registry from executor.registry."""
+    from apcore_kit.a2a import async_serve
+
+    registry = _real_registry()
+    executor = Executor.from_registry(registry, **_remote_gov())
+    app = await async_serve(executor)
+    assert isinstance(app, Starlette)
+
+
+async def test_async_serve_rejects_duck_typed_executor() -> None:
+    """A duck-typed executor whose governance posture cannot be established is rejected."""
     from apcore_kit.a2a import async_serve
 
     executor = make_mock_executor()
-    app = await async_serve(executor)
+    with pytest.raises(ValueError, match="remote-governance-ready"):
+        await async_serve(executor)
+
+
+class _WrappedExecutor:
+    """Host projection wrapper delegating to an inner executor (like a redacting wrapper)."""
+
+    def __init__(self, executor: Any) -> None:
+        self._executor = executor
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._executor, name)
+
+
+async def test_async_serve_rejects_unaudited_executor_behind_wrapper() -> None:
+    from apcore_kit.a2a import async_serve
+
+    registry = _real_registry()
+    unaudited = Executor(
+        registry,
+        authorizer=StaticAllowlistAuthorizer([(None, "demo.echo")]),
+        audit_disabled=True,
+    )
+    with pytest.raises(ValueError, match="remote-governance-ready"):
+        await async_serve(_WrappedExecutor(unaudited))
+
+
+async def test_async_serve_accepts_governed_executor_behind_wrapper() -> None:
+    from apcore_kit.a2a import async_serve
+
+    registry = _real_registry()
+    governed = Executor.from_registry(registry, **_remote_gov())
+    app = await async_serve(_WrappedExecutor(governed))
     assert isinstance(app, Starlette)
 
 

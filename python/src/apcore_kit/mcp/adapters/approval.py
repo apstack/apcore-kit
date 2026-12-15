@@ -24,6 +24,7 @@ from apcore.approval import (
     ApprovalHandler,
 )
 from apcore.errors import ApprovalPendingError
+from apcore.approval_scope import AuditGateConfirmResult
 
 from apcore_kit.mcp.approval_store import ApprovalPrincipal, ApprovalScope, GovernedApprovalStore
 from apcore_kit.mcp.helpers import MCP_ELICIT_KEY
@@ -214,7 +215,14 @@ class StorageBackedApprovalHandler(ApprovalHandler):
         credential = f"{approval_id}.{secrets.token_urlsafe(32)}"
         verifier = sha256(credential.encode("ascii")).hexdigest()
         try:
-            await self._store.save_scoped_pending(approval_id, json.loads(snapshot), scope, verifier)
+            if request.audit_required:
+                save = getattr(self._store, "save_audited_pending", None)
+                confirm = getattr(self._store, "confirm_approval_audit", None)
+                if not callable(save) or not callable(confirm) or not request.attempt_id:
+                    return ApprovalResult(status="rejected", reason="Approval store lacks required audit gating")
+                await save(approval_id, json.loads(snapshot), scope, verifier, request.attempt_id)
+            else:
+                await self._store.save_scoped_pending(approval_id, json.loads(snapshot), scope, verifier)
         except Exception as exc:
             return self._storage_failure("save", exc)
 
@@ -224,6 +232,14 @@ class StorageBackedApprovalHandler(ApprovalHandler):
             except Exception:
                 logger.warning("Approval notification failed for record %s", approval_id)
         return ApprovalResult(status="pending", approval_id=credential, audit_id=approval_id)
+
+    async def confirm_approval_audit(
+        self, correlation_id: str, attempt_id: str, audit_id: str, receipt: str | None,
+    ) -> AuditGateConfirmResult:
+        confirm = getattr(self._store, "confirm_approval_audit", None)
+        if not callable(confirm):
+            return AuditGateConfirmResult(confirmed=False, gate_state="failed")
+        return await confirm(correlation_id, attempt_id, audit_id, receipt)
 
     async def poll_approval(self, approval_id: str, principal: ApprovalPrincipal) -> ApprovalResult:
         if not _is_public_approval_id(approval_id):
@@ -392,6 +408,14 @@ class _MCPScopedApprovalGate:
         except Exception:
             logger.warning("Scoped approval request failed")
             return ApprovalResult(status="rejected", reason=_NO_PHASE_B)
+
+    async def confirm_approval_audit(
+        self, correlation_id: str, attempt_id: str, audit_id: str, receipt: str | None,
+    ) -> AuditGateConfirmResult:
+        confirm = getattr(self._handler, "confirm_approval_audit", None)
+        if not callable(confirm):
+            return AuditGateConfirmResult(confirmed=False, gate_state="failed")
+        return await confirm(correlation_id, attempt_id, audit_id, receipt)
 
     async def verify_approval(
         self, credential: str, binding: ApprovalBinding, now_ms: int,

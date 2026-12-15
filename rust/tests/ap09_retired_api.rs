@@ -208,3 +208,193 @@ async fn ap09_kit_observers_receive_step11_snapshots_and_record_metrics_usage_lo
     assert_eq!(stats.call_count, 1);
     assert_eq!(stats.error_count, 0);
 }
+
+#[test]
+fn kit_layer_dag_has_no_forbidden_static_imports() {
+    use std::path::PathBuf;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let rules: &[(&str, &[&str])] = &[
+        ("config", &["runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        ("runtime", &["config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        ("ops", &["toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        ("toolkit", &["runtime", "ops", "packs", "app", "mcp", "a2a", "cli"]),
+        ("packs", &["config", "runtime", "ops", "app", "mcp", "a2a", "cli"]),
+        ("app", &["packs", "mcp", "a2a", "cli"]),
+        ("mcp", &["a2a", "cli", "packs", "app"]),
+        ("a2a", &["mcp", "cli", "packs", "app"]),
+        ("cli", &["mcp", "a2a", "packs", "app"]),
+    ];
+    fn visit(dir: &PathBuf, files: &mut Vec<PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    visit(&path, files);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    for (layer, forbidden) in rules {
+        let dir = root.join(layer);
+        if !dir.exists() {
+            continue;
+        }
+        let mut files = Vec::new();
+        visit(&dir, &mut files);
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (line_no, line) in text.lines().enumerate() {
+                for module in *forbidden {
+                    let needle = format!("crate::{module}");
+                    assert!(
+                        !line.contains(&needle),
+                        "{}:{} layer '{layer}' must not reference '{needle}': {}",
+                        file.display(),
+                        line_no + 1,
+                        line.trim()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cargo_feature_graph_respects_layer_dag_and_install_isolation() {
+    let manifest = include_str!("../Cargo.toml");
+    fn feature_block(manifest: &str, name: &str) -> String {
+        let needle = format!("{name} = ");
+        let start = manifest
+            .find(&format!("\n{needle}"))
+            .map(|pos| pos + 1)
+            .unwrap_or_else(|| panic!("feature '{name}' missing"));
+        let rest = &manifest[start + needle.len()..];
+        if rest.starts_with('[') {
+            let mut depth = 0usize;
+            for (idx, ch) in rest.char_indices() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return rest[..=idx].to_string();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            panic!("unterminated feature block '{name}'");
+        }
+        rest.lines().next().unwrap_or_default().to_string()
+    }
+    fn feature_refs(block: &str) -> Vec<String> {
+        let mut refs = Vec::new();
+        let mut rest = block;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('"') else { break };
+            let token = &after[..end];
+            let token = token
+                .strip_prefix("dep:")
+                .unwrap_or(token)
+                .split('/')
+                .next()
+                .unwrap_or(token);
+            refs.push(token.to_string());
+            rest = &after[end + 1..];
+        }
+        refs
+    }
+    assert_eq!(feature_block(manifest, "default").trim(), "[]");
+    let rules: &[(&str, &[&str])] = &[
+        ("config", &["runtime", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        ("runtime", &["config", "ops", "toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        ("ops", &["toolkit", "packs", "app", "mcp", "a2a", "cli"]),
+        ("toolkit", &["runtime", "ops", "packs", "app", "mcp", "a2a", "cli"]),
+        ("packs", &["config", "runtime", "ops", "app", "mcp", "a2a", "cli"]),
+        ("app", &["packs", "mcp", "a2a", "cli"]),
+        ("mcp", &["config", "runtime", "ops", "toolkit", "a2a", "cli", "packs", "app"]),
+        ("mcp-host", &["a2a", "cli", "packs", "app"]),
+        ("a2a", &["config", "runtime", "ops", "toolkit", "mcp", "cli", "packs", "app"]),
+        ("a2a-host", &["mcp", "cli", "packs", "app"]),
+        ("cli", &["config", "runtime", "ops", "toolkit", "mcp", "a2a", "packs", "app"]),
+        ("cli-host", &["mcp", "a2a", "packs", "app"]),
+    ];
+    for (feature, forbidden) in rules {
+        let refs = feature_refs(&feature_block(manifest, feature));
+        for forbidden_dep in *forbidden {
+            assert!(
+                !refs.iter().any(|reference| reference == forbidden_dep),
+                "Cargo feature '{feature}' must not enable '{forbidden_dep}' (refs: {refs:?})"
+            );
+        }
+    }
+    // Authoring/YAML dependencies stay optional behind config/toolkit features.
+    for dep in ["serde_yaml_ng", "syn", "ureq", "walkdir"] {
+        let line = manifest
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{dep} =")))
+            .unwrap_or_else(|| panic!("dependency '{dep}' missing"));
+        assert!(
+            line.contains("optional = true"),
+            "dependency '{dep}' must be optional: {line}"
+        );
+    }
+    assert!(!manifest.contains("notify-types"), "notify-types pin must be removed");
+    // The OpenAI converter feature is independent of the transport-only mcp feature.
+    let openai_refs = feature_refs(&feature_block(manifest, "mcp-openai"));
+    assert!(openai_refs.iter().any(|reference| reference == "mcp"));
+    assert!(openai_refs.iter().any(|reference| reference == "toolkit"));
+    assert!(!openai_refs.iter().any(|reference| reference == "mcp-host"));
+}
+
+#[test]
+fn core_reexport_preserves_runtime_type_identity() {
+    use std::any::TypeId;
+
+    fn assert_same_type<T: 'static, U: 'static>() {
+        assert_eq!(TypeId::of::<T>(), TypeId::of::<U>());
+    }
+    assert_same_type::<apcore_kit::core::Executor, apcore::Executor>();
+    assert_same_type::<apcore_kit::core::Registry, apcore::Registry>();
+    assert_same_type::<apcore_kit::core::ModuleError, apcore::ModuleError>();
+    assert_same_type::<apcore_kit::core::ErrorCode, apcore::ErrorCode>();
+    assert_same_type::<
+        apcore_kit::core::Context<serde_json::Value>,
+        apcore::Context<serde_json::Value>,
+    >();
+    assert_same_type::<apcore_kit::core::StrategyInfo, apcore::StrategyInfo>();
+
+    let registry = apcore_kit::core::Registry::new();
+    let executor = apcore_kit::core::Executor::new_default(registry);
+    let _: &apcore::Executor = &executor;
+    assert_eq!(
+        apcore_kit::core::ErrorCode::official("CONFIG_INVALID"),
+        apcore::ErrorCode::official("CONFIG_INVALID")
+    );
+}
+
+#[test]
+fn toolkit_official_layer_error_codes_are_registered_and_reserved() {
+    use std::collections::HashSet;
+    use apcore::errors::ErrorCodeRegistry;
+    use apcore_kit::toolkit::{register_toolkit_error_codes, TOOLKIT_ERROR_CODES};
+
+    let app = AppBuilder::new().build().expect("app registers toolkit codes");
+    let all = app.error_code_registry.all_codes();
+    for code in TOOLKIT_ERROR_CODES {
+        assert!(all.contains(*code), "app registry missing toolkit code {code}");
+    }
+
+    let (mut registry, authority) = ErrorCodeRegistry::with_authority();
+    register_toolkit_error_codes(&mut registry, &authority.issue("toolkit").unwrap())
+        .expect("toolkit layer registration");
+    let rogue: HashSet<String> = ["BINDING_ROGUE".to_string()].into_iter().collect();
+    assert!(
+        registry.register("mod.rogue", &rogue).is_err(),
+        "untrusted modules must not claim reserved BINDING_* codes"
+    );
+}

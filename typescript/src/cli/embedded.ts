@@ -2,19 +2,9 @@
 
 import type { CreateCliOptions } from "./program.js";
 import type { Executor, Registry } from "./cli.js";
+import { loadOptionalSurface } from "../internal/optional-peer.js";
 
-const peers = new Set(["commander", "string-width", "wrap-ansi"]);
-const { buildCliProgram } = await import("./program.js").catch((error: unknown) => {
-  if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
-    const peer = /^Cannot find package '([^']+)'/.exec(error.message)?.[1];
-    if (peer && peers.has(peer)) {
-      throw new Error(`apcore-kit/cli/embedded requires '${peer}'. Run npm install ${peer} or pnpm add ${peer}.`, {
-        cause: error,
-      });
-    }
-  }
-  throw error;
-});
+const { buildCliProgram } = await loadOptionalSurface("embedded", "apcore-kit/cli/embedded", () => import("./program.js"));
 
 export type EmbeddedCliOptions = Omit<CreateCliOptions,
   "app" | "extensionsDir" | "commandsDir" | "bindingPath" | "allowedPrefixes" | "acl"

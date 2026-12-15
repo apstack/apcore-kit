@@ -1,39 +1,39 @@
 /**
  * Observability wiring for apcore-mcp.
  *
- * Bundles apcore-js's `MetricsCollector` + `MetricsMiddleware` and
- * `UsageCollector` + `UsageMiddleware` so the bridge can auto-install them
- * when the caller passes `observability: true` (or `metricsCollector: true`)
- * to `serve()`, `asyncServe()`, or the `APCoreMCP` constructor.
+ * Bundles Kit ops' `MetricsCollector` + `MetricsObserver` and Kit ops'
+ * `UsageCollector` + `UsageObserver` so the bridge can auto-install them as
+ * Step 11 OutcomeObservers when the caller passes `observability: true` (or
+ * `metricsCollector: true`) to `serve()`, `asyncServe()`, or the
+ * `APCoreMCP` constructor.
  *
  * Back-compat: when `metricsCollector` is already a concrete
  * `MetricsExporter` instance, it is passed through unchanged (existing
- * behaviour). When it is `true`, a fresh MetricsCollector is created
- * and the matching middleware installed via `executor.use()`.
+ * behaviour). When it is `true`, a fresh MetricsCollector is created and the
+ * matching `MetricsObserver` installed via `executor.addOutcomeObserver()`.
  */
 
-import { UsageCollector, UsageObserver } from "apcore-js/perception";
-
-import { MetricsCollector, MetricsObserver } from "../../ops/index.js";
+import {
+  MetricsCollector,
+  MetricsObserver,
+  UsageCollector,
+  UsageObserver,
+} from "../../ops/index.js";
 import type { MetricsExporter } from "./transport.js";
 
-/** Duck-typed collector shapes returned from apcore-js. */
+/** Collector and observer shapes returned from ops. */
 export interface ObservabilityStack {
   /** Prometheus exporter (also doubles as the /metrics source). */
   metricsCollector: MetricsExporter | undefined;
-  /**
-   * Raw UsageCollector with `getSummary(period)` and `getModule(moduleId, period)`.
-   * Typed loose because the bridge never depends on apcore-js at compile time.
-   */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  usageCollector: any | undefined;
-  /** Middleware instances already installed on the executor. */
+  /** Kit ops UsageCollector with `getSummary(period)` and `getModule(moduleId, period)`. */
+  usageCollector: UsageCollector | undefined;
+  /** OutcomeObserver instances already installed on the executor. */
   middleware: unknown[];
 }
 
 /**
  * Flag-style options for observability auto-wiring. When `true` or an empty
- * config is passed, both metrics and usage middleware are installed.
+ * config is passed, both metrics and usage observers are installed.
  */
 export type ObservabilityFlag =
   | boolean
@@ -45,16 +45,17 @@ export type ObservabilityFlag =
     };
 
 /**
- * Build the observability stack and install middleware on the executor.
+ * Build the observability stack and install OutcomeObservers on the executor.
  *
- * @param executor - apcore Executor instance (must expose `.use()` to install
- *   middleware). When `.use()` is missing, middleware installation is skipped
- *   with a warning and any instantiated collectors are still returned.
+ * @param executor - apcore Executor instance (must expose
+ *   `.addOutcomeObserver()` to install observers). When it is missing,
+ *   observer installation is skipped with a warning and any instantiated
+ *   collectors are still returned.
  * @param metricsCollector - Caller-supplied value. `true` → auto-instantiate.
  *   An existing `MetricsExporter` → pass through untouched. `undefined` /
  *   `false` → skip metrics.
  * @param observability - Master flag that additionally enables the usage
- *   middleware. When `true`, both metrics and usage are installed unless
+ *   observer. When `true`, both metrics and usage are installed unless
  *   already supplied. Fine-grained sub-toggles supported via the object form.
  */
 export async function installObservability(
@@ -112,10 +113,9 @@ export async function installObservability(
   }
 
   if (wantUsage) {
-    const windowMs = obsObj?.retentionHours
-      ? obsObj.retentionHours * 60 * 60 * 1000
-      : undefined;
-    const collector = new UsageCollector(windowMs !== undefined ? { windowMs } : {});
+    const collector = new UsageCollector(
+      obsObj?.retentionHours !== undefined ? { retentionHours: obsObj.retentionHours } : {},
+    );
     stack.usageCollector = collector;
     if (addObserverFn) {
       const obs = new UsageObserver(collector);

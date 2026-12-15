@@ -28,7 +28,6 @@ from apcore.entry import (
     BoundEntry,
     EntrySpec,
     compile_bound_entry,
-    compile_entry_scope,
 )
 from apcore.errors import ErrorCodeRegistry, InvalidInputError, ModuleError, OfficialLayerAuthority
 from apcore.executor import Executor
@@ -37,12 +36,101 @@ from apcore.outcome import InvocationOutcome
 from apcore_kit.ops import UsageCollector, UsageObserver
 from apcore.registry import Registry
 
+from apcore_kit._internal.retired_config import reject_retired_config_keys
+
 __all__ = [
     "APCoreApp",
     "create_app",
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def _inject_key_name(key: Any) -> str:
+    return key.name if hasattr(key, "name") else str(key)
+
+
+def _order_extension_graph(
+    resource_factories: Sequence[Any],
+    unit_of_work_factory: Any | None,
+    *,
+    require_dependencies: bool,
+) -> tuple[tuple[Any, ...], Any | None]:
+    """Validate and topologically order ResourceFactories and a UnitOfWorkFactory."""
+    factories = list(resource_factories)
+    seen: dict[str, Any] = {}
+    deps_map: dict[str, list[str]] = {}
+    for fac in factories:
+        kname = _inject_key_name(fac.inject_key)
+        if kname in seen:
+            raise ModuleError(
+                code="CONFIG_INVALID",
+                message=f"Duplicate InjectKey {kname!r} registered in app.use()",
+                retryable=False,
+            )
+        seen[kname] = fac
+        deps_map[kname] = [_inject_key_name(d) for d in getattr(fac, "depends_on", ())]
+    if unit_of_work_factory is not None:
+        uname = _inject_key_name(unit_of_work_factory.inject_key)
+        if uname in seen:
+            raise ModuleError(
+                code="CONFIG_INVALID",
+                message=f"Duplicate InjectKey {uname!r} for UnitOfWorkFactory in app.use()",
+                retryable=False,
+            )
+        uow_deps = [_inject_key_name(d) for d in getattr(unit_of_work_factory, "depends_on", ())]
+        for dep in uow_deps:
+            if dep == uname:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message=f"Cyclic dependency on InjectKey {dep!r} for UnitOfWorkFactory",
+                    retryable=False,
+                )
+            if require_dependencies and dep not in seen:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message=f"Missing UnitOfWorkFactory dependency {dep!r}",
+                    retryable=False,
+                )
+    # Detect cycles in ResourceFactory depends_on (DFS)
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    ordered: list[Any] = []
+
+    def dfs(name: str) -> None:
+        if name in visiting:
+            raise ModuleError(
+                code="CONFIG_INVALID",
+                message=f"Cyclic ResourceFactory dependency detected involving {name!r}",
+                retryable=False,
+            )
+        if name in visited or name not in seen:
+            return
+        visiting.add(name)
+        for dep in deps_map.get(name, ()):
+            if require_dependencies and dep not in seen:
+                raise ModuleError(
+                    code="CONFIG_INVALID",
+                    message=f"Missing ResourceFactory dependency {dep!r}",
+                    retryable=False,
+                )
+            if dep in seen:
+                dfs(dep)
+        visiting.remove(name)
+        visited.add(name)
+        ordered.append(seen[name])
+
+    for name in list(seen.keys()):
+        dfs(name)
+    return tuple(ordered), unit_of_work_factory
+
+
+def _merge_unique(registered: Sequence[Any], explicit: Sequence[Any] | None) -> list[Any]:
+    merged: list[Any] = []
+    for item in (*(registered or ()), *(explicit or ())):
+        if not any(item is existing for existing in merged):
+            merged.append(item)
+    return merged
 
 
 @dataclass
@@ -69,168 +157,70 @@ class APCoreApp:
     _shutdown_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
     _shutdown_operation: LifecycleOperation | None = field(default=None, init=False, repr=False)
     _event_flush_timeout_ms: int = field(default=5000, init=False, repr=False)
-    _extensions_frozen: bool = field(default=False, init=False, repr=False)
+    _extension_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
     _core_client: APCore = field(init=False, repr=False)
+    _admission_guards: tuple[Any, ...] = field(default=(), repr=False)
+    _resource_factories: tuple[Any, ...] = field(default=(), repr=False)
+    _unit_of_work_factory: Any = field(default=None, repr=False)
+    _outcome_observers: tuple[Any, ...] = field(default=(), repr=False)
+    _normalizers: tuple[Any, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         self._core_client = APCore(registry=self.registry, executor=self.executor)
 
-    def _validate_extension_graph(self) -> None:
-        cfg = self.executor._governed_config
-        factories = list(cfg.resource_factories)
-        uow = cfg.unit_of_work_factory
-        seen: dict[str, Any] = {}
-        deps_map: dict[str, list[str]] = {}
-        for fac in factories:
-            k = fac.inject_key
-            kname = k.name if hasattr(k, "name") else str(k)
-            if kname in seen:
-                raise ModuleError(
-                    code="CONFIG_INVALID",
-                    message=f"Duplicate InjectKey {kname!r} registered in app.use()",
-                    retryable=False,
-                )
-            seen[kname] = fac
-            deps_map[kname] = [d.name if hasattr(d, "name") else str(d) for d in getattr(fac, "depends_on", ())]
-        if uow is not None:
-            uk = uow.inject_key
-            uname = uk.name if hasattr(uk, "name") else str(uk)
-            if uname in seen:
-                raise ModuleError(
-                    code="CONFIG_INVALID",
-                    message=f"Duplicate InjectKey {uname!r} for UnitOfWorkFactory in app.use()",
-                    retryable=False,
-                )
-            uow_deps = [d.name if hasattr(d, "name") else str(d) for d in getattr(uow, "depends_on", ())]
-            for dep in uow_deps:
-                if dep == uname:
-                    raise ModuleError(
-                        code="CONFIG_INVALID",
-                        message=f"Cyclic dependency on InjectKey {dep!r} for UnitOfWorkFactory",
-                        retryable=False,
-                    )
-        # Detect cycles in ResourceFactory depends_on (DFS)
-        visiting: set[str] = set()
-        visited: set[str] = set()
-        ordered: list[Any] = []
-
-        def dfs(name: str) -> None:
-            if name in visiting:
-                raise ModuleError(
-                    code="CONFIG_INVALID",
-                    message=f"Cyclic ResourceFactory dependency detected involving {name!r}",
-                    retryable=False,
-                )
-            if name in visited or name not in seen:
-                return
-            visiting.add(name)
-            for dep in deps_map.get(name, ()):
-                if dep in seen:
-                    dfs(dep)
-            visiting.remove(name)
-            visited.add(name)
-            ordered.append(seen[name])
-
-        for name in list(seen.keys()):
-            dfs(name)
-        cfg.resource_factories = tuple(ordered)
-
-    def _freeze_extensions(self) -> None:
-        if self._extensions_frozen:
-            return
-        cfg = self.executor._governed_config
-        known = {
-            (f.inject_key.name if hasattr(f.inject_key, "name") else str(f.inject_key))
-            for f in cfg.resource_factories
-        }
-        for fac in cfg.resource_factories:
-            for dep in getattr(fac, "depends_on", ()):
-                dname = dep.name if hasattr(dep, "name") else str(dep)
-                if dname not in known:
-                    raise ModuleError(
-                        code="CONFIG_INVALID",
-                        message=f"Missing ResourceFactory dependency {dname!r}",
-                        retryable=False,
-                    )
-        if cfg.unit_of_work_factory is not None:
-            for dep in getattr(cfg.unit_of_work_factory, "depends_on", ()):
-                dname = dep.name if hasattr(dep, "name") else str(dep)
-                if dname not in known:
-                    raise ModuleError(
-                        code="CONFIG_INVALID",
-                        message=f"Missing UnitOfWorkFactory dependency {dname!r}",
-                        retryable=False,
-                    )
-        self._extensions_frozen = True
-
     def use(self, extension: Any) -> APCoreApp:
-        """Register and compile a typed extension into its fixed Core Executor slot (WR-09).
-
-        Accepts Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory,
-        or OutcomeObserver. Rejects legacy Middleware, duplicate committers,
-        cyclic/duplicate InjectKeys, unknown objects, and post-execution mutation.
-        """
-        if self._extensions_frozen:
+        """Register a typed extension before the first execution or binding."""
+        if any(callable(getattr(extension, name, None)) for name in ("before_call", "after_call", "on_error")):
             raise ModuleError(
                 code="CONFIG_INVALID",
-                message="Cannot register extensions via app.use() after execution or binding has started",
+                message="Legacy Middleware is retired in 0.3; use typed execution extensions with app.use()",
                 retryable=False,
             )
-        if any(callable(getattr(extension, attr, None)) for attr in ("before_call", "after_call", "on_error")):
-            raise ModuleError(
-                code="CONFIG_INVALID",
-                message=(
-                    "Legacy Middleware is retired in 0.3; use typed Normalizer, AdmissionGuard, "
-                    "ResourceFactory, UnitOfWorkFactory, or OutcomeObserver with app.use()"
-                ),
-                retryable=False,
-            )
-        cfg = self.executor._governed_config
-        if hasattr(extension, "inject_key") and callable(getattr(extension, "begin", None)):
-            if cfg.unit_of_work_factory is not None:
+        with self._extension_lock:
+            normalizers = self._normalizers
+            guards = self._admission_guards
+            factories = self._resource_factories
+            uow = self._unit_of_work_factory
+            observers = self._outcome_observers
+            if hasattr(extension, "inject_key") and callable(getattr(extension, "begin", None)):
+                if uow is not None:
+                    raise ModuleError(
+                        code="CONFIG_INVALID",
+                        message="Duplicate UnitOfWorkFactory registered via app.use(); at most one committer is allowed",
+                        retryable=False,
+                    )
+                uow = extension
+            elif hasattr(extension, "inject_key") and callable(getattr(extension, "open", None)):
+                factories = (*factories, extension)
+            elif callable(getattr(extension, "acquire", None)):
+                guards = (*guards, extension)
+            elif callable(getattr(extension, "observe", None)):
+                observers = (*observers, extension)
+            elif callable(normalize := getattr(extension, "normalize", None)):
+                normalizers = (*normalizers, normalize)
+            elif callable(extension):
+                normalizers = (*normalizers, extension)
+            else:
                 raise ModuleError(
                     code="CONFIG_INVALID",
-                    message="Duplicate UnitOfWorkFactory registered via app.use(); at most one committer is allowed",
+                    message=f"Unsupported extension type {type(extension).__name__!r} for app.use()",
                     retryable=False,
                 )
-            prev = cfg.unit_of_work_factory
-            cfg.unit_of_work_factory = extension
-            try:
-                self._validate_extension_graph()
-            except Exception:
-                cfg.unit_of_work_factory = prev
-                raise
-            return self
-        if hasattr(extension, "inject_key") and callable(getattr(extension, "open", None)):
-            prev_facs = cfg.resource_factories
-            cfg.resource_factories = (*prev_facs, extension)
-            try:
-                self._validate_extension_graph()
-            except Exception:
-                cfg.resource_factories = prev_facs
-                raise
-            return self
-        if callable(getattr(extension, "acquire", None)):
-            cfg.admission_guards = (*cfg.admission_guards, extension)
-            return self
-        if callable(getattr(extension, "observe", None)):
-            cfg.outcome_observers = (*cfg.outcome_observers, extension)
-            return self
-        if callable(getattr(extension, "normalize", None)):
-            norm_fn = extension.normalize
-            cfg.normalizers = (*cfg.normalizers, norm_fn)
-            return self
-        if callable(extension):
-            cfg.normalizers = (*cfg.normalizers, extension)
-            return self
-        raise ModuleError(
-            code="CONFIG_INVALID",
-            message=(
-                f"Unsupported extension type {type(extension).__name__!r} for app.use(); "
-                "expected Normalizer, AdmissionGuard, ResourceFactory, UnitOfWorkFactory, or OutcomeObserver"
-            ),
-            retryable=False,
-        )
+
+            factories, uow = _order_extension_graph(factories, uow, require_dependencies=False)
+            self.executor.configure_execution_extensions(
+                normalizers=normalizers,
+                admission_guards=guards,
+                resource_factories=factories,
+                unit_of_work_factory=uow,
+                outcome_observers=observers,
+            )
+            self._normalizers = normalizers
+            self._admission_guards = guards
+            self._resource_factories = factories
+            self._unit_of_work_factory = uow
+            self._outcome_observers = observers
+        return self
 
     def call(
         self,
@@ -239,7 +229,6 @@ class APCoreApp:
         context: Context | None = None,
     ) -> Any:
         """Synchronously invoke *module_id* through the composed Core ``Executor``."""
-        self._freeze_extensions()
         return self.executor.call(module_id, inputs or {}, context=context)
 
     async def call_async(
@@ -249,7 +238,6 @@ class APCoreApp:
         context: Context | None = None,
     ) -> Any:
         """Asynchronously invoke *module_id* through the composed Core ``Executor``."""
-        self._freeze_extensions()
         return await self.executor.call_async(module_id, inputs or {}, context=context)
 
     async def invoke(
@@ -262,7 +250,6 @@ class APCoreApp:
         invocation_id: str | None = None,
     ) -> InvocationOutcome[Any]:
         """Structured 0.35 invocation returning a five-dimension InvocationOutcome."""
-        self._freeze_extensions()
         return await self._core_client.invoke(
             module_id,
             inputs or {},
@@ -287,14 +274,28 @@ class APCoreApp:
         outcome_observers: Sequence[Any] | None = None,
         clock: Any | None = None,
     ) -> BoundEntry:
-        """Compile an explicit per-entry Core BoundEntry validating real runtime components."""
-        self._freeze_extensions()
+        """Compile an explicit per-entry Core BoundEntry validating real runtime components.
+
+        Extensions registered on the app (via ``create_app(..., resource_factories=...)``
+        or ``app.use(...)``) are inherited; explicit arguments in this call are
+        merged after them (deduplicated by identity) and the UnitOfWorkFactory
+        argument overrides the app-level one when supplied.
+        """
+        with self._extension_lock:
+            self.executor.seal_execution_extensions()
         effective_auth = (
             authorizer
             if authorizer is not None
             else (None if entry_spec.mode == "public" else self.authorizer)
         )
-        return compile_bound_entry(
+        merged_guards = _merge_unique(self._admission_guards, admission_guards)
+        merged_factories = _merge_unique(self._resource_factories, resource_factories)
+        merged_uow = unit_of_work_factory if unit_of_work_factory is not None else self._unit_of_work_factory
+        merged_observers = _merge_unique(self._outcome_observers, outcome_observers)
+        ordered_factories, merged_uow = _order_extension_graph(
+            merged_factories, merged_uow, require_dependencies=True
+        )
+        bound = compile_bound_entry(
             self.registry,
             entry_spec,
             audit_sink=audit_sink,
@@ -303,12 +304,17 @@ class APCoreApp:
             identity_source=identity_source,
             approval_handler=approval_handler,
             approval_audit_coordinator=approval_audit_coordinator,
-            admission_guards=admission_guards,
-            resource_factories=resource_factories,
-            unit_of_work_factory=unit_of_work_factory,
-            outcome_observers=outcome_observers,
+            admission_guards=merged_guards or None,
+            resource_factories=list(ordered_factories) or None,
+            unit_of_work_factory=merged_uow,
+            outcome_observers=merged_observers or None,
             clock=clock,
         )
+        if self._normalizers:
+            # compile_bound_entry has no normalizer slot; copy the app-level
+            # normalizers onto the bound executor, mirroring the TS SDK.
+            bound.executor._governed_config.normalizers = tuple(self._normalizers)
+        return bound
 
     @classmethod
     def local(
@@ -340,7 +346,12 @@ class APCoreApp:
         return _render(self.metrics_collector, self.usage_collector)
 
     def close(self) -> None:
-        """Release local host resources. Use shutdown to drain the Registry."""
+        """Release local host resources. Use shutdown to drain the Registry and background tasks.
+
+        Stops the composed ``AsyncTaskManager`` reaper synchronously, but does
+        not drain in-flight background tasks; call :meth:`shutdown` to cancel
+        and await them.
+        """
         with self._shutdown_lock:
             if self._shutdown_operation is not None or self._closed:
                 return
@@ -363,6 +374,10 @@ class APCoreApp:
             existing = self._shutdown_operation
             if existing is not None and timeout is not None and timeout != self._event_flush_timeout_ms:
                 raise InvalidInputError("Conflicting shutdown event_flush_timeout_ms")
+            if self.task_manager is not None:
+                request_shutdown = getattr(self.task_manager, "request_shutdown_sync", None)
+                if callable(request_shutdown):
+                    request_shutdown()
             source = self._core_client.start_shutdown(options=options)
             if existing is not None:
                 return existing
@@ -380,8 +395,23 @@ class APCoreApp:
             return operation
 
     async def shutdown(self, *, options: ShutdownOptions | None = None) -> LifecycleReport:
-        """Drain modules and finish releasing host resources."""
-        return await self.start_shutdown(options=options).wait()
+        """Drain modules, cancel/await background tasks, and release host resources."""
+        operation = self.start_shutdown(options=options)
+        report = await operation.wait()
+        await self._shutdown_task_manager()
+        return report
+
+    async def _shutdown_task_manager(self) -> None:
+        manager = self.task_manager
+        if manager is None:
+            return
+        shutdown = getattr(manager, "shutdown", None)
+        if not callable(shutdown):
+            return
+        try:
+            await shutdown()
+        except Exception:
+            logger.warning("AsyncTaskManager shutdown failed during APCoreApp.shutdown()", exc_info=True)
 
     def _finalize_shutdown(self, report: LifecycleReport, emitter: Any) -> Any:
         event_flush = "not_applicable"
@@ -431,6 +461,14 @@ class APCoreApp:
                 self.prometheus_server.server_close()
             except Exception:
                 logger.debug("prometheus_server.server_close() raised during APCoreApp.close()", exc_info=True)
+
+        if self.task_manager is not None:
+            stop_now = getattr(self.task_manager, "stop_reaper_sync", None)
+            if callable(stop_now):
+                try:
+                    stop_now()
+                except Exception:
+                    logger.debug("task_manager.stop_reaper_sync() raised during APCoreApp.close()", exc_info=True)
 
         self.executor.close()
 
@@ -578,7 +616,9 @@ def create_app(
                 field_name="audit_sink",
             )
         effective_audit_disabled = False
-        effective_audit_policy = audit_failure_policy or "fail_closed"
+        # Required audit is never downgraded to fail_open: a sink that refuses
+        # confirmation must block dispatch before the business side effect.
+        effective_audit_policy = "fail_closed"
     elif effective_audit_decl == "best_effort":
         if not sink_present:
             raise AssemblyConfigError(
@@ -612,30 +652,10 @@ def create_app(
                 cfg = Config()
 
         # 0.35 / 0.3 §3.2: Retired runtime pipeline/middleware config keys MUST fail closed with CONFIG_INVALID.
-        # Only a key the host actually declared is retired. The SDK's own
-        # namespace defaults must never trigger the check, and an explicit
-        # empty array or null is still a declaration: a user who wrote the key
-        # at all is using the retired surface.
+        # Only a key the host actually declared is retired; the SDK's own
+        # namespace defaults must never trigger the check.
         if cfg is not None:
-            missing = object()
-            for retired_key, replacement in (
-                ("mcp.pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"),
-                ("mcp.middleware", "typed extensions: admission_guards (CircuitBreakerGuard), OuterRetryDriver, resource_factories, outcome_observers"),
-                ("pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"),
-                ("middleware", "typed extensions: admission_guards (CircuitBreakerGuard), OuterRetryDriver, resource_factories, outcome_observers"),
-            ):
-                if callable(getattr(cfg, "_get_configured", None)):
-                    declared = cfg._get_configured(retired_key, missing)
-                else:
-                    declared = cfg.get(retired_key, missing)
-                if declared is not missing:
-                    raise InvalidInputError(
-                        code="CONFIG_INVALID",
-                        message=(
-                            f"Retired configuration key '{retired_key}' is not supported in APCore Kit 0.3. "
-                            f"Use {replacement} instead."
-                        ),
-                    )
+            reject_retired_config_keys(cfg)
             configured_root = (
                 cfg._get_configured("acl.root", None)
                 if callable(getattr(cfg, "_get_configured", None))
@@ -789,7 +809,14 @@ def create_app(
                 else:
                     loader.load_and_register(p, reg, config=cfg)
 
-    # 7. Core Executor
+    # 7. Core Executor — validate/topologically order constructor-supplied extensions
+    ordered_factories, validated_uow = _order_extension_graph(
+        tuple(resource_factories or ()),
+        unit_of_work_factory,
+        require_dependencies=True,
+    )
+    registered_guards = tuple(admission_guards or ())
+    registered_observers = tuple(all_observers)
     executor = Executor(
         reg,
         authorizer=effective_authorizer,
@@ -801,10 +828,10 @@ def create_app(
         clock=clock,
         local_zero_config=effective_local_zero_config,
         audit_disabled=effective_audit_disabled,
-        admission_guards=list(admission_guards) if admission_guards else None,
-        resource_factories=list(resource_factories) if resource_factories else None,
-        unit_of_work_factory=unit_of_work_factory,
-        outcome_observers=all_observers or None,
+        admission_guards=list(registered_guards) or None,
+        resource_factories=list(ordered_factories) or None,
+        unit_of_work_factory=validated_uow,
+        outcome_observers=list(registered_observers) or None,
         approval_audit_coordinator=approval_audit_coordinator,
     )
 
@@ -873,4 +900,8 @@ def create_app(
         prometheus_server=prometheus_server,
         sys_module_ids=sys_module_ids,
         _detach_observers=detach_callbacks,
+        _admission_guards=registered_guards,
+        _resource_factories=ordered_factories,
+        _unit_of_work_factory=validated_uow,
+        _outcome_observers=registered_observers,
     )

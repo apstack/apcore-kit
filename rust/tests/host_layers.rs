@@ -960,7 +960,7 @@ async fn runtime_resilience_events_observer_and_async_task() {
         },
         Some(Arc::clone(&clock) as Arc<dyn apcore::clock::Clock>),
         None,
-    );
+    ).expect("valid circuit breaker config");
     let view = AdmissionView {
         partition_id: "default".into(),
         module_id: "m.op".into(),
@@ -2011,6 +2011,7 @@ async fn app_update_config_changes_the_next_call_timeout() {
         .with_approval_handler(Arc::new(
             apcore::approval::InMemoryApprovalHandler::new("approved"),
         ))
+        .with_sys_modules(true)
         .build()
         .expect("app builds");
 
@@ -2058,6 +2059,7 @@ async fn app_update_config_does_not_change_an_in_flight_call() {
         .with_approval_handler(Arc::new(
             apcore::approval::InMemoryApprovalHandler::new("approved"),
         ))
+        .with_sys_modules(true)
         .build()
         .expect("app builds");
     let executor = Arc::clone(&app.executor);
@@ -2157,6 +2159,7 @@ async fn app_manifest_search_uses_the_originating_frame_and_acl() {
         .with_registry(registry)
         .with_acl(acl)
         .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
+        .with_sys_modules(true)
         .build()
         .expect("build app with Kit manifest modules");
     let mut requester = Context::new(Identity::new(
@@ -2366,6 +2369,8 @@ async fn app_usage_and_metrics_record_governed_execution_duration() {
         .with_registry(registry)
         .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
         .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
+        .with_metrics(true)
+        .with_usage(true)
         .build()
         .unwrap();
     let context = Context::anonymous().with_clock(clock);
@@ -2588,13 +2593,42 @@ fn configured_app_preserves_explicit_wiring_and_rejects_a_missing_policy() {
     assert_eq!(startup.code, ErrorCode::official("CONFIG_INVALID"));
     assert!(startup.message.contains("missing.yaml"));
 
-    let registry = Arc::new(Registry::new());
-    let _app = AppBuilder::new()
-        .with_config(config)
-        .with_registry(registry)
+    // Combining an explicit provider with a declared acl.root is a source
+    // conflict (PG-04), even when the explicit provider would deny every call.
+    let conflict = AppBuilder::new()
+        .with_config(Arc::clone(&config))
+        .with_registry(Arc::new(Registry::new()))
         .with_authorizer(Arc::new(DenyAllAuthorizer::default()))
         .build()
+        .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::official("CONFIG_INVALID"));
+    assert!(
+        conflict.message.contains("Conflicting authorization sources"),
+        "{}",
+        conflict.message
+    );
+    assert!(conflict.message.contains("provider"));
+    assert!(conflict.message.contains("root"));
+
+    // Explicit wiring is preserved when the config does not declare a
+    // competing authorization source.
+    let explicit: Arc<dyn Authorizer> = Arc::new(DenyAllAuthorizer::default());
+    let config_without_acl_root = Arc::new(Config::from_value(json!({
+        "extensions": {"roots": [], "root": "from-config"}
+    })));
+    let registry = Arc::new(Registry::new());
+    let app = AppBuilder::new()
+        .with_config(config_without_acl_root)
+        .with_registry(registry)
+        .with_authorizer(Arc::clone(&explicit))
+        .build()
         .unwrap();
+    let installed = app
+        .executor
+        .governed_config()
+        .and_then(|governed| governed.authorizer.as_ref())
+        .expect("explicit authorizer installed");
+    assert!(Arc::ptr_eq(installed, &explicit));
 }
 
 #[test]
@@ -2647,4 +2681,99 @@ async fn metrics_times_overlapping_invocations_in_one_trace_independently() {
     assert!(collector
         .export_prometheus()
         .contains("error_code=\"MODULE_EXECUTE_ERROR\""));
+}
+
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn app_bound_entry_confirms_and_resumes_required_audit_approval() {
+    use apcore::entry::{AuditDeclaration, EntryAccessMode, EntrySpec};
+    use apcore::InMemoryAuditSink;
+    use apcore_kit::mcp::adapters::approval::GovernedStorageBackedApprovalHandler;
+    use apcore_kit::mcp::approval_store::{ApprovalStore, InMemoryApprovalStore};
+
+    struct ReviewedModule;
+
+    #[async_trait::async_trait]
+    impl Module for ReviewedModule {
+        fn description(&self) -> &str {
+            "Execute a reviewed capability"
+        }
+
+        fn input_schema(&self) -> serde_json::Value {
+            json!({"type": "object"})
+        }
+
+        fn output_schema(&self) -> serde_json::Value {
+            json!({"type": "object"})
+        }
+
+        fn annotations(&self) -> ModuleAnnotations {
+            ModuleAnnotations {
+                requires_approval: true,
+                ..Default::default()
+            }
+        }
+
+        async fn execute(
+            &self,
+            _: serde_json::Value,
+            _: &Context<serde_json::Value>,
+        ) -> Result<serde_json::Value, ModuleError> {
+            Ok(json!({"executed": true}))
+        }
+    }
+
+    let registry = Arc::new(Registry::new());
+    registry
+        .register_module("test.reviewed", Box::new(ReviewedModule))
+        .unwrap();
+    let store = Arc::new(InMemoryApprovalStore::new());
+    let private_delivery = Arc::new(Mutex::new(None));
+    let handler = Arc::new(
+        GovernedStorageBackedApprovalHandler::new(store.clone()).with_credential_delivery({
+            let private_delivery = private_delivery.clone();
+            move |_, credential| *private_delivery.lock().unwrap() = Some(credential.to_owned())
+        }),
+    );
+    let app = AppBuilder::local()
+        .with_registry(registry)
+        .with_approval_handler(handler.clone())
+        .with_approval_audit_coordinator(handler)
+        .build()
+        .unwrap();
+    let spec = EntrySpec {
+        mode: EntryAccessMode::Local,
+        audit: AuditDeclaration::Required,
+        requires_pending_approval_coordination: true,
+        ..Default::default()
+    };
+    let bound = app
+        .bind(&spec, None, Some(Arc::new(InMemoryAuditSink::default())))
+        .unwrap();
+    let context = Context::new(apcore::Identity::new(
+        "reviewer".into(),
+        "user".into(),
+        vec![],
+        Default::default(),
+    ));
+    let pending = bound
+        .invoke("test.reviewed", json!({}), Some(&context), None)
+        .await
+        .unwrap();
+    assert_eq!(pending.status, InvocationStatus::PendingApproval);
+    let correlation = pending.approval.unwrap().approval_correlation_id.unwrap();
+    let credential = private_delivery.lock().unwrap().take().unwrap();
+    assert_ne!(correlation, credential);
+    assert!(store.resolve(&correlation, true, None).await.unwrap());
+    let resumed = bound
+        .invoke(
+            "test.reviewed",
+            json!({"_approval_token": credential}),
+            Some(&context),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(resumed.status, InvocationStatus::Succeeded);
+    assert_eq!(resumed.output, Some(json!({"executed": true})));
 }

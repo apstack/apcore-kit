@@ -117,8 +117,10 @@ class ExecutionRouter:
         async_bridge: Any | None = None,
         descriptor_lookup: Callable[[str], Any] | None = None,
     ) -> None:
+        from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
         self._executor = executor
-        self._core_backend = isinstance(executor, (Executor, APCore))
+        self._core_backend = isinstance(executor, (Executor, APCore, BoundEntryExecutor))
         self._trace_executor = executor.executor if isinstance(executor, APCore) else executor
         self._error_mapper = ErrorMapper()
         self._validate_inputs = validate_inputs

@@ -1,4 +1,4 @@
-import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, STREAMING_MARKER, type Authorizer } from "apcore-js";
+import { AllowAllAuthorizer, Executor, Identity, InMemoryAuditSink, Registry, STREAMING_MARKER, compileBoundEntry, createAnnotations, type Authorizer } from "apcore-js";
 import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { Type } from "@sinclair/typebox";
 import request from "supertest";
@@ -56,6 +56,34 @@ async function send(executor: Executor, options: AsyncServeOptions) {
 }
 
 describe("hosted artifact links", () => {
+  it("keeps the checked BoundEntry on the traced dispatch path after close", async () => {
+    const registry = new Registry();
+    const execute = vi.fn(() => ({ ...output }));
+    const resolve = vi.fn(async () => artifact());
+    registry.register(skill, {
+      ...downloadModule(), execute, annotations: createAnnotations({ readonly: true, openWorld: false }),
+    });
+    const bound = compileBoundEntry(registry, {
+      entryId: "a2a-artifact-entry", mode: "public", remote: true, audit: "required",
+      sinkPresent: true, publicCatalogueState: "exact_public_readonly", publicOpenWorld: false,
+      allowedTargets: [skill],
+    }, Executor as never, { auditSink: new InMemoryAuditSink() });
+    const app = await asyncServe(bound, { auth, artifactLinks: new ArtifactLinkPolicy(resolve, [host]) });
+    const sendBound = (id: number) => request(app).post("/").set("A2A-Version", "1.0")
+      .set("Authorization", "Bearer alice").send({
+        jsonrpc: "2.0", id, method: "SendMessage", params: { message: {
+          messageId: `download-${id}`, role: "ROLE_USER", parts: [{ data: {} }], metadata: { skillId: skill },
+        } },
+      });
+    const first = await sendBound(1);
+    expect(first.body.result.task.artifacts[0].parts).toContainEqual({ url, filename: "report.txt", mediaType: "text/plain" });
+    await bound.close();
+    const second = await sendBound(2);
+    expect(second.body.result.task.status.state).toBe("TASK_STATE_CANCELED");
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
   it("invalidates an artifact declaration when its registration is replaced", async () => {
     const registry = new Registry();
     await registry.register(skill, downloadModule());
@@ -298,8 +326,7 @@ describe("hosted artifact links", () => {
     const artifactLinks = new ArtifactLinkPolicy(resolve, [host]);
     const registry = new Registry();
     await registry.register(skill, downloadModule());
-    const anonymous = await send(createExecutor(registry), { artifactLinks });
-    expect(anonymous.artifacts[0].parts).toEqual([{ data: output }]);
+    await expect(asyncServe(createExecutor(registry), { artifactLinks })).rejects.toThrow("authenticated requests");
 
     const denied = await send(createExecutor(registry, new ACLAuthorizer(new ACL([], "deny"))), { auth, artifactLinks });
     expect(denied.status.state).toEqual("TASK_STATE_REJECTED");

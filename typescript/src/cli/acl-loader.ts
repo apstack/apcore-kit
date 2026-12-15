@@ -34,7 +34,7 @@ export const GLOBAL_ACL_FILENAME = "global_acl.yaml";
  * | 1    | `createCli({ acl })` / `--acl PATH`       |
  * | 2    | `APCORE_ACL_ROOT`                         |
  * | 3    | `acl.root` in `apcore.yaml`               |
- * | 4    | `./acl` (only when it exists)             |
+ * | 4    | `./acl` (only when discovery is enabled)  |
  *
  * Tier 2 is apcore-prefixed rather than `APCORE_CLI_`-prefixed because
  * `acl.root` is an apcore-owned config key — the same precedent
@@ -222,8 +222,8 @@ export function createAclAuditCallback(includeDenied: boolean): AclAuditCallback
  *
  * Applies exactly the directory convention apcore's `ACL.discover` documents:
  *
- * 1. Path does not exist        → attach nothing, return `null`.
- * 2. Path is a directory        → load `<root>/global_acl.yaml`; absent → `null`.
+ * 1. Path does not exist        → throw `CONFIG_NOT_FOUND`.
+ * 2. Path is a directory        → load `<root>/global_acl.yaml`; absent → throw `CONFIG_NOT_FOUND`.
  * 3. Path is a file             → load it directly.
  *
  * On success the FE-14 §4.8 audit callback is passed straight to `ACL.load`
@@ -269,16 +269,16 @@ export function loadCliAcl(root: string, config?: ConfigResolver | null): ACL {
  * Resolve + load + attach the CLI's ACL, mapping every failure onto the
  * documented exit codes (FE-14 §6).
  *
- * Returns the loaded ACL and the file it came from. `[null, null]` means "no
- * enforcement", which is silent and successful.
+ * Returns the loaded ACL and the file it came from. Failures exit with
+ * `ACL_RULE_ERROR` instead of returning a null ACL.
  */
 export function loadAclOrExit(
   root: string,
   config?: ConfigResolver | null,
-): [ACL | null, string | null] {
+): [ACL, string | null] {
   try {
     const acl = loadCliAcl(root, config);
-    return [acl, acl ? getAclSource() : null];
+    return [acl, getAclSource()];
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     const detail = err instanceof Error ? err.message : String(err);

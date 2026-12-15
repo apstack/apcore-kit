@@ -43,6 +43,7 @@ fn invocation_span(module_id: &str, ctx: &Context<Value>, operation: &'static st
 /// Executes A2A tasks by delegating to an apcore [`ApcoreExecutor`].
 pub struct ApCoreAgentExecutor {
     executor: Arc<ApcoreExecutor>,
+    bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
     part_converter: PartConverter,
     execution_timeout_secs: u64,
     /// Whether a governance refusal forwards apcore's own reason instead of the
@@ -60,11 +61,22 @@ impl ApCoreAgentExecutor {
         executor.enable_nested_calls();
         Self {
             executor,
+            bound_entry: None,
             part_converter,
             execution_timeout_secs,
             disclose_refusal_reason: false,
             artifact_links: None,
         }
+    }
+
+    /// Route invocations through a Core [`apcore::entry::BoundEntry`].
+    ///
+    /// The entry enforces its immutable scope and its closed state on every
+    /// request, so closing the entry later stops new A2A requests.
+    #[must_use]
+    pub fn with_bound_entry(mut self, entry: Arc<apcore::entry::BoundEntry>) -> Self {
+        self.bound_entry = Some(entry);
+        self
     }
 
     /// Forward apcore's own reason for a governance refusal (srs FR-ERR-011).
@@ -115,8 +127,16 @@ impl ApCoreAgentExecutor {
         };
         let mut visible = HashSet::new();
         loop {
-            let Ok(page) = self.executor.list_callable(Some(&context), query.clone()) else {
-                return HashSet::new();
+            let page = if let Some(entry) = &self.bound_entry {
+                match entry.discover(Some(&context), query.clone()) {
+                    Ok(page) => page,
+                    Err(_) => return HashSet::new(),
+                }
+            } else {
+                let Ok(page) = self.executor.list_callable(Some(&context), query.clone()) else {
+                    return HashSet::new();
+                };
+                page
             };
             visible.extend(page.items.into_iter().filter_map(|skill| {
                 (!public_card || skill.access_hint == AccessHint::Allowed)
@@ -131,6 +151,13 @@ impl ApCoreAgentExecutor {
 
     /// Check current scoped access using the Core pipeline's silent discovery gate.
     pub(crate) fn scoped_skill_visible(&self, skill_id: &str, identity: &Identity) -> bool {
+        if self
+            .bound_entry
+            .as_ref()
+            .is_some_and(|entry| entry.is_closed())
+        {
+            return false;
+        }
         let ctx = self.acl_context(Some(identity.clone()));
         self.executor
             .get_callable_definition(skill_id, None, Some(&ctx))
@@ -264,7 +291,13 @@ impl ApCoreAgentExecutor {
         cancel_token: CancelToken,
     ) -> Result<Value, ModuleError> {
         let ctx = self.build_context(identity, cancel_token.clone());
-        let fut = self.executor.call(module_id, inputs, Some(&ctx), None);
+        let fut: std::pin::Pin<
+            Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>,
+        > = if let Some(entry) = &self.bound_entry {
+            Box::pin(entry.call(module_id, inputs, Some(&ctx), None))
+        } else {
+            Box::pin(self.executor.call(module_id, inputs, Some(&ctx), None))
+        };
         self.bounded_call(&cancel_token, fut)
             .instrument(invocation_span(module_id, &ctx, "call"))
             .await
@@ -313,7 +346,13 @@ impl ApCoreAgentExecutor {
                 (!fields.is_empty()).then_some((policy, caller, declaration, fields))
             });
         let deadline = tokio::time::Instant::now() + self.execution_timeout();
-        let call = self.executor.call(module_id, inputs, Some(context), None);
+        let call: std::pin::Pin<
+            Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>,
+        > = if let Some(entry) = &self.bound_entry {
+            Box::pin(entry.call(module_id, inputs, Some(context), None))
+        } else {
+            Box::pin(self.executor.call(module_id, inputs, Some(context), None))
+        };
         let output = self
             .bounded_call(cancel_token, call)
             .instrument(invocation_span(module_id, context, "call"))
@@ -370,6 +409,7 @@ impl ApCoreAgentExecutor {
         tokio::task::JoinHandle<()>,
     ) {
         let executor = self.executor.clone();
+        let bound_entry = self.bound_entry.clone();
         let (tx, rx) = mpsc::channel::<Result<Value, ModuleError>>(17);
         let timeout_slot = tx.clone().try_reserve_owned().ok();
         let timeout = self.execution_timeout();
@@ -377,8 +417,11 @@ impl ApCoreAgentExecutor {
 
         let driver = tokio::spawn(
             async move {
-                let (mut chunks, completion) =
-                    executor.stream_with_completion(&module_id, inputs, Some(&ctx), None);
+                let (mut chunks, completion) = if let Some(entry) = bound_entry.as_ref() {
+                    entry.stream_with_completion(&module_id, inputs, Some(&ctx), None)
+                } else {
+                    executor.stream_with_completion(&module_id, inputs, Some(&ctx), None)
+                };
                 let drive = async {
                     while let Some(item) = chunks.next().await {
                         let is_err = item.is_err();

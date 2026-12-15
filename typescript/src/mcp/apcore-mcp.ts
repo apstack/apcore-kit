@@ -117,10 +117,9 @@ export interface APCoreMCPOptions {
    */
   trace?: boolean;
   /**
-   * Optional list of apcore `Middleware` instances to install on the Executor
-   * via `executor.use()`. Appended to any middleware declared under Config
-   * Bus key `mcp.middleware`. Chain execution order is controlled by
-   * `Middleware.priority`, not insertion order.
+   * Optional list of Step 11 `OutcomeObserver` instances to install on the
+   * Executor via `executor.addOutcomeObserver()`. Declarative `mcp.middleware`
+   * config is retired and rejected at startup with CONFIG_INVALID.
    */
   middleware?: unknown[];
   /**

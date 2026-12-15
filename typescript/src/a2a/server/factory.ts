@@ -11,10 +11,6 @@ import { jsonRpcHandler, agentCardHandler, restHandler } from "@a2a-js/sdk/serve
 
 import { ErrorFormatterRegistry } from "apcore-js";
 import { ErrorHistory, ErrorHistoryObserver } from "apcore-js/perception";
-import { Config } from "../../config/index.js";
-import { LoggingObserver, registerSysModules } from "../../ops/index.js";
-
-import { registerA2aNamespace } from "../config.js";
 import type { ArtifactLinkPolicy } from "../artifact-links.js";
 
 import { SkillMapper } from "../adapters/skill-mapper.js";
@@ -36,16 +32,6 @@ import { createAuthMiddleware } from "../auth/middleware.js";
 import { anonymousContext, identityOf, identityUserBuilder } from "./context.js";
 import { createExplorerRouter } from "../explorer/handler.js";
 import type { Authenticator } from "../auth/types.js";
-
-// Register the apcore-a2a config namespace (stable in apcore-js >= 0.22.0).
-//
-// The registration itself lives in `../config.ts`, not here: the CLI reads
-// `apcore-a2a.openapi` before it has a Registry to serve, so it needs the
-// namespace registered without importing this module — and a SECOND
-// `Config.registerNamespace` call for the same name throws
-// `ConfigNamespaceDuplicateError`, which at module scope is a crash on import
-// rather than a warning.
-registerA2aNamespace();
 
 // Register error formatter for the a2a adapter (stable top-level export in apcore-js >= 0.22.0)
 try {
@@ -98,8 +84,8 @@ function preserveJsonRpcFields(req: Request, res: Response, next: NextFunction):
  * In-process counters for the A2A `/metrics` endpoint. These count A2A
  * task-state transitions (submitted/working/completed/...) on the wire
  * protocol, a distinct concern from apcore's per-module observability metrics
- * (latency, error rates) collected via ObsLoggingMiddleware /
- * ErrorHistoryMiddleware. The two are intentionally separate.
+ * (latency, error rates) collected by Step 11 OutcomeObservers such as
+ * LoggingObserver / ErrorHistoryObserver. The two are intentionally separate.
  */
 class MetricsState {
   activeTasks = 0;
@@ -162,6 +148,8 @@ export interface A2AServerCreateOptions {
   explorerPrefix?: string;
   metrics?: boolean;
   sysModules?: boolean;
+  /** Attach optional Kit Ops observers. Embedded transport assembly may opt out. */
+  observeExecutions?: boolean;
   /**
    * Forward apcore's own reason for a governance refusal (ACL denial, approval
    * denial, approval timeout) instead of the fixed per-class string
@@ -247,6 +235,8 @@ export class A2AServerFactory {
     // Requires sysModules=true and an executor exposing .addOutcomeObserver().
     if (opts.sysModules && supportsObservers) {
       try {
+        const { Config } = await import("../../config/index.js");
+        const { registerSysModules } = await import("../../ops/index.js");
         // `sys_modules` is a TOP-LEVEL section of apcore's config, and
         // `registerSysModules` reads `config.get('sys_modules.enabled')` in
         // legacy mode. Nesting it under `apcore:` — as this did — meant the
@@ -294,8 +284,9 @@ export class A2AServerFactory {
     // P1-A: structured per-call logging (always; low overhead). Error-history
     // tracking only when metrics is on and sys modules are not (which may
     // already install error tracking), matching the Python binding.
-    if (typeof (executor as any).addOutcomeObserver === "function") {
+    if (opts.observeExecutions !== false && supportsObservers) {
       try {
+        const { LoggingObserver } = await import("../../ops/index.js");
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (executor as any).addOutcomeObserver(new LoggingObserver());
         if (opts.metrics && !opts.sysModules) {

@@ -398,6 +398,20 @@ impl crate::mcp::server::router::Executor for ApcoreExecutorAdapter {
 
 /// The main MCP bridge. Wraps an apcore registry and executor, exposing
 /// them as MCP tools over the configured transport.
+/// Browser-independent guard tying the approval-store TTL sweep task to the
+/// lifetime of the returned embeddable Router (and to the server future).
+struct ApprovalSweepGuard {
+    _task: std::sync::Mutex<Option<crate::mcp::stdio::BackgroundTask>>,
+}
+
+impl ApprovalSweepGuard {
+    fn new(task: tokio::task::JoinHandle<()>) -> Self {
+        Self {
+            _task: std::sync::Mutex::new(Some(crate::mcp::stdio::BackgroundTask::new(task))),
+        }
+    }
+}
+
 pub struct APCoreMCP {
     config: APCoreMCPConfig,
     /// User-supplied registry for tool discovery. `None` when backend is
@@ -1133,12 +1147,14 @@ impl APCoreMCP {
 
         let _listener = Self::maybe_start_listener(opts.dynamic);
 
-        // [H-1] Start the approval store TTL sweep, if configured.
-        if let Some(ref store) = self.approval_store {
-            if store.start_sweep().is_some() {
-                log_info(format_args!("Approval store TTL sweep started"));
-            }
-        }
+        // [H-1] Start the approval store TTL sweep, if configured. The task
+        // is owned by a guard attached to the returned Router so dropping the
+        // Router aborts it instead of leaking a permanent background task.
+        let approval_sweep = self.approval_store.as_ref().and_then(|store| {
+            let task = store.start_sweep()?;
+            log_info(format_args!("Approval store TTL sweep started"));
+            Some(Arc::new(ApprovalSweepGuard::new(task)))
+        });
 
         // Build the transport manager with optional auto-wired observability
         // exporters.
@@ -1206,10 +1222,14 @@ impl APCoreMCP {
             ));
         }
 
-        Ok(crate::mcp::server::transport::apply_auth_layer(
+        let router = crate::mcp::server::transport::apply_auth_layer(
             app,
             self.network_auth_config(),
-        ))
+        );
+        Ok(match approval_sweep {
+            Some(guard) => router.layer(axum::Extension(guard)),
+            None => router,
+        })
     }
 
     fn transport_manager(&self, module_count: usize) -> TransportManager {
@@ -1240,23 +1260,7 @@ impl APCoreMCP {
 
     fn validate_network_governance(&self) -> Result<(), APCoreMCPError> {
         let state = self.executor.governance_state();
-        let governed = self.executor.governed_config();
-        if !state.governed_assembly
-            || !governed.is_some_and(|governed| {
-                governed
-                    .authorizer
-                    .as_ref()
-                    .is_some_and(|a| !a.local_only())
-                    && governed
-                        .audit_sink
-                        .as_ref()
-                        .is_some_and(|s| !s.discards_records())
-                    && matches!(
-                        governed.audit_failure_policy,
-                        apcore::AuditFailurePolicy::FailClosed
-                    )
-            })
-        {
+        if !state.governed_assembly || !self.executor.remote_governance_ready() {
             return Err(APCoreMCPError::Config(
                 "network serving requires a governed Executor with a non-permissive Authorizer and a fail-closed AuditSink".into(),
             ));
@@ -1880,25 +1884,22 @@ impl APCoreMCPBuilder {
         let retained_acl = effective_acl.clone();
 
         #[cfg(feature = "mcp-host")]
+        let discovered_host_config = if host_config.is_none() {
+            Some(
+                crate::config::Config::discover()
+                    .map_err(|error| APCoreMCPError::Config(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+        #[cfg(feature = "mcp-host")]
+        let effective_config = host_config.or(discovered_host_config.as_ref());
+        #[cfg(feature = "mcp-host")]
         let executor_settings = {
-            let discovered;
-            let config = if let Some(config) = host_config {
-                config
-            } else {
-                discovered = crate::config::Config::discover()
-                    .map_err(|error| APCoreMCPError::Config(error.to_string()))?;
-                &discovered
-            };
-            if config
-                .get("mcp.pipeline")
-                .is_some_and(|value| !value.is_null())
-            {
-                return Err(APCoreMCPError::Config(
-                    "CONFIG_INVALID: Config key 'mcp.pipeline' is retired in APCore Kit 0.3.0; \
-                     the governed 11-step PEP is fixed."
-                        .to_string(),
-                ));
-            }
+            let config = effective_config.expect("host config resolved above");
+            crate::config::reject_retired_config_keys(config).map_err(|error| {
+                APCoreMCPError::Config(format!("CONFIG_INVALID: {}", error.message))
+            })?;
             let settings = if matches!(&backend, BackendSource::Registry(_)) {
                 crate::config::compile_executor_settings(config)
                     .map_err(|error| APCoreMCPError::Config(error.to_string()))?
@@ -1927,6 +1928,7 @@ impl APCoreMCPBuilder {
             }
             BackendSource::Registry(reg) => {
                 // Tool discovery and execution share the registry instance.
+                let had_governance = self.governance.is_some();
                 let mut governance = self.governance.unwrap_or_default();
                 #[cfg(feature = "mcp-host")]
                 if let Some(acl) = effective_acl.take() {
@@ -1938,7 +1940,14 @@ impl APCoreMCPBuilder {
                     governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
                 }
                 if governance.audit_sink.is_none() {
-                    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::new(true, Some(64))));
+                    // No implicit in-memory ring sink: a sink-less deployment
+                    // has audit disabled (matching Python/TypeScript) and is
+                    // rejected by remote network governance until the host
+                    // supplies a durable sink.
+                    governance.audit_disabled = true;
+                    if !had_governance {
+                        governance.local_zero_config = true;
+                    }
                 }
                 let executor = Arc::new(Executor::in_memory_governed_with_settings(
                     Arc::clone(&reg),
@@ -1958,20 +1967,20 @@ impl APCoreMCPBuilder {
                     "Approval configuration requires an unshared Executor".to_string(),
                 )
             })?;
-            if (retained_store.is_some() && self.approval_handler.is_some())
-                || owned_executor
-                    .governed_config()
-                    .is_some_and(|config| config.approval_handler.is_some())
-            {
-                return Err(APCoreMCPError::Config(
-                    "The Executor already has an approval handler".to_string(),
-                ));
-            }
             let mut governance = owned_executor
                 .governed_config()
                 .expect("Executor is always governed")
                 .clone();
-            governance.approval_handler = if let Some(store) = &retained_store {
+            // A host-supplied approval handler (builder or prebuilt Executor)
+            // takes precedence over a Kit approval store; the store remains
+            // available for MCP status polling but is not installed as a
+            // second handler.
+            let host_handler = self
+                .approval_handler
+                .or_else(|| governance.approval_handler.take());
+            governance.approval_handler = if let Some(handler) = host_handler {
+                Some(handler)
+            } else if let Some(store) = &retained_store {
                 if !store.supports_scoped_approval() || !store.supports_governed_approval() {
                     return Err(APCoreMCPError::Config(
                         "Phase B approval requires a scoped approval store with governed support"
@@ -1983,18 +1992,35 @@ impl APCoreMCPBuilder {
                 if let Some(cb) = self.approval_notify_callback {
                     handler = handler.with_notify(move |id, module, args| cb(id, module, args));
                 }
-                Some(Arc::new(handler))
+                let handler = Arc::new(handler);
+                if governance.approval_audit_coordinator.is_none() {
+                    governance.approval_audit_coordinator = Some(handler.clone());
+                }
+                Some(handler)
             } else {
-                self.approval_handler
+                None
             };
+            // A host-supplied handler wins the approval decision, but a
+            // retained governed store still owns the pending-audit gate that
+            // must confirm the ACK before a pending approval may be redeemed.
+            if governance.approval_audit_coordinator.is_none() {
+                if let Some(store) = &retained_store {
+                    if store.supports_scoped_approval() && store.supports_governed_approval() {
+                        governance.approval_audit_coordinator = Some(Arc::new(
+                            GovernedStorageBackedApprovalHandler::new(Arc::clone(store)),
+                        ));
+                    }
+                }
+            }
             executor = Arc::new(owned_executor.with_governed(governance));
         }
 
         // ── Validate retired `mcp.middleware` & attach OutcomeObservers ──
         #[cfg(feature = "mcp-host")]
         {
-            let config_value = crate::mcp::config::get_middleware_config();
-            crate::mcp::middleware_builder::build_middleware_from_config(config_value.as_ref())?;
+            let config_value = effective_config
+                .and_then(|config| config.get_declared("mcp.middleware"));
+            crate::mcp::middleware_builder::build_middleware_from_config(config_value)?;
         }
         for obs in self.outcome_observers {
             executor.add_outcome_observer(obs);
@@ -3549,10 +3575,9 @@ mod tests {
         let (content, is_error, _) =
             (explorer.handle_call.unwrap())("demo.render".into(), arguments.clone()).await;
         assert!(is_error);
-        assert!(content[0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Phase B approval requires a direct MCP tool call"));
+        let denial = content[0]["text"].as_str().unwrap();
+        assert!(denial.contains("[ApprovalDenied]"), "{denial}");
+        assert!(!denial.contains("Phase B approval requires a direct MCP tool call"));
         assert_eq!(notified.load(Ordering::SeqCst), 0);
 
         let call = |name, args, metadata| {
@@ -5360,6 +5385,31 @@ mod tests {
         struct HostApproval {
             grants: InMemoryApprovalHandler,
             pending: std::sync::Mutex<Option<ApprovalBinding>>,
+            audit_binding: std::sync::Mutex<Option<(String, String)>>,
+        }
+
+        #[async_trait::async_trait]
+        impl apcore::ApprovalAuditCoordinator for HostApproval {
+            async fn confirm_approval_audit(
+                &self,
+                correlation_id: &str,
+                attempt_id: &str,
+                _audit_id: &str,
+                _receipt: Option<&str>,
+            ) -> Result<apcore::AuditGateConfirmResult, apcore::ModuleError> {
+                let confirmed = self.audit_binding.lock().unwrap().as_ref().is_some_and(
+                    |(attempt, correlation)| attempt == attempt_id && correlation == correlation_id,
+                );
+                Ok(apcore::AuditGateConfirmResult {
+                    confirmed,
+                    gate_state: if confirmed {
+                        apcore::ApprovalAuditGateState::Confirmed
+                    } else {
+                        apcore::ApprovalAuditGateState::Failed
+                    },
+                    reason: None,
+                })
+            }
         }
 
         #[async_trait::async_trait]
@@ -5369,7 +5419,9 @@ mod tests {
                 request: &ApprovalRequest,
             ) -> Result<ApprovalResult, apcore::ModuleError> {
                 self.pending.lock().unwrap().clone_from(&request.binding);
-                self.grants.request_approval(request).await
+                let result = self.grants.request_approval(request).await?;
+                *self.audit_binding.lock().unwrap() = request.attempt_id.clone().zip(result.audit_id.clone());
+                Ok(result)
             }
 
             async fn verify_approval(
@@ -5405,9 +5457,11 @@ mod tests {
                 ..Default::default()
             },
         );
+        let expected_namespace = registry.registry_namespace().to_string();
         let approval = Arc::new(HostApproval {
             grants: InMemoryApprovalHandler::new("pending"),
             pending: std::sync::Mutex::new(None),
+            audit_binding: std::sync::Mutex::new(None),
         });
         let audit = Arc::new(apcore::InMemoryAuditSink::default());
         let mut governance = apcore::GovernedConfig::default();
@@ -5417,6 +5471,7 @@ mod tests {
         )])));
         governance.audit_sink = Some(audit.clone());
         governance.approval_handler = Some(approval.clone());
+        governance.approval_audit_coordinator = Some(approval.clone());
         let app = APCoreMCP::builder()
             .backend(registry)
             .governance(governance)
@@ -5441,6 +5496,21 @@ mod tests {
             "{pending}"
         );
         let binding = approval.pending.lock().unwrap().take().unwrap();
+        assert_eq!(binding.registry_namespace, expected_namespace);
+        assert_eq!(binding.resolved_module_id, "demo.review");
+        assert_eq!(binding.module_version, "1.0.0");
+        assert!(!binding.version_slot.is_empty());
+        assert!(binding.registration_generation >= 1);
+        assert_eq!(binding.caller_id, None);
+        assert_eq!(
+            binding.identity_projection.as_deref(),
+            Some("[\"user\",\"reviewer\"]")
+        );
+        assert!(!binding.canonical_args_digest.is_empty());
+        assert_eq!(
+            binding.digest_encoding_version,
+            apcore::ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION
+        );
         let credential = approval.grants.last_issued_credential().unwrap();
         assert!(!pending.to_string().contains(&credential));
         approval
@@ -5451,10 +5521,8 @@ mod tests {
         for (role, message) in [("other", "original"), ("reviewer", "changed")] {
             let denied = call(role, message, meta.clone()).await;
             assert_eq!(denied["result"]["isError"], true, "{denied}");
-            assert!(
-                denied.to_string().contains("Approval binding mismatch"),
-                "{denied}"
-            );
+            assert!(denied.to_string().contains("[ApprovalDenied]"), "{denied}");
+            assert!(!denied.to_string().contains("Approval binding mismatch"));
             assert!(!denied.to_string().contains(&credential));
         }
         let (first, second) = tokio::join!(
@@ -6409,10 +6477,8 @@ mod tests {
             "the module body must NOT run when the user declined"
         );
         let rendered = rendered(&content);
-        assert!(
-            rendered.contains("decline"),
-            "the denial must carry the user's action: {rendered}"
-        );
+        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(!rendered.contains("decline"));
     }
 
     #[tokio::test]
@@ -6445,10 +6511,8 @@ mod tests {
             "the module body must NOT run without approval"
         );
         let rendered = rendered(&content);
-        assert!(
-            rendered.contains("No elicitation callback available"),
-            "the rejection must say why: {rendered}"
-        );
+        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(!rendered.contains("No elicitation callback available"));
     }
 
     // -----------------------------------------------------------------------
@@ -6574,11 +6638,9 @@ mod tests {
             !executed.load(std::sync::atomic::Ordering::SeqCst),
             "the module body must NOT run when the user declined"
         );
-        assert!(
-            rendered(&content).contains("decline"),
-            "the denial must carry the user's action: {}",
-            rendered(&content)
-        );
+        let rendered = rendered(&content);
+        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(!rendered.contains("decline"));
     }
 
     #[tokio::test]
@@ -6640,11 +6702,9 @@ mod tests {
             !executed.load(std::sync::atomic::Ordering::SeqCst),
             "the module body must NOT run"
         );
-        assert!(
-            rendered(&content).contains("No elicitation callback available"),
-            "the rejection must say why: {}",
-            rendered(&content)
-        );
+        let rendered = rendered(&content);
+        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(!rendered.contains("No elicitation callback available"));
     }
 
     // ── ACL-sourced approval gating, end to end ─────────────────────────────
@@ -7044,3 +7104,328 @@ mod tests {
 mod input_contract_tests;
 
 surface_message_loggers!(log_warn => warn, log_info => info);
+
+#[cfg(test)]
+mod review_fix_tests {
+    use super::*;
+    use apcore::module::{Module, ModuleAnnotations};
+    use apcore::registry::ModuleDescriptor;
+    use async_trait::async_trait;
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct EchoModule;
+
+    #[async_trait]
+    impl Module for EchoModule {
+        fn description(&self) -> &str {
+            "echo"
+        }
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        async fn execute(
+            &self,
+            inputs: Value,
+            _ctx: &apcore::Context<Value>,
+        ) -> Result<Value, apcore::ModuleError> {
+            Ok(inputs)
+        }
+    }
+
+    fn echo_registry() -> Registry {
+        let registry = Registry::new();
+        let descriptor = ModuleDescriptor {
+            module_id: "demo.echo".into(),
+            name: None,
+            description: "echo".into(),
+            documentation: None,
+            input_schema: json!({"type": "object"}),
+            output_schema: json!({"type": "object"}),
+            version: "1.0.0".into(),
+            tags: vec![],
+            annotations: Some(ModuleAnnotations::default()),
+            examples: vec![],
+            metadata: std::collections::HashMap::new(),
+            display: None,
+            sunset_date: None,
+            dependencies: vec![],
+            enabled: true,
+        };
+        registry
+            .register_internal("demo.echo", Box::new(EchoModule), descriptor)
+            .unwrap();
+        registry
+    }
+
+    fn jwt() -> crate::mcp::JWTAuthenticator {
+        crate::mcp::JWTAuthenticator::new("mcp-review-secret", None, None, None, None, None, None)
+    }
+
+    #[cfg(feature = "mcp-host")]
+    #[test]
+    fn mcp_startup_rejects_every_declared_retired_key_form() {
+        use crate::config::Config;
+        let cases = [
+            ("mcp.pipeline", json!({"mcp": {"pipeline": {"strategy": "standard"}}})),
+            ("mcp.pipeline", json!({"mcp": {"pipeline": null}})),
+            ("pipeline", json!({"pipeline": []})),
+            ("pipeline", json!({"pipeline": null})),
+            ("middleware", json!({"middleware": [{"type": "retry"}]})),
+            ("middleware", json!({"middleware": []})),
+            ("mcp.middleware", json!({"mcp": {"middleware": [{"type": "retry"}]}})),
+            ("mcp.middleware", json!({"mcp": {"middleware": []}})),
+            ("mcp.middleware", json!({"mcp": {"middleware": null}})),
+        ];
+        for (key, value) in cases {
+            let config = Config::from_value(value);
+            let err = match APCoreMCP::builder()
+                .backend(Arc::new(echo_registry()))
+                .build_with_pipeline_config(Some(&config))
+            {
+                Ok(_) => panic!("declared retired key '{key}' must fail MCP startup"),
+                Err(err) => err,
+            };
+            let message = err.to_string();
+            assert!(message.contains("CONFIG_INVALID"), "{key}: {message}");
+            assert!(message.contains(key), "{key}: {message}");
+        }
+        // Undeclared namespace defaults do not block startup.
+        let config = Config::from_value(json!({"mcp": {"port": 9000}}));
+        APCoreMCP::builder()
+            .backend(Arc::new(echo_registry()))
+            .build_with_pipeline_config(Some(&config))
+            .expect("undeclared defaults must not block startup");
+    }
+
+    #[tokio::test]
+    async fn network_serving_rejects_audit_disabled_prebuilt_executor() {
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::StaticAllowlistAuthorizer::new([(
+            Some("@external".to_string()),
+            "demo.echo".to_string(),
+        )])));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+        governance.audit_disabled = true;
+        let executor = Arc::new(Executor::in_memory_governed(echo_registry(), governance));
+        let mcp = APCoreMCP::builder()
+            .backend(BackendSource::Executor(executor))
+            .authenticator(jwt())
+            .require_auth(true)
+            .build()
+            .unwrap();
+        let err = mcp
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .expect_err("audit-disabled prebuilt executor must be rejected for network serving");
+        assert!(err.to_string().contains("governed Executor"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn registry_backend_without_audit_sink_is_rejected_for_network_serving() {
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::StaticAllowlistAuthorizer::new([(
+            Some("@external".to_string()),
+            "demo.echo".to_string(),
+        )])));
+        let mcp = APCoreMCP::builder()
+            .backend(Arc::new(echo_registry()))
+            .governance(governance)
+            .authenticator(jwt())
+            .require_auth(true)
+            .build()
+            .unwrap();
+        let err = mcp
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .expect_err("sink-less registry backend must not serve remotely");
+        assert!(err.to_string().contains("governed Executor"), "{err}");
+    }
+
+    fn permissive_governance() -> apcore::GovernedConfig {
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+        governance
+    }
+
+    #[tokio::test]
+    async fn http_serving_rejects_permissive_prebuilt_executor() {
+        let executor = Arc::new(Executor::in_memory_governed(
+            echo_registry(),
+            permissive_governance(),
+        ));
+        let mcp = APCoreMCP::builder()
+            .backend(BackendSource::Executor(executor))
+            .authenticator(jwt())
+            .require_auth(true)
+            .build()
+            .unwrap();
+        let err = mcp
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .expect_err("permissive prebuilt executor must be rejected over HTTP");
+        assert!(err.to_string().contains("governed Executor"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn remote_gateway_stdio_rejects_permissive_prebuilt_executor() {
+        let executor = Arc::new(Executor::in_memory_governed(
+            echo_registry(),
+            permissive_governance(),
+        ));
+        let mut mcp = APCoreMCP::builder()
+            .backend(BackendSource::Executor(executor))
+            .build()
+            .unwrap();
+        mcp.config.transport = "stdio".into();
+        mcp.config.remote_gateway = true;
+        let err = mcp
+            .serve_with_options_async(ServeOptions::default())
+            .await
+            .expect_err("remote gateway stdio must reject a permissive prebuilt executor");
+        assert!(err.to_string().contains("governed Executor"), "{err}");
+    }
+
+    #[test]
+    fn host_approval_handler_takes_precedence_over_approval_store() {
+        use crate::mcp::approval_store::InMemoryApprovalStore;
+        let executor = Arc::new(Executor::in_memory_governed(
+            echo_registry(),
+            apcore::GovernedConfig::default(),
+        ));
+        let host: Arc<dyn apcore::ApprovalHandler> =
+            Arc::new(apcore::approval::InMemoryApprovalHandler::new("approved"));
+        let store = Arc::new(InMemoryApprovalStore::new());
+        let mcp = APCoreMCP::builder()
+            .backend(BackendSource::Executor(executor))
+            .approval_handler(Arc::clone(&host))
+            .approval_store(store)
+            .build()
+            .expect("host handler plus store must be accepted");
+        let installed = mcp
+            .executor()
+            .governed_config()
+            .and_then(|governed| governed.approval_handler.as_ref())
+            .expect("approval handler installed");
+        assert!(Arc::ptr_eq(installed, &host), "host handler must win");
+        assert!(mcp.approval_store.is_some(), "store retained for polling");
+    }
+
+    #[test]
+    fn registry_backend_without_sink_disables_audit_instead_of_installing_a_ring() {
+        let mcp = APCoreMCP::builder()
+            .backend(Arc::new(echo_registry()))
+            .build()
+            .unwrap();
+        let governed = mcp.executor().governed_config().unwrap();
+        assert!(governed.audit_sink.is_none());
+        assert!(governed.audit_disabled);
+    }
+
+    #[tokio::test]
+    async fn async_serve_router_drop_aborts_approval_sweep_task() {
+        use crate::mcp::approval_store::{
+            ApprovalRecord, ApprovalStore, ApprovalVerifier, StoreResult,
+        };
+
+        static SWEEP_DROPPED: AtomicBool = AtomicBool::new(false);
+        static SWEEP_STARTED: AtomicBool = AtomicBool::new(false);
+
+        struct DropFlag;
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                SWEEP_DROPPED.store(true, Ordering::SeqCst);
+            }
+        }
+
+        #[derive(Debug)]
+        struct SweepStore;
+
+        #[async_trait]
+        impl ApprovalStore for SweepStore {
+            fn supports_scoped_approval(&self) -> bool {
+                true
+            }
+            fn supports_governed_approval(&self) -> bool {
+                true
+            }
+            async fn save_pending(
+                &self,
+                _approval_id: &str,
+                _module_id: &str,
+                _arguments: &Value,
+            ) -> StoreResult<()> {
+                Ok(())
+            }
+            async fn get_result(&self, _approval_id: &str) -> StoreResult<Option<ApprovalRecord>> {
+                Ok(None)
+            }
+            async fn resolve(
+                &self,
+                _approval_id: &str,
+                _approved: bool,
+                _reason: Option<String>,
+            ) -> StoreResult<bool> {
+                Ok(false)
+            }
+            async fn save_governed_pending(
+                &self,
+                _audit_id: &str,
+                _verifier: &ApprovalVerifier,
+                _binding: &apcore::ApprovalBinding,
+                _principal: Option<&crate::mcp::approval_store::ApprovalPrincipal>,
+                _authority_key: Option<&str>,
+            ) -> StoreResult<()> {
+                Ok(())
+            }
+            fn start_sweep(&self) -> Option<tokio::task::JoinHandle<()>> {
+                SWEEP_DROPPED.store(false, Ordering::SeqCst);
+                SWEEP_STARTED.store(false, Ordering::SeqCst);
+                Some(tokio::spawn(async move {
+                    let _flag = DropFlag;
+                    SWEEP_STARTED.store(true, Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                }))
+            }
+        }
+
+        let mut governance = apcore::GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(apcore::StaticAllowlistAuthorizer::new([(
+            Some("@external".to_string()),
+            "demo.echo".to_string(),
+        )])));
+        governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+        let mcp = APCoreMCP::builder()
+            .backend(Arc::new(echo_registry()))
+            .governance(governance)
+            .authenticator(jwt())
+            .require_auth(true)
+            .approval_store(Arc::new(SweepStore))
+            .build()
+            .unwrap();
+        let router = mcp
+            .async_serve(AsyncServeOptions::default())
+            .await
+            .expect("router builds");
+        for _ in 0..100 {
+            if SWEEP_STARTED.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(SWEEP_STARTED.load(Ordering::SeqCst), "sweep task started");
+        assert!(!SWEEP_DROPPED.load(Ordering::SeqCst));
+        drop(router);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            SWEEP_DROPPED.load(Ordering::SeqCst),
+            "dropping the returned Router must abort the approval sweep task"
+        );
+    }
+}

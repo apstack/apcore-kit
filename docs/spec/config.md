@@ -561,12 +561,12 @@ host's logging framework**: it writes structured lines directly to standard erro
 (`sys.stderr` in Python, `console.error` in TypeScript, a stderr writer in Rust), so
 configuring the host language's logging API has no effect on apcore's output. The supported
 path is the API argument: construct a `ContextLogger` with the level, format and sink you
-want and hand it to the middleware that emits — `ObsLoggingMiddleware(logger=…)` in every
-SDK, whose precedence (the supplied logger, else a default) is the §9.1.3 requirement 2
-contract.
+want and hand it to the observer that emits — `LoggingObserver(logger=…)` from
+`apcore-kit/ops` in Python and TypeScript, or `LoggingObserver::new(logger)` in Rust, whose
+precedence (the supplied logger, else a default) is the §9.1.3 requirement 2 contract.
 
 !!! warning "`Context.logger()` is deprecated, and is not the answer to this"
-    The path above covers the middleware. It does **not** cover `Context.logger()`, which
+    The path above covers the observer. It does **not** cover `Context.logger()`, which
     constructs a default logger per access — output always stderr, `info`, JSON, in every SDK.
     Withdrawing `logging.*` makes §9.1.3's rule hold, because the keys stop naming a mechanism
     they cannot reach; it does not hand the host control of *that* path.
@@ -574,7 +574,7 @@ contract.
     **It is not given one.** `Context.logger()` is deprecated and is removed at v2.0. Module
     code SHOULD log through the host application's own logger, which is the same boundary
     D-67 draws: level, format, sink, sampling and per-instance policy stay with the host.
-    `ObsLoggingMiddleware` is **not** the migration target — it emits apcore's execution
+    `LoggingObserver` is **not** the migration target — it emits apcore's execution
     events, a different facility, and moving ad-hoc logging onto it would change record shape
     and volume.
 

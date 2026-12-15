@@ -12,8 +12,8 @@ import { loadFixture } from "./fixtures.js";
 
 interface FailfastCase {
   readonly id: string;
-  readonly pipeline_config?: Record<string, unknown>;
-  readonly input?: { pipeline_config?: Record<string, unknown> };
+  readonly input: { readonly yaml: Record<string, unknown> } | { readonly strategy: Record<string, unknown> };
+  readonly expected: { readonly error_code: string };
 }
 
 const fixture = loadFixture<{ test_cases: readonly FailfastCase[] }>("pipeline_failfast_config.json");
@@ -25,15 +25,15 @@ describe("Conformance: pipeline configuration fail-fast (pipeline_failfast_confi
 
   for (const tc of fixture.test_cases) {
     it(tc.id, async () => {
-      const pipelineCfg = tc.pipeline_config ?? tc.input?.pipeline_config ?? { strategy: "standard" };
+      const config = "yaml" in tc.input ? tc.input.yaml : { pipeline: tc.input.strategy };
       await expect(
         createApp({
-          config: new Config({ pipeline: pipelineCfg }),
+          config: new Config(config),
           localZeroConfig: true,
           auditDisabled: true,
           registerSysModules: false,
         }),
-      ).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+      ).rejects.toMatchObject({ code: tc.expected.error_code, message: expect.stringContaining("pipeline") });
     });
   }
 });

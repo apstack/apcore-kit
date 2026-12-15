@@ -32,13 +32,16 @@ _IDENTITY_RESERVED_KEYS = frozenset(
 
 
 def extract_caller_id(context: Any) -> str:
-    """Return `context.caller_id` if non-empty, else `@external`."""
+    """Return `context.caller_id`, else `context.identity.id`, else `@external`."""
     if context is None:
         return "@external"
     caller_id = getattr(context, "caller_id", None)
-    if not caller_id:
-        return "@external"
-    return str(caller_id)
+    if caller_id:
+        return str(caller_id)
+    identity_id = getattr(getattr(context, "identity", None), "id", None)
+    if identity_id:
+        return str(identity_id)
+    return "@external"
 
 
 def _actor_id(context: Any) -> str:

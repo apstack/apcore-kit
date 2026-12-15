@@ -109,7 +109,7 @@ fn breaker(
         },
         Some(Arc::clone(&clock) as Arc<dyn Clock>),
         emitter,
-    );
+    ).expect("valid circuit breaker config");
     (guard, clock)
 }
 

@@ -382,7 +382,8 @@ def create_cli(
         try:
             audit_logger = AuditLogger()
         except Exception as e:
-            logger.warning("Failed to initialize audit logger: %s", e)
+            click.echo(f"Error: Failed to initialize audit logger: {e}", err=True)
+            exit_with(EXIT_CONFIG_NOT_FOUND)
         set_audit_logger(audit_logger)
 
     raw_approval_timeout = (

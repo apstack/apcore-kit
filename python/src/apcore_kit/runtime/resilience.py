@@ -8,6 +8,7 @@ Core's five-dimension InvocationOutcome retry invariants (EX-01..EX-10).
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import threading
 from collections import deque
@@ -32,6 +33,10 @@ __all__ = [
     "should_retry_outcome",
 ]
 
+_logger = logging.getLogger(__name__)
+_CANCEL_POLL_INTERVAL_S = 0.01
+_CANCEL_SLEEP_SLICE_MS = 50
+
 
 @dataclass
 class _BucketRecord:
@@ -39,6 +44,7 @@ class _BucketRecord:
     window: deque[bool] = field(default_factory=deque)
     opened_at_ms: int | None = None
     probe_in_flight: bool = False
+    last_used_ms: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
 
     def error_rate(self) -> float:
@@ -131,6 +137,8 @@ class CircuitBreakerGuard:
         min_samples: int = 5,
         emitter: Any | None = None,
         clock: Clock | None = None,
+        max_buckets: int = 1024,
+        bucket_idle_ttl_ms: int = 300_000,
     ) -> None:
         if not (0.0 <= open_threshold <= 1.0):
             raise ValueError(f"open_threshold must be in [0.0, 1.0], got {open_threshold}")
@@ -140,21 +148,67 @@ class CircuitBreakerGuard:
             raise ValueError(f"window_size must be >= 1, got {window_size}")
         if min_samples < 1:
             raise ValueError(f"min_samples must be >= 1, got {min_samples}")
+        if max_buckets < 1:
+            raise ValueError(f"max_buckets must be >= 1, got {max_buckets}")
+        if bucket_idle_ttl_ms < 0:
+            raise ValueError(f"bucket_idle_ttl_ms must be >= 0, got {bucket_idle_ttl_ms}")
         self._open_threshold = open_threshold
         self._recovery_window_ms = recovery_window_ms
         self._window_size = window_size
         self._min_samples = min(min_samples, window_size)
         self._emitter = emitter
         self._clock: Clock = clock if clock is not None else SystemClock()
+        self._max_buckets = max_buckets
+        self._bucket_idle_ttl_ms = bucket_idle_ttl_ms
         self._buckets: dict[tuple[str, str, str], _BucketRecord] = {}
         self._registry_lock = threading.Lock()
+        self._last_sweep_ms = self._clock.monotonic_ms()
+
+    def _evict_buckets_locked(self, now_ms: int) -> None:
+        if self._bucket_idle_ttl_ms > 0:
+            expired = [
+                existing_key
+                for existing_key, record in self._buckets.items()
+                if record.state == CircuitBreakerState.CLOSED
+                and not record.probe_in_flight
+                and now_ms - record.last_used_ms >= self._bucket_idle_ttl_ms
+            ]
+            for existing_key in expired:
+                del self._buckets[existing_key]
+        while len(self._buckets) >= self._max_buckets:
+            candidates = [
+                (record.last_used_ms, existing_key)
+                for existing_key, record in self._buckets.items()
+                if record.state == CircuitBreakerState.CLOSED and not record.probe_in_flight
+            ]
+            if not candidates:
+                break
+            candidates.sort(key=lambda item: item[0])
+            del self._buckets[candidates[0][1]]
 
     def _get_bucket(self, key: tuple[str, str, str]) -> _BucketRecord:
+        now_ms = self._clock.monotonic_ms()
         with self._registry_lock:
             rec = self._buckets.get(key)
-            if rec is None:
-                rec = _BucketRecord()
-                self._buckets[key] = rec
+            if rec is not None:
+                rec.last_used_ms = now_ms
+                return rec
+            should_sweep = len(self._buckets) >= self._max_buckets or (
+                self._bucket_idle_ttl_ms > 0
+                and now_ms - self._last_sweep_ms >= self._bucket_idle_ttl_ms
+            )
+            if should_sweep:
+                self._evict_buckets_locked(now_ms)
+                self._last_sweep_ms = now_ms
+            rec = _BucketRecord(last_used_ms=now_ms)
+            self._buckets[key] = rec
+            return rec
+
+    def _lookup_bucket(self, key: tuple[str, str, str]) -> _BucketRecord | None:
+        with self._registry_lock:
+            rec = self._buckets.get(key)
+            if rec is not None:
+                rec.last_used_ms = self._clock.monotonic_ms()
             return rec
 
     def _maybe_half_open(self, rec: _BucketRecord) -> None:
@@ -170,7 +224,9 @@ class CircuitBreakerGuard:
         *,
         partition_id: str = "default",
     ) -> CircuitBreakerState:
-        rec = self._get_bucket((partition_id, module_id, caller_id or ""))
+        rec = self._lookup_bucket((partition_id, module_id, caller_id or ""))
+        if rec is None:
+            return CircuitBreakerState.CLOSED
         with rec.lock:
             self._maybe_half_open(rec)
             return rec.state
@@ -182,7 +238,9 @@ class CircuitBreakerGuard:
         *,
         partition_id: str = "default",
     ) -> None:
-        rec = self._get_bucket((partition_id, module_id, caller_id or ""))
+        rec = self._lookup_bucket((partition_id, module_id, caller_id or ""))
+        if rec is None:
+            return
         with rec.lock:
             rec.state = CircuitBreakerState.CLOSED
             rec.window.clear()
@@ -231,8 +289,8 @@ class CircuitBreakerGuard:
                     },
                 )
             )
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001
+            _logger.warning("Circuit event emission failed for '%s'", event_type, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +335,7 @@ class OuterRetryConfig:
     strategy: Literal["exponential", "fixed"] = "exponential"
     base_delay_ms: int = 100
     max_delay_ms: int = 5000
-    jitter: bool = False
+    jitter: bool = True
 
 
 class OuterRetryDriver:
@@ -311,35 +369,38 @@ class OuterRetryDriver:
         return max(0, delay)
 
     async def _sleep_cancellable(self, delay_ms: int, cancel_token: CancelToken | None) -> bool:
-        """Sleep for `delay_ms` on `self._clock`; return False if cancelled during sleep."""
+        """Sleep for `delay_ms` on `self._clock`; return False if cancelled during sleep.
+
+        Polls the public ``CancelToken.is_cancelled`` property in short slices
+        instead of subscribing through a private Core hook.
+        """
         if delay_ms <= 0:
             return not (cancel_token is not None and cancel_token.is_cancelled)
-        if cancel_token is not None and cancel_token.is_cancelled:
-            return False
-        target_ms = self._clock.monotonic_ms() + delay_ms
-        timer = asyncio.create_task(self._clock.sleep_until_ms(target_ms))
         if cancel_token is None:
-            await timer
+            await self._clock.sleep_until_ms(self._clock.monotonic_ms() + delay_ms)
             return True
-        loop = asyncio.get_running_loop()
-        cancel_fut: asyncio.Future[None] = loop.create_future()
-
-        def _on_cancel() -> None:
-            if not cancel_fut.done():
-                loop.call_soon_threadsafe(cancel_fut.set_result, None)
-
-        unsub = cancel_token._listen(_on_cancel)
-        if cancel_token.is_cancelled and not cancel_fut.done():
-            cancel_fut.set_result(None)
-        try:
-            done, pending = await asyncio.wait({timer, cancel_fut}, return_when=asyncio.FIRST_COMPLETED)
-            for p in pending:
-                p.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            return timer in done and not cancel_token.is_cancelled
-        finally:
-            unsub()
+        if cancel_token.is_cancelled:
+            return False
+        deadline_ms = self._clock.monotonic_ms() + delay_ms
+        while True:
+            now_ms = self._clock.monotonic_ms()
+            if cancel_token.is_cancelled:
+                return False
+            if now_ms >= deadline_ms:
+                return True
+            slice_end_ms = min(deadline_ms, now_ms + _CANCEL_SLEEP_SLICE_MS)
+            timer = asyncio.create_task(self._clock.sleep_until_ms(slice_end_ms))
+            try:
+                await asyncio.wait_for(asyncio.shield(timer), timeout=_CANCEL_POLL_INTERVAL_S)
+            except TimeoutError:
+                timer.cancel()
+                try:
+                    await timer
+                except (asyncio.CancelledError, Exception):
+                    pass
+            except asyncio.CancelledError:
+                timer.cancel()
+                raise
 
     async def run(
         self,

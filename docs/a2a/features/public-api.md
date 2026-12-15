@@ -320,6 +320,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 === "TypeScript"
 
     ```typescript
+    // Supply a remote-governance-ready executor and authenticator, or a public remote BoundEntry.
     // src/serve.ts — asyncServe() does NOT start a server; it returns the
     // Express app, ready to mount (outer.use("/a2a", app)) or hand to supertest.
     export async function asyncServe(
@@ -376,7 +377,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 
     ```typescript
     import request from "supertest";
-    const app = await asyncServe(registry);
+    const app = await asyncServe(executor, { auth });
     const res = await request(app).get("/.well-known/agent-card.json");
     ```
 
@@ -415,7 +416,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
     import express from "express";
     import { asyncServe } from "apcore-kit/a2a";
     const outer = express();
-    const a2aApp = await asyncServe(registry, { url: "https://example.com/a2a" });
+    const a2aApp = await asyncServe(executor, { auth, url: "https://example.com/a2a" });
     outer.use("/a2a", a2aApp);
     outer.listen(8000);
     ```
@@ -579,7 +580,7 @@ Available at package level for convenience:
     ```typescript
     import { asyncServe } from "apcore-kit/a2a";
 
-    const app = await asyncServe(registry, { url: "https://myagent.example.com" });
+    const app = await asyncServe(executor, { auth, url: "https://myagent.example.com" });
     // app is an Express instance — mount it or pass to http.createServer().
     ```
 

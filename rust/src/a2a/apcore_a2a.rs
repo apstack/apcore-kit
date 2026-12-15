@@ -310,7 +310,14 @@ async fn discover_extensions_with(
 async fn resolve_backend(
     source: BackendSource,
     config: &mut APCoreA2AConfig,
-) -> Result<(Arc<Executor>, Option<Arc<Registry>>), APCoreA2AError> {
+) -> Result<
+    (
+        Arc<Executor>,
+        Option<Arc<Registry>>,
+        Option<Arc<apcore::entry::BoundEntry>>,
+    ),
+    APCoreA2AError,
+> {
     let governance = config.governance.take();
     if let Some(host) = &governance {
         if matches!(&source, BackendSource::Executor(_) | BackendSource::BoundEntry(_)) {
@@ -325,7 +332,7 @@ async fn resolve_backend(
         }
     }
     let registry = match source {
-        BackendSource::Executor(executor) => return Ok((executor, None)),
+        BackendSource::Executor(executor) => return Ok((executor, None, None)),
         BackendSource::BoundEntry(entry) => {
             if entry.is_closed() {
                 return Err(APCoreA2AError::Config(format!(
@@ -338,7 +345,7 @@ async fn resolve_backend(
                     "A2A serving does not permit a local BoundEntry".to_owned(),
                 ));
             }
-            return Ok((Arc::clone(entry.executor()), None));
+            return Ok((Arc::clone(entry.executor()), None, Some(entry)));
         }
         #[cfg(feature = "a2a-host")]
         BackendSource::ExtensionsDir(path) => match config.extension_discoverer.take() {
@@ -362,7 +369,7 @@ async fn resolve_backend(
         ));
     };
     let executor = Executor::in_memory_governed(registry.clone(), governance);
-    Ok((Arc::new(executor), Some(registry)))
+    Ok((Arc::new(executor), Some(registry), None))
 }
 
 /// Build the A2A ASGI-equivalent app (axum [`Router`]) and Agent Card without
@@ -395,7 +402,7 @@ pub async fn build_app_with_auth(
             "system modules require the ops feature".to_owned(),
         ));
     }
-    let (executor, registry) = resolve_backend(source, &mut config).await?;
+    let (executor, registry, bound_entry) = resolve_backend(source, &mut config).await?;
     if !executor.remote_governance_ready() {
         return Err(APCoreA2AError::Config(
             "A2A serving requires a remote-governance-ready Executor or BoundEntry \
@@ -461,6 +468,9 @@ pub async fn build_app_with_auth(
     let mut agent_executor =
         ApCoreAgentExecutor::new(executor.clone(), part_converter, config.execution_timeout)
             .with_disclose_refusal_reason(config.disclose_refusal_reason);
+    if let Some(entry) = bound_entry {
+        agent_executor = agent_executor.with_bound_entry(entry);
+    }
     if let Some(policy) = config.artifact_links {
         agent_executor = agent_executor.with_artifact_links(policy);
     }
@@ -579,13 +589,18 @@ pub async fn async_serve_with_auth(
         .ok_or_else(|| {
             APCoreA2AError::Config("governed network serving requires an Authenticator".to_owned())
         })?;
-    let governance = match &source {
-        BackendSource::Executor(executor) => executor.governed_config(),
-        _ => config.governance.as_ref(),
+    let ready = match &source {
+        BackendSource::Executor(executor) => executor.remote_governance_ready(),
+        BackendSource::BoundEntry(entry) => {
+            !entry.is_closed()
+                && entry.scope().remote
+                && entry.executor().remote_governance_ready()
+        }
+        _ => config.governance.as_ref().is_some_and(|governed| {
+            governed.authorizer.is_some() && governed.audit_sink.is_some()
+        }),
     };
-    if !governance
-        .is_some_and(|governed| governed.authorizer.is_some() && governed.audit_sink.is_some())
-    {
+    if !ready {
         return Err(APCoreA2AError::Config(
             "network serving requires a governed Executor with an Authorizer and an AuditSink"
                 .to_owned(),

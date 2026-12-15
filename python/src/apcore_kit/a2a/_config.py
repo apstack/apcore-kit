@@ -53,10 +53,13 @@ def get_a2a_setting(key: str, fallback: Any = None) -> Any:
     (e.g. apcore-mcp). Falls back to the registered namespace default when the
     key is unset.
     """
+    from apcore_kit._internal.retired_config import reject_retired_config_keys
     from apcore_kit.config import Config
 
     register_a2a_namespace()
-    value = Config.load(validate=False).get(f"{A2A_NAMESPACE}.{key}")
+    config = Config.load(validate=False)
+    reject_retired_config_keys(config)
+    value = config.get(f"{A2A_NAMESPACE}.{key}")
     return fallback if value is None else value
 
 

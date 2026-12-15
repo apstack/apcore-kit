@@ -29,6 +29,8 @@ export interface CircuitBreakerGuardOptions {
   minSamples?: number;
   emitter?: Pick<EventEmitter, "emit"> | null;
   clock?: Clock;
+  /** Maximum distinct (partition, module, caller) buckets retained. Default: 1024. */
+  maxBuckets?: number;
 }
 
 interface BucketRecord {
@@ -45,6 +47,7 @@ export class CircuitBreakerGuard implements AdmissionGuard {
   private readonly _minSamples: number;
   private readonly _emitter: Pick<EventEmitter, "emit"> | null;
   private readonly _clock: Clock;
+  private readonly _maxBuckets: number;
   private readonly _buckets = new Map<string, BucketRecord>();
 
   constructor(options: CircuitBreakerGuardOptions = {}) {
@@ -52,6 +55,7 @@ export class CircuitBreakerGuard implements AdmissionGuard {
     const recoveryWindowMs = options.recoveryWindowMs ?? 30_000;
     const windowSize = options.windowSize ?? 20;
     const minSamples = Math.min(options.minSamples ?? 5, windowSize);
+    const maxBuckets = options.maxBuckets ?? 1024;
     if (!(openThreshold >= 0 && openThreshold <= 1)) {
       throw new RangeError(`openThreshold must be in [0, 1], got ${openThreshold}`);
     }
@@ -64,12 +68,21 @@ export class CircuitBreakerGuard implements AdmissionGuard {
     if (minSamples < 1) {
       throw new RangeError(`minSamples must be >= 1, got ${minSamples}`);
     }
+    if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) {
+      throw new RangeError(`maxBuckets must be a positive integer, got ${maxBuckets}`);
+    }
     this._openThreshold = openThreshold;
     this._recoveryWindowMs = recoveryWindowMs;
     this._windowSize = windowSize;
     this._minSamples = minSamples;
     this._emitter = options.emitter ?? null;
     this._clock = options.clock ?? new SystemClock();
+    this._maxBuckets = maxBuckets;
+  }
+
+  /** Number of tracked (partition, module, caller) buckets. */
+  get bucketCount(): number {
+    return this._buckets.size;
   }
 
   private _bucketKey(partitionId: string, moduleId: string, callerId: string | null): string {
@@ -78,16 +91,40 @@ export class CircuitBreakerGuard implements AdmissionGuard {
 
   private _getBucket(key: string): BucketRecord {
     let rec = this._buckets.get(key);
-    if (!rec) {
-      rec = {
-        state: CircuitBreakerState.CLOSED,
-        window: [],
-        openedAtMs: null,
-        probeInFlight: false,
-      };
+    if (rec) {
+      // Refresh insertion order so eviction drops the least-recently-used bucket.
+      this._buckets.delete(key);
       this._buckets.set(key, rec);
+      return rec;
     }
+    if (this._buckets.size >= this._maxBuckets) {
+      this._evictOneBucket();
+    }
+    rec = {
+      state: CircuitBreakerState.CLOSED,
+      window: [],
+      openedAtMs: null,
+      probeInFlight: false,
+    };
+    this._buckets.set(key, rec);
     return rec;
+  }
+
+  private _evictOneBucket(): void {
+    for (const [candidateKey, candidate] of this._buckets) {
+      if (
+        candidate.state === CircuitBreakerState.CLOSED &&
+        candidate.window.length === 0 &&
+        !candidate.probeInFlight
+      ) {
+        this._buckets.delete(candidateKey);
+        return;
+      }
+    }
+    const oldest = this._buckets.keys().next().value;
+    if (oldest !== undefined) {
+      this._buckets.delete(oldest);
+    }
   }
 
   private _maybeHalfOpen(rec: BucketRecord): void {

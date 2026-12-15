@@ -336,10 +336,12 @@ async fn background_execution_rejects_only_calls_that_require_phase_b_approval()
         .unwrap();
         assert_eq!(terminal.status, expected);
         if requires_approval {
-            assert!(terminal
-                .error
-                .unwrap()
-                .contains("Background tasks do not support Phase B approval"));
+            let error = terminal.error.unwrap();
+            assert!(
+                error.contains("ApprovalDenied") || error.contains("APPROVAL_DENIED"),
+                "{error}"
+            );
+            assert!(!error.contains("Background tasks do not support Phase B approval"));
         }
     }
 }

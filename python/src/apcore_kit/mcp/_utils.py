@@ -37,7 +37,11 @@ def governance_from_acl(acl: Any, audit_sink: Any = None) -> RegistryGovernance:
 
 
 def has_governed_executor(backend: Any) -> bool:
-    executor = backend.executor if isinstance(backend, APCore) else backend
+    from apcore_kit._internal.surface_executor import resolve_core_executor
+
+    executor = resolve_core_executor(backend)
+    if executor is None:
+        executor = backend.executor if isinstance(backend, APCore) else backend
     return isinstance(executor, CoreExecutor) and executor.is_governed
 
 
@@ -63,9 +67,9 @@ def resolve_executor(
     Args:
         registry_or_executor: An apcore Registry or Executor instance.
         approval_handler: Optional approval handler to pass to new Executor instances.
-        middleware: Optional list of apcore Middleware instances to register via
-            ``executor.use()``. Applied to both newly created and pre-existing
-            Executor instances in the order given.
+        middleware: Optional list of Step 11 OutcomeObserver instances registered
+            on the executor via ``add_outcome_observer``. Applied to both newly
+            created and pre-existing Executor instances in the order given.
         acl: Optional Kit ACL. It is wrapped in the official
             ``ACLAuthorizer`` and executed through Governed Assembly Mode.
         governance: Authorizer and audit sink for a governed registry backend.
@@ -83,7 +87,9 @@ def resolve_executor(
             raise ValueError("Configure governance on the supplied executor")
         executor = registry_or_executor
         if approval_handler is not None:
-            core_executor = executor.executor if isinstance(executor, APCore) else executor
+            from apcore_kit._internal.surface_executor import resolve_core_executor
+
+            core_executor = resolve_core_executor(executor)
             if not isinstance(core_executor, CoreExecutor):
                 raise ValueError("Configure approval on the supplied executor")
             core_executor.bind_approval_handler(approval_handler)

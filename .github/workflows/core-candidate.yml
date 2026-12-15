@@ -239,6 +239,7 @@ jobs:
           pnpm --dir typescript pack --pack-destination "$RUNNER_TEMP/kit-npm"
           kit_tarballs=("$RUNNER_TEMP"/kit-npm/apcore-kit-*.tgz)
           [[ ${#kit_tarballs[@]} == 1 ]]
+          verify_peers="$PWD/typescript/scripts/verify-npm-peers.mjs"
           for manager in npm pnpm yarn; do
             (
               consumer=$(mktemp -d)
@@ -271,6 +272,7 @@ jobs:
           await import('apcore-kit/toolkit/browser');
           await import('apcore-kit/packs');
           JS
+              node "$verify_peers" "$consumer"
             )
           done
           mkdir -p typescript/.candidate

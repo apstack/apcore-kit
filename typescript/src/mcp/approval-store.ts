@@ -8,6 +8,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { approvalBindingsEqual, type ApprovalBinding } from "apcore-js";
+import type { ApprovalAuditCoordinator } from "apcore-js/core";
 
 export interface ApprovalRecord {
   status: "pending" | "approved" | "rejected";
@@ -39,7 +40,8 @@ export interface ApprovalStore {
   getResult(approvalId: string): Promise<ApprovalRecord | null>;
   resolve(approvalId: string, options: { approved: boolean; reason?: string }): Promise<boolean>;
   /** Persist a public ID and SHA-256 credential verifier with the invocation scope. */
-  saveScopedPending?(approvalId: string, verifier: string, scope: ApprovalScope): Promise<void>;
+  saveScopedPending?(approvalId: string, verifier: string, scope: ApprovalScope, auditAttemptId?: string): Promise<void>;
+  confirmApprovalAudit?: ApprovalAuditCoordinator["confirmApprovalAudit"];
   /** Read only a live record owned by this trusted principal. */
   getScopedResult?(approvalId: string, principal: ApprovalPrincipal | null): Promise<ApprovalRecord | null>;
   /** Check the complete binding and verifier without consuming the credential. */
@@ -73,6 +75,8 @@ interface InternalRecord extends ApprovalRecord {
   timer: ReturnType<typeof setTimeout>;
   scope?: ApprovalScope;
   verifier?: Buffer;
+  auditAttemptId?: string;
+  auditConfirmation?: { auditId: string; receipt: string | null | undefined };
 }
 
 function samePrincipal(left: ApprovalPrincipal | null, right: ApprovalPrincipal | null): boolean {
@@ -98,6 +102,7 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
   private readonly maxRecords: number;
 
   private records = new Map<string, InternalRecord>();
+  private readonly revocationEpochs = new Map<string, number>();
   private resolvers = new Map<string, (record: ApprovalRecord | null) => void>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -111,6 +116,14 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
     this.pendingTtlMs = options.pendingTtlMs ?? 3_600_000;
     this.sweepIntervalMs = options.sweepIntervalMs ?? 300_000;
     this.maxRecords = options.maxRecords ?? 10_000;
+  }
+
+  /** Advance the epoch for a trusted partition in this store. */
+  bumpRevocationEpoch(partitionId: string): number {
+    const epoch = (this.revocationEpochs.get(partitionId) ?? 0) + 1;
+    if (!Number.isSafeInteger(epoch)) throw new RangeError("Approval revocation epoch exhausted");
+    this.revocationEpochs.set(partitionId, epoch);
+    return epoch;
   }
 
   start(): void {
@@ -132,7 +145,7 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
     this.insertPending(approvalId, moduleId);
   }
 
-  async saveScopedPending(approvalId: string, verifier: string, scope: ApprovalScope): Promise<void> {
+  async saveScopedPending(approvalId: string, verifier: string, scope: ApprovalScope, auditAttemptId?: string): Promise<void> {
     if (!/^[0-9a-f]{64}$/.test(verifier)) throw new Error("Invalid approval verifier");
     if (!scope.binding || scope.binding.resolvedModuleId !== scope.moduleId ||
         scope.binding.callerId !== scope.callerId || scope.binding.canonicalArgsDigest !== scope.argumentsDigest) {
@@ -143,10 +156,21 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
       principal: scope.principal === null ? null : { ...scope.principal },
       binding: { ...scope.binding },
     };
-    this.insertPending(approvalId, scope.moduleId, storedScope, Buffer.from(verifier, "hex"));
+    this.insertPending(approvalId, scope.moduleId, storedScope, Buffer.from(verifier, "hex"), auditAttemptId);
   }
 
-  private insertPending(approvalId: string, moduleId: string, scope?: ApprovalScope, verifier?: Buffer): void {
+  async confirmApprovalAudit(approvalId: string, attemptId: string, auditId: string, receipt?: string | null) {
+    const record = this.records.get(approvalId);
+    const existing = record?.auditConfirmation;
+    if (!record || record.expiresAt <= Date.now() || record.auditAttemptId !== attemptId ||
+        (existing && (existing.auditId !== auditId || existing.receipt !== receipt))) {
+      return { confirmed: false, gateState: "failed" as const };
+    }
+    record.auditConfirmation = { auditId, receipt };
+    return { confirmed: true, gateState: "confirmed" as const };
+  }
+
+  private insertPending(approvalId: string, moduleId: string, scope?: ApprovalScope, verifier?: Buffer, auditAttemptId?: string): void {
     const existing = this.liveRecord(approvalId);
     if (existing && (existing.scope || scope)) throw new Error("Approval record already exists");
     if (existing) this.deleteRecord(approvalId);
@@ -167,6 +191,7 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
       timer: this.scheduleExpiry(approvalId, expiresAt),
       scope,
       verifier,
+      auditAttemptId,
     });
   }
 
@@ -192,8 +217,11 @@ export class InMemoryApprovalStore implements GovernedApprovalStore {
   }
 
   private matchGoverned(approvalId: string, verifier: string, binding: ApprovalBinding): InternalRecord | undefined {
+    const scope = binding.scope;
+    if (!scope || scope.revocationEpoch !== (this.revocationEpochs.get(scope.partitionId) ?? 0)) return undefined;
     const record = this.records.get(approvalId);
     if (!record || record.status !== "approved" || record.expiresAt <= Date.now() ||
+        (record.auditAttemptId !== undefined && !record.auditConfirmation) ||
         !record.scope?.binding || !record.verifier || !/^[0-9a-f]{64}$/.test(verifier) ||
         !timingSafeEqual(record.verifier, Buffer.from(verifier, "hex")) ||
         !approvalBindingsEqual(record.scope.binding, binding)) return undefined;

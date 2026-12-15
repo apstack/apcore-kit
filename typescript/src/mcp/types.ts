@@ -146,6 +146,11 @@ export interface Executor {
   callWithTrace?: AdapterTraceCall | CoreExecutor["callWithTrace"];
 }
 
+/** Extract the registry from a transport-independent backend. */
+export function resolveRegistry(backend: RegistryOrExecutor): Registry {
+  return "registry" in backend ? backend.registry : backend;
+}
+
 /** Structural subset of Core's optional completion API. */
 export interface StreamExecution {
   readonly chunks: AsyncIterable<Record<string, unknown>>;

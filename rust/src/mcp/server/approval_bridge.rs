@@ -2,7 +2,7 @@
 //!
 //! Symmetric with AsyncTaskBridge.
 
-use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
+use apcore::approval::{ApprovalRequest, ApprovalResult};
 use apcore::context::SharedData;
 use apcore::{ErrorCode, Identity, ModuleError};
 use serde_json::{json, Value};
@@ -128,11 +128,13 @@ pub struct ApprovalBridge {
 }
 
 impl ApprovalBridge {
-    pub fn new(_handler: Arc<dyn ApprovalHandler>) -> Self {
-        Self { store: None }
-    }
-
-    pub(crate) fn from_store(store: Arc<dyn ApprovalStore>) -> Self {
+    /// Construct a bridge over the supplied approval store.
+    ///
+    /// Only a store-backed bridge can answer scoped approval status queries;
+    /// hosts constructing an embeddable router attach the same store they use
+    /// for their approval handler.
+    #[must_use]
+    pub fn from_store(store: Arc<dyn ApprovalStore>) -> Self {
         Self { store: Some(store) }
     }
 

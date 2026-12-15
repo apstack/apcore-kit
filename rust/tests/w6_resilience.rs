@@ -154,7 +154,7 @@ async fn w6_ex01_ex02_ex03_circuit_breaker_guard() {
         },
         Some(clock.clone()),
         None,
-    ));
+    ).expect("valid circuit breaker config"));
 
     let mut gov = GovernedConfig::default();
     gov.authorizer = Some(Arc::new(AllowAuth));
@@ -208,7 +208,7 @@ async fn w6_ex01_ex02_ex03_circuit_breaker_guard() {
         },
         None,
         None,
-    ));
+    ).expect("valid circuit breaker config"));
     let mut gov2 = GovernedConfig::default();
     gov2.authorizer = Some(Arc::new(AllowAuth));
     gov2.audit_sink = Some(Arc::new(FailSink));
@@ -315,6 +315,7 @@ async fn w6_ex05_ex06_ex07_outer_retry_driver() {
             strategy: OuterRetryStrategy::Fixed,
             base_delay_ms: 0,
             max_delay_ms: 0,
+            jitter: false,
         },
         Some(clock.clone()),
     );
@@ -400,6 +401,7 @@ async fn w6_ex05_ex06_ex07_outer_retry_driver() {
             strategy: OuterRetryStrategy::Fixed,
             base_delay_ms: 500,
             max_delay_ms: 500,
+            jitter: false,
         },
         Some(clock.clone()),
     );

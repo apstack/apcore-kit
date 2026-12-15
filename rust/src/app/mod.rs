@@ -179,6 +179,11 @@ impl APCoreApp {
 
     /// Compile an explicit per-entry Core [`apcore::entry::BoundEntry`] validating real runtime components.
     ///
+    /// The bound entry keeps the host extensions installed on the app's
+    /// governed assembly (normalizers, admission guards, resource factories,
+    /// unit-of-work factory, and outcome observers) while compiling its own
+    /// entry authorizer, audit sink, and entry scope.
+    ///
     /// # Errors
     ///
     /// Returns [`ModuleError`] if the entry configuration or supplied components violate the assembly matrix.
@@ -188,13 +193,55 @@ impl APCoreApp {
         authorizer: Option<Arc<dyn apcore::authorizer::Authorizer>>,
         audit_sink: Option<Arc<dyn apcore::audit::AuditSink>>,
     ) -> Result<apcore::entry::BoundEntry, ModuleError> {
-        apcore::entry::compile_bound_entry(
+        let source_governance = self.executor.governed_config();
+        let bound = apcore::entry::compile_bound_entry_with_approval(
             Arc::clone(&self.registry),
             entry_spec,
             authorizer,
             audit_sink,
+            source_governance.and_then(|source| source.approval_handler.clone()),
+            source_governance.and_then(|source| source.approval_audit_coordinator.clone()),
             std::collections::HashMap::new(),
-        )
+        )?;
+        let mut governed = bound
+            .executor()
+            .governed_config()
+            .cloned()
+            .unwrap_or_default();
+        if let Some(source) = source_governance {
+            governed.normalizers = source.normalizers.clone();
+            governed.admission_guards = source.admission_guards.clone();
+            governed.resource_factories = source.resource_factories.clone();
+            governed.unit_of_work_factory = source.unit_of_work_factory.clone();
+            governed.outcome_observers = source.outcome_observers.clone();
+            governed.policy = source.policy.clone();
+            governed.clock = source.clock.clone();
+        }
+        let scope = bound.scope().clone();
+        let registry = Arc::clone(bound.registry());
+        let executor_arc = Arc::clone(bound.executor());
+        let settings = (*bound.executor().settings()).clone();
+        drop(bound);
+        let executor = match Arc::try_unwrap(executor_arc) {
+            Ok(executor) => Arc::new(executor.with_governed(governed)),
+            Err(_shared) => Arc::new(Executor::in_memory_governed_with_settings(
+                Arc::clone(&registry),
+                governed,
+                settings,
+            )),
+        };
+        if let Some(collector) = self.metrics.as_ref() {
+            executor.add_outcome_observer(Arc::new(MetricsObserver::new(Arc::clone(collector))));
+        }
+        if let Some(collector) = self.usage.as_ref() {
+            executor.add_outcome_observer(Arc::new(UsageObserver::new((**collector).clone())));
+        }
+        Ok(apcore::entry::BoundEntry::new(
+            registry,
+            executor,
+            scope,
+            std::collections::HashMap::new(),
+        ))
     }
 }
 
@@ -426,9 +473,12 @@ impl AppBuilder {
 
     /// Install the governed-mode audit sink.
     ///
-    /// Governed assembly fails closed without one, so a host using
-    /// [`Self::with_authorizer`] or [`Self::with_acl`] must supply a sink or
-    /// explicitly choose a fail-open policy.
+    /// Audit is disabled unless a real sink is supplied: configuring
+    /// [`Self::with_authorizer`] or [`Self::with_acl`] alone does not require
+    /// a sink, and omitting one sets `audit_status=disabled`. Use
+    /// [`Self::with_audit_declaration`] with
+    /// [`apcore::entry::AuditDeclaration::Required`] to make assembly fail
+    /// closed when no sink is present.
     #[must_use]
     pub fn with_audit_sink(mut self, sink: Arc<dyn apcore::audit::AuditSink>) -> Self {
         let mut governed = self.governed.take().unwrap_or_default();
@@ -483,18 +533,7 @@ impl AppBuilder {
         // must not trigger the check, and an explicit empty array or null is
         // still a declaration: a user who wrote the key at all is using the
         // retired surface.
-        for retired_key in ["mcp.pipeline", "pipeline", "middleware", "mcp.middleware"] {
-            if config.get_declared(retired_key).is_some() {
-                return Err(ModuleError::new(
-                    ErrorCode::official("CONFIG_INVALID"),
-                    format!(
-                        "Config key '{retired_key}' is retired in APCore Kit 0.3.0; configure \
-                         AdmissionGuard, ResourceFactory, UnitOfWorkFactory, OutcomeObserver, \
-                         CircuitBreakerGuard, or OuterRetryDriver explicitly instead."
-                    ),
-                ));
-            }
-        }
+        crate::config::reject_retired_config_keys(&config)?;
 
         let (mut error_code_registry, authority) = ErrorCodeRegistry::with_authority();
         crate::config::errors::register_config_error_codes(

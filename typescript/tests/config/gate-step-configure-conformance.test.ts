@@ -12,8 +12,8 @@ import { loadFixture } from "./fixtures.js";
 
 interface GateStepCase {
   readonly id: string;
-  readonly pipeline_config?: Record<string, unknown>;
-  readonly input?: { pipeline_config?: Record<string, unknown> };
+  readonly input: { readonly yaml: Record<string, unknown> };
+  readonly expected: { readonly error_code: string };
 }
 
 const fixture = loadFixture<{ test_cases: readonly GateStepCase[] }>("gate_step_configure.json");
@@ -25,15 +25,14 @@ describe("conformance: gate_step_configure.json (retired in Kit 0.3 -> CONFIG_IN
 
   for (const tc of fixture.test_cases) {
     it(tc.id, async () => {
-      const pipelineCfg = tc.pipeline_config ?? tc.input?.pipeline_config ?? { strategy: "standard", configure: {} };
       await expect(
         createApp({
-          config: new Config({ pipeline: pipelineCfg }),
+          config: new Config(tc.input.yaml),
           localZeroConfig: true,
           auditDisabled: true,
           registerSysModules: false,
         }),
-      ).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+      ).rejects.toMatchObject({ code: tc.expected.error_code, message: expect.stringContaining("pipeline") });
     });
   }
 });

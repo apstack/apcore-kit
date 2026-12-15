@@ -250,6 +250,7 @@ export async function main(): Promise<void> {
     process.exit(1);
   }
 
+  if (isDirectInvocation()) await import("../internal/core-peer-node.js");
   await runServe(values);
 }
 
@@ -353,6 +354,7 @@ function specOf(openapi: unknown): string | undefined {
 }
 
 async function runServe(values: CliValues): Promise<void> {
+  const { serve } = await import("./serve.js");
   const extensionsDir = values["extensions-dir"] as string | undefined;
   // A backend source may also come from the Config Bus, so the usage check has
   // to consult it — otherwise a valid `apcore-a2a.openapi.spec` in the config
@@ -445,7 +447,6 @@ async function runServe(values: CliValues): Promise<void> {
     ? (values["cors-origins"] as string).split(",").map((s) => s.trim())
     : undefined;
 
-  const { serve } = await import("./serve.js");
   serve(registry, {
     host,
     port,
@@ -474,8 +475,9 @@ function isDirectInvocation(): boolean {
 }
 
 if (isDirectInvocation()) {
-  main().catch((e) => {
-    console.error(e);
+  main().catch(async (error: unknown) => {
+    const { missingPeerDiagnostic } = await import("../internal/optional-peer.js");
+    console.error(missingPeerDiagnostic("a2a", "apcore-a2a", error)?.message ?? error);
     process.exit(2);
   });
 }

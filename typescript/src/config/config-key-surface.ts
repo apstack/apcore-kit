@@ -156,19 +156,6 @@ function buildSurfaceTrie(keys: readonly string[]): Map<string, SurfaceNode> {
 
 const SURFACE_TRIE = buildSurfaceTrie(FRAMEWORK_CONFIG_KEYS);
 
-/**
- * The framework sections — the top-level keys of the `apcore` namespace that
- * hold a declared sub-tree.
- *
- * Derived from {@link FRAMEWORK_CONFIG_KEYS} rather than listed, so a section
- * added to the schemas becomes a section here the moment the key list is
- * refreshed. `version` and `$schema` are top-level *leaves*, not sections, and
- * are correctly absent.
- */
-export const FRAMEWORK_SECTIONS: readonly string[] = Array.from(SURFACE_TRIE.entries())
-  .filter(([, node]) => node instanceof Map)
-  .map(([name]) => name);
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

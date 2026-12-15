@@ -40,7 +40,7 @@ __all__ = [
 
 
 class CircuitBreakerOpenError(ModuleError):
-    """Raised when CircuitBreakerMiddleware rejects a call because the circuit is open.
+    """Raised when CircuitBreakerGuard rejects a call because the circuit is open.
 
     Canonical name and code per cross-language spec (sync A-001):
     Python/TypeScript/Rust converge on ``CircuitBreakerOpenError`` /

@@ -9,68 +9,83 @@
   "exports": {
     ".": {
       "types": "./dist/toolkit/index.d.ts",
+      "node": "./dist/toolkit/index.node.js",
       "import": "./dist/toolkit/index.js"
     },
     "./core": {
       "types": "./dist/core/index.d.ts",
+      "node": "./dist/core/index.node.js",
       "import": "./dist/core/index.js"
     },
     "./core/context-keys": {
       "types": "./dist/core/context-keys/index.d.ts",
+      "node": "./dist/core/context-keys/index.node.js",
       "import": "./dist/core/context-keys/index.js"
     },
     "./core/perception": {
       "types": "./dist/core/perception/index.d.ts",
+      "node": "./dist/core/perception/index.node.js",
       "import": "./dist/core/perception/index.js"
     },
     "./config": {
       "types": "./dist/config/index.d.ts",
+      "node": "./dist/config/index.node.js",
       "import": "./dist/config/index.js"
     },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
+      "node": "./dist/runtime/index.node.js",
       "import": "./dist/runtime/index.js"
     },
     "./ops": {
       "types": "./dist/ops/index.d.ts",
+      "node": "./dist/ops/index.node.js",
       "import": "./dist/ops/index.js"
     },
     "./toolkit": {
       "types": "./dist/toolkit/index.d.ts",
+      "node": "./dist/toolkit/index.node.js",
       "import": "./dist/toolkit/index.js"
     },
     "./toolkit/browser": {
       "types": "./dist/toolkit/browser/index.d.ts",
+      "node": "./dist/toolkit/browser/index.node.js",
       "import": "./dist/toolkit/browser/index.js"
     },
     "./packs": {
       "node": {
         "types": "./dist/packs/index.d.ts",
-        "import": "./dist/packs/index.js"
+        "import": "./dist/packs/index.node.js"
       }
     },
     "./app": {
       "types": "./dist/app/index.d.ts",
+      "node": "./dist/app/index.node.js",
       "import": "./dist/app/index.js"
     },
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
+      "node": "./dist/mcp/index.node.js",
       "import": "./dist/mcp/index.js"
     },
     "./mcp/openai": {
       "types": "./dist/mcp/openai.d.ts",
+      "node": "./dist/mcp/openai.node.js",
       "import": "./dist/mcp/openai.js"
     },
     "./a2a": {
       "types": "./dist/a2a/index.d.ts",
+      "node": "./dist/a2a/index.node.js",
       "import": "./dist/a2a/index.js"
     },
     "./cli": {
       "types": "./dist/cli/index.d.ts",
+      "node": "./dist/cli/index.node.js",
       "import": "./dist/cli/index.js"
     },
     "./cli/embedded": {
       "types": "./dist/cli/embedded.d.ts",
+      "node": "./dist/cli/embedded.node.js",
       "import": "./dist/cli/embedded.js"
     }
   },
@@ -97,7 +112,7 @@
   "homepage": "https://apcore-kit.apstack.org/",
   "bugs": "https://github.com/apstack/apcore-kit/issues",
   "scripts": {
-    "build": "tsc && node scripts/copy-explorer.mjs",
+    "build": "tsc && node scripts/copy-explorer.mjs && node scripts/build-node-entries.mjs",
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",

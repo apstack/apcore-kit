@@ -1,5 +1,5 @@
 /**
- * Pure in-memory MetricsCollector, MetricsMiddleware, and Prometheus text renderer.
+ * Pure in-memory MetricsCollector, MetricsObserver, and Prometheus text renderer.
  *
  * Zero `toolkit` imports (hosts or `app` compose `renderPrometheusMetrics` into
  * `toolkit`'s callback-based HTTP listener) and zero external storage dependencies.

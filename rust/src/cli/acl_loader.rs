@@ -1,8 +1,8 @@
 // apcore-cli -- ACL root resolution and loading (FE-14 sections 4.1-4.2).
 //
 // The CLI has always carried the *downstream* half of apcore's access control
-// (exit code 77 for ACL_DENIED, the `acl` preflight row, `acl_check` in
-// `describe-pipeline`) without ever constructing an `ACL`, because it builds
+// (exit code 77 for ACL_DENIED, the `acl` preflight row) without ever
+// constructing an `ACL`, because it builds
 // an `Executor` directly rather than going through the `APCore` bootstrap that
 // performs `ACL::discover`. This module closes that loop: it resolves an ACL
 // root through the FE-07 4-tier chain and delegates the parse to `ACL::load`.
@@ -73,10 +73,12 @@ pub const ACL_AUDIT_INCLUDE_DENIED_ENV: &str = "APCORE_ACL_AUDIT_INCLUDE_DENIED"
 /// | 4 | `./acl` | matches `Config::get_default("acl.root")` |
 ///
 /// Tiers 1-3 return the configured value verbatim, whether or not it exists on
-/// disk -- a configured-but-missing root is not an error, it simply attaches
-/// nothing (see [`load_cli_acl`]). Tier 4 is only reported when the default
-/// path actually exists, so a project with no `acl/` directory resolves to
-/// `None` and is indistinguishable from pre-FE-14 behaviour.
+/// disk. Loading is fail-closed: a configured-but-missing root is reported by
+/// [`load_cli_acl`] as `CONFIG_NOT_FOUND` (exit 47), never silently ignored.
+/// Tier 4 (`./acl`) is returned when discovery is explicitly enabled; a
+/// missing conventional file under it is likewise a `CONFIG_NOT_FOUND` at
+/// load time. Only when no tier supplies a root does this function return
+/// `None`, in which case the CLI starts without ACL enforcement.
 ///
 /// Raises nothing: an unresolvable root is reported as `None`.
 pub fn resolve_acl_root(config: &ConfigResolver, cli_flag: Option<&str>) -> Option<String> {
@@ -162,13 +164,17 @@ pub fn resolve_acl_file(root: &str) -> Option<PathBuf> {
 // load_cli_acl
 // ---------------------------------------------------------------------------
 
-/// Load the ACL rooted at `root`, or `None` when the conventional file is
-/// absent.
+/// Load the ACL rooted at `root` fail-closed.
+///
+/// The `Some`/`None` wrapper is retained for API compatibility; this function
+/// always returns `Ok(Some(acl))` on success and never returns `Ok(None)`.
+/// A missing root, a directory without `global_acl.yaml`, or an absent explicit
+/// file is a `CONFIG_NOT_FOUND` error rather than a silent no-op.
 ///
 /// # Errors
 ///
-/// * `ErrorCode::official("CONFIG_NOT_FOUND")` -- the path vanished between resolution and
-///   load. Exit 47.
+/// * `ErrorCode::official("CONFIG_NOT_FOUND")` -- the configured root or
+///   conventional policy file does not exist. Exit 47.
 /// * `ACL_RULE_ERROR` -- the file is structurally invalid (bad
 ///   `default_effect`, unknown rule key, malformed pattern array, non-mapping
 ///   `conditions`). Exit 47.
@@ -405,9 +411,8 @@ pub fn load_cli_acl_with_audit(
     config: &ConfigResolver,
     logger: Option<AuditLogger>,
 ) -> Result<Option<ACL>, ModuleError> {
-    let Some(mut acl) = load_cli_acl(root)? else {
-        return Ok(None);
-    };
+    let mut acl = load_cli_acl(root)?
+        .expect("load_cli_acl fails closed and never returns Ok(None)");
     if let Some(logger) = logger {
         if acl_audit_enabled(config) {
             install_acl_audit_logger(&mut acl, logger, acl_audit_include_denied(config));

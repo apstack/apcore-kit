@@ -458,6 +458,10 @@ class AsyncTaskManager:
         self._reaper_interval: float = 3600.0
         self._reaper_max_age: float = 3600.0
 
+    def set_executor(self, executor: ExecutorProtocol) -> None:
+        """Point the manager at a re-assembled executor (used before any task runs)."""
+        self._executor = executor
+
     @property
     def owns_private_task_store(self) -> bool:
         """Whether the task store was created exclusively for this manager."""
@@ -809,6 +813,42 @@ class AsyncTaskManager:
         self._reaper_max_age = float(ttl_seconds)
         self._reaper_task = asyncio.create_task(self._reap_loop())
         return ReaperHandle(self)
+
+    def stop_reaper_sync(self) -> None:
+        """Cancel the background reaper task without awaiting it.
+
+        Safe to call from synchronous lifecycle shutdown paths (for example
+        ``APCoreApp.close()``). Idempotent and a no-op when no reaper is active.
+        """
+        task = self._reaper_task
+        self._reaper_task = None
+        if task is None or task.done():
+            return
+        try:
+            task.cancel()
+        except RuntimeError:  # pragma: no cover - loop already closed
+            pass
+
+    def request_shutdown_sync(self) -> None:
+        """Synchronously stop the reaper and signal cooperative cancellation to running tasks.
+
+        Used by ``APCoreApp.start_shutdown()`` before Core's Registry drain so
+        in-flight background tasks release their leases without awaiting. Call
+        :meth:`shutdown` afterwards to drain remaining pending records.
+        """
+        self.stop_reaper_sync()
+        for token in list(self._task_tokens.values()):
+            try:
+                token.cancel("host_shutdown")
+            except Exception:  # pragma: no cover - defensive
+                pass
+        for task_id, task in list(self._async_tasks.items()):
+            if task_id in self._task_tokens or task.done():
+                continue
+            try:
+                task.cancel()
+            except RuntimeError:  # pragma: no cover - loop already closed
+                pass
 
     async def stop_reaper(self) -> None:
         """Stop the background reaper task and await its termination.

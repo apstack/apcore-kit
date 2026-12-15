@@ -168,7 +168,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--observability",
         action="store_true",
         default=False,
-        help="Enable MetricsMiddleware + UsageMiddleware and expose /metrics + " "/<explorer>/api/usage endpoints.",
+        help="Enable MetricsObserver + UsageObserver and expose /metrics + " "/<explorer>/api/usage endpoints.",
     )
 
     # Output formatting

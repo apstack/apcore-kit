@@ -1,12 +1,11 @@
 import http from "node:http";
-import { BoundEntry, Executor, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
+import { BoundEntry, Executor, ModuleError, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
 import type { Express } from "express";
-import { Config } from "../config/index.js";
 import { A2AServerFactory } from "./server/factory.js";
 import type { Registry } from "./adapters/agent-card.js";
 import type { Authenticator } from "./auth/types.js";
 import type { PushNotificationStore, TaskStore } from "@a2a-js/sdk/server";
-import type { ArtifactLinkPolicy } from "./artifact-links.js";
+import { guardArtifactTrace, type ArtifactLinkPolicy } from "./artifact-links.js";
 
 const A2A_NAMESPACE = "apcore-a2a";
 const DEFAULT_EXECUTION_TIMEOUT = 300; // seconds (matches the registered namespace default)
@@ -19,11 +18,9 @@ const DEFAULT_EXECUTION_TIMEOUT = 300; // seconds (matches the registered namesp
  * `APCORE_A2A_EXECUTION_TIMEOUT` env var (honored even without a config file) >
  * the registered namespace default. Mirrors the Python binding.
  */
-function resolveExecutionTimeout(explicit?: number): number {
+function resolveExecutionTimeout(config: import("../config/index.js").Config, explicit?: number): number {
   if (explicit !== undefined) return explicit;
-  const fromConfig = Config.load(undefined, { validate: false }).get(
-    `${A2A_NAMESPACE}.execution_timeout`,
-  );
+  const fromConfig = config.get(`${A2A_NAMESPACE}.execution_timeout`);
   if (fromConfig !== undefined && fromConfig !== null) return Number(fromConfig);
   const env = process.env.APCORE_A2A_EXECUTION_TIMEOUT;
   if (env !== undefined) return parseInt(env, 10);
@@ -145,19 +142,95 @@ async function ensureExecutor(
   return { registry: resolved.registry, executor: executor as unknown as ExecutorLike };
 }
 
+/**
+ * Keep a BoundEntry on the dispatch path so closing it stops new requests.
+ * The proxy preserves Core Executor identity while routing dispatch through
+ * BoundEntry's open-checked methods.
+ */
+function guardBoundEntry(bound: BoundEntry): ExecutorLike {
+  const underlying = bound.executor;
+  const config = (underlying as { governedConfig?: { entryScope?: unknown } }).governedConfig;
+  if (!(underlying instanceof Executor) || config?.entryScope !== bound.scope) {
+    throw new TypeError("A2A serving requires a BoundEntry backed by a Core Executor with the same scope");
+  }
+  const ensureOpen = (): void => {
+    if (bound.isClosed) {
+      throw new ModuleError(
+        'EXECUTION_CANCELLED',
+        `BoundEntry '${bound.scope.entryId}' is closed`,
+        {},
+        undefined,
+        undefined,
+        false,
+      );
+    }
+  };
+  const guardedCall = (
+    moduleId: string,
+    inputs?: Record<string, unknown> | null,
+    context?: unknown,
+    versionHint?: string | null,
+  ): Promise<Record<string, unknown>> => bound.call(moduleId, inputs, context, versionHint);
+  const guardedTrace = guardArtifactTrace(underlying, ensureOpen);
+  return new Proxy(underlying, {
+    get(target, prop) {
+      if (prop === 'callAsync' || prop === 'call') return guardedCall;
+      if (prop === 'callWithTrace') return guardedTrace;
+      if (prop === 'invoke') {
+        return (
+          moduleId: string,
+          inputs?: Record<string, unknown> | null,
+          context?: unknown,
+          versionHint?: string | null,
+        ) => bound.invoke(moduleId, inputs, context, versionHint);
+      }
+      if (prop === 'stream') {
+        const streamFn = Reflect.get(target, prop, target) as unknown;
+        if (typeof streamFn !== 'function') return streamFn;
+        return async function* (
+          moduleId: string,
+          inputs?: Record<string, unknown> | null,
+          context?: unknown,
+          versionHint?: string | null,
+        ) {
+          ensureOpen();
+          yield* streamFn.call(target, moduleId, inputs, context, versionHint);
+        };
+      }
+      return Reflect.get(target, prop, target);
+    },
+  }) as unknown as ExecutorLike;
+}
+
+function assertNoRetiredConfigKeys(config: import("../config/index.js").Config): void {
+  for (const [retiredKey, replacement] of [
+    ["mcp.pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
+    ["mcp.middleware", "typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers"],
+    ["pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
+    ["middleware", "typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers"],
+  ] as const) {
+    if (config.getConfigured(retiredKey) !== undefined) {
+      throw new ModuleError(
+        "CONFIG_INVALID",
+        `Retired configuration key '${retiredKey}' is not supported in APCore Kit 0.3. Use ${replacement} instead.`,
+      );
+    }
+  }
+}
+
 export async function asyncServe(
   registryOrExecutor: unknown,
   opts: AsyncServeOptions = {},
 ): Promise<Express> {
-  return buildApp(registryOrExecutor, opts, false, false);
+  return buildApp(registryOrExecutor, opts, "embedded");
 }
 
 async function buildApp(
   registryOrExecutor: unknown,
   opts: AsyncServeOptions,
-  local: boolean,
-  network: boolean,
+  mode: "embedded" | "standalone-local" | "standalone-remote",
 ): Promise<Express> {
+  const local = mode === "standalone-local" && opts.auth === undefined;
   let effectiveInput = registryOrExecutor;
   if (registryOrExecutor instanceof BoundEntry) {
     if (registryOrExecutor.isClosed) {
@@ -166,19 +239,19 @@ async function buildApp(
     if (!registryOrExecutor.scope.remote) {
       throw new TypeError("A2A serving does not permit a local BoundEntry");
     }
-    effectiveInput = registryOrExecutor.executor;
+    effectiveInput = guardBoundEntry(registryOrExecutor);
   }
   const { registry, executor } = await ensureExecutor(
     resolveRegistryAndExecutor(effectiveInput),
     opts.governance,
     local,
   );
-  if (executor instanceof Executor && !executor.remoteGovernanceReady) {
+  if (!local && (!(executor instanceof Executor) || !executor.remoteGovernanceReady)) {
     throw new TypeError(
       "A2A serving requires a remote-governance-ready Executor or BoundEntry (non-permissive Authorizer and real AuditSink with audit enabled)",
     );
   }
-  if (network && (!opts.auth || !(executor instanceof Executor) || !executor.remoteGovernanceReady)) {
+  if (!local && !opts.auth) {
     const isPublicBound = registryOrExecutor instanceof BoundEntry && registryOrExecutor.scope.mode === "public";
     if (!isPublicBound) {
       throw new TypeError("Remote A2A requires authenticated requests and a Core executor with a non-permissive authorizer");
@@ -222,10 +295,11 @@ async function buildApp(
     pushNotifications: opts.pushNotifications,
     explorer: opts.explorer,
     explorerPrefix: opts.explorerPrefix,
-    executionTimeout: resolveExecutionTimeout(opts.executionTimeout),
+    executionTimeout: opts.executionTimeout ?? DEFAULT_EXECUTION_TIMEOUT,
     metrics: opts.metrics,
     sysModules: opts.sysModules,
     discloseRefusalReason: opts.discloseRefusalReason,
+    observeExecutions: mode !== "embedded" || opts.metrics === true || opts.sysModules === true,
   });
 
   return app;
@@ -240,7 +314,18 @@ export function serve(
   const resolvedUrl = opts.url ?? `http://${host}:${port}`;
   const local = host === "127.0.0.1" || host === "::1" || host === "localhost";
 
-  buildApp(registryOrExecutor, { ...opts, url: resolvedUrl }, local && !opts.auth, !local)
+  void (async () => {
+    const { Config } = await import("../config/index.js");
+    const { registerA2aNamespace } = await import("./config.js");
+    registerA2aNamespace();
+    const config = Config.load(undefined, { validate: false });
+    assertNoRetiredConfigKeys(config);
+    return buildApp(registryOrExecutor, {
+      ...opts,
+      url: resolvedUrl,
+      executionTimeout: resolveExecutionTimeout(config, opts.executionTimeout),
+    }, local ? "standalone-local" : "standalone-remote");
+  })()
     .then((app) => {
       const server = http.createServer(app);
 
