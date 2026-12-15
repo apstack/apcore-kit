@@ -186,7 +186,7 @@ class TestApCoreEventsExported:
 class TestMCPDefaultsWiredIntoServe:
     """D9-005 — Config Bus mcp.host value must be used when no host= kwarg is passed."""
 
-    def test_serve_uses_config_bus_host_when_no_kwarg(self) -> None:
+    def test_serve_uses_config_bus_host_when_no_kwarg(self, network_mcp_options) -> None:
         """serve() must fall back to Config Bus mcp.host when host is not passed explicitly.
 
         We verify this by checking that the serve() function reads mcp.host from config
@@ -206,9 +206,9 @@ class TestMCPDefaultsWiredIntoServe:
             "mcp.acl": None,
         }.get(key)
 
-        mock_registry = MagicMock()
-        mock_registry.list.return_value = []
-        mock_registry.get_definition.return_value = None
+        from apcore import Registry
+
+        registry = Registry()
 
         # MCPServerFactory and TransportManager are bound names in apcore_kit.mcp.__init__
         # after the top-level imports, so patch them there.
@@ -234,24 +234,12 @@ class TestMCPDefaultsWiredIntoServe:
             with patch("apcore_kit.config.Config") as mock_config_cls:
                 mock_config_cls.load.return_value = mock_config
 
-                # Monkey-patch resolve_registry/resolve_executor at their canonical
-                # site (apcore_kit.mcp._utils). After the D9-001 refactor, APCoreMCP
-                # imports them directly from _utils — patching the package-level
-                # re-exports has no effect.
-                with (
-                    patch("apcore_kit.mcp._utils.resolve_registry", return_value=mock_registry),
-                    patch("apcore_kit.mcp.apcore_mcp.resolve_registry", return_value=mock_registry),
-                    patch(
-                        "apcore_kit.mcp.apcore_mcp.resolve_executor",
-                        return_value=MagicMock(remote_governance_ready=True),
-                    ),
-                ):
-                    apcore_kit.mcp.serve(
-                        mock_registry,
-                        transport="streamable-http",
-                        authenticator=MagicMock(),
-                        # NOT passing host= — should come from Config Bus
-                    )
+                apcore_kit.mcp.serve(
+                    registry,
+                    transport="streamable-http",
+                    **network_mcp_options,
+                    # NOT passing host= — should come from Config Bus
+                )
 
         # The call must have happened with the Config Bus host
         assert len(transport_manager_calls) == 1, (

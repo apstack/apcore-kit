@@ -113,3 +113,75 @@ def test_lifecycle(case: dict[str, Any]) -> None:
                 continue
             if key in out:
                 assert out[key] == value, f"{case['id']}:{key} got {out[key]}"
+
+
+def test_shared_root_preserves_every_leased_digest_after_reopening(tmp_path) -> None:
+    import json
+
+    first, second = "a" * 64, "b" * 64
+    source = "official"
+    expires_at = "2029-01-01T00:00:00Z"
+    manager = PackManager(
+        list(_SOURCES), now_utc=_RES["now_utc"], lease_root=tmp_path,
+        selected={
+            "demo/first": {"expires_at": expires_at, "artifact": {"sha256": first}},
+            "demo/second": {"expires_at": expires_at, "artifact": {"sha256": second}},
+        },
+    )
+    result = manager.acquire_lease("pair", ["demo/first", "demo/second"])
+    assert result["snapshot_digests"] == [first, second]
+    assert result["lease_count"] == 1
+    with pytest.raises(PackError):
+        manager.acquire_lease("pair", ["demo/first"])
+    assert json.loads((tmp_path / "index.json").read_text())["leases"]["pair"] == [first, second]
+
+    reopened = PackManager(
+        list(_SOURCES), lease_root=tmp_path,
+        installed={source: {first, second}}, install_order=[first, second],
+    )
+    assert reopened.prune()["present_digests"] == [first, second]
+    reopened.release("pair")
+    reopened.release("pair")
+    assert reopened.prune()["absent_digests"] == [first, second]
+
+
+
+def test_quiescent_lock_recovery_retains_committed_lease(tmp_path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    from apcore_kit.packs._leases import PackLeaseIndex
+
+    digest = "a" * 64
+    index = PackLeaseIndex(tmp_path, lock_timeout_ms=0)
+    with index.transaction() as leases:
+        leases["held"] = (digest,)
+
+    script = """
+import os
+import sys
+from apcore_kit.packs._leases import PackLeaseIndex
+
+with PackLeaseIndex(sys.argv[1], lock_timeout_ms=0).transaction() as leases:
+    assert leases["held"] == ("a" * 64,)
+    leases.clear()
+    os._exit(0)
+"""
+    subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        check=True,
+        timeout=5,
+    )
+    lock = tmp_path / ".lock"
+    assert lock.is_file()
+    with pytest.raises(PackError) as blocked:
+        with index.transaction():
+            pytest.fail("a crash lock was automatically reclaimed")
+    assert blocked.value.code == "PACK_LOCK_TIMEOUT"
+
+    # The subprocess has exited and nothing else is using this pack root.
+    lock.unlink()
+    with index.transaction() as leases:
+        assert leases == {"held": (digest,)}

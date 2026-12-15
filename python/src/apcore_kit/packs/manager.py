@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import RLock
 from typing import Any, Mapping
 
+from apcore_kit.packs._leases import PackLeaseIndex
 from apcore_kit.packs.canonical_json import PackError, canonicalize_json
 from apcore_kit.packs.signature import verify_envelope
 
@@ -85,7 +90,7 @@ def _compatible(host: str, range_text: str) -> bool:
 class PackManager:
     sources: list[dict[str, Any]]
     host_api_version: str = "0.2.0"
-    now_utc: str = "2026-12-07T12:00:00Z"
+    now_utc: str | None = None
     source_overrides: dict[str, Any] = field(default_factory=dict)
     allowed_namespaces: list[str] | None = None
     catalog_watermarks: dict[str, tuple[int, str]] = field(default_factory=dict)
@@ -97,8 +102,7 @@ class PackManager:
     install_order: list[str] = field(default_factory=list)
     history: dict[str, dict[int, dict[str, Any]]] = field(default_factory=dict)
     pinned_sources: set[str] = field(default_factory=set)
-    lease_holds: dict[str, str] = field(default_factory=dict)
-    lease_names: dict[str, str] = field(default_factory=dict)
+    lease_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
     offline: bool = False
     offline_policy: str = "strict"
     index_corrupted: bool = False
@@ -106,8 +110,19 @@ class PackManager:
     quarantine: list[str] = field(default_factory=list)
     evidence_key: str = "active"
     revoked_versions: set[str] = field(default_factory=set)
-    leases: int = 0
     diagnostics: dict[str, str] = field(default_factory=dict)
+    lease_root: Path | None = None
+    lock_timeout_ms: int = 10_000
+    _lease_lock: Any = field(default_factory=RLock, init=False, repr=False, compare=False)
+
+    @contextmanager
+    def _lease_transaction(self) -> Iterator[dict[str, tuple[str, ...]]]:
+        if self.lease_root is None:
+            with self._lease_lock:
+                yield self.lease_names
+        else:
+            with PackLeaseIndex(self.lease_root, self.lock_timeout_ms).transaction() as leases:
+                yield leases
 
     def source(self, source_id: str) -> dict[str, Any]:
         base = next((item for item in self.sources if item["source_id"] == source_id), None)
@@ -119,6 +134,14 @@ class PackManager:
 
     def set_clock(self, now_utc: str) -> None:
         self.now_utc = now_utc
+
+    def _current_time(self) -> datetime:
+        return _parse_time(self.now_utc) if self.now_utc is not None else datetime.now(timezone.utc)
+
+    def _require_current_window(self, candidate: Mapping[str, Any]) -> None:
+        now = self._current_time()
+        if now < _parse_time(candidate["issued_at"]) or now > _parse_time(candidate["expires_at"]):
+            raise _error("PACK_MANIFEST_EXPIRED")
 
     def check(
         self,
@@ -149,7 +172,7 @@ class PackManager:
         if document.get("schema_version") != "1.0":
             raise _error("PACK_INVALID_MANIFEST", "schema version")
         catalog_seq = _safe_int(document.get("sequence"))
-        now = _parse_time(self.now_utc)
+        now = self._current_time()
         try:
             issued = _parse_time(document["issued_at"])
             expires = _parse_time(document["expires_at"])
@@ -278,6 +301,7 @@ class PackManager:
             raise _error("PACK_STALE_CANDIDATE")
         if self.entry_watermarks.get((source_id, candidate["id"]), (None, ""))[1] != _entry_hash(candidate):
             raise _error("PACK_STALE_CANDIDATE")
+        self._require_current_window(candidate)
         candidate = dict(candidate)
         candidate["_source_id"] = source_id
         self.staged[candidate["id"]] = candidate
@@ -296,6 +320,7 @@ class PackManager:
         candidate = self.staged.get(pack_id)
         if candidate is None or candidate["sequence"] != sequence:
             raise _error("PACK_STALE_CANDIDATE")
+        self._require_current_window(candidate)
         if not consent_granted and candidate.get("permissions"):
             raise _error("PACK_CONSENT_REQUIRED")
         source_id = candidate.get("_source_id", "official")
@@ -315,6 +340,7 @@ class PackManager:
             raise _error("PACK_STALE_CANDIDATE")
         if candidate.get("_revoked"):
             raise _error("PACK_REVOKED")
+        self._require_current_window(candidate)
         current = self.selected.get(pack_id)
         current_permissions = set(current.get("permissions", [])) if current else set()
         added = set(candidate.get("permissions", [])) - current_permissions
@@ -334,7 +360,7 @@ class PackManager:
             raise _error("PACK_INDEX_CORRUPTED")
         if self.lock_blocked:
             raise _error("PACK_LOCK_TIMEOUT")
-        now = _parse_time(self.now_utc)
+        now = self._current_time()
         stale = False
         digests = []
         for pack_id in pack_ids:
@@ -356,21 +382,30 @@ class PackManager:
         return {"snapshot_digests": digests, "snapshot_stale": stale}
 
     def acquire_lease(self, name: str, pack_ids: list[str]) -> dict[str, Any]:
-        result = self.snapshot(pack_ids)
-        digest = result["snapshot_digests"][0]
-        self.lease_names[name] = digest
-        self.leases += 1
-        return {**result, "lease_count": self.leases}
+        if not name or not pack_ids:
+            raise _error("PACK_INVALID_MANIFEST", "a lease requires a name and at least one pack")
+        with self._lease_transaction() as leases:
+            if name in leases:
+                raise _error("PACK_INVALID_MANIFEST", "snapshot lease name is already in use")
+            result = self.snapshot(pack_ids)
+            leases[name] = tuple(dict.fromkeys(result["snapshot_digests"]))
+            return {**result, "lease_count": len(leases)}
 
     def release(self, name: str) -> None:
-        if name in self.lease_names:
-            del self.lease_names[name]
-            self.leases = max(0, self.leases - 1)
+        with self._lease_transaction() as leases:
+            leases.pop(name, None)
 
     def prune(self, referenced_digests: list[str] | None = None) -> dict[str, Any]:
         if self.index_corrupted:
             raise _error("PACK_INDEX_CORRUPTED")
-        referenced = set(referenced_digests or []) | set(self.lease_names.values())
+        if self.lock_blocked:
+            raise _error("PACK_LOCK_TIMEOUT")
+        with self._lease_transaction() as leases:
+            leased = {digest for digests in leases.values() for digest in digests}
+            referenced = set(referenced_digests or ()) | leased
+            return self._prune_locked(referenced, len(leases))
+
+    def _prune_locked(self, referenced: set[str], lease_count: int) -> dict[str, Any]:
         selected_digests = {c["artifact"]["sha256"] for c in self.selected.values()}
         present, absent = [], []
         for source_id, digests in list(self.installed.items()):
@@ -387,7 +422,7 @@ class PackManager:
         return {
             "present_digests": present,
             "absent_digests": sorted(set(absent)),
-            "lease_count": self.leases,
+            "lease_count": lease_count,
             "revoked_versions": sorted(self.revoked_versions),
         }
 
@@ -396,12 +431,14 @@ class PackManager:
             raise _error("PACK_INDEX_CORRUPTED")
         present = [digest for digest in self.install_order if digest in {d for digests in self.installed.values() for d in digests}]
         history = self.history.get("acme/prompts-core", {})
+        with self._lease_transaction() as leases:
+            lease_count = len(leases)
         return {
             "installed_sequences": sorted(history),
             "selected_sequence": self.selected.get("acme/prompts-core", {}).get("sequence"),
             "present_digests": present,
             "package_count": len(present),
-            "lease_count": self.leases,
+            "lease_count": lease_count,
             "evidence_key_id": self.evidence_key,
         }
 

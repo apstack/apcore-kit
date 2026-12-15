@@ -259,6 +259,14 @@ class TestCircularRef:
         # A genuine cycle must NOT be misreported as a depth-cap error.
         assert not isinstance(excinfo.value, SchemaCircularRefError)
 
+    def test_long_filesystem_chain_reaches_core_depth_validation(self, tmp_path: Path) -> None:
+        for index in range(350):
+            target = {"$ref": f"./{index + 1}.yaml#/value"} if index < 349 else {"type": "string"}
+            write_yaml(tmp_path / f"{index}.yaml", {"value": target})
+        with pytest.raises(SchemaMaxDepthExceededError) as error:
+            FileRefResolver(tmp_path, max_depth=32).resolve({"$ref": "0.yaml#/value"})
+        assert error.value.code == "SCHEMA_MAX_DEPTH_EXCEEDED"
+
     def test_self_ref_cycle_keeps_circular_code(self, tmp_path: Path) -> None:
         # A genuine A->B->A cycle still raises SchemaCircularRefError
         # (SCHEMA_CIRCULAR_REF), not the depth-cap code.

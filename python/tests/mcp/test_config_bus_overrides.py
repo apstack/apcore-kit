@@ -125,14 +125,17 @@ class TestLoadConfigBusOverridesScalars:
 
 
 class TestLoadConfigBusOverridesPipelineFlag:
-    """``load_pipeline=False`` skips retired ``mcp.pipeline``; ``load_pipeline=True`` rejects it with CONFIG_INVALID."""
+    """Retired pipeline entries fail even when no legacy config pipeline is requested."""
 
-    def test_pipeline_skipped_when_flag_false(self, fake_registry: _FakeRegistry) -> None:
+    def test_pipeline_rejected_when_flag_false(self, fake_registry: _FakeRegistry) -> None:
+        from apcore.errors import InvalidInputError
+
         fake_cfg = _FakeConfig({"mcp.pipeline": {"strategy": "standard"}})
         with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            result = apcore_kit.mcp._load_config_bus_overrides(registry=fake_registry, load_pipeline=False)
-        assert result == {"config_middleware": [], "config_acl": None, "scalars": {}}
+            with pytest.raises(InvalidInputError) as error:
+                apcore_kit.mcp._load_config_bus_overrides(registry=fake_registry, load_pipeline=False)
+        assert error.value.code == "CONFIG_INVALID"
 
     def test_pipeline_rejected_when_flag_true(self, fake_registry: _FakeRegistry) -> None:
         from apcore.errors import InvalidInputError

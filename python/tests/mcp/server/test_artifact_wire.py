@@ -7,11 +7,11 @@ import json
 
 import httpx
 import pytest
-from apcore import Executor, Identity, Registry
+from apcore import Identity, Registry
 from apcore.audit import InMemoryAuditSink
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
-from apcore_kit.mcp import APCoreMCP, MCPArtifactStore
+from apcore_kit.mcp import APCoreMCP, MCPArtifactStore, RegistryGovernance
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession
 
 
@@ -54,8 +54,10 @@ async def test_tool_link_and_binary_read_require_the_registered_authority(artifa
         [ACLRule(callers=["@external"], targets=["media.preview"], effect="allow", conditions={"scopes": ["render"]})],
         default_effect="deny",
     )
-    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
-    mcp = APCoreMCP(executor, authenticator=Authenticator(), artifact_store=store, async_tasks=False)
+    mcp = APCoreMCP(
+        registry, authenticator=Authenticator(), artifact_store=store, async_tasks=False,
+        governance=RegistryGovernance(ACLAuthorizer(acl), InMemoryAuditSink()),
+    )
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as client:

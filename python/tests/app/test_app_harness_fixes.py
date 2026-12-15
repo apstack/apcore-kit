@@ -217,11 +217,13 @@ async def test_app_bind_inherits_registered_extensions() -> None:
     app = APCoreApp.local()
     app.registry.register("demo.greet", _Echo())
     app.use(Guard()).use(db_factory).use(cfg_factory).use(Uow()).use(Obs())
+    app.use(lambda _module_id, inputs, _ctx: {**inputs, "name": inputs["name"].upper()})
 
     bound = app.bind(EntrySpec(entry_id="local-view", mode="local", audit="disabled"))
     try:
         outcome = await bound.invoke("demo.greet", {"name": "x"})
         assert outcome.status == "succeeded"
+        assert outcome.output == {"msg": "hi X"}
         assert events[0] == "guard"
         assert "open:cfg" in events and "open:db" in events
         assert "uow_commit" in events

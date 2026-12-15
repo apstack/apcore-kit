@@ -119,7 +119,7 @@ def test_slow_optional_resolver_preserves_completed_result() -> None:
             await asyncio.sleep(0.01)
         return HostedArtifact(_ALLOWED_URL, "report.txt", "text/plain", 4, time.time() + 30)
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         core.registry,
         core.executor,
         name="Test",
@@ -185,7 +185,7 @@ def test_link_uses_governed_final_output_and_current_identity(
         return None
 
     policy = ArtifactLinkPolicy(resolve, {"downloads.example.test"}) if enabled else None
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
         executor,
         name="Test",
@@ -227,7 +227,7 @@ def test_link_requires_authorized_and_approved_dispatch(requires_approval: bool)
     async def resolve(artifact_id: str, _: Identity) -> None:
         seen.append(artifact_id)
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
         executor,
         name="Test",
@@ -260,7 +260,7 @@ def test_link_allows_the_core_post_validation_policy_step() -> None:
     async def resolve(_: str, __: Identity) -> HostedArtifact:
         return HostedArtifact(_ALLOWED_URL, "report.txt", "text/plain", 4, time.time() + 30)
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
         executor,
         name="Test",
@@ -297,7 +297,7 @@ def test_unsafe_or_expired_download_is_omitted(override: dict) -> None:
         metadata = HostedArtifact(_ALLOWED_URL, "report.txt", "text/plain", 4, time.time() + 30)
         return replace(metadata, **override)
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         core.registry,
         core.executor,
         name="Test",
@@ -330,7 +330,7 @@ def test_error_observer_cannot_publish_a_link() -> None:
         observed.append(artifact_id)
         return HostedArtifact(_ALLOWED_URL, "report.txt", "text/plain", 4, time.time() + 30)
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
         executor,
         name="Test",
@@ -366,7 +366,7 @@ def test_native_stream_chunks_remain_data_parts_only() -> None:
     async def resolve(artifact_id: str, identity: Identity) -> HostedArtifact | None:
         pytest.fail("The pilot must never request a URL for a stream chunk")
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         core.registry,
         core.executor,
         name="Test",

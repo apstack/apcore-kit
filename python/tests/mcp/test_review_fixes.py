@@ -700,7 +700,7 @@ class TestPyW1AsyncServeConfigBusParity:
     """
 
     @pytest.mark.asyncio
-    async def test_async_serve_uses_name_from_config_bus(self) -> None:
+    async def test_async_serve_uses_name_from_config_bus(self, network_mcp_options) -> None:
         """When Config Bus provides mcp.name='from-config', async_serve must use it."""
         captured_server_names: list[str] = []
 
@@ -746,10 +746,11 @@ class TestPyW1AsyncServeConfigBusParity:
             mock_registry = MagicMock()
             mock_registry.list.return_value = []
             mock_registry.get_definition.return_value = None
-            mock_registry.call_async = MagicMock()  # make it look like an executor
-            mock_registry.remote_governance_ready = True
+            from apcore import Registry
 
-            async with async_serve(mock_registry, name="default-name"):
+            mock_registry = Registry()
+
+            async with async_serve(mock_registry, name="default-name", load_host_config=True, **network_mcp_options):
                 pass
 
         # After fix: name should be overridden by Config Bus value

@@ -15,7 +15,11 @@ from apcore.audit import AuditFailurePolicy, AuditSink
 from apcore.authorizer import Authorizer
 from starlette.applications import Starlette
 
-from apcore_kit._internal.surface_executor import BoundEntryExecutor, resolve_core_executor
+from apcore_kit._internal.surface_executor import (
+    BoundEntryExecutor,
+    compile_authenticated_entry,
+    require_remote_entry,
+)
 from apcore_kit.a2a._config import resolve_execution_timeout
 from apcore_kit.a2a.artifacts import ArtifactLinkPolicy
 from apcore_kit.a2a.server.factory import A2AServerFactory
@@ -36,6 +40,7 @@ def _resolve_registry_and_executor(
     audit_failure_policy: AuditFailurePolicy = "fail_closed",
     approval_handler: ApprovalHandler | None = None,
     local: bool = False,
+    authenticator: Any = None,
 ) -> tuple[Any, Any]:
     """Duck-type resolve a registry and executor from the given object.
 
@@ -62,6 +67,14 @@ def _resolve_registry_and_executor(
             raise ValueError("audit_failure_policy must be fail_closed or fail_open")
         if approval_handler is not None and not isinstance(approval_handler, ApprovalHandler):
             raise TypeError("approval_handler must implement ApprovalHandler")
+        if authenticator is not None and audit_failure_policy == "fail_closed":
+            return BoundEntryExecutor(compile_authenticated_entry(
+                registry,
+                authorizer=authorizer,
+                audit_sink=audit_sink,
+                authenticator=authenticator,
+                approval_handler=approval_handler,
+            ))
         return Executor(
             registry,
             authorizer=authorizer,
@@ -152,7 +165,61 @@ async def async_serve(
     artifact_links: ArtifactLinkPolicy | None = None,
     extensions: Sequence[AgentExtension] = (),
     validate_required_extensions: bool = False,
-    allow_local_executor: bool = False,
+) -> Starlette:
+    """Build an authenticated remote A2A app from a verified Core entry."""
+    return await _build_asgi_app(
+        registry_or_executor,
+        name=name,
+        description=description,
+        version=version,
+        url=url,
+        auth=auth,
+        authorizer=authorizer,
+        audit_sink=audit_sink,
+        audit_failure_policy=audit_failure_policy,
+        approval_handler=approval_handler,
+        task_store=task_store,
+        cors_origins=cors_origins,
+        push_notifications=push_notifications,
+        explorer=explorer,
+        explorer_prefix=explorer_prefix,
+        cancel_on_disconnect=cancel_on_disconnect,
+        execution_timeout=execution_timeout,
+        metrics=metrics,
+        sys_modules=sys_modules,
+        disclose_refusal_reason=disclose_refusal_reason,
+        artifact_links=artifact_links,
+        extensions=extensions,
+        validate_required_extensions=validate_required_extensions,
+    )
+
+
+async def _build_asgi_app(
+    registry_or_executor: Any,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    version: str | None = None,
+    url: str = "http://localhost:8000",
+    auth: Any | None = None,
+    authorizer: Authorizer | None = None,
+    audit_sink: AuditSink | None = None,
+    audit_failure_policy: AuditFailurePolicy = "fail_closed",
+    approval_handler: ApprovalHandler | None = None,
+    task_store: Any | None = None,
+    cors_origins: list[str] | None = None,
+    push_notifications: bool = False,
+    explorer: bool = False,
+    explorer_prefix: str = "/explorer",
+    cancel_on_disconnect: bool = True,
+    execution_timeout: int | None = None,
+    metrics: bool = False,
+    sys_modules: bool = False,
+    disclose_refusal_reason: bool = False,
+    artifact_links: ArtifactLinkPolicy | None = None,
+    extensions: Sequence[AgentExtension] = (),
+    validate_required_extensions: bool = False,
+    allow_loopback_local: bool = False,
 ) -> Starlette:
     """Build and return a Starlette ASGI app for an A2A agent.
 
@@ -182,7 +249,7 @@ async def async_serve(
         execution_timeout: Task execution timeout in seconds. When omitted,
             resolved from APCORE_A2A_EXECUTION_TIMEOUT or the default.
             Directory-backed hosts can also set apcore-a2a.execution_timeout.
-        allow_local_executor: Internal loopback compatibility switch used by
+        allow_loopback_local: Internal loopback compatibility switch used by
             :func:`serve` when it intentionally assembled local single-principal
             policy for a loopback host with no authentication. Direct callers
             must leave this False; the executor (including any wrapper around
@@ -207,12 +274,18 @@ async def async_serve(
     if isinstance(registry_or_executor, BoundEntry) and not registry_or_executor.scope.remote:
         raise ValueError("A2A serving does not permit a local BoundEntry")
 
+    if auth is not None:
+        missing_auth = [method for method in _AUTH_REQUIRED if not callable(getattr(auth, method, None))]
+        if missing_auth:
+            raise TypeError(f"auth missing required methods: {missing_auth}")
+
     registry, executor = _resolve_registry_and_executor(
         registry_or_executor,
         authorizer=authorizer,
         audit_sink=audit_sink,
         audit_failure_policy=audit_failure_policy,
         approval_handler=approval_handler,
+        authenticator=auth,
     )
 
     # Step 2: Validate registry has at least one module
@@ -233,28 +306,14 @@ async def async_serve(
     if task_store is None:
         task_store = InMemoryTaskStore()
 
-    # Step 5: Protocol validation
-    if auth is not None:
-        missing_auth = [m for m in _AUTH_REQUIRED if not hasattr(auth, m)]
-        if missing_auth:
-            raise TypeError(f"auth missing required methods: {missing_auth}")
-
     missing_store = [m for m in _TASK_STORE_REQUIRED if not hasattr(task_store, m)]
     if missing_store:
         raise TypeError(f"task_store missing required methods: {missing_store}")
 
-    # Step 5b: Enforce remote governance invariants before building ASGI app (AP-03 / PG-06)
-    if not allow_local_executor:
-        core_executor = resolve_core_executor(executor)
-        if core_executor is None or not core_executor.remote_governance_ready:
-            raise ValueError(
-                "A2A ASGI serving requires a remote-governance-ready Executor or BoundEntry "
-                "(non-permissive Authorizer and real AuditSink with audit enabled)"
-            )
-
-    # Step 6: Build the ASGI app via A2AServerFactory
+    # Only the blocking loopback listener can select the local app builder.
     factory = A2AServerFactory()
-    app, _agent_card = factory.create(
+    build = factory._create if allow_loopback_local else factory.create
+    app, _agent_card = build(
         registry,
         executor,
         name=resolved_name,
@@ -369,18 +428,19 @@ def serve(
         audit_failure_policy=audit_failure_policy,
         approval_handler=approval_handler,
         local=local and auth is None,
+        authenticator=auth,
     )
-    core_executor = resolve_core_executor(executor)
-    if not local and (
-        auth is None or core_executor is None or not core_executor.remote_governance_ready
-    ):
-        raise ValueError("Remote A2A requires authenticated requests and a Core executor with a non-permissive Authorizer")
+    allow_loopback_local = local and auth is None and (
+        not isinstance(executor, BoundEntryExecutor) or not executor.bound_entry.scope.remote
+    )
+    if not allow_loopback_local:
+        executor = require_remote_entry(executor, auth, surface="A2A network serving")
 
     # Step 3: Run async_serve + uvicorn inside an event loop
     async def _main() -> None:
         import uvicorn
 
-        app = await async_serve(
+        app = await _build_asgi_app(
             executor,
             name=name,
             description=description,
@@ -400,7 +460,7 @@ def serve(
             artifact_links=artifact_links,
             extensions=extensions,
             validate_required_extensions=validate_required_extensions,
-            allow_local_executor=local and auth is None,
+            allow_loopback_local=allow_loopback_local,
         )
         config = uvicorn.Config(
             app,

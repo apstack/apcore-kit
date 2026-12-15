@@ -527,6 +527,59 @@ class A2AServerFactory:
         extensions: Sequence[AgentExtension] = (),
         validate_required_extensions: bool = False,
     ) -> tuple[Starlette, AgentCard]:
+        """Build an ASGI app for an authenticated remote Core entry."""
+        from apcore_kit._internal.surface_executor import require_remote_entry
+
+        bound = require_remote_entry(executor, auth, surface="A2A ASGI serving")
+        if registry is not bound.registry:
+            raise ValueError("A2A ASGI registry does not match the supplied BoundEntry")
+        return self._create(
+            registry,
+            bound,
+            name=name,
+            description=description,
+            version=version,
+            url=url,
+            task_store=task_store,
+            auth=auth,
+            push_notifications=push_notifications,
+            cancel_on_disconnect=cancel_on_disconnect,
+            execution_timeout=execution_timeout,
+            cors_origins=cors_origins,
+            explorer=explorer,
+            explorer_prefix=explorer_prefix,
+            metrics=metrics,
+            sys_modules=sys_modules,
+            disclose_refusal_reason=disclose_refusal_reason,
+            artifact_links=artifact_links,
+            extensions=extensions,
+            validate_required_extensions=validate_required_extensions,
+        )
+
+    def _create(
+        self,
+        registry: Any,
+        executor: Any,
+        *,
+        name: str,
+        description: str,
+        version: str,
+        url: str,
+        task_store: Any | None = None,
+        auth: Any | None = None,
+        push_notifications: bool = False,
+        cancel_on_disconnect: bool = True,
+        execution_timeout: int = 300,
+        cors_origins: list[str] | None = None,
+        explorer: bool = False,
+        explorer_prefix: str = "/explorer",
+        metrics: bool = False,
+        sys_modules: bool = False,
+        disclose_refusal_reason: bool = False,
+        artifact_links: ArtifactLinkPolicy | None = None,
+        extensions: Sequence[AgentExtension] = (),
+        validate_required_extensions: bool = False,
+    ) -> tuple[Starlette, AgentCard]:
         """Build ASGI app and AgentCard. Returns (app, agent_card).
 
         Task scoping: every task-addressed method is scoped to the authenticated
@@ -777,15 +830,17 @@ class A2AServerFactory:
                 "/health",
                 "/metrics",
             }
-            exempt_prefixes: set[str] = set()
-            if explorer:
-                exempt_prefixes.add(explorer_prefix)
+            from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
+            entry = executor.bound_entry if isinstance(executor, BoundEntryExecutor) else None
+            exempt_prefixes = {explorer_prefix} if explorer and entry is None else set()
             middleware.append(
                 Middleware(
                     AuthMiddleware,
                     authenticator=auth,
                     exempt_paths=exempt_paths,
                     exempt_prefixes=exempt_prefixes,
+                    require_partition=entry is not None and entry.scope.multi_tenant,
                 )
             )
         if cors_origins:

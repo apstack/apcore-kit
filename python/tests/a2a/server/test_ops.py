@@ -33,7 +33,7 @@ def make_app(registry=None, metrics=False, task_store=None):
     kwargs: dict = dict(name="test", description="d", version="1", url="http://x", metrics=metrics)
     if task_store is not None:
         kwargs["task_store"] = task_store
-    app, _ = factory.create(reg, make_executor(), **kwargs)
+    app, _ = factory._create(reg, make_executor(), **kwargs)
     return app, factory
 
 
@@ -186,7 +186,7 @@ def test_register_module_calls_registry_register():
     """register_module() calls registry.register() with the descriptor."""
     factory = A2AServerFactory()
     reg = make_registry()
-    factory.create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
+    factory._create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
     desc = _make_descriptor("new.module")
     factory.register_module("new.module", desc)
     reg.register.assert_called_once_with("new.module", desc)
@@ -196,7 +196,7 @@ def test_register_module_invalidates_cache():
     """register_module() invalidates the cached card."""
     factory = A2AServerFactory()
     reg = make_registry()
-    factory.create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
+    factory._create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
     factory._agent_card_builder._cached_card = MagicMock()  # inject stale
     factory.register_module("mod.x", _make_descriptor())
     assert factory._agent_card_builder._cached_card is None
@@ -207,7 +207,7 @@ def test_register_module_logs_info(caplog):
 
     factory = A2AServerFactory()
     reg = make_registry()
-    factory.create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
+    factory._create(reg, make_executor(), name="Agent", description="d", version="1", url="http://x")
     with caplog.at_level(logging.INFO, logger="apcore_kit.a2a.server.factory"):
         factory.register_module("log.test", _make_descriptor("log.test"))
     assert any("log.test" in r.message for r in caplog.records)

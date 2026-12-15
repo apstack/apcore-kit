@@ -192,7 +192,7 @@ def test_apcore_mcp_reads_acl_from_config_bus():
     }.get(key)
 
     with patch("apcore_kit.config.Config.load", return_value=fake_config):
-        mcp = APCoreMCP(registry)
+        mcp = APCoreMCP(registry, load_host_config=True)
 
     from apcore_kit.config import ACLAuthorizer
 

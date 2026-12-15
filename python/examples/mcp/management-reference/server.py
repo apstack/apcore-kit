@@ -10,12 +10,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import anyio
 import mcp_types as types
 from apcore import Context, Executor, Registry
-from apcore.approval import InMemoryGovernedApprovalHandler
+from apcore.approval import InMemoryApprovalHandler
 from apcore.audit import InMemoryAuditSink
 from apcore.context import Identity
 from apcore.errors import ModuleError
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule, Config
-from apcore_kit.ops import InMemoryAuditStore, ToggleState, register_ops_modules
+from apcore_kit.ops import InMemoryAuditStore, ToggleState, register_sys_modules
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -177,20 +177,19 @@ async def serve(args: argparse.Namespace) -> None:
     ]
     approval = {
         "missing": None,
-        "deny": InMemoryGovernedApprovalHandler(default_decision="rejected"),
-        "allow": InMemoryGovernedApprovalHandler(default_decision="approved"),
+        "deny": InMemoryApprovalHandler(default_decision="rejected"),
+        "allow": InMemoryApprovalHandler(default_decision="approved"),
     }
     registry = Registry()
     authorizer = ACLAuthorizer(ACL(rules=rules, default_effect="deny"))
     executor = Executor(
         registry=registry,
-        governed=True,
         authorizer=authorizer,
         audit_sink=InMemoryAuditSink(),
-        governed_approval_handler=approval[args.demo_approval],
+        approval_handler=approval[args.demo_approval],
     )
     if not args.disable_management:
-        register_ops_modules(
+        register_sys_modules(
             registry,
             config=Config(),
             authorizer=authorizer,

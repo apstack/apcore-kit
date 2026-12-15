@@ -150,9 +150,8 @@ class ErrorMapper:
             # skill already held that id — while still telling an agent to stop
             # rather than retry.
             #
-            # APPROVAL_PENDING is deliberately absent: it is a resumable pause
-            # carrying the approval_id the caller resumes with, handled by the
-            # executor before it ever reaches here (srs FR-EXE-002).
+            # The executor handles APPROVAL_PENDING as an input-required pause
+            # and projects Core's public approval reference (srs FR-EXE-002).
             return {
                 "code": _GOVERNANCE_CODES[error_code],
                 "message": self._refusal_message(error, error_code),

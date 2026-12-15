@@ -37,7 +37,7 @@ def registry_with_a_user_module() -> Registry:
 
 
 def _create(registry: Registry, executor: Executor, **kwargs):
-    return A2AServerFactory().create(
+    return A2AServerFactory()._create(
         registry,
         executor,
         name="agent",

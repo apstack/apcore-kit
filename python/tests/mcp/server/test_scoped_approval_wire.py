@@ -24,7 +24,7 @@ from mcp.shared import jsonrpc_dispatcher
 from starlette.responses import JSONResponse
 
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
-from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp import APCoreMCP, RegistryGovernance
 from apcore_kit.mcp.approval_store import InMemoryApprovalStore
 from apcore_kit.mcp.server.approval_bridge import _ApprovalLogMiddleware, _protect_sdk_approval_logs
 from apcore_kit.mcp import auth as mcp_auth
@@ -71,9 +71,14 @@ def test_phase_b_preserves_a_supplied_executors_existing_handler() -> None:
 def test_remote_mcp_listener_requires_its_own_mandatory_authentication() -> None:
     registry = Registry()
     acl = ACL(rules=[ACLRule(callers=["*"], targets=[_TOOL], effect="allow")], default_effect="deny")
-    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+    from apcore_kit._internal.surface_executor import compile_authenticated_entry
+
+    entry = compile_authenticated_entry(
+        registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink(),
+        authenticator=delegated_authenticator(mcp_auth),
+    )
     with pytest.raises(ValueError, match="mandatory authentication"):
-        APCoreMCP(executor).serve(transport="streamable-http", host="0.0.0.0")
+        APCoreMCP(entry).serve(transport="streamable-http", host="0.0.0.0")
 
 
 @pytest.mark.parametrize("tool_type", [Report, StreamingReport])
@@ -245,8 +250,10 @@ async def test_delegated_jwt_binds_session_and_pending_approval(tool_type) -> No
 
     audit = AuditSink()
     store = InMemoryApprovalStore()
-    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=audit)
-    mcp = APCoreMCP(executor, approval_store=store, authenticator=delegated_authenticator(mcp_auth))
+    mcp = APCoreMCP(
+        registry, approval_store=store, authenticator=delegated_authenticator(mcp_auth),
+        governance=RegistryGovernance(ACLAuthorizer(acl), audit),
+    )
 
     def credentials(subject: str, scope: str) -> str:
         return f"Bearer {delegated_token(sub=subject, scope=scope, act={'sub': 'reports-agent'})}"

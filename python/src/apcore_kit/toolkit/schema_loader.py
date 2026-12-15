@@ -103,7 +103,8 @@ class FileRefResolver:
     def resolve(self, schema: dict[str, Any], current_file: Path | None = None) -> dict[str, Any]:
         """Load confined filesystem ``$ref`` targets and resolve via Core's ``InMemoryRefResolver``."""
         documents: dict[str, dict[str, Any]] = {}
-        loaded_keys: set[str] = set()
+        seen_paths: set[Path] = set()
+        pending: list[Path] = []
 
         origin_file = current_file.resolve() if current_file is not None else None
         origin_doc: dict[str, Any] | None = None
@@ -112,22 +113,27 @@ class FileRefResolver:
             self._assert_within_schemas_dir(origin_file, str(origin_file))
             origin_doc = self._load_file(origin_file)
             origin_key = self._doc_key(origin_file)
-            loaded_keys.add(origin_key)
-            documents[origin_key] = self._prepare_document(
-                origin_doc,
-                file_path=origin_file,
-                documents=documents,
-                loaded_keys=loaded_keys,
-            )
+            seen_paths.add(origin_file)
+            pending.append(origin_file)
 
         prepared_root = self._prepare_root_schema(
             copy.deepcopy(schema),
             origin_file=origin_file,
             origin_doc=origin_doc,
             origin_key=origin_key,
-            documents=documents,
-            loaded_keys=loaded_keys,
+            seen_paths=seen_paths,
+            pending=pending,
         )
+        while pending:
+            path = pending.pop()
+            documents[self._doc_key(path)] = self._prepare_root_schema(
+                copy.deepcopy(self._load_file(path)),
+                origin_file=path,
+                origin_doc=None,
+                origin_key=None,
+                seen_paths=seen_paths,
+                pending=pending,
+            )
 
         resolver = InMemoryRefResolver(documents=documents, max_depth=self._max_depth)
         resolved = resolver.resolve(prepared_root)
@@ -224,41 +230,6 @@ class FileRefResolver:
                 return False
         return True
 
-    def _ensure_loaded(
-        self,
-        target_path: Path,
-        documents: dict[str, dict[str, Any]],
-        loaded_keys: set[str],
-    ) -> str:
-        key = self._doc_key(target_path)
-        if key not in loaded_keys:
-            loaded_keys.add(key)
-            raw_doc = self._load_file(target_path)
-            documents[key] = self._prepare_document(
-                raw_doc,
-                file_path=target_path,
-                documents=documents,
-                loaded_keys=loaded_keys,
-            )
-        return key
-
-    def _prepare_document(
-        self,
-        doc: dict[str, Any],
-        *,
-        file_path: Path,
-        documents: dict[str, dict[str, Any]],
-        loaded_keys: set[str],
-    ) -> dict[str, Any]:
-        return self._prepare_root_schema(
-            copy.deepcopy(doc),
-            origin_file=file_path,
-            origin_doc=None,
-            origin_key=None,
-            documents=documents,
-            loaded_keys=loaded_keys,
-        )
-
     def _prepare_root_schema(
         self,
         root: dict[str, Any],
@@ -266,8 +237,8 @@ class FileRefResolver:
         origin_file: Path | None,
         origin_doc: dict[str, Any] | None,
         origin_key: str | None,
-        documents: dict[str, dict[str, Any]],
-        loaded_keys: set[str],
+        seen_paths: set[Path],
+        pending: list[Path],
     ) -> dict[str, Any]:
         root_id = root.get("$id")
 
@@ -287,7 +258,10 @@ class FileRefResolver:
                             node["$ref"] = f"{origin_key}#{pointer}"
                     elif document_id != root_id:
                         target_path, pointer = self._parse_external_ref(ref, origin_file)
-                        key = self._ensure_loaded(target_path, documents, loaded_keys)
+                        if target_path not in seen_paths:
+                            seen_paths.add(target_path)
+                            pending.append(target_path)
+                        key = self._doc_key(target_path)
                         node["$ref"] = f"{key}#{pointer}" if pointer else key
                 for key, val in node.items():
                     if key != "$ref":

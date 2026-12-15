@@ -20,15 +20,6 @@ from typing import Literal
 from uuid import uuid4
 
 import httpx
-from apcore.audit import InMemoryAuditSink
-from apcore.authorizer import AccessDecision, AuthorizationRequest
-from apcore.policy import PolicyEvaluationRequest
-from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
-from apcore_kit.mcp import APCoreMCP, InMemoryApprovalStore
-from mcp.client.session import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-from pydantic import BaseModel
-
 from apcore import (
     APCore,
     APCoreOptions,
@@ -37,6 +28,15 @@ from apcore import (
     ModuleError,
     prepare_input_resume,
 )
+from apcore.audit import InMemoryAuditSink
+from apcore.authorizer import AccessDecision, AuthorizationRequest
+from apcore.policy import PolicyEvaluationRequest
+from apcore_kit._internal.surface_executor import compile_authenticated_entry
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+from apcore_kit.mcp import APCoreMCP, InMemoryApprovalStore
+from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from pydantic import BaseModel
 
 MODULE = "delivery.confirm"
 VERSION = "1.2.3"
@@ -163,9 +163,8 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
         default_effect="deny",
     )
     audit = InMemoryAuditSink()
-    core = APCore(
-        options=APCoreOptions(authorizer=ResumeAuthorizer(acl), audit_sink=audit)
-    )
+    authorizer = ResumeAuthorizer(acl)
+    core = APCore(options=APCoreOptions(authorizer=authorizer, audit_sink=audit))
 
     @core.module(
         MODULE,
@@ -211,9 +210,13 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
             return result
 
     reviews = InMemoryApprovalStore()
+    authenticator = Authenticator()
+    bound = compile_authenticated_entry(
+        core.registry, authorizer=authorizer, audit_sink=audit, authenticator=authenticator
+    )
     mcp = APCoreMCP(
-        core.executor,
-        authenticator=Authenticator(),
+        bound,
+        authenticator=authenticator,
         approval_store=reviews,
         async_tasks=False,
     )
@@ -287,6 +290,7 @@ async def resume(path: Path, request_id: str, answer: str, mode: str) -> dict:
             )
             return resumed.structured_content
     finally:
+        await bound.close()
         await core.shutdown()
 
 

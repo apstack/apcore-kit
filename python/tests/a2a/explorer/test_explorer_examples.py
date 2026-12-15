@@ -14,7 +14,6 @@ from uuid import uuid4
 from tests._paths import PYTHON_ROOT
 import pytest
 from starlette.testclient import TestClient
-from apcore.authorizer import AllowAllAuthorizer
 from apcore.audit import InMemoryAuditSink
 
 # Ensure binding_demo is on sys.path so binding YAML can resolve `myapp:*`
@@ -82,7 +81,7 @@ def app():
     from apcore import Executor
     from apcore_kit.toolkit import BindingLoader, create_discovery_registry
 
-    from apcore_kit.a2a._serve import async_serve
+    from apcore_kit.a2a._serve import _build_asgi_app
 
     registry = create_discovery_registry([EXTENSIONS_DIR])
     loader = BindingLoader()
@@ -92,7 +91,7 @@ def app():
 
     acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
     executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
-    return asyncio.run(async_serve(executor, explorer=True))
+    return asyncio.run(_build_asgi_app(executor, allow_loopback_local=True, explorer=True))
 
 
 @pytest.fixture(scope="module")
@@ -395,7 +394,7 @@ class TestExplorerCustomPrefix:
     def custom_app(self):
         from apcore import Executor
 
-        from apcore_kit.a2a._serve import async_serve
+        from apcore_kit.a2a._serve import _build_asgi_app
         from apcore_kit.toolkit import create_discovery_registry
 
         from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
@@ -403,7 +402,7 @@ class TestExplorerCustomPrefix:
         registry = create_discovery_registry([EXTENSIONS_DIR])
         acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
         executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
-        return asyncio.run(async_serve(executor, explorer=True, explorer_prefix="/dev"))
+        return asyncio.run(_build_asgi_app(executor, allow_loopback_local=True, explorer=True, explorer_prefix="/dev"))
 
     def test_custom_prefix_index(self, custom_app):
         c = TestClient(custom_app)
@@ -429,7 +428,7 @@ class TestExplorerDisabledByDefault:
     def no_explorer_app(self):
         from apcore import Executor
 
-        from apcore_kit.a2a._serve import async_serve
+        from apcore_kit.a2a._serve import _build_asgi_app
         from apcore_kit.toolkit import create_discovery_registry
 
         from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
@@ -437,7 +436,7 @@ class TestExplorerDisabledByDefault:
         registry = create_discovery_registry([EXTENSIONS_DIR])
         acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
         executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
-        return asyncio.run(async_serve(executor, explorer=False))
+        return asyncio.run(_build_asgi_app(executor, allow_loopback_local=True, explorer=False))
 
     def test_explorer_404_when_disabled(self, no_explorer_app):
         assert TestClient(no_explorer_app).get("/explorer/").status_code == 404

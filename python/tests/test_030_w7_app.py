@@ -177,7 +177,7 @@ async def test_r1_explicit_acl_and_audit_conflicts_fail_closed(tmp_path, monkeyp
 @pytest.mark.asyncio
 async def test_r1_bound_entry_validates_real_components_and_public_readonly_executes() -> None:
     """P0-03 / PG-06 / PG-07 / PG-08: real component validation, public execution, out-of-scope real audit, protocol gates."""
-    from apcore.authorizer import AllowAllAuthorizer, StaticAllowlistAuthorizer
+    from apcore.authorizer import StaticAllowlistAuthorizer
     from apcore.entry import AssemblyConfigError
     from apcore.executor import Executor
     from apcore_kit.a2a._serve import async_serve as a2a_async_serve
@@ -259,12 +259,13 @@ async def test_r1_bound_entry_validates_real_components_and_public_readonly_exec
     with pytest.raises(ValueError):
         await a2a_async_serve(disabled_ex)
 
-    # Valid remote BoundEntry IS accepted by MCP and A2A
-    assert pub.executor.remote_governance_ready is True
-    async with APCoreMCP(pub).async_serve() as mcp_web:
-        assert mcp_web is not None
-    a2a_web = await a2a_async_serve(pub)
-    assert a2a_web is not None
+    # Core supports Public entries, but these transports lack the required public limits.
+    assert pub.remote_governance_ready is True
+    with pytest.raises(ValueError, match="Public entries without transport"):
+        async with APCoreMCP(pub).async_serve():
+            pytest.fail("Public MCP HTTP entry mounted without transport limits")
+    with pytest.raises(ValueError, match="Public entries without transport"):
+        await a2a_async_serve(pub)
 
 
 @pytest.mark.asyncio

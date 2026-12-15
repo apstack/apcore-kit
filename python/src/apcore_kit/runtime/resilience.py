@@ -44,6 +44,7 @@ class _BucketRecord:
     window: deque[bool] = field(default_factory=deque)
     opened_at_ms: int | None = None
     probe_in_flight: bool = False
+    active_permits: int = 0
     last_used_ms: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
 
@@ -120,8 +121,9 @@ class CircuitBreakerPermit:
         if self._released:
             return
         self._released = True
-        if self._is_probe:
-            with self._record.lock:
+        with self._record.lock:
+            self._record.active_permits -= 1
+            if self._is_probe:
                 self._record.probe_in_flight = False
 
 
@@ -165,51 +167,39 @@ class CircuitBreakerGuard:
         self._last_sweep_ms = self._clock.monotonic_ms()
 
     def _evict_buckets_locked(self, now_ms: int) -> None:
-        if self._bucket_idle_ttl_ms > 0:
-            expired = [
-                existing_key
-                for existing_key, record in self._buckets.items()
-                if record.state == CircuitBreakerState.CLOSED
-                and not record.probe_in_flight
-                and now_ms - record.last_used_ms >= self._bucket_idle_ttl_ms
-            ]
-            for existing_key in expired:
-                del self._buckets[existing_key]
-        while len(self._buckets) >= self._max_buckets:
-            candidates = [
-                (record.last_used_ms, existing_key)
-                for existing_key, record in self._buckets.items()
-                if record.state == CircuitBreakerState.CLOSED and not record.probe_in_flight
-            ]
-            if not candidates:
-                break
-            candidates.sort(key=lambda item: item[0])
-            del self._buckets[candidates[0][1]]
-
-    def _get_bucket(self, key: tuple[str, str, str]) -> _BucketRecord:
-        now_ms = self._clock.monotonic_ms()
-        with self._registry_lock:
-            rec = self._buckets.get(key)
-            if rec is not None:
-                rec.last_used_ms = now_ms
-                return rec
-            should_sweep = len(self._buckets) >= self._max_buckets or (
+        idle = []
+        for key, record in self._buckets.items():
+            with record.lock:
+                if record.state == CircuitBreakerState.CLOSED and record.active_permits == 0:
+                    idle.append((record.last_used_ms, key))
+        for last_used, key in sorted(idle):
+            expired = (
                 self._bucket_idle_ttl_ms > 0
-                and now_ms - self._last_sweep_ms >= self._bucket_idle_ttl_ms
+                and now_ms - last_used >= self._bucket_idle_ttl_ms
             )
-            if should_sweep:
-                self._evict_buckets_locked(now_ms)
-                self._last_sweep_ms = now_ms
-            rec = _BucketRecord(last_used_ms=now_ms)
-            self._buckets[key] = rec
+            if expired or len(self._buckets) >= self._max_buckets:
+                del self._buckets[key]
+
+    def _get_bucket_locked(self, key: tuple[str, str, str], now_ms: int) -> _BucketRecord | None:
+        rec = self._buckets.get(key)
+        if rec is not None:
             return rec
+        should_sweep = len(self._buckets) >= self._max_buckets or (
+            self._bucket_idle_ttl_ms > 0
+            and now_ms - self._last_sweep_ms >= self._bucket_idle_ttl_ms
+        )
+        if should_sweep:
+            self._evict_buckets_locked(now_ms)
+            self._last_sweep_ms = now_ms
+        if len(self._buckets) >= self._max_buckets:
+            return None
+        rec = _BucketRecord(last_used_ms=now_ms)
+        self._buckets[key] = rec
+        return rec
 
     def _lookup_bucket(self, key: tuple[str, str, str]) -> _BucketRecord | None:
         with self._registry_lock:
-            rec = self._buckets.get(key)
-            if rec is not None:
-                rec.last_used_ms = self._clock.monotonic_ms()
-            return rec
+            return self._buckets.get(key)
 
     def _maybe_half_open(self, rec: _BucketRecord) -> None:
         if rec.state != CircuitBreakerState.OPEN or rec.opened_at_ms is None:
@@ -228,7 +218,12 @@ class CircuitBreakerGuard:
         if rec is None:
             return CircuitBreakerState.CLOSED
         with rec.lock:
-            self._maybe_half_open(rec)
+            if (
+                rec.state == CircuitBreakerState.OPEN
+                and rec.opened_at_ms is not None
+                and self._clock.monotonic_ms() - rec.opened_at_ms >= self._recovery_window_ms
+            ):
+                return CircuitBreakerState.HALF_OPEN
             return rec.state
 
     def reset(
@@ -250,25 +245,27 @@ class CircuitBreakerGuard:
     def acquire(self, view: AdmissionView) -> CircuitBreakerPermit:
         """Synchronously check breaker state and acquire a reversible AdmissionPermit (Step 8)."""
         key = (view.partition_id or "default", view.module_id, view.caller_id or "")
-        rec = self._get_bucket(key)
-        with rec.lock:
-            self._maybe_half_open(rec)
-            if rec.state == CircuitBreakerState.OPEN:
+        with self._registry_lock:
+            now_ms = self._clock.monotonic_ms()
+            rec = self._get_bucket_locked(key, now_ms)
+            if rec is None:
                 raise CircuitBreakerOpenError(
                     module_id=view.module_id,
                     caller_id=view.caller_id,
                     retryable=True,
                 )
-            is_probe = False
-            if rec.state == CircuitBreakerState.HALF_OPEN:
-                if rec.probe_in_flight:
+            with rec.lock:
+                rec.last_used_ms = now_ms
+                self._maybe_half_open(rec)
+                if rec.state == CircuitBreakerState.OPEN or rec.probe_in_flight:
                     raise CircuitBreakerOpenError(
                         module_id=view.module_id,
                         caller_id=view.caller_id,
                         retryable=True,
                     )
-                rec.probe_in_flight = True
-                is_probe = True
+                is_probe = rec.state == CircuitBreakerState.HALF_OPEN
+                rec.probe_in_flight = is_probe
+                rec.active_permits += 1
         return CircuitBreakerPermit(self, key, rec, is_probe)
 
     def _emit(self, event_type: str, key: tuple[str, str, str], error_rate: float, severity: str) -> None:

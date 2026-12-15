@@ -26,7 +26,7 @@ from a2a.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
 )
-from apcore import Executor, Identity
+from apcore import ApprovalPendingError, Executor, Identity
 from google.protobuf.json_format import MessageToDict
 from google.protobuf.timestamp_pb2 import Timestamp
 
@@ -293,13 +293,9 @@ class ApCoreAgentExecutor(AgentExecutor):
                 global_deadline=global_deadline,
                 idempotency_key=key if isinstance(key, str) and key else None,
             )
-            from apcore_kit._internal.surface_executor import BoundEntryExecutor
+            from apcore_kit._internal.surface_executor import resolve_core_executor
 
-            core_executor = (
-                self._executor.bound_entry.executor
-                if isinstance(self._executor, BoundEntryExecutor)
-                else self._executor
-            )
+            core_executor = resolve_core_executor(self._executor)
             if isinstance(core_executor, Executor) and core_executor.governance_state().governed_assembly:
                 apcore_ctx = apcore_ctx.with_audit_diagnostic_capture()
                 run.audit_context = apcore_ctx
@@ -378,12 +374,8 @@ class ApCoreAgentExecutor(AgentExecutor):
                     context, event_queue, TaskState.TASK_STATE_CANCELED, "Execution cancelled", error_code=code
                 )
             elif code == "APPROVAL_PENDING":
-                # A resumable pause, not a refusal: the message carries the
-                # approval_id the caller resumes with (srs FR-EXE-002). Must not
-                # be swept in with the governance codes below — `rejected` is
-                # terminal, so re-coding it would end the conversation.
                 self._notify("working", "input_required")
-                await self._input_required(context, event_queue, str(exc))
+                await self._input_required(context, event_queue, exc)
             elif code in GOVERNANCE_REFUSAL_CODES:
                 # A2A 1.0 defines `rejected` as terminal, and a policy refusal is
                 # what it describes (srs FR-ERR-012). `failed` said only
@@ -634,6 +626,7 @@ class ApCoreAgentExecutor(AgentExecutor):
         *,
         stop_work: bool = False,
         error_code: str | None = None,
+        approval_correlation_id: str | None = None,
     ) -> bool:
         key = self._task_key(context)
         run = self._running.get(key)
@@ -654,6 +647,8 @@ class ApCoreAgentExecutor(AgentExecutor):
                 elif run.token is not None:
                     run.token.cancel()
             event = TaskStatusUpdateEvent(task_id=key[0], context_id=key[1], status=status)
+            if approval_correlation_id is not None:
+                event.metadata.update({"apcore": {"approval_correlation_id": approval_correlation_id}})
             if terminal and run is not None and run.audit_context is not None:
                 diagnostic = run.audit_context.audit_diagnostic
                 if diagnostic is not None:
@@ -736,5 +731,17 @@ class ApCoreAgentExecutor(AgentExecutor):
         """Emit REJECTED status for a governance refusal (srs FR-ERR-012)."""
         await self._publish_status(context, event_queue, TaskState.TASK_STATE_REJECTED, message)
 
-    async def _input_required(self, context: RequestContext, event_queue: EventQueue, message: str) -> None:
-        await self._publish_status(context, event_queue, TaskState.TASK_STATE_INPUT_REQUIRED, message)
+    async def _input_required(self, context: RequestContext, event_queue: EventQueue, error: Exception) -> None:
+        """Pause the task and project Core's public approval reference."""
+        reference = None
+        if isinstance(error, ApprovalPendingError):
+            correlation = error.details.get("approval_correlation_id")
+            if isinstance(correlation, str) and correlation and correlation != error.approval_id:
+                reference = correlation
+        await self._publish_status(
+            context,
+            event_queue,
+            TaskState.TASK_STATE_INPUT_REQUIRED,
+            "Approval required",
+            approval_correlation_id=reference,
+        )

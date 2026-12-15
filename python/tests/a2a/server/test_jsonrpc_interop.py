@@ -24,7 +24,7 @@ class _BearerAuthenticator:
         return {"bearerAuth": {"type": "http", "scheme": "bearer"}}
 
 
-def _app(sink=None, audit_failure_policy="fail_closed", *, task_store=None):
+def _app(sink=None, audit_failure_policy="fail_closed", *, task_store=None, wrap_executor=False):
     core = APCore(options=APCoreOptions(
         authorizer=AllowAllAuthorizer(),
         audit_sink=sink if sink is not None else InMemoryAuditSink(),
@@ -41,9 +41,17 @@ def _app(sink=None, audit_failure_policy="fail_closed", *, task_store=None):
             await asyncio.Future()
         return {"echo": True}
 
-    app, _ = A2AServerFactory().create(
+    class DelegatingExecutor:
+        def __init__(self, executor):
+            self._executor = executor
+
+        def __getattr__(self, name):
+            return getattr(self._executor, name)
+
+    executor = DelegatingExecutor(core.executor) if wrap_executor else core.executor
+    app, _ = A2AServerFactory()._create(
         core.registry,
-        core.executor,
+        executor,
         name="Interop",
         description="A2A echo",
         version="1",
@@ -163,6 +171,7 @@ async def test_live_card_and_versioned_lifecycle_preserve_legacy_and_owner_isola
 
 
 @pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("wrap_executor", [False, True])
 @pytest.mark.parametrize(
     ("failure_policy", "phase", "state", "audit_status"),
     [
@@ -171,14 +180,14 @@ async def test_live_card_and_versioned_lifecycle_preserve_legacy_and_owner_isola
         ("fail_open", "outcome", "completed", "dropped_fail_open"),
     ],
 )
-async def test_terminal_audit_survives_send_and_get(legacy, failure_policy, phase, state, audit_status):
+async def test_terminal_audit_survives_send_and_get(legacy, failure_policy, phase, state, audit_status, wrap_executor):
     class Sink(InMemoryAuditSink):
         async def record(self, entry: AuditRecord) -> AuditAck:
             await super().record(entry)
             return AuditAck(entry.phase != phase, entry.audit_id)
 
     sink = Sink()
-    app, calls, _ = _app(sink, failure_policy)
+    app, calls, _ = _app(sink, failure_policy, wrap_executor=wrap_executor)
     message = _message("audit", legacy=legacy)
     message["metadata"]["apcore"] = {"idempotency_key": "wire-audit"}
     version = None if legacy else "1.0"
@@ -334,7 +343,7 @@ async def test_native_a2a_stream_emits_recovery_after_the_first_artifact():
     sink = Sink()
     core = APCore(options=APCoreOptions(authorizer=AllowAllAuthorizer(), audit_sink=sink))
     core.registry.register(SKILL, StreamSkill())
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         core.registry, core.executor, name="Interop", description="A2A stream", version="1",
         url="http://wire.test/", auth=_BearerAuthenticator(),
     )

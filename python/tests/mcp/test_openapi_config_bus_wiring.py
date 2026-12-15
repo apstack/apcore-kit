@@ -99,7 +99,7 @@ class TestApcoreMcpOpenapiConfigBusOnly:
         with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             with pytest.raises(ValueError, match="mcp.openapi.prefix is required"):
-                APCoreMCP(Registry(), name="test")
+                APCoreMCP(Registry(), name="test", load_host_config=True)
 
     def test_explicit_backend_plus_openapi_config_with_prefix_unions(self) -> None:
         from apcore import Registry
@@ -107,5 +107,5 @@ class TestApcoreMcpOpenapiConfigBusOnly:
         fake_cfg = _FakeConfig({"mcp.openapi": {"spec": _PETSTORE, "prefix": "petstore"}})
         with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            mcp = APCoreMCP(Registry(), name="test")
+            mcp = APCoreMCP(Registry(), name="test", load_host_config=True)
         assert "petstore.list_pets" in mcp.tools

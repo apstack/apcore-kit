@@ -53,6 +53,54 @@ def resolve_core_executor(executor: Any) -> Any | None:
     return None
 
 
+
+def require_remote_entry(
+    executor: Any, authenticator: Any, *, surface: str, require_auth: bool = True
+) -> BoundEntryExecutor:
+    """Validate the actual dispatch entry before mounting a remote transport."""
+    from apcore.entry import BoundEntry
+
+    if isinstance(executor, BoundEntry):
+        executor = BoundEntryExecutor(executor)
+    if type(executor) is not BoundEntryExecutor or not executor.remote_governance_ready:
+        raise ValueError(f"{surface} requires a remote-governance-ready Core BoundEntry")
+    if executor.bound_entry.scope.mode == "public":
+        raise ValueError(f"{surface} does not support Public entries without transport request and rate limits")
+    if not require_auth or not callable(getattr(authenticator, "authenticate", None)):
+        raise ValueError(f"{surface} requires an authenticator and mandatory authentication")
+    return executor
+
+
+def has_trusted_partition(identity: Any) -> bool:
+    """Check the partition supplied by the transport's verified identity."""
+    attrs = getattr(identity, "attrs", None) or {}
+    partition = attrs.get("partition_id")
+    if partition is None:
+        partition = attrs.get("tenant_id")
+    return isinstance(partition, str) and bool(partition.strip())
+
+
+def compile_authenticated_entry(
+    registry: Any, *, authorizer: Any, audit_sink: Any, authenticator: Any, **options: Any
+) -> Any:
+    """Compile an Authorized entry owned by a transport with a trusted identity source."""
+    from apcore.entry import EntrySpec, compile_bound_entry
+
+    return compile_bound_entry(
+        registry,
+        EntrySpec(
+            mode="authorized",
+            remote=True,
+            audit="required",
+            provider_default_allow=getattr(getattr(authorizer, "acl", None), "default_effect", None) == "allow",
+        ),
+        authorizer=authorizer,
+        audit_sink=audit_sink,
+        identity_source=authenticator,
+        **options,
+    )
+
+
 class BoundEntryExecutor:
     """Adapter over a ``BoundEntry`` that stops new work once the entry closes.
 
@@ -63,6 +111,10 @@ class BoundEntryExecutor:
     """
 
     def __init__(self, entry: Any) -> None:
+        from apcore.entry import BoundEntry
+
+        if not isinstance(entry, BoundEntry):
+            raise TypeError("Expected a Core BoundEntry")
         self._bound_entry = entry
         self._core_executor = entry.executor
 
@@ -76,7 +128,7 @@ class BoundEntryExecutor:
 
     @property
     def remote_governance_ready(self) -> bool:
-        return getattr(self._core_executor, "remote_governance_ready", False) is True
+        return self._bound_entry.remote_governance_ready
 
     @property
     def is_governed(self) -> bool:
@@ -92,6 +144,12 @@ class BoundEntryExecutor:
                 retryable=False,
             )
 
+    def _require_target(self, module_id: str, context: Any, version_hint: str | None) -> None:
+        if not self._bound_entry.allows_target(module_id, version_hint=version_hint):
+            from apcore.errors import ACLDeniedError
+
+            raise ACLDeniedError(caller_id=getattr(context, "caller_id", None), target_id=module_id)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._core_executor, name)
 
@@ -103,7 +161,7 @@ class BoundEntryExecutor:
         version_hint: str | None = None,
     ) -> dict[str, Any]:
         self._ensure_open()
-        return await self._core_executor.call_async(module_id, inputs, context, version_hint)
+        return await self._bound_entry.call(module_id, inputs, context, version_hint=version_hint)
 
     async def invoke(
         self,
@@ -115,8 +173,8 @@ class BoundEntryExecutor:
         invocation_id: str | None = None,
     ) -> Any:
         self._ensure_open()
-        return await self._core_executor.invoke(
-            module_id, inputs, context, version_hint, invocation_id=invocation_id
+        return await self._bound_entry.invoke(
+            module_id, inputs, context, version_hint=version_hint, invocation_id=invocation_id
         )
 
     def call(
@@ -129,6 +187,7 @@ class BoundEntryExecutor:
         timeout_ms: int | None = None,
     ) -> dict[str, Any]:
         self._ensure_open()
+        self._require_target(module_id, context, version_hint)
         return self._core_executor.call(
             module_id, inputs, context, version_hint, timeout_ms=timeout_ms
         )
@@ -143,6 +202,7 @@ class BoundEntryExecutor:
         timeout_ms: int | None = None,
     ) -> Any:
         self._ensure_open()
+        self._require_target(module_id, context, version_hint)
         return self._core_executor.call_with_trace(
             module_id, inputs, context, version_hint=version_hint, timeout_ms=timeout_ms
         )
@@ -156,6 +216,7 @@ class BoundEntryExecutor:
         version_hint: str | None = None,
     ) -> Any:
         self._ensure_open()
+        self._require_target(module_id, context, version_hint)
         return await self._core_executor.call_async_with_trace(
             module_id, inputs, context, version_hint=version_hint
         )
@@ -168,7 +229,7 @@ class BoundEntryExecutor:
         version_hint: str | None = None,
     ) -> Any:
         self._ensure_open()
-        async for chunk in self._core_executor.stream(module_id, inputs, context, version_hint):
+        async for chunk in self._bound_entry.stream(module_id, inputs, context, version_hint=version_hint):
             yield chunk
 
     def stream_with_completion(
@@ -179,7 +240,7 @@ class BoundEntryExecutor:
         version_hint: str | None = None,
     ) -> Any:
         self._ensure_open()
-        return self._core_executor.stream_with_completion(module_id, inputs, context, version_hint)
+        return self._bound_entry.stream_with_completion(module_id, inputs, context, version_hint=version_hint)
 
     def validate(
         self,
@@ -191,6 +252,17 @@ class BoundEntryExecutor:
         version_hint: str | None = None,
     ) -> Any:
         self._ensure_open()
+        if not self._bound_entry.allows_target(module_id, version_hint=version_hint):
+            from apcore.errors import ACLDeniedError
+            from apcore.module import PreflightCheckResult, PreflightResult
+
+            denial = ACLDeniedError(caller_id=getattr(context, "caller_id", None), target_id=module_id)
+            return PreflightResult(
+                valid=False,
+                checks=[PreflightCheckResult(
+                    check="entry_scope", passed=False, error={"code": denial.code, "message": str(denial)}
+                )],
+            )
         return self._core_executor.validate(
             module_id, inputs, context, timeout_ms=timeout_ms, version_hint=version_hint
         )
@@ -204,7 +276,7 @@ class BoundEntryExecutor:
         version_hint: str | None = None,
     ) -> Any:
         self._ensure_open()
-        return await self._core_executor.validate_async(
+        return await self._bound_entry.preflight(
             module_id, inputs, context, version_hint=version_hint
         )
 
@@ -221,7 +293,7 @@ class BoundEntryExecutor:
         include_approval_required: bool = True,
     ) -> Any:
         self._ensure_open()
-        return self._core_executor.list_callable(
+        return self._bound_entry.discover(
             context,
             query=query,
             prefix=prefix,
@@ -236,6 +308,8 @@ class BoundEntryExecutor:
         self, module_id: str, context: Any | None = None, *, version_hint: str | None = None
     ) -> Any:
         self._ensure_open()
+        if not self._bound_entry.allows_target(module_id, version_hint=version_hint):
+            return None
         return self._core_executor.get_callable_descriptor(
             module_id, context, version_hint=version_hint
         )
@@ -244,13 +318,20 @@ class BoundEntryExecutor:
         self, module_id: str, context: Any | None = None, *, version_hint: str | None = None
     ) -> Any:
         self._ensure_open()
+        if not self._bound_entry.allows_target(module_id, version_hint=version_hint):
+            return None
         return self._core_executor.get_callable_definition(
             module_id, context, version_hint=version_hint
         )
 
     def get_callable_definitions(self, module_ids: Any, context: Any | None = None) -> Any:
         self._ensure_open()
-        return self._core_executor.get_callable_definitions(module_ids, context)
+        if isinstance(module_ids, (str, bytes)):
+            from apcore.errors import InvalidInputError
+
+            raise InvalidInputError("Discovery module IDs must be a collection of strings")
+        scoped = [module_id for module_id in module_ids if self._bound_entry.allows_target(module_id)]
+        return self._core_executor.get_callable_definitions(scoped, context)
 
     def add_outcome_observer(self, observer: Any) -> Any:
         self._ensure_open()

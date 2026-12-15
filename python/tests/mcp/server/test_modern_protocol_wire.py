@@ -10,7 +10,7 @@ import anyio
 import httpx
 import pytest
 import uvicorn
-from apcore import Executor, FunctionModule, Identity, Registry
+from apcore import FunctionModule, Identity, Registry
 from apcore.audit import InMemoryAuditSink
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
@@ -19,14 +19,14 @@ from mcp_types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY, S
 
 from apcore_kit.config import ACL, ACLRule
 from apcore_kit.config.authorizer import ACLAuthorizer
-from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp import APCoreMCP, RegistryGovernance
 
 
-def governed_backend(registry: Registry, module_id: str) -> Executor:
+def governance_for(module_id: str) -> RegistryGovernance:
     acl = ACL([
         ACLRule(callers=["@external"], targets=[module_id], effect="allow", conditions={"roles": ["tool-caller"]}),
     ])
-    return Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+    return RegistryGovernance(ACLAuthorizer(acl), InMemoryAuditSink())
 
 
 class FixtureAuthenticator:
@@ -49,7 +49,10 @@ async def test_modern_discovery_and_two_independent_streamable_http_requests() -
 
     module_id = "test.count"
     registry.register(module_id, FunctionModule(count, module_id=module_id))
-    mcp = APCoreMCP(governed_backend(registry, module_id), authenticator=FixtureAuthenticator({"protocol-client"}))
+    mcp = APCoreMCP(
+        registry, governance=governance_for(module_id),
+        authenticator=FixtureAuthenticator({"protocol-client"}),
+    )
     version = "2026-07-28"
     async with (
         mcp.async_serve() as app,
@@ -155,8 +158,11 @@ async def test_live_multi_round_tool_and_resource_with_single_use_authority_boun
     module_id = "test.greet"
     registry.register(module_id, FunctionModule(greet, module_id=module_id, documentation="Greeting docs"))
     multi_round = MultiRound(tools={module_id: ask}, resources={f"docs://{module_id}": allow_resource})
-    backend = governed_backend(registry, module_id)
-    async with live_server(APCoreMCP(backend, authenticator=FixtureAuthenticator({"alice", "bob"}), multi_round=multi_round)) as url:
+    mcp = APCoreMCP(
+        registry, governance=governance_for(module_id),
+        authenticator=FixtureAuthenticator({"alice", "bob"}), multi_round=multi_round,
+    )
+    async with live_server(mcp) as url:
         async with (
             httpx.AsyncClient(headers={"Authorization": "alice"}) as alice_http,
             httpx.AsyncClient(headers={"Authorization": "bob"}) as bob_http,

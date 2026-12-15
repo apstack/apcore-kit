@@ -309,11 +309,8 @@ class APCoreApp:
             unit_of_work_factory=merged_uow,
             outcome_observers=merged_observers or None,
             clock=clock,
+            normalizers=self._normalizers,
         )
-        if self._normalizers:
-            # compile_bound_entry has no normalizer slot; copy the app-level
-            # normalizers onto the bound executor, mirroring the TS SDK.
-            bound.executor._governed_config.normalizers = tuple(self._normalizers)
         return bound
 
     @classmethod

@@ -133,7 +133,7 @@ def test_apcore_mcp_rejects_retired_mcp_pipeline_with_config_invalid(monkeypatch
     monkeypatch.setattr(Config, "load", lambda: config)
 
     with pytest.raises(InvalidInputError) as exc_info:
-        APCoreMCP(Executor(Registry()))
+        APCoreMCP(Executor(Registry()), load_host_config=True)
     assert exc_info.value.code == "CONFIG_INVALID"
     assert "mcp.pipeline" in str(exc_info.value)
 
@@ -149,7 +149,7 @@ def test_apcore_mcp_rejects_retired_config_bus_middleware():
 
     with patch("apcore_kit.config.Config.load", return_value=fake_config):
         with pytest.raises(InvalidInputError) as exc_info:
-            APCoreMCP(registry)
+            APCoreMCP(registry, load_host_config=True)
     assert exc_info.value.code == "CONFIG_INVALID"
     assert "mcp.middleware" in str(exc_info.value)
 

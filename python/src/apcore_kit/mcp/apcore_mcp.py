@@ -24,7 +24,6 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from apcore import APCore
 from starlette.routing import Mount, Route
 
 from apcore_kit import __version__
@@ -87,10 +86,7 @@ def _load_config_bus_overrides(
 
     from apcore_kit._internal.retired_config import reject_retired_config_keys
 
-    reject_retired_config_keys(
-        config,
-        skip_keys=frozenset() if load_pipeline else frozenset({"mcp.pipeline", "pipeline"}),
-    )
+    reject_retired_config_keys(config)
 
     acl_config = config.get("mcp.acl") if load_acl else None
     if acl_config:
@@ -419,7 +415,7 @@ class APCoreMCP:
         async_tasks: bool = True,
         async_max_concurrent: int = 10,
         async_max_tasks: int = 1000,
-        _load_pipeline_from_config: bool = True,
+        load_host_config: bool | None = None,
     ) -> None:
         """Create an APCoreMCP instance.
 
@@ -474,11 +470,8 @@ class APCoreMCP:
             async_tasks: Enable the AsyncTaskBridge meta tools.
             async_max_concurrent: Max concurrent async tasks.
             async_max_tasks: Max total async tasks tracked.
-            _load_pipeline_from_config: Internal compatibility flag retained
-                for callers of the legacy helper. Retired ``mcp.pipeline`` and
-                ``mcp.middleware`` keys fail startup with ``CONFIG_INVALID``
-                regardless; MCP always uses Core's fixed 11-step governed
-                pipeline.
+            load_host_config: Read the host Config Bus. Defaults to true for
+                directory-backed discovery and false for injected backends.
         """
         _validate_common_kwargs(name=name, tags=tags, prefix=prefix, log_level=log_level)
         if log_level is not None:
@@ -499,15 +492,19 @@ class APCoreMCP:
         # registry mutated in place. PRD F-054 Acceptance Criterion 1:
         # "mcp.openapi.spec ... starts a server" with no CLI flag and no
         # explicit from_openapi()/openapi_backend() call required.
+        if load_host_config is None:
+            load_host_config = extensions_dir_or_backend is None or isinstance(extensions_dir_or_backend, str | Path)
+        self._load_host_config = load_host_config
         openapi_config: Any | None = None
-        try:
-            from apcore_kit.config import Config
+        if load_host_config:
+            try:
+                from apcore_kit.config import Config
 
-            _config = Config.load()
-            if _config:
-                openapi_config = _config.get("mcp.openapi")
-        except ImportError:
-            pass
+                config = Config.load()
+                if config:
+                    openapi_config = config.get("mcp.openapi")
+            except ImportError:
+                pass
 
         # Resolve backend: str/Path → Registry with discover(), otherwise pass through
         self._bound_entry: Any = None
@@ -555,9 +552,9 @@ class APCoreMCP:
         # Config Bus overrides — single canonical entry point.
         _cfg = _load_config_bus_overrides(
             registry=self._registry,
-            load_pipeline=_load_pipeline_from_config,
+            load_pipeline=True,
             load_acl=governance is None and not has_governed_executor(backend),
-        )
+        ) if load_host_config else {"config_middleware": [], "config_acl": None, "scalars": {}}
         config_middleware: list[object] = list(_cfg["config_middleware"])  # type: ignore[arg-type]
         config_acl: object | None = _cfg["config_acl"]
         scalars: dict[str, object] = _cfg["scalars"]  # type: ignore[assignment]
@@ -586,13 +583,29 @@ class APCoreMCP:
             governance = governance_from_acl(effective_acl)
         self._acl = effective_acl
 
+        self._owns_executor = not hasattr(backend, "call_async")
+        if self._owns_executor and governance is not None and governance.audit_sink is not None and require_auth and callable(
+            getattr(authenticator, "authenticate", None)
+        ):
+            from apcore_kit._internal.surface_executor import BoundEntryExecutor, compile_authenticated_entry
+
+            self._bound_entry = compile_authenticated_entry(
+                self._registry,
+                authorizer=governance.authorizer,
+                audit_sink=governance.audit_sink,
+                authenticator=authenticator,
+                approval_handler=gate_handler,
+            )
+            backend = BoundEntryExecutor(self._bound_entry)
+            gate_handler = None
+            governance = None
+
         self._executor = resolve_executor(
             backend,
             approval_handler=gate_handler,
             middleware=combined_middleware,
             governance=governance,
         )
-        self._owns_executor = not hasattr(backend, "call_async")
 
         # Observability auto-wiring. ``metrics_collector=True`` or
         # ``observability=True`` provisions apcore's default MetricsCollector +
@@ -672,19 +685,15 @@ class APCoreMCP:
     def _resolve_version(self) -> str:
         return self._version or __version__
 
-    def _check_network_governance(self, *, listener_host: str | None = None) -> None:
-        if self._bound_entry is not None and not self._bound_entry.scope.remote:
-            raise ValueError("MCP network serving does not permit a local BoundEntry")
-        executor = self._executor.executor if isinstance(self._executor, APCore) else self._executor
-        if getattr(executor, "remote_governance_ready", False) is not True:
-            raise ValueError(
-                "MCP network serving requires a remote-governance-ready Executor or BoundEntry "
-                "(non-permissive Authorizer and real AuditSink with audit enabled)"
-            )
-        remote_listener = listener_host is not None and listener_host not in {"127.0.0.1", "::1", "localhost"}
-        is_public_bound = self._bound_entry is not None and self._bound_entry.scope.mode == "public"
-        if not is_public_bound and (self._owns_executor or remote_listener) and (self._authenticator is None or not self._require_auth):
-            raise ValueError("Governed network serving requires an authenticator and mandatory authentication")
+    def _check_network_governance(self) -> None:
+        from apcore_kit._internal.surface_executor import require_remote_entry
+
+        require_remote_entry(
+            self._executor,
+            self._authenticator,
+            surface="MCP network serving",
+            require_auth=self._require_auth,
+        )
         if self._exempt_paths and self._exempt_paths - {"/health", "/metrics"}:
             raise ValueError("Governed network exemptions are limited to /health and /metrics")
 
@@ -854,7 +863,9 @@ class APCoreMCP:
             mw_kwargs["require_auth"] = False
         if self._exempt_paths is not None:
             mw_kwargs["exempt_paths"] = self._exempt_paths
-        if explorer:
+        if self._bound_entry is not None and self._bound_entry.scope.multi_tenant:
+            mw_kwargs["require_partition"] = True
+        if explorer and self._bound_entry is None:
             mw_kwargs["exempt_prefixes"] = {explorer_prefix}
         middleware.append((AuthMiddleware, mw_kwargs))
         return middleware
@@ -905,7 +916,7 @@ class APCoreMCP:
         if transport.lower() == "sse" and self._phase_b_handler is not None:
             raise ValueError("Scoped approval is unavailable on the legacy SSE transport; use Streamable HTTP or stdio")
         if transport.lower() in {"sse", "streamable-http"}:
-            self._check_network_governance(listener_host=host)
+            self._check_network_governance()
 
         server, router, tools, init_options, version = self._build_server_components()
 
@@ -1033,12 +1044,14 @@ class APCoreMCP:
             # Re-read Config Bus scalar overrides for transport/host/port — these
             # are only meaningful at serve() time (the ASGI-app entry point ignores
             # them).
-            _cfg = _load_config_bus_overrides(
-                registry=self._registry,
-                load_pipeline=False,
-                load_acl=False,
-            )
-            scalars: dict[str, object] = _cfg["scalars"]  # type: ignore[assignment]
+            scalars: dict[str, object] = {}
+            if self._load_host_config:
+                config = _load_config_bus_overrides(
+                    registry=self._registry,
+                    load_pipeline=False,
+                    load_acl=False,
+                )
+                scalars = config["scalars"]  # type: ignore[assignment]
             if _use_config_transport and "transport" in scalars:
                 transport = scalars["transport"]  # type: ignore[assignment]
             if "host" in scalars:

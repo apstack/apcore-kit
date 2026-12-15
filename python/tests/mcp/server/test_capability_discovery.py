@@ -12,7 +12,7 @@ from apcore.audit import InMemoryAuditSink
 from apcore.authorizer import AccessDecision, CallbackAuthorizer, VisibilityDecision
 from apcore_kit.config import ACL, ACLRule
 
-from apcore_kit.mcp import APCoreMCP
+from apcore_kit.mcp import APCoreMCP, RegistryGovernance
 from tests.mcp.server.test_scoped_approval_wire import _HttpSession
 from tests.mcp.server.test_versioned_tool_wire import connected_client
 from apcore_kit.config.authorizer import ACLAuthorizer
@@ -55,8 +55,9 @@ async def test_discovery_is_bound_to_http_identity_and_does_not_weaken_execution
             }.get(headers.get("authorization"))
 
     mcp = APCoreMCP(
-        Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=audit),
+        registry,
         authenticator=Authenticator(),
+        governance=RegistryGovernance(ACLAuthorizer(acl), audit),
         async_tasks=False,
     )
     async with mcp.async_serve() as app, httpx.AsyncClient(
@@ -226,7 +227,10 @@ async def test_http_discovery_filters_conditional_and_hidden_and_marks_definite_
         def authenticate(self, headers):
             return Identity(id="viewer") if headers.get("authorization") == "Bearer viewer" else None
 
-    mcp = APCoreMCP(Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()), authenticator=Authenticator(), async_tasks=False)
+    mcp = APCoreMCP(
+        registry, authenticator=Authenticator(), async_tasks=False,
+        governance=RegistryGovernance(ACLAuthorizer(acl), InMemoryAuditSink()),
+    )
     async with mcp.async_serve() as app, httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as client:

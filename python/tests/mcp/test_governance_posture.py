@@ -69,3 +69,28 @@ async def test_async_serve_rejects_unaudited_executor_behind_wrapper() -> None:
     with pytest.raises(ValueError, match="remote-governance-ready"):
         async with mcp.async_serve():
             pass
+
+
+@pytest.mark.asyncio
+async def test_embedded_multitenant_entry_requires_partition_from_authenticator() -> None:
+    from apcore import Identity
+    from apcore.entry import EntrySpec, compile_bound_entry
+    from httpx import ASGITransport, AsyncClient
+
+    class _Authenticator:
+        def authenticate(self, headers: dict[str, str]) -> Identity:
+            attrs = {"partition_id": "tenant-a"} if headers.get("authorization") == "Bearer verified" else {}
+            return Identity(id="caller", attrs=attrs)
+
+    authenticator = _Authenticator()
+    entry = compile_bound_entry(
+        _registry(),
+        EntrySpec(mode="authorized", remote=True, multi_tenant=True, has_partition_source=True),
+        audit_sink=InMemoryAuditSink(),
+        authorizer=StaticAllowlistAuthorizer([(None, "demo.echo")]),
+        identity_source=authenticator,
+    )
+    async with APCoreMCP(entry, authenticator=authenticator).async_serve() as app:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as client:
+            assert (await client.post("/mcp/", headers={"Authorization": "Bearer missing"})).status_code == 401
+            assert (await client.post("/mcp/", headers={"Authorization": "Bearer verified"})).status_code != 401

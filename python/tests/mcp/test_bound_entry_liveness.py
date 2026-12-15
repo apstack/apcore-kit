@@ -58,3 +58,36 @@ async def test_mcp_bound_entry_blocks_new_calls_after_close() -> None:
     assert exc.value.code == "EXECUTION_CANCELLED"
     assert module.calls == 1
     app.close()
+
+
+@pytest.mark.asyncio
+async def test_bound_adapter_preserves_manual_entry_scope() -> None:
+    from apcore import Executor, Registry
+    from apcore.entry import BoundEntry, compile_entry_scope
+
+    registry = Registry()
+    allowed, outside = _Echo(), _Echo()
+    registry.register("demo.allowed", allowed)
+    registry.register("demo.outside", outside)
+    executor = Executor(registry, local_zero_config=True, audit_disabled=True)
+    entry = BoundEntry(
+        registry=registry,
+        executor=executor,
+        scope=compile_entry_scope(EntrySpec(allowed_targets=("demo.allowed",))),
+    )
+    surface = BoundEntryExecutor(entry)
+    assert await surface.call_async("demo.allowed", {"message": "ok"}) == {"echo": "ok"}
+    with pytest.raises(ModuleError, match="ACL_DENIED"):
+        await surface.call_async("demo.outside", {"message": "denied"})
+    outcome = await surface.invoke("demo.outside", {"message": "denied"}, invocation_id="explicit-id")
+    assert outcome.invocation_id == "explicit-id"
+    assert outcome.error is not None and outcome.error.code == "ACL_DENIED"
+    assert not surface.validate("demo.outside", {"message": "denied"}).valid
+    assert not (await surface.validate_async("demo.outside", {"message": "denied"})).valid
+    with pytest.raises(ModuleError, match="ACL_DENIED"):
+        async for _ in surface.stream("demo.outside", {"message": "denied"}):
+            pytest.fail("scope-denied stream produced output")
+    with pytest.raises(ValueError, match="remote-governance-ready"):
+        async with APCoreMCP(entry).async_serve():
+            pytest.fail("a manually scoped local entry was mounted remotely")
+    assert outside.calls == 0

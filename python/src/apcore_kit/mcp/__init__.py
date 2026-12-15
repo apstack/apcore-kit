@@ -269,6 +269,7 @@ def serve(
             async_tasks=async_tasks,
             async_max_concurrent=async_max_concurrent,
             async_max_tasks=async_max_tasks,
+            load_host_config=_use_config_transport,
         )
         mcp.serve(
             transport=transport,
@@ -321,6 +322,7 @@ def async_serve(
     async_tasks: bool = True,
     async_max_concurrent: int = 10,
     async_max_tasks: int = 1000,
+    load_host_config: bool | None = None,
 ) -> _AsyncServeCtx:
     """Build an MCP Starlette ASGI app for embedding into a larger service.
 
@@ -332,7 +334,7 @@ def async_serve(
 
     Example::
 
-        async with async_serve(registry) as mcp_app:
+        async with async_serve(bound_entry, authenticator=authenticator) as mcp_app:
             combined = Starlette(routes=[
                 Mount("/mcp", app=mcp_app),
                 Mount("/a2a", app=a2a_app),
@@ -368,7 +370,7 @@ def async_serve(
         async_tasks=async_tasks,
         async_max_concurrent=async_max_concurrent,
         async_max_tasks=async_max_tasks,
-        _load_pipeline_from_config=False,
+        load_host_config=load_host_config,
     )
     return _AsyncServeCtx(
         mcp,
@@ -452,6 +454,6 @@ def to_openai_tools(
         # needs the registry. Avoid spinning up an AsyncTaskManager.
         async_tasks=False,
         # Avoid Config Bus pipeline construction overhead.
-        _load_pipeline_from_config=False,
+        load_host_config=False,
     )
     return mcp.to_openai_tools(embed_annotations=embed_annotations, strict=strict)

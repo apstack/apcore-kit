@@ -17,13 +17,20 @@ import pytest
 
 
 def run_script(script: str) -> subprocess.CompletedProcess[str]:
+    import apcore
+
+    pythonpath = os.pathsep.join((
+        str(PYTHON_ROOT / "src"),
+        str(PYTHON_ROOT),
+        str(Path(apcore.__file__).resolve().parent.parent),
+    ))
     return subprocess.run(
         [sys.executable, "-c", textwrap.dedent(script)],
         capture_output=True,
         text=True,
         timeout=15,
         check=False,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join((str(PYTHON_ROOT / "src"), str(PYTHON_ROOT)))},
+        env={**os.environ, "PYTHONPATH": pythonpath},
     )
 
 
@@ -123,7 +130,7 @@ def test_convenience_serve_guards_constructor_callbacks_and_preparation(transpor
         async def run(): print('runtime')
         def build(self, **kwargs): print('preparation'); return run
         def construct(self, *args, **kwargs):
-            print('constructor'); self._registry = object(); self._output_format = None; self._registry_governance = False
+            print('constructor'); self._registry = object(); self._output_format = None; self._registry_governance = False; self._load_host_config = True
         with patch.object(APCoreMCP, '__init__', construct), patch.object(APCoreMCP, '_build_serve_coro', build):
             serve(object(), transport={transport!r},
                   on_startup=lambda: print('startup'), on_shutdown=lambda: print('shutdown'))
@@ -268,7 +275,7 @@ def test_configuration_bootstrap_diagnostics_are_guarded() -> None:
             return original_load(*args, **kwargs)
         async def run(): pass
         def construct(self, *args, **kwargs):
-            self._registry = object(); self._output_format = None; self._registry_governance = False
+            self._registry = object(); self._output_format = None; self._registry_governance = False; self._load_host_config = True
         with patch.object(Config, 'load', noisy_load), patch.object(APCoreMCP, '__init__', construct):
             with patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run):
                 serve(object())
@@ -379,7 +386,7 @@ def test_config_bus_transport_override_selects_output_policy(configured: str) ->
         async def run(): print('selected runtime')
         def construct(self, *args, **kwargs):
             print('selected constructor'); self._registry = object(); self._output_format = None
-            self._registry_governance = False
+            self._registry_governance = False; self._load_host_config = True
         def build(self, **kwargs):
             assert kwargs['transport'] == {configured!r}
             return run
@@ -538,7 +545,7 @@ def test_http_serve_coexists_with_other_thread_stdio_owner(transport: str) -> No
         assert entered.wait(5)
         async def run(): print('http runtime')
         def construct(self, *args, **kwargs):
-            self._registry = object(); self._output_format = None; self._registry_governance = False
+            self._registry = object(); self._output_format = None; self._registry_governance = False; self._load_host_config = True
         try:
             with (patch.object(APCoreMCP, '__init__', construct),
                   patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run)):
@@ -726,9 +733,21 @@ def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(
             port = reservation.getsockname()[1]
         registry = Registry()
         registry.register('live_output', LiveOutput())
+        from apcore import Identity
+        from apcore_kit.mcp import RegistryGovernance
+
+        class LocalAuthenticator:
+            def authenticate(self, headers):
+                if headers.get('authorization') == 'Bearer fixture':
+                    return Identity('fixture', 'user')
+                return None
+
         acl = ACL([ACLRule(callers=['@external'], targets=['live_output'], effect='allow')], default_effect='deny')
-        executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
-        server = MCPServer(executor, transport={transport!r}, port=port, async_tasks=False)
+        server = MCPServer(
+            registry, transport={transport!r}, port=port, async_tasks=False,
+            governance=RegistryGovernance(ACLAuthorizer(acl), InMemoryAuditSink()),
+            authenticator=LocalAuthenticator(),
+        )
         server.start()
         try:
             deadline = time.monotonic() + 5
@@ -742,9 +761,15 @@ def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(
                     time.sleep(.02)
 
             async def exercise():
-                client = (sse_client(server.address + '/sse', timeout=3, sse_read_timeout=5)
-                          if {transport!r} == 'sse' else
-                          streamable_http_client(server.address + '/mcp/'))
+                import httpx
+                headers = {{'Authorization': 'Bearer fixture'}}
+                async with httpx.AsyncClient(headers=headers) as http:
+                    client = (sse_client(server.address + '/sse', headers=headers, timeout=3, sse_read_timeout=5)
+                              if {transport!r} == 'sse' else
+                              streamable_http_client(server.address + '/mcp/', http_client=http))
+                    await use_client(client)
+
+            async def use_client(client):
                 async with client as streams:
                     async with ClientSession(streams[0], streams[1]) as session:
                         await session.initialize()

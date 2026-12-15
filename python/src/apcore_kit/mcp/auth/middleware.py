@@ -48,12 +48,14 @@ class AuthMiddleware:
         exempt_paths: set[str] | None = None,
         exempt_prefixes: set[str] | None = None,
         require_auth: bool = True,
+        require_partition: bool = False,
     ) -> None:
         self._app = app
         self._authenticator = authenticator
         self._exempt_paths = exempt_paths if exempt_paths is not None else {"/health", "/metrics"}
         self._exempt_prefixes = exempt_prefixes or set()
         self._require_auth = require_auth
+        self._require_partition = require_partition
 
     def _is_exempt(self, path: str) -> bool:
         """Check if a path is exempt from authentication."""
@@ -94,7 +96,11 @@ class AuthMiddleware:
         invalid_credential = (
             "authorization" in headers and getattr(self._authenticator, "rejects_invalid_credentials", False) is True
         )
-        if identity is None and (self._require_auth or invalid_credential):
+        from apcore_kit._internal.surface_executor import has_trusted_partition
+
+        if (identity is None and (self._require_auth or invalid_credential)) or (
+            self._require_partition and not has_trusted_partition(identity)
+        ):
             logger.warning("Authentication failed for %s", path)
             await self._send_401(send)
             return

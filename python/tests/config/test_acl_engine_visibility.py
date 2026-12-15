@@ -8,7 +8,6 @@ from apcore import Context, Executor, Identity, ModuleAnnotations, Registry
 from apcore.audit import InMemoryAuditSink
 from apcore.errors import ACLDeniedError
 from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
-from apcore.audit import InMemoryAuditSink
 
 
 class Module:
