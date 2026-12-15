@@ -110,6 +110,9 @@ jobs:
               def authenticate(self, headers):
                   return None
 
+              def security_schemes(self):
+                  return {}
+
           core = APCore()
 
           @core.module("example.echo", tags=["example"])
