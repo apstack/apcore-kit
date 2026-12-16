@@ -3696,7 +3696,7 @@ mod tests {
             (explorer.handle_call.unwrap())("demo.render".into(), arguments.clone()).await;
         assert!(is_error);
         let denial = content[0]["text"].as_str().unwrap();
-        assert!(denial.contains("[ApprovalDenied]"), "{denial}");
+        assert!(denial.contains("[APPROVAL_DENIED]"), "{denial}");
         assert!(!denial.contains("Phase B approval requires a direct MCP tool call"));
         assert_eq!(notified.load(Ordering::SeqCst), 0);
 
@@ -5649,7 +5649,7 @@ mod tests {
         for (role, message) in [("other", "original"), ("reviewer", "changed")] {
             let denied = call(role, message, meta.clone()).await;
             assert_eq!(denied["result"]["isError"], true, "{denied}");
-            assert!(denied.to_string().contains("[ApprovalDenied]"), "{denied}");
+            assert!(denied.to_string().contains("[APPROVAL_DENIED]"), "{denied}");
             assert!(!denied.to_string().contains("Approval binding mismatch"));
             assert!(!denied.to_string().contains(&credential));
         }
@@ -5669,7 +5669,7 @@ mod tests {
         );
         let replay = call("reviewer", "original", meta).await;
         assert_eq!(replay["result"]["isError"], true, "{replay}");
-        assert!(replay.to_string().contains("ApprovalDenied"), "{replay}");
+        assert!(replay.to_string().contains("[APPROVAL_DENIED]"), "{replay}");
 
         let records = audit.records();
         assert!(records
@@ -6649,7 +6649,7 @@ mod tests {
             "the module body must NOT run when the user declined"
         );
         let rendered = rendered(&content);
-        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(rendered.contains("[APPROVAL_DENIED]"), "{rendered}");
         assert!(!rendered.contains("decline"));
     }
 
@@ -6683,7 +6683,7 @@ mod tests {
             "the module body must NOT run without approval"
         );
         let rendered = rendered(&content);
-        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(rendered.contains("[APPROVAL_DENIED]"), "{rendered}");
         assert!(!rendered.contains("No elicitation callback available"));
     }
 
@@ -6811,7 +6811,7 @@ mod tests {
             "the module body must NOT run when the user declined"
         );
         let rendered = rendered(&content);
-        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(rendered.contains("[APPROVAL_DENIED]"), "{rendered}");
         assert!(!rendered.contains("decline"));
     }
 
@@ -6875,7 +6875,7 @@ mod tests {
             "the module body must NOT run"
         );
         let rendered = rendered(&content);
-        assert!(rendered.contains("[ApprovalDenied]"), "{rendered}");
+        assert!(rendered.contains("[APPROVAL_DENIED]"), "{rendered}");
         assert!(!rendered.contains("No elicitation callback available"));
     }
 

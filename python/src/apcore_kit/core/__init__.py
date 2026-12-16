@@ -5,6 +5,56 @@ the original Core objects.
 """
 
 from apcore import __version__ as __version__
+from apcore import ACLDeniedError as ACLDeniedError
+from apcore import AuditApprovalStatus as AuditApprovalStatus
+from apcore import CallDepthExceededError as CallDepthExceededError
+from apcore import CallFrequencyExceededError as CallFrequencyExceededError
+from apcore import CircularCallError as CircularCallError
+from apcore import CircularDependencyError as CircularDependencyError
+from apcore import ContextBindingError as ContextBindingError
+from apcore import ContextFactory as ContextFactory
+from apcore import ContextKey as ContextKey
+from apcore import DEFAULT_ANNOTATIONS as DEFAULT_ANNOTATIONS
+from apcore import DEFAULT_MAX_CALL_DEPTH as DEFAULT_MAX_CALL_DEPTH
+from apcore import DEFAULT_MAX_MODULE_REPEAT as DEFAULT_MAX_MODULE_REPEAT
+from apcore import DEFAULT_MODULE_VERSION as DEFAULT_MODULE_VERSION
+from apcore import DependencyInfo as DependencyInfo
+from apcore import DependencyNotFoundError as DependencyNotFoundError
+from apcore import DependencyVersionMismatchError as DependencyVersionMismatchError
+from apcore import DrainAbortedContext as DrainAbortedContext
+from apcore import DrainContext as DrainContext
+from apcore import ErrorCodeCollisionError as ErrorCodeCollisionError
+from apcore import ErrorCodeRegistry as ErrorCodeRegistry
+from apcore import ErrorFormatter as ErrorFormatter
+from apcore import ErrorFormatterRegistry as ErrorFormatterRegistry
+from apcore import ExecutionCancelledError as ExecutionCancelledError
+from apcore import FunctionModule as FunctionModule
+from apcore import InternalError as InternalError
+from apcore import InvalidInputError as InvalidInputError
+from apcore import ModuleDescriptor as ModuleDescriptor
+from apcore import ModuleDisabledError as ModuleDisabledError
+from apcore import ModuleExample as ModuleExample
+from apcore import ModuleExecuteError as ModuleExecuteError
+from apcore import ModuleLoadError as ModuleLoadError
+from apcore import ModuleNotFoundError as ModuleNotFoundError
+from apcore import ModuleReloadConflictError as ModuleReloadConflictError
+from apcore import ModuleTimeoutError as ModuleTimeoutError
+from apcore import OutcomeObserver as OutcomeObserver
+from apcore import PolicyDecision as PolicyDecision
+from apcore import PreflightCheckResult as PreflightCheckResult
+from apcore import SchemaCircularRefError as SchemaCircularRefError
+from apcore import SchemaMaxDepthExceededError as SchemaMaxDepthExceededError
+from apcore import SchemaNotFoundError as SchemaNotFoundError
+from apcore import SchemaParseError as SchemaParseError
+from apcore import SchemaValidationError as SchemaValidationError
+from apcore import StreamCompletionReason as StreamCompletionReason
+from apcore import StreamStepOutcome as StreamStepOutcome
+from apcore import StreamingInterfaceError as StreamingInterfaceError
+from apcore import TraceParent as TraceParent
+from apcore import ValidationResult as ValidationResult
+from apcore import VersionConstraintError as VersionConstraintError
+from apcore import VersionIncompatibleError as VersionIncompatibleError
+from apcore import executed_from_state as executed_from_state
 from apcore import APCore as APCore
 from apcore import APCoreOptions as APCoreOptions
 from apcore import AccessHint as AccessHint
@@ -98,6 +148,8 @@ from apcore import LifecycleError as LifecycleError
 from apcore import LifecycleModuleReport as LifecycleModuleReport
 from apcore import LifecycleOperation as LifecycleOperation
 from apcore import LifecycleReport as LifecycleReport
+from apcore import ModuleReloader as ModuleReloader
+from apcore import ReloadOptions as ReloadOptions
 from apcore import Module as Module
 from apcore import ModuleAnnotations as ModuleAnnotations
 from apcore import ModuleError as ModuleError
@@ -168,6 +220,56 @@ from apcore import safe_check_visibility as safe_check_visibility
 from apcore import to_strict_schema as to_strict_schema
 
 __all__ = [
+    "ACLDeniedError",
+    "AuditApprovalStatus",
+    "CallDepthExceededError",
+    "CallFrequencyExceededError",
+    "CircularCallError",
+    "CircularDependencyError",
+    "ContextBindingError",
+    "ContextFactory",
+    "ContextKey",
+    "DEFAULT_ANNOTATIONS",
+    "DEFAULT_MAX_CALL_DEPTH",
+    "DEFAULT_MAX_MODULE_REPEAT",
+    "DEFAULT_MODULE_VERSION",
+    "DependencyInfo",
+    "DependencyNotFoundError",
+    "DependencyVersionMismatchError",
+    "DrainAbortedContext",
+    "DrainContext",
+    "ErrorCodeCollisionError",
+    "ErrorCodeRegistry",
+    "ErrorFormatter",
+    "ErrorFormatterRegistry",
+    "ExecutionCancelledError",
+    "FunctionModule",
+    "InternalError",
+    "InvalidInputError",
+    "ModuleDescriptor",
+    "ModuleDisabledError",
+    "ModuleExample",
+    "ModuleExecuteError",
+    "ModuleLoadError",
+    "ModuleNotFoundError",
+    "ModuleReloadConflictError",
+    "ModuleTimeoutError",
+    "OutcomeObserver",
+    "PolicyDecision",
+    "PreflightCheckResult",
+    "SchemaCircularRefError",
+    "SchemaMaxDepthExceededError",
+    "SchemaNotFoundError",
+    "SchemaParseError",
+    "SchemaValidationError",
+    "StreamCompletionReason",
+    "StreamStepOutcome",
+    "StreamingInterfaceError",
+    "TraceParent",
+    "ValidationResult",
+    "VersionConstraintError",
+    "VersionIncompatibleError",
+    "executed_from_state",
     "APCore",
     "APCoreOptions",
     "AccessHint",
@@ -261,6 +363,8 @@ __all__ = [
     "LifecycleModuleReport",
     "LifecycleOperation",
     "LifecycleReport",
+    "ModuleReloader",
+    "ReloadOptions",
     "Module",
     "ModuleAnnotations",
     "ModuleError",

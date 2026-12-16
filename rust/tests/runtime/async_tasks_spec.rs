@@ -1627,7 +1627,7 @@ async fn atlas_audit_exhausted_background_budget_is_terminal_without_retry() {
     .await
     .unwrap();
     assert_eq!(info.retry_count, 0);
-    assert!(info.error.unwrap().starts_with("[CallBudgetExceeded]"));
+    assert!(info.error.unwrap().starts_with("[CALL_BUDGET_EXCEEDED]"));
     manager.shutdown().await.unwrap();
 }
 
