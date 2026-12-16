@@ -14,11 +14,20 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal, Protocol, runtime_checkable
+from uuid import uuid4
 
 from apcore.cancel import CancelReason, CancelToken
 from apcore.clock import Clock, SystemClock
 from apcore.errors import ErrorCodes, ModuleError
-from apcore.lifecycle import DrainAbortedContext, DrainContext
+from apcore.lifecycle import (
+    DrainAbortedContext,
+    DrainContext,
+    LifecycleError,
+    LifecycleModuleReport,
+    LifecycleReport,
+    ModuleReloader as CoreModuleReloader,
+    ReloadOptions,
+)
 from apcore.registry.registry import GenerationHandle, Registry, ReloadReservation
 
 __all__ = [
@@ -87,7 +96,7 @@ class ManagedReloader:
       1. `begin_reload(module_id, version_slot)` — reserves slot-qualified generation.
       2. Load & prepare candidate via injected `candidate_loader(module_id, version_slot)`.
          If loading raises, `abort_reload(reservation)` leaves the old generation active.
-      3. `close_admissions(handle)` — stops new dispatches without interrupting active leases.
+      3. `close_admissions(reservation)` — stops new dispatches without interrupting active leases.
       4. `wait_for_drain(handle, timeout_ms, clock=clock)` — waits for active leases to reach 0.
       5. On timeout:
          - `ABORT`: invokes `on_drain_aborted(handle, remaining)` and calls `abort_reload(reservation)`.
@@ -142,6 +151,10 @@ class ManagedReloader:
         """Reload *module_id* (optionally scoped to *version_slot*) safely."""
         with self._registry.own_reload(module_id, version_slot) as reservation:
             return await self._reload_reserved(reservation, timeout_ms, timeout_policy, operation_id)
+
+    def as_module_reloader(self) -> CoreModuleReloader:
+        """Expose Core's lifecycle report contract for this managed reloader."""
+        return _LifecycleReloader(self)
 
     async def _reload_reserved(
         self,
@@ -202,7 +215,7 @@ class ManagedReloader:
             clock = self._clock or SystemClock()
             drain_context = DrainContext.for_reload(operation_id, module_id, CancelToken(), effective_timeout, clock=clock)
             try:
-                self._registry.close_admissions(handle)
+                self._registry.close_admissions(reservation)
                 admissions_closed = True
                 hook_timed_out = await self._run_drain_hook(old_module, drain_context, clock, policy)
                 drained = not hook_timed_out and await self._registry.wait_for_drain(
@@ -382,3 +395,48 @@ class ManagedReloader:
                 raise
             logger.warning("Lifecycle hook %s raised for %s", hook_name, context.module_id, exc_info=True)
             return False
+
+
+class _LifecycleReloader:
+    def __init__(self, managed: ManagedReloader) -> None:
+        self._managed = managed
+
+    async def reload(self, module_id: str, options: ReloadOptions | None = None) -> LifecycleReport:
+        options = options or ReloadOptions()
+        timeout_policy = None
+        if options.on_drain_timeout is not None:
+            timeout_policy = (
+                ReloadTimeoutPolicy.CONTINUE_WAITING
+                if options.on_drain_timeout == "continue_waiting"
+                else ReloadTimeoutPolicy.ABORT
+            )
+        operation_id = str(uuid4())
+        result = await self._managed.reload(
+            module_id, timeout_ms=options.drain_timeout_ms,
+            timeout_policy=timeout_policy, operation_id=operation_id,
+        )
+        outcome: Literal["reloaded", "retained_ready", "retained_unavailable"]
+        if result.outcome == "reloaded":
+            outcome = "reloaded"
+        else:
+            outcome = "retained_ready" if result.previous_ready else "retained_unavailable"
+        failure = (
+            LifecycleError(result.error_code, result.error_phase or "draining")
+            if result.error_code is not None else None
+        )
+        return LifecycleReport(
+            operation_id=operation_id,
+            kind="reload",
+            status="failed" if result.outcome == "aborted" else "completed",
+            modules=(LifecycleModuleReport(
+                module_id=module_id,
+                phase="done",
+                outcome=outcome,
+                drain_timed_out=result.drain_timed_out,
+                abort_reason=result.abort_reason,
+                error=failure,
+            ),),
+            stop_reason=None,
+            event_flush="not_applicable",
+            error=None,
+        )

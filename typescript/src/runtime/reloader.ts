@@ -5,6 +5,7 @@
  * private `Registry` state access (0.3-layer-architecture.md §4.3).
  */
 
+import { randomUUID } from "node:crypto";
 import {
   canonicalArgsDigest,
   ModuleError,
@@ -14,6 +15,8 @@ import {
   type DrainAbortReason,
   type DrainContext,
   type GenerationHandle,
+  type LifecycleError,
+  type ModuleReloader as CoreModuleReloader,
   type Registry,
   type SlotReloadReservation,
 } from "apcore-js";
@@ -103,6 +106,39 @@ export class ManagedReloader implements ModuleReloader {
     );
   }
 
+  /** Expose Core's lifecycle report contract for this managed reloader. */
+  asModuleReloader(): CoreModuleReloader {
+    return {
+      reload: async (moduleId, options) => {
+        const operationId = randomUUID();
+        const timeoutPolicy = options?.onDrainTimeout === undefined ? undefined
+          : options.onDrainTimeout === "continue_waiting" ? "continue_waiting" : "abort";
+        const result = await this.reload(moduleId, {
+          operationId, timeoutMs: options?.drainTimeoutMs, timeoutPolicy,
+        });
+        const completed = result.outcome === "reloaded";
+        const phase: LifecycleError["phase"] =
+          result.errorPhase === "committing" ? "loading"
+            : result.errorPhase === "suspending" ? "draining"
+            : result.errorPhase ?? "draining";
+        return {
+          operationId,
+          kind: "reload",
+          status: completed ? "completed" : "failed",
+          eventFlush: "not_applicable",
+          modules: [{
+            moduleId,
+            phase: "done",
+            outcome: completed ? "reloaded" : result.previousReady ? "retained_ready" : "retained_unavailable",
+            ...(result.drainTimedOut === undefined ? {} : { drainTimedOut: result.drainTimedOut }),
+            ...(result.abortReason === undefined ? {} : { abortReason: result.abortReason }),
+            ...(result.errorCode === undefined ? {} : { error: { code: result.errorCode, phase } }),
+          }],
+        };
+      },
+    };
+  }
+
   private async _reloadReserved(
     reservation: SlotReloadReservation,
     options: ReloadRequestOptions,
@@ -173,7 +209,7 @@ export class ManagedReloader implements ModuleReloader {
       let phase: NonNullable<ReloadResult["errorPhase"]> = "draining";
       // 2. Close admissions and wait for active leases to drain.
       try {
-        this._registry.closeAdmissions(handle);
+        this._registry.closeAdmissions(reservation);
         admissionsClosed = true;
         const deadline = this._clock.monotonicMs() + effectiveTimeout;
         const drainContext: DrainContext = {

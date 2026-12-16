@@ -12,7 +12,12 @@ use tokio::time::Instant;
 use apcore::cancel::{CancelReason, CancelToken};
 use apcore::clock::{Clock, SystemClock};
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::lifecycle::{DrainAbortReason, DrainAbortedContext, DrainContext, DrainReasonKind};
+use apcore::lifecycle::{
+    DrainAbortReason, DrainAbortedContext, DrainContext, DrainReasonKind, LifecycleEventFlush,
+    LifecycleFailure, LifecycleKind, LifecycleModuleReport, LifecycleOutcome, LifecyclePhase,
+    LifecycleReport, LifecycleStatus, ReloadOptions,
+    ReloadTimeoutPolicy as CoreReloadTimeoutPolicy,
+};
 use apcore::module::Module;
 use apcore::registry::{GenerationHandle, OwnedReload, Registry, SlotReloadReservation};
 
@@ -374,6 +379,76 @@ impl ModuleReloader for ManagedReloader {
     }
 }
 
+#[async_trait]
+impl apcore::ModuleReloader for ManagedReloader {
+    async fn reload(
+        &self,
+        module_id: &str,
+        options: Option<ReloadOptions>,
+    ) -> Result<LifecycleReport, ModuleError> {
+        let options = options.unwrap_or_default();
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let timeout_policy = options.on_drain_timeout.map(|policy| match policy {
+            CoreReloadTimeoutPolicy::AbortReload => ReloadTimeoutPolicy::Abort,
+            CoreReloadTimeoutPolicy::ContinueWaiting => ReloadTimeoutPolicy::ContinueWaiting,
+        });
+        let result = self
+            .reload_with_options(
+                module_id,
+                ManagedReloadOptions {
+                    timeout_ms: options.drain_timeout_ms.map(i64::from),
+                    timeout_policy,
+                    operation_id: Some(operation_id.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let outcome = match result.outcome {
+            ReloadOutcome::Reloaded => LifecycleOutcome::Reloaded,
+            ReloadOutcome::Aborted if result.previous_ready == Some(true) => {
+                LifecycleOutcome::RetainedReady
+            }
+            ReloadOutcome::Aborted => LifecycleOutcome::RetainedUnavailable,
+        };
+        let error = result.error.map(|(code, phase)| LifecycleFailure {
+            code: code.wire_str().into(),
+            phase: match phase {
+                ReloadFailurePhase::Draining | ReloadFailurePhase::Suspending => {
+                    LifecyclePhase::Draining
+                }
+                ReloadFailurePhase::Loading | ReloadFailurePhase::Committing => {
+                    LifecyclePhase::Loading
+                }
+                ReloadFailurePhase::Resuming => LifecyclePhase::Resuming,
+            },
+        });
+        Ok(LifecycleReport {
+            operation_id,
+            kind: LifecycleKind::Reload,
+            status: if result.outcome == ReloadOutcome::Reloaded {
+                LifecycleStatus::Completed
+            } else {
+                LifecycleStatus::Failed
+            },
+            modules: vec![LifecycleModuleReport {
+                module_id: result.module_id,
+                phase: LifecyclePhase::Done,
+                outcome: Some(outcome),
+                active_hook: None,
+                drain_timed_out: result.drain_timed_out,
+                abort_reason: result.abort_reason,
+                compensation: None,
+                active_at_unload: None,
+                cleanup_pending: None,
+                error,
+            }],
+            stop_reason: None,
+            event_flush: LifecycleEventFlush::NotApplicable,
+            error: None,
+        })
+    }
+}
+
 impl ManagedReloader {
     pub async fn reload_with_options(
         &self,
@@ -436,7 +511,7 @@ impl ManagedReloader {
         }
 
         // 2. Close admissions and wait for active leases to drain.
-        if let Err(err) = self.registry.close_admissions(&handle) {
+        if let Err(err) = self.registry.close_admissions(&reservation) {
             guard.abort_now();
             return Ok(ReloadResult {
                 previous_ready: Some(guard.reopen_on_early_abort),

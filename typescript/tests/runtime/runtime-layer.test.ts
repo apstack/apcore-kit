@@ -71,7 +71,14 @@ describe("apcore-kit/runtime host layer", () => {
       registry.register("demo.mod", makeSimpleModule("v1"));
       const initialHandle = registry.currentGenerationHandle("demo.mod");
 
-      if (tc.scenario === "idle_replace") {
+      if (tc.scenario === "core_lifecycle_report") {
+        const reloader = new ManagedReloader(registry, () => makeSimpleModule("v2"));
+        const report = await reloader.asModuleReloader().reload("demo.mod");
+        expect(report.kind).toBe(tc.expected.kind);
+        expect(report.status).toBe(tc.expected.status);
+        expect(report.modules[0].outcome).toBe(tc.expected.outcome);
+        expect((registry.get("demo.mod") as { value: string }).value === "v2").toBe(tc.expected.new_impl_active);
+      } else if (tc.scenario === "idle_replace") {
         const reloader = new ManagedReloader(registry, () => makeSimpleModule("v2"));
         const res = await reloader.reload("demo.mod");
         expect(res.outcome).toBe(tc.expected.outcome);

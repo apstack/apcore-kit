@@ -176,7 +176,7 @@ async def test_update_config_changes_default_execution_timeout() -> None:
         config=config,
         authorizer=AllowAllAuthorizer(),
         audit_sink=InMemoryAuditSink(),
-        approval_handler=InMemoryApprovalHandler(),
+        approval_handler=InMemoryApprovalHandler(default_decision="approved"),
         enable_sys_modules=True,
         enable_runtime=False,
         enable_toolkit=False,

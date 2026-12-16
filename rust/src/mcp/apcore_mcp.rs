@@ -5672,9 +5672,11 @@ mod tests {
         assert!(replay.to_string().contains("ApprovalDenied"), "{replay}");
 
         let records = audit.records();
-        assert!(records.iter().any(|record| record.outcome
-            == apcore::AuditOutcome::ApprovalPending
-            && record.execution_state == apcore::ExecutionState::NotExecuted));
+        assert!(records
+            .iter()
+            .any(|record| record.outcome == apcore::AuditOutcome::Error
+                && record.error_code.as_deref() == Some("APPROVAL_PENDING")
+                && record.execution_state == apcore::ExecutionState::NotExecuted));
         assert_eq!(
             records
                 .iter()

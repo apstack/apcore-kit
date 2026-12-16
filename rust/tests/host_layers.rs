@@ -322,6 +322,23 @@ async fn managed_reloader_conformance_fixture() {
             .expect("handle");
 
         match scenario {
+            "core_lifecycle_report" => {
+                let reloader = ManagedReloader::new(
+                    Arc::clone(&registry),
+                    Arc::new(|_, _| Ok(Arc::new(SimpleModule::new("v2")))),
+                );
+                let report = apcore::ModuleReloader::reload(&reloader, "demo.mod", None)
+                    .await
+                    .expect("reload report");
+                let report = serde_json::to_value(report).unwrap();
+                assert_eq!(report["kind"], expected["kind"]);
+                assert_eq!(report["status"], expected["status"]);
+                assert_eq!(report["modules"][0]["outcome"], expected["outcome"]);
+                assert_eq!(
+                    json!(registry.get("demo.mod").unwrap().unwrap().description() == "v2"),
+                    expected["new_impl_active"]
+                );
+            }
             "idle_replace" => {
                 let reloader = ManagedReloader::new(
                     Arc::clone(&registry),

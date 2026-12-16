@@ -97,7 +97,7 @@ def test_registered_annotation_controls_real_execution() -> None:
         registry,
         authorizer=authorizer,
         audit_sink=audit,
-        approval_handler=InMemoryApprovalHandler(),
+        approval_handler=InMemoryApprovalHandler(default_decision="approved"),
     )
     assert asyncio.run(approved.call_async(module.module_id, {})) == {"ok": True}
     assert calls == 1

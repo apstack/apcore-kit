@@ -498,21 +498,14 @@ mod tests {
 
     #[test]
     fn acl_context_child_reaches_external_while_keeping_the_real_identity() {
-        // What `BuiltinContextCreation` hands to `BuiltinACLCheck`, reproduced
-        // for the Agent Card filter. Threading the principal into `caller_id`
-        // would be inert — `child()` overwrites it from `call_chain.last()`,
-        // which is empty at top level — so an authenticated request is checked
-        // as `@external` on BOTH surfaces. That is what keeps a
-        // `callers: ["@external"] … deny` rule covering authenticated traffic.
+        // Agent Card ACL checks use the explicit external caller and a separate
+        // principal. The prospective child must carry both into the check.
         let base = agent_executor().acl_context(Some(principal()));
         assert_eq!(base.caller_id.as_deref(), Some(EXTERNAL_CALLER));
         assert_eq!(base.identity.as_ref().map(Identity::id), Some("u1"));
 
         let ctx = base.child("test.echo");
-        assert!(
-            ctx.caller_id.is_none(),
-            "child() re-derives caller_id from an empty call_chain"
-        );
+        assert_eq!(ctx.caller_id.as_deref(), Some(EXTERNAL_CALLER));
         assert_eq!(
             ctx.identity.as_ref().map(Identity::id),
             Some("u1"),

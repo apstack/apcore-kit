@@ -460,7 +460,7 @@ mod tests {
             "phase": "intent",
             "approval_status": "not_required",
             "execution_state": "not_executed",
-            "outcome": "pending",
+            "outcome": "unknown",
             "duration_ms": 0,
             "monotonic_ms": 0,
         }))

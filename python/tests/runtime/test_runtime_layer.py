@@ -76,7 +76,15 @@ async def test_managed_reloader_conformance_fixture() -> None:
         registry.register("demo.mod", _SimpleModule("v1"))
         initial_handle = registry.current_generation_handle("demo.mod")
 
-        if scenario == "idle_replace":
+        if scenario == "core_lifecycle_report":
+            reloader = ManagedReloader(registry, lambda mid, slot: _SimpleModule("v2"))
+            report = await reloader.as_module_reloader().reload("demo.mod")
+            assert report.kind == expected["kind"]
+            assert report.status == expected["status"]
+            assert report.modules[0].outcome == expected["outcome"]
+            assert bool(registry.get("demo.mod").value == "v2") is expected["new_impl_active"]
+
+        elif scenario == "idle_replace":
             reloader = ManagedReloader(registry, lambda mid, slot: _SimpleModule("v2"))
             result = await reloader.reload("demo.mod")
             assert result.outcome == expected["outcome"]

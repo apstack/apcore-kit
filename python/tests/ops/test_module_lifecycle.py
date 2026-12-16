@@ -61,7 +61,7 @@ def _app(loader, *, approval_handler=None):
     return create_app(
         candidate_loader=loader,
         authorizer=AllowAllAuthorizer(),
-        approval_handler=approval_handler or InMemoryApprovalHandler(),
+        approval_handler=approval_handler or InMemoryApprovalHandler(default_decision="approved"),
         audit_sink=InMemoryAuditSink(),
         enable_events=True,
         enable_sys_modules=True,

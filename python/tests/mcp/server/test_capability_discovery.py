@@ -201,7 +201,7 @@ async def test_in_flight_replacement_withholds_unbound_output(streaming: bool) -
     assert progress == []
     assert audit.records[-1].phase == "outcome"
     assert audit.records[-1].execution_state == "not_executed"
-    assert audit.records[-1].error_code == "APPROVAL_DENIED"
+    assert audit.records[-1].error_code == "MODULE_RELOAD_CONFLICT"
 
 
 async def test_http_discovery_filters_conditional_and_hidden_and_marks_definite_approval() -> None:
