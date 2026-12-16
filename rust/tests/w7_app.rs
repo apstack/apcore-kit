@@ -112,7 +112,7 @@ async fn w7_pg01_local_app_bind_and_circuit_breaker_guard() {
         sink_present: true,
         public_catalogue_state: PublicCatalogueState::ExactPublicReadonly,
         public_open_world: Some(false),
-        allowed_targets: vec!["greet".into()],
+        allowed_targets: Some(vec!["greet".into()]),
         ..EntrySpec::default()
     };
     let bound = app
@@ -207,7 +207,7 @@ async fn r1_default_builder_matches_local_and_bind_validates_real_components() {
         sink_present: true,
         public_catalogue_state: PublicCatalogueState::ExactPublicReadonly,
         public_open_world: Some(false),
-        allowed_targets: vec!["demo.greet".into()],
+        allowed_targets: Some(vec!["demo.greet".into()]),
         ..EntrySpec::default()
     };
     assert!(app.bind(&bad_pub, None, None).is_err());
@@ -510,7 +510,7 @@ async fn bind_preserves_app_governed_extensions() {
         sink_present: true,
         public_catalogue_state: PublicCatalogueState::ExactPublicReadonly,
         public_open_world: Some(false),
-        allowed_targets: vec!["demo.greet".into()],
+        allowed_targets: Some(vec!["demo.greet".into()]),
         ..EntrySpec::default()
     };
     let bound = app

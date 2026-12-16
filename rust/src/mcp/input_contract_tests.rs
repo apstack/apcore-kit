@@ -166,10 +166,19 @@ async fn mcp_root_schema_contract() {
             schema: schema.clone(),
         };
         let descriptor = descriptor_for(&module);
-        registry
-            .register("demo.echo", Box::new(module), descriptor.clone())
-            .unwrap();
+        let registered = registry.register("demo.echo", Box::new(module), descriptor.clone());
         let factory = MCPServerFactory::new();
+        if case["registry_rejects"] == true {
+            assert_eq!(case["accepted"], false);
+            assert_eq!(registered.unwrap_err().wire_code(), "GENERAL_INVALID_INPUT");
+            assert!(registry.get_definition("demo.echo").unwrap().is_none());
+            assert!(factory
+                .build_tools(&registry, None, None)
+                .unwrap()
+                .is_empty());
+            continue;
+        }
+        registered.unwrap();
         let result = factory.build_tool(&descriptor, "Echo inputs", None);
         if case["accepted"].as_bool().unwrap() {
             let tool = result.unwrap();

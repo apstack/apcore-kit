@@ -13,7 +13,7 @@ interface ContractCase {
 }
 const fixture = loadFixture<{
   schema_cases: ContractCase[];
-  root_schema_cases: Array<{ id: string; input_schema: Record<string, unknown>; accepted: boolean }>;
+  root_schema_cases: Array<{ id: string; input_schema: Record<string, unknown>; accepted: boolean; registry_rejects?: boolean }>;
 }>("mcp_input_contract.json");
 
 describe("MCP input contract", () => {
@@ -25,12 +25,20 @@ describe("MCP input contract", () => {
     it(`root schema: ${c.id}`, async () => {
       const schema = structuredClone(c.input_schema);
       const registry = new Registry();
-      registry.register("demo.echo", {
+      const register = () => registry.register("demo.echo", {
         description: "Echo inputs", inputSchema: schema, outputSchema: { type: "object" },
         execute(inputs: Record<string, unknown>) { return inputs; },
       } as never);
-      const descriptor = registry.getDefinition("demo.echo")!;
       const factory = new MCPServerFactory();
+      if (c.registry_rejects) {
+        expect(c.accepted).toBe(false);
+        expect(register).toThrow(expect.objectContaining({ code: "GENERAL_INVALID_INPUT" }));
+        expect(registry.getDefinition("demo.echo")).toBeNull();
+        expect(factory.buildTools(registry)).toEqual([]);
+        return;
+      }
+      await register();
+      const descriptor = registry.getDefinition("demo.echo")!;
       if (c.accepted) {
         const tool = factory.buildTool(descriptor);
         expect(tool.inputSchema.type).toBe("object");

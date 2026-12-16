@@ -874,13 +874,9 @@ async fn upstream_withholds_module_introspection_from_a_denied_caller() {
         preflight.predicted_changes.is_empty(),
         "§12.8.5.1: predicted_changes must be empty for an ACL-denied caller"
     );
-    // Control on the other half of the envelope decision: the gate does
-    // NOT suppress `requires_approval`, because apcore resolves it from the
-    // descriptor's annotations before the ACL check runs. `handle_preview`
-    // reports it verbatim for exactly that reason.
     assert!(
-        preflight.requires_approval,
-        "requires_approval is a module property and survives a denial"
+        !preflight.requires_approval,
+        "denied callers receive no approval metadata"
     );
 }
 
@@ -949,14 +945,10 @@ async fn preview_meta_tool_withholds_predicted_changes_when_acl_denies() {
 
     // Nothing that names the resolved binary or the argv may survive it.
     assert_eq!(result.get("valid").and_then(Value::as_bool), Some(false));
-    // `requires_approval` is deliberately NOT masked. It reports a property
-    // of the module's annotations, not a fact about the denied call, and
-    // apcore-python and apcore-typescript both pass it through — masking it
-    // here made Rust the only SDK of three answering `false`.
     assert_eq!(
         result.get("requires_approval").and_then(Value::as_bool),
-        Some(true),
-        "requires_approval must pass through a denial, matching the peer SDKs"
+        Some(false),
+        "denied callers receive no approval metadata"
     );
     assert_eq!(
         result

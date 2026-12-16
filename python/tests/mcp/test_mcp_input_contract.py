@@ -86,9 +86,17 @@ def test_mcp_rejects_malformed_schema(schema):
 def test_mcp_root_schema_contract(case: dict[str, Any]) -> None:
     schema = deepcopy(case["input_schema"])
     registry = Registry()
+    factory = MCPServerFactory()
+    if case.get("registry_rejects"):
+        assert not case["accepted"]
+        with pytest.raises(ModuleError) as error:
+            registry.register("demo.echo", Echo(schema))
+        assert error.value.code == "GENERAL_INVALID_INPUT"
+        assert registry.get_definition("demo.echo") is None
+        assert factory.build_tools(registry) == []
+        return
     registry.register("demo.echo", Echo(schema))
     descriptor = registry.get_definition("demo.echo")
-    factory = MCPServerFactory()
     if case["accepted"]:
         tool = factory.build_tool(descriptor)
         assert tool.input_schema["type"] == "object"

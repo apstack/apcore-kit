@@ -602,6 +602,7 @@ async fn governed_a2a_projects_audit_recovery_to_tasks_and_streams() {
                 access_source: apcore::entry::EffectiveAccessSource::Public,
                 audit_mode: apcore::entry::EffectiveAuditMode::BestEffort,
                 allowed_targets: None,
+                open_world_grants: Default::default(),
                 policy_revision: String::new(),
                 revocation_epoch: 0,
                 partition_revocation_epochs: Default::default(),
@@ -4924,7 +4925,7 @@ fn remote_public_bound_entry() -> Arc<apcore::entry::BoundEntry> {
         sink_present: true,
         public_catalogue_state: PublicCatalogueState::ExactPublicReadonly,
         public_open_world: Some(false),
-        allowed_targets: vec!["test.echo".into()],
+        allowed_targets: Some(vec!["test.echo".into()]),
         ..EntrySpec::default()
     };
     let sink = Arc::new(InMemoryAuditSink::new(true, None));
