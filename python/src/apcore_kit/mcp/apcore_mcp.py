@@ -685,11 +685,15 @@ class APCoreMCP:
     def _resolve_version(self) -> str:
         return self._version or __version__
 
+    def _network_entry_executor(self) -> Any:
+        """Return the bound dispatch adapter underneath any host output wrapper."""
+        return self._executor
+
     def _check_network_governance(self) -> None:
         from apcore_kit._internal.surface_executor import require_remote_entry
 
         require_remote_entry(
-            self._executor,
+            self._network_entry_executor(),
             self._authenticator,
             surface="MCP network serving",
             require_auth=self._require_auth,

@@ -359,7 +359,9 @@ impl GovernedStorageBackedApprovalHandler {
         self
     }
 
-    pub(crate) fn for_tool_responses(mut self) -> Self {
+    /// Return resume credentials only to foreground MCP tool requests.
+    #[must_use]
+    pub fn for_tool_responses(mut self) -> Self {
         self.require_foreground = true;
         self
     }

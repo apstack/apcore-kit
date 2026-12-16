@@ -275,6 +275,17 @@ jobs:
               node "$verify_peers" "$consumer"
             )
           done
+          pilot=$(mktemp -d)
+          tar -xOf "${kit_tarballs[0]}" package/package.json |
+            node typescript/scripts/packaged-peer-specs.mjs - > "$pilot/peers.txt"
+          mapfile -t peers < "$pilot/peers.txt"
+          cp typescript/scripts/verify-host-pilots.mjs "$pilot/"
+          (
+            cd "$pilot"
+            printf '%s\n' '{"name":"apcore-host-pilot","private":true}' > package.json
+            npm install --no-audit --no-fund "$tarball" "${kit_tarballs[0]}" "${peers[@]}"
+            node verify-host-pilots.mjs
+          )
           mkdir -p typescript/.candidate
           cp core-source/examples/typescript/golden-path/verify.ts typescript/.candidate/verify.ts
           cd typescript
