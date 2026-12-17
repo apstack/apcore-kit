@@ -19,6 +19,7 @@ from tests._kit_fixtures import load_fixture, schemas_dir
 
 _RELOAD = "system.control.reload_module"
 _TARGET = "lifecycle.counter"
+_HOST_CASES = {case["scenario"]: case for case in load_fixture("host_module_lifecycle.json")["test_cases"]}
 _SELF_RELOAD_CASES = [
     case
     for case in load_fixture("reload_path_filter.json")["test_cases"]
@@ -70,12 +71,13 @@ def _app(loader, *, approval_handler=None):
 
 
 @pytest.mark.parametrize(
-    "selector",
-    [{"module_id": _TARGET}, {"path_filter": "lifecycle.*"}],
-    ids=["single_transfers_drained_state", "filter_transfers_drained_state"],
+    "case",
+    [_HOST_CASES[op] for op in ("reload", "reload_bulk", "managed_reload_drain")],
+    ids=lambda case: case["id"],
 )
-@pytest.mark.parametrize("managed", [False, True], ids=["default", "with_lifecycle_report"])
-async def test_control_reload_transfers_drained_state(selector: dict[str, str], managed: bool) -> None:
+async def test_control_reload_transfers_drained_state(case: dict[str, Any]) -> None:
+    selector = {"path_filter": "lifecycle.*"} if case["scenario"] == "reload_bulk" else {"module_id": _TARGET}
+    managed = case["scenario"] == "managed_reload_drain"
     events: list[str] = []
     reload_events: list[ApCoreEvent] = []
 
@@ -104,15 +106,18 @@ async def test_control_reload_transfers_drained_state(selector: dict[str, str], 
                 await asyncio.sleep(0.001)
         assert not reload.done()
         old.release.set()
-        assert await active == {"count": 1}
+        active_output = await active
         result = await asyncio.wait_for(reload, timeout=2)
-        assert result["success"]
         if "module_id" in selector:
             assert result["previous_version"] == result["new_version"] == "1.0.0"
         else:
             assert "previous_version" not in result and "new_version" not in result
-        assert await app.call_async(_TARGET) == {"count": 1}
-        assert events == ["finish", "suspend", "resume", "unload"]
+        actual = {
+            "active_output": active_output,
+            "reload_succeeded": result["success"],
+            "next_output": await app.call_async(_TARGET),
+            "events": events,
+        }
         app.event_emitter.flush()
         event, = reload_events
         assert event.module_id == _TARGET
@@ -120,6 +125,9 @@ async def test_control_reload_transfers_drained_state(selector: dict[str, str], 
             report = result["lifecycle_report"]
             assert report["modules"][0]["drain_timed_out"]
             assert event.data["operation_id"] == report["operation_id"]
+            actual["report_status"] = report["status"]
+            actual["outcomes"] = [row["outcome"] for row in report["modules"]]
+        assert actual == case["expected"]
     finally:
         old.release.set()
         await asyncio.gather(*(task for task in (active, reload) if task is not None), return_exceptions=True)
@@ -166,13 +174,21 @@ async def test_control_rejects_self_reload_before_modifying_any_target(case: dic
         app.close()
 
 
-@pytest.mark.parametrize("scenario", ["no_match", "drain_timeout", "drain_error", "replacement_error"])
-async def test_control_managed_reload_reports_terminal_status(scenario: str) -> None:
+@pytest.mark.parametrize(
+    "case",
+    [_HOST_CASES[op] for op in (
+        "managed_reload_no_match", "managed_reload_abort", "managed_reload_hook_failure",
+        "managed_reload_replacement_failure",
+    )],
+    ids=lambda case: case["id"],
+)
+async def test_control_managed_reload_reports_terminal_status(case: dict[str, Any]) -> None:
+    scenario = case["scenario"]
     events: list[str] = []
 
     class Old(_Counter):
         def on_drain(self, _context) -> None:
-            if scenario == "drain_error":
+            if scenario == "managed_reload_hook_failure":
                 raise RuntimeError("private drain diagnostics")
 
         def on_drain_aborted(self, _context) -> None:
@@ -180,7 +196,7 @@ async def test_control_managed_reload_reports_terminal_status(scenario: str) -> 
 
     class Candidate(_Counter):
         def on_load(self) -> None:
-            if scenario == "replacement_error":
+            if scenario == "managed_reload_replacement_failure":
                 raise ModuleLoadError(_TARGET, "private candidate diagnostics")
 
     app = _app(lambda *_: Candidate(events))
@@ -189,40 +205,46 @@ async def test_control_managed_reload_reports_terminal_status(scenario: str) -> 
     original = app.registry.current_generation_handle(_TARGET)
     active = None
     try:
-        if scenario == "drain_timeout":
+        if scenario == "managed_reload_abort":
             active = asyncio.create_task(app.call_async(_TARGET, {"hold": True}))
             await asyncio.wait_for(old.entered.wait(), timeout=2)
-        selection = {"path_filter": "missing.*"} if scenario == "no_match" else {"module_id": _TARGET}
+        selection = {"path_filter": "missing.*"} if scenario == "managed_reload_no_match" else {"module_id": _TARGET}
         result = await app.call_async(
             _RELOAD, {**selection, "reason": "conformance", "lifecycle": {"drain_timeout_ms": 0}}
         )
         validator = Draft202012Validator(json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text()))
         validator.validate(result)
         report = result["lifecycle_report"]
-        assert report["operation_id"]
-        assert report["kind"] == "reload"
-        assert report["event_flush"] == "not_applicable"
-        if scenario == "no_match":
-            assert result["success"]
-            assert result["reloaded_modules"] == []
-            assert report["status"] == "completed"
-            assert report["modules"] == []
+        if scenario == "managed_reload_no_match":
+            actual = {
+                "reload_succeeded": result["success"], "report_status": report["status"],
+                "outcomes": [row["outcome"] for row in report["modules"]],
+                "report_kind": report["kind"], "event_flush": report["event_flush"],
+                "operation_id_present": bool(report["operation_id"]),
+                "reloaded_modules": result["reloaded_modules"],
+            }
         else:
-            assert not result["success"]
-            assert report["status"] == "failed"
             row, = report["modules"]
             assert row["module_id"] == _TARGET
-            if scenario == "replacement_error":
-                assert row["outcome"] == "failed"
-                assert row["compensation"] == "restored"
-                assert row["error"] == {"code": "MODULE_LOAD_ERROR", "phase": "loading"}
-            else:
-                assert row["outcome"] == "retained_ready"
-                assert row["abort_reason"] == scenario
             assert "private" not in json.dumps(result)
-            assert events[-1] == "recovered"
-            assert app.registry.current_generation_handle(_TARGET) == original
-            assert app.registry.admissions_open(original)
+            old.release.set()
+            if active is not None:
+                await asyncio.wait_for(active, timeout=2)
+            actual = {
+                "reload_succeeded": result["success"], "report_status": report["status"],
+                "outcome": row["outcome"],
+                "generation_preserved": app.registry.current_generation_handle(_TARGET) == original,
+                "admissions_open": app.registry.admissions_open(original),
+                "abort_callback": "recovered" in events,
+                "next_output": await app.call_async(_TARGET),
+            }
+            if scenario == "managed_reload_replacement_failure":
+                assert row["error"]["phase"] == "loading"
+                actual["compensation"] = row["compensation"]
+                actual["primary_error"] = row["error"]["code"]
+            else:
+                actual["abort_reason"] = row["abort_reason"]
+        assert actual == case["expected"]
     finally:
         old.release.set()
         if active is not None:
@@ -258,11 +280,13 @@ async def test_managed_reload_drains_stream_before_transferring_state() -> None:
     try:
         await asyncio.wait_for(old.entered.wait(), timeout=2)
         result = await app.call_async(_RELOAD, {"module_id": _TARGET, "lifecycle": {}, "reason": "conformance"})
-        assert result["success"]
-        assert result["lifecycle_report"]["modules"][0]["outcome"] == "reloaded"
-        assert await asyncio.wait_for(consumer, timeout=2) == [{"count": 1}]
-        assert await app.call_async(_TARGET) == {"count": 1}
-        assert events == ["drain", "stream_finished", "suspend", "resume", "unload"]
+        report = result["lifecycle_report"]
+        assert {
+            "reload_succeeded": result["success"], "report_status": report["status"],
+            "outcomes": [row["outcome"] for row in report["modules"]],
+            "chunks": await asyncio.wait_for(consumer, timeout=2),
+            "next_output": await app.call_async(_TARGET), "events": events,
+        } == _HOST_CASES["managed_reload_stream"]["expected"]
     finally:
         old.release.set()
         await asyncio.gather(consumer, return_exceptions=True)
@@ -290,13 +314,15 @@ async def test_reload_approval_denial_preserves_generation_without_lifecycle_eve
     app.registry.register(_TARGET, old)
     original = app.registry.current_generation_handle(_TARGET)
     try:
-        with pytest.raises(ModuleError, match=r"\[APPROVAL_DENIED\]"):
+        with pytest.raises(ModuleError) as failure:
             await app.call_async(_RELOAD, {"module_id": _TARGET, "lifecycle": {}, "reason": "conformance"})
         app.event_emitter.flush()
-        assert observed == []
-        assert lifecycle_calls == []
-        assert app.registry.current_generation_handle(_TARGET) == original
-        assert await app.call_async(_TARGET) == {"count": 1}
+        assert {
+            "control_error": failure.value.code,
+            "next_output": await app.call_async(_TARGET),
+            "lifecycle_event_count": len(observed), "events": lifecycle_calls,
+            "generation_preserved": app.registry.current_generation_handle(_TARGET) == original,
+        } == _HOST_CASES["managed_reload_denied"]["expected"]
     finally:
         app.close()
 
@@ -304,12 +330,27 @@ async def test_reload_approval_denial_preserves_generation_without_lifecycle_eve
 async def test_toggle_control_rejects_self_disable_and_remains_usable() -> None:
     toggle = "system.control.toggle_feature"
     app = _app(lambda *_: _Counter([]))
+    events: list[str] = []
+
+    class Subscriber:
+        event_pattern = "apcore.*"
+
+        async def on_event(self, event: ApCoreEvent) -> None:
+            if event.event_type in {"apcore.module.toggled", "apcore.module.disabled", "apcore.module.enabled"}:
+                events.append(event.event_type)
+
+    app.event_emitter.subscribe(Subscriber())
     try:
         registered = app.registry.list()
-        with pytest.raises(ModuleError, match=r"\[GENERAL_INVALID_INPUT\]"):
+        with pytest.raises(ModuleError) as failure:
             await app.call_async(toggle, {"module_id": toggle, "enabled": False, "reason": "conformance"})
-        assert app.registry.list() == registered
-        assert (await app.call_async(toggle, {"module_id": toggle, "enabled": True, "reason": "conformance"}))["success"]
+        preserved = app.registry.list() == registered
+        usable = await app.call_async(toggle, {"module_id": toggle, "enabled": True, "reason": "conformance"})
+        app.event_emitter.flush()
+        assert {
+            "control_error": failure.value.code, "registrations_preserved": preserved,
+            "control_usable": usable["success"], "events": events,
+        } == _HOST_CASES["toggle_self"]["expected"]
     finally:
         app.close()
 

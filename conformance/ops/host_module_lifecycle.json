@@ -1,0 +1,177 @@
+{
+  "description": "Managed reload and toggle through Kit's host lifecycle control plane.",
+  "test_cases": [
+    {
+      "id": "module_lifecycle.reload.single_transfers_drained_state",
+      "scenario": "reload",
+      "expected": {
+        "active_output": {
+          "count": 1
+        },
+        "reload_succeeded": true,
+        "next_output": {
+          "count": 1
+        },
+        "events": [
+          "finish",
+          "suspend",
+          "resume",
+          "unload"
+        ]
+      }
+    },
+    {
+      "id": "module_lifecycle.reload.filter_transfers_drained_state",
+      "scenario": "reload_bulk",
+      "expected": {
+        "active_output": {
+          "count": 1
+        },
+        "reload_succeeded": true,
+        "next_output": {
+          "count": 1
+        },
+        "events": [
+          "finish",
+          "suspend",
+          "resume",
+          "unload"
+        ]
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.drain_finishes_call",
+      "scenario": "managed_reload_drain",
+      "expected": {
+        "active_output": {
+          "count": 1
+        },
+        "reload_succeeded": true,
+        "next_output": {
+          "count": 1
+        },
+        "events": [
+          "finish",
+          "suspend",
+          "resume",
+          "unload"
+        ],
+        "report_status": "completed",
+        "outcomes": [
+          "reloaded"
+        ]
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.abort_retains_generation",
+      "scenario": "managed_reload_abort",
+      "expected": {
+        "reload_succeeded": false,
+        "report_status": "failed",
+        "generation_preserved": true,
+        "admissions_open": true,
+        "abort_callback": true,
+        "outcome": "retained_ready",
+        "abort_reason": "drain_timeout",
+        "next_output": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.drain_error_recovers",
+      "scenario": "managed_reload_hook_failure",
+      "expected": {
+        "reload_succeeded": false,
+        "report_status": "failed",
+        "generation_preserved": true,
+        "admissions_open": true,
+        "abort_callback": true,
+        "outcome": "retained_ready",
+        "abort_reason": "drain_error",
+        "next_output": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.replacement_failure_compensates",
+      "scenario": "managed_reload_replacement_failure",
+      "expected": {
+        "reload_succeeded": false,
+        "report_status": "failed",
+        "generation_preserved": true,
+        "admissions_open": true,
+        "abort_callback": true,
+        "outcome": "failed",
+        "compensation": "restored",
+        "primary_error": "MODULE_LOAD_ERROR",
+        "next_output": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.no_match_has_report",
+      "scenario": "managed_reload_no_match",
+      "expected": {
+        "reload_succeeded": true,
+        "report_status": "completed",
+        "outcomes": [],
+        "report_kind": "reload",
+        "event_flush": "not_applicable",
+        "operation_id_present": true,
+        "reloaded_modules": []
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.drain_finishes_stream",
+      "scenario": "managed_reload_stream",
+      "expected": {
+        "reload_succeeded": true,
+        "report_status": "completed",
+        "outcomes": [
+          "reloaded"
+        ],
+        "chunks": [
+          {
+            "count": 1
+          }
+        ],
+        "next_output": {
+          "count": 1
+        },
+        "events": [
+          "drain",
+          "stream_finished",
+          "suspend",
+          "resume",
+          "unload"
+        ]
+      }
+    },
+    {
+      "id": "module_lifecycle.phase_b.approval_denied_preserves_generation",
+      "scenario": "managed_reload_denied",
+      "expected": {
+        "control_error": "APPROVAL_DENIED",
+        "next_output": {
+          "count": 1
+        },
+        "lifecycle_event_count": 0,
+        "events": [],
+        "generation_preserved": true
+      }
+    },
+    {
+      "id": "module_lifecycle.control.cannot_disable_toggle",
+      "scenario": "toggle_self",
+      "expected": {
+        "control_error": "GENERAL_INVALID_INPUT",
+        "registrations_preserved": true,
+        "control_usable": true,
+        "events": []
+      }
+    }
+  ]
+}
