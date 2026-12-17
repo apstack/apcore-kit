@@ -390,7 +390,7 @@ export async function createDiscoveryRegistry(
   for (const entry of discoverer.scan()) {
     const file = relative(entry.root, entry.filePath).split(sep).join('/');
     const moduleId = idMap.get(file) ?? entry.moduleId;
-    if (isEphemeralModuleId(moduleId)) throw new InvalidInputError(`Reserved extension module ID '${moduleId}'`);
+    if (isEphemeralModuleId(moduleId)) throw new ModuleError('INVALID_MODULE_ID', `Reserved extension module ID '${moduleId}'`);
     if (registry.has(moduleId)) continue;
     const module = await loader({ ...entry, moduleId });
     if (module) await registry.register(moduleId, module, undefined, loadModuleMetadata(entry, followSymlinks));

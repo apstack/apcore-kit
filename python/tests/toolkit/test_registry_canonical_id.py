@@ -110,4 +110,4 @@ def test_discovery_refuses_reserved_ephemeral_ids(tmp_path: Path) -> None:
     with pytest.raises(InvalidInputError) as caught:
         DefaultDiscoverer([tmp_path]).register_into(registry)
     assert caught.value.code == case["expected"]["error_code"]
-    assert registry.module_ids == []
+    assert registry.module_ids == case["expected"]["events"]

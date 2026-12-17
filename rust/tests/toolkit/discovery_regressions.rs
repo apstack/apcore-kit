@@ -7,7 +7,7 @@ use apcore::errors::{ErrorCode, ModuleError};
 use apcore::Registry;
 use apcore_kit::toolkit::{scan_extensions, DefaultDiscoverer, DiscoveredFile, ModuleFactory};
 
-use crate::toolkit_fixture_support::probe_module;
+use crate::toolkit_fixture_support::{fixture_path, probe_module};
 
 fn code_str(err: &ModuleError) -> String {
     serde_json::to_value(err.code)
@@ -272,8 +272,19 @@ fn discovered_file_optional_fields_default_correctly() {
 #[tokio::test]
 async fn discovery_that_derives_an_ephemeral_id_fails() {
     let tmp = tempfile::tempdir().unwrap();
-    std::fs::create_dir(tmp.path().join("ephemeral")).unwrap();
-    std::fs::write(tmp.path().join("ephemeral/tool.rs"), "pub struct Tool;").unwrap();
+    let fixture: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(fixture_path("discovery_ephemeral_modules.json")).unwrap(),
+    )
+    .unwrap();
+    let case = &fixture["test_cases"][0];
+    for operation in case["input"]["operations"].as_array().unwrap() {
+        let path = tmp
+            .path()
+            .join(operation["file"].as_str().unwrap())
+            .with_extension("rs");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "pub struct Tool;").unwrap();
+    }
 
     let registry = Registry::new();
     let roots = vec![tmp.path().to_string_lossy().into_owned()];
@@ -282,6 +293,12 @@ async fn discovery_that_derives_an_ephemeral_id_fails() {
         .register_into(&registry, &roots)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::InvalidModuleId);
-    assert!(!registry.has("ephemeral.tool"));
+    assert_eq!(
+        serde_json::json!(error.code),
+        case["expected"]["error_code"]
+    );
+    assert_eq!(
+        serde_json::json!(registry.module_ids()),
+        case["expected"]["events"]
+    );
 }

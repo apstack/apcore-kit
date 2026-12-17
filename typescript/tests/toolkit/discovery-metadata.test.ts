@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDiscoveryRegistry } from 'apcore-kit/toolkit';
 
@@ -44,4 +44,35 @@ describe('metadata for explicit filesystem discovery', () => {
       rmSync(other, { recursive: true, force: true });
     }
   });
+});
+
+it('rejects reserved ephemeral IDs during filesystem discovery', async () => {
+  const fixture = JSON.parse(readFileSync(
+    new URL('../../../conformance/toolkit/fixtures/discovery_ephemeral_modules.json', import.meta.url),
+    'utf8',
+  )) as {
+    test_cases: Array<{
+      input: { operations: Array<{ file: string }> };
+      expected: { error_code: string; events: string[] };
+    }>;
+  };
+  const [testCase] = fixture.test_cases;
+  const root = mkdtempSync(join(tmpdir(), 'kit-discovery-ephemeral-'));
+  const loads: string[] = [];
+  try {
+    for (const operation of testCase.input.operations) {
+      const file = join(root, `${operation.file}.mjs`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, MODULE);
+    }
+    await expect(createDiscoveryRegistry([root], {
+      async moduleLoader(entry) {
+        loads.push(entry.moduleId);
+        return null;
+      },
+    })).rejects.toMatchObject({ code: testCase.expected.error_code });
+    expect(loads).toEqual(testCase.expected.events);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
