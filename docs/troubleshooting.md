@@ -45,7 +45,7 @@ problem usually appears.
 
 ??? question "Two versions of Core are installed"
 
-    `apcore-kit` `0.3.x` accepts Core `>=0.35.0,<0.36` (prerelease: `>=0.35.0rc0,<0.36` / `>=0.35.0-rc.0 <0.36.0`). If your project also declares Core, align
+    `apcore-kit` `0.3.x` accepts Core `>=0.35.0,<0.36`. If your project also declares Core, align
     the ranges. pip rejects incompatible requirements; npm or Cargo may resolve two
     copies, causing types or runtime state to diverge.
 

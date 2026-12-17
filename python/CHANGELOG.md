@@ -1,6 +1,6 @@
 # Python SDK changelog
 
-## [0.3.0] - 2026-12-12
+## [0.3.0] - 2026-12-18
 
 - Import host layers from `apcore_kit.config`, `apcore_kit.runtime`, and `apcore_kit.ops`; Core keeps the pure-memory contract and governed executor.
 - Governed CLI audit records omit `redacted_inputs` / `redacted_output` and report write failures instead of silently dropping the acknowledgement.

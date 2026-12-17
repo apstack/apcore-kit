@@ -1,6 +1,6 @@
 # TypeScript SDK changelog
 
-## [0.3.0] - 2026-12-12
+## [0.3.0] - 2026-12-18
 
 - Import host layers from `apcore-kit/config`, `apcore-kit/runtime`, and `apcore-kit/ops`; Core keeps the pure-memory contract and governed executor.
 - Network MCP/A2A serving requires a governed executor, a non-permissive authorizer, a fail-closed audit sink, and mandatory authentication.

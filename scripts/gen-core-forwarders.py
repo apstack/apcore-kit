@@ -18,7 +18,7 @@ TARGET = Path(__file__).resolve().parent.parent / "python" / "src" / "apcore_kit
 # order so importing the child can't replace the function with a module object.
 COLLISIONS: dict[str, tuple[str, ...]] = {"": ()}
 
-# The paired Core prerelease still ships compatibility modules. Use the 0.35
+# The 0.35 Core release still ships compatibility modules. Use the 0.35
 # disposition (migration ledger §3) when generating Kit's slimmer public tree.
 OUTGOING_MODULES = frozenset({
     "acl", "acl_handlers", "acl_loader", "acl_provider", "async_task", "bindings", "builtin_steps", "config", "discovery",

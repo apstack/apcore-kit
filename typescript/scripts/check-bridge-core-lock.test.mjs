@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkBridgeCoreLock } from "./check-bridge-core-lock.mjs";
 
-const version = "0.35.0-rc.0";
+const version = "0.35.0";
 const token = `apcore-js@${version}`;
 const fixture = () => ({
   importers: { ".": { dependencies: { "apcore-js": { version: `${version}(typescript@5.9.3)` } } } },
@@ -18,7 +18,7 @@ test("accepts the exact registry candidate with its integrity", () => {
 
 test("rejects a different importer version, additional Core versions, and non-registry Core artifacts", () => {
   const mutations = [
-    (lock) => { lock.importers["."].dependencies["apcore-js"].version = "0.35.0-rc.1"; },
+    (lock) => { lock.importers["."].dependencies["apcore-js"].version = "0.35.1"; },
     (lock) => { lock.importers["."].dependencies["apcore-js"].version = "link:../../apcore/typescript"; },
     (lock) => { lock.packages["apcore-js@0.34.1"] = lock.packages[token]; },
     (lock) => { lock.packages[token].resolution.tarball = "file:../core.tgz"; },
@@ -28,6 +28,6 @@ test("rejects a different importer version, additional Core versions, and non-re
   for (const mutate of mutations) {
     const lock = fixture();
     mutate(lock);
-    assert.throws(() => checkBridgeCoreLock(lock, version), /apcore-js 0\.35\.0-rc\.0 from npm/);
+    assert.throws(() => checkBridgeCoreLock(lock, version), /apcore-js 0\.35\.0 from npm/);
   }
 });

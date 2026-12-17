@@ -11,7 +11,7 @@ From this directory, use Python 3.12 and the Core candidate wheel paired with th
 
 ```sh
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements-test.txt -e '../../..[mcp]' /path/to/apcore-0.35.0rc0-py3-none-any.whl
+uv pip install --python .venv/bin/python -r requirements-test.txt -e '../../..[mcp]' /path/to/apcore-0.35.0-py3-none-any.whl
 .venv/bin/python -m pytest -q
 ```
 

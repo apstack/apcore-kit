@@ -7,7 +7,7 @@ pub mod openai;
 // ---- Re-exports -------------------------------------------------------------
 pub use anthropic::AnthropicConverter;
 #[cfg(feature = "mcp-openai")]
-pub use openai::{ConverterError, OpenAIConverter};
+pub use openai::{json_entry_to_scanned_module, ConverterError, OpenAIConverter};
 
 use serde_json::Value;
 

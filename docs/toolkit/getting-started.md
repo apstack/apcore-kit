@@ -14,17 +14,17 @@ package and import names.
 === "Python"
 
     - **Python**: 3.11+
-    - **apcore**: 0.35.0-rc.0
+    - **apcore**: 0.35.0
 
 === "TypeScript"
 
     - **Node.js**: 20.10+
-    - **apcore-js**: 0.35.0-rc.0
+    - **apcore-js**: 0.35.0
 
 === "Rust"
 
     - **Rust**: 1.88+ (edition 2021)
-    - **apcore**: 0.35.0-rc.0
+    - **apcore**: 0.35.0
 
 ---
 

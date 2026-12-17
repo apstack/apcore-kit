@@ -43,7 +43,7 @@ cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi 
 apcore-cli --help
 ```
 
-All three packages target the paired **APCore 0.35 / APCore Kit 0.3** generation. Stable releases accept `apcore>=0.35.0,<0.36`; prerelease candidates accept the resolvable `0.35.0-rc.*` / `0.3.0-rc.*` pairing. Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
+All three packages target the paired **APCore 0.35 / APCore Kit 0.3** generation. Stable releases accept `apcore>=0.35.0,<0.36`. Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
 
 ## Repository layout
 

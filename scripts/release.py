@@ -29,8 +29,8 @@ SDK_MANIFESTS = {
     "typescript": "typescript/package.json",
 }
 EXPLORER = "assets/a2a/explorer/index.html"
-BRIDGE_KIT_VERSION = "0.3.0-rc.0"
-BRIDGE_CORE_VERSION = "0.35.0-rc.0"
+BRIDGE_KIT_VERSION = "0.3.0"
+BRIDGE_CORE_VERSION = "0.35.0"
 CARGO_PUBLIC_REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
 

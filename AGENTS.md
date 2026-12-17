@@ -13,7 +13,7 @@ Before designing or modifying architecture, dependencies, packaging, error codes
 ### Kit Specifications (This Repository)
 
 - [Kit 0.3 Layered Architecture Specification](docs/spec/0.3-layer-architecture.md) — Normative target architecture, acyclic consumer-to-dependency DAG, layer ownership, Option B npm install isolation contract, and schema/fixture ledger for `apcore-kit 0.3.0` paired with `apcore 0.35.0`.
-- [Core 0.35 & Kit 0.3 Migration Guide](docs/migration/core-0.35-kit-0.3.md) — Resolvable prerelease pairing, bridge release order, compilable 3-language import/export mappings, deprecation guarantees, validation host checklists, and framework adapter dispositions.
+- [Core 0.35 & Kit 0.3 Migration Guide](docs/migration/core-0.35-kit-0.3.md) — Resolvable paired release, bridge release order, compilable 3-language import/export mappings, deprecation guarantees, validation host checklists, and framework adapter dispositions.
 - [Packs Scope & Boundaries](docs/packs/scope.md) — Frozen Phase 0 scope, non-goals, and three-track sub-package governance rules.
 - [Toolkit Scope & Boundaries](docs/toolkit/scope.md) — Boundaries for stateless metadata extraction, formatting, and artifact generation.
 
@@ -22,19 +22,18 @@ Before designing or modifying architecture, dependencies, packaging, error codes
 - [`apcore` 0.35 Core Contracts Specification](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-core-contracts.md) (local sibling checkout: `../apcore/docs/spec/0.35-core-contracts.md`) — Authoritative Core contracts for P0-1 two-phase authorization & final-snapshot approval binding (§2), P0-2 audit side-effect & recovery semantics (§3), Registry generation leases & conditional replacement (§4), `CancelReason` & `Clock` (§5), and provisional pure-memory `perception/` stability rules (§6).
 - [`apcore` 0.35 Migration Ledger](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-migration-ledger.md) (local sibling checkout: `../apcore/docs/spec/0.35-migration-ledger.md`) — Authoritative Core symbol dispositions (§4), trusted `ErrorCodeRegistry` layer registration rules (§5), 19-schema disposition (§6), 104+1 fixture & 6 Phase 1 fixture gates (§7), protocol destination map (§8), and `1.0.0` freeze gates (§9).
 
-## Current Baseline (0.2.1) vs Target Architecture (0.3.0)
+## Current Baseline (0.3.0) vs Previous Generation (0.2.1)
 
-Maintain strict separation between **shipped code** and **target 0.3.0 specifications**:
+Maintain strict separation between **shipped 0.3.0 code** and previous `0.2.1` reference pages:
 
 | Track | `apcore-kit` Version | `apcore` / `apcore-js` Requirement | Status |
 | --- | --- | --- | --- |
-| **Current Baseline** | `0.2.1` | `>=0.34.1,<0.35` / `^0.34.1` | Live code in `python/`, `typescript/`, `rust/` and surface feature docs |
-| **Prerelease Bridge / Candidate** | `0.3.0rcN` (PyPI) / `0.3.0-rc.N` (npm, Cargo) | `>=0.35.0rc0,<0.36` (PyPI) / `>=0.35.0-rc.0 <0.36.0` (npm) / `>=0.35.0-rc.0, <0.36.0` (Cargo) | Resolvable prerelease pairing for validation hosts |
-| **Target Stable 0.3** | `0.3.0` | `>=0.35.0,<0.36` / `^0.35.0` / `>=0.35.0, <0.36.0` | Normative specification for Phase 2–3 decoupling and migration |
-| **Core 1.0 Freeze** | `0.3.x+` / follow-on | `>=1.0,<2` | Gated on at least two paired `0.35.x` / `0.3.x` candidate cycles passing all validation host archetypes and cross-SDK conformance gates (C-1..C-5) |
+| **Current Stable 0.3** | `0.3.0` | `>=0.35.0,<0.36` / `^0.35.0` / `>=0.35.0, <0.36.0` | Live code in `python/`, `typescript/`, `rust/` and current documentation |
+| **Previous Baseline** | `0.2.1` | `>=0.34.1,<0.35` / `^0.34.1` | Historical `0.2.1` surface feature pages |
+| **Core 1.0 Freeze** | `0.3.x+` / follow-on | `>=1.0,<2` | Gated on at least two paired `0.35.x` / `0.3.x` release candidate cycles passing all validation host archetypes and cross-SDK conformance gates (C-1..C-5) |
 
-- **Do NOT prematurely rewrite** existing `0.2.1` surface feature pages (`docs/mcp/features/*`, `docs/a2a/features/*`, `docs/cli/features/*`, `docs/toolkit/features/*`) with unimplemented `0.3.0` APIs until the corresponding Phase 2–3 code lands.
-- When documenting upcoming `0.3.0` behavior on `0.2.1` reference pages, label it explicitly as `0.3.0 (Target)` and link to `docs/spec/0.3-layer-architecture.md` and `docs/migration/core-0.35-kit-0.3.md`.
+- **Do NOT prematurely rewrite** existing `0.2.1` surface feature pages (`docs/mcp/features/*`, `docs/a2a/features/*`, `docs/cli/features/*`, `docs/toolkit/features/*`) with `0.3.0` APIs unless the corresponding code and tests land in the same change.
+- When documenting `0.3.0` behavior on `0.2.1` reference pages, link to `docs/spec/0.3-layer-architecture.md` and `docs/migration/core-0.35-kit-0.3.md`.
 - Preserve `docs/packs/` and `conformance/packs/` verbatim unless explicitly executing a Packs delivery task.
 
 ## Core vs Kit Ownership Boundary
@@ -46,8 +45,8 @@ Maintain strict separation between **shipped code** and **target 0.3.0 specifica
 - Module standard (`Module`, `ModuleAnnotations`, `ModuleDescriptor`), in-memory JSON Schema validation, protocol-neutral `strict`, in-memory `$ref` resolution (including cycle and depth enforcement: `SCHEMA_CIRCULAR_REF` and `SCHEMA_MAX_DEPTH_EXCEEDED`), and `x-sensitive` redaction.
 - `Context`, `Identity`, delegation, `CallBudget`, `CancelToken` (with `CancelReason`), `Clock`, and opaque `idempotency_key`.
 - In-memory `Registry` (monotonic generations, generation-scoped ownership, conditional `commit_replace`, in-flight leases, `enabled`/`disabled` state) and pure `Lifecycle` / `ModuleReloader` interfaces.
-- PEP `Executor`, `Middleware` interfaces, thin `Observer`, unified two-phase `Authorizer` (plus minimal stubs), `ApprovalHandler` (with single-use final-snapshot binding), and `AuditSink` (with pre-dispatch reservation and post-dispatch outcome/unknown-state recovery semantics).
-- Opt-in pure-memory `perception/` trio: `ErrorHistory`, `UsageCollector`, and `ThresholdAlertMiddleware` (zero `StorageBackend`, zero `UsageExporter`, zero Prometheus, zero `MetricsCollector`, zero `EventEmitter`). Their snapshot projection types (`ErrorEntry`, `UsageSummary`, `AlertEvent`) are **provisional** in `0.35` until Gate C-5 validation before `1.0.0` freeze.
+- PEP `Executor`, thin `Observer` / `OutcomeObserver`, unified two-phase `Authorizer` (plus minimal stubs), `ApprovalHandler` (with single-use final-snapshot binding), and `AuditSink` (with pre-dispatch reservation and post-dispatch outcome/unknown-state recovery semantics).
+- Opt-in pure-memory `perception/` trio: `ErrorHistory`, `UsageCollector`, and `ThresholdAlertObserver` (zero `StorageBackend`, zero `UsageExporter`, zero Prometheus, zero `MetricsCollector`, zero `EventEmitter`). Their snapshot projection types (`ErrorEntry`, `UsageSummary`, `AlertEvent`) are **provisional** in `0.35` until Gate C-5 validation before `1.0.0` freeze.
 - Experimental / non-normative in Core 0.35: Profile L0, Core Wire Envelope / `KernelCapabilities`, `ResourceRequirements` / `SandboxEnforcer`, `concurrency: exclusive` / `stream_backpressure`, and `AuditSigner` hash-chain.
 
 ### Owned by `apcore-kit` (Target 0.3.0 Layers)
@@ -55,12 +54,12 @@ Maintain strict separation between **shipped code** and **target 0.3.0 specifica
 | Layer | Responsibility |
 | --- | --- |
 | `core` | Thin pure re-export of `apcore` / `apcore-js` preserving exact object and type identity. |
-| `config` | Optional YAML + ENV `Config` bus, official `ACL` rule engine (implementing Core's two-phase `Authorizer`), public typed `mcp.pipeline` config compiler, and host-supplied `MiddlewareFactoryRegistry` (zero `runtime` dependency). |
-| `runtime` | Optional `AsyncTaskManager`, resilience/logging middleware (`CircuitBreaker`, `Retry`, `Logging`) plus dependency-free factory callbacks (registered into `config` by `app`, zero `config` dependency), minimal in-memory `EventEmitter`, and managed `hot_reload_drain` (`ManagedReloader`) accepting an injected candidate loader and calling public Core registry hooks only. |
+| `config` | Optional YAML + ENV `Config` bus, official `ACL` rule engine (implementing Core's two-phase `Authorizer`), and rejection of declared retired pipeline/middleware keys (zero `runtime` dependency). |
+| `runtime` | Optional `AsyncTaskManager`, resilience primitives (`CircuitBreakerGuard`, `OuterRetryDriver`), minimal in-memory `EventEmitter`, and managed `hot_reload_drain` (`ManagedReloader`) accepting an injected candidate loader and calling public Core registry hooks only. |
 | `ops` | Optional `sys_modules` (`health`, `manifest`, `usage`, `audit`, `identity`, `registration`, in-memory `Toggle`, and pure in-memory `system.control.update_config` — dropping disk-writing `overrides`), `MetricsCollector`, Prometheus renderer, `ContextLogger`, `UsageExporter` (consuming Core `perception/UsageCollector`), and optional storage/audit sink adapters. |
 | `toolkit` | Optional authoring/metadata layer: deduplicated `BindingLoader` (scan `-> ScannedModule` and direct registration), shared lightweight `openai_strict` schema validator, file-based `SchemaLoader` & filesystem `$ref` resolver (handing loaded docs to Core for depth/cycle validation), minimal directory scanner, OpenAPI/Convention scanners, Output Writers, callback-based `prometheus-server`, formatters, and TS `compiler`/`node-api`. |
 | `packs` | Optional Track C signed pure-data asset distribution engine (`docs/packs/`, Node-only export condition in TS), integrating with `toolkit` strictly via the metadata-only `ScannedModule` entry point while holding a `PackSnapshot` lease. |
-| `app` | Explicit top-level host composition entry point (`create_app` / `AppBuilder`) wiring `core` plus opted-in host layers (`config`, `runtime`, `ops`, `toolkit`), registering `runtime`'s dependency-free middleware callbacks into `config`'s `MiddlewareFactoryRegistry`, and composing `ops` Prometheus rendering with `toolkit`'s callback-based HTTP listener. |
+| `app` | Explicit top-level host composition entry point (`create_app` / `AppBuilder`) wiring `core` plus opted-in host layers (`config`, `runtime`, `ops`, `toolkit`), and composing `ops` Prometheus rendering with `toolkit`'s callback-based HTTP listener. |
 | `mcp`, `a2a`, `cli` | Optional caller surface projection layers with separate transport-only / in-memory `Registry` entry points, independently gated OpenAI converter entry point (`mcp`), and explicit host-assembly entry points. |
 
 ## Hard Architectural Guardrails

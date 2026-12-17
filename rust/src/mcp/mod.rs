@@ -96,7 +96,9 @@ pub use crate::mcp::config::{register_mcp_namespace, MCP_ENV_PREFIX, MCP_NAMESPA
 
 // ---- Re-exports: converters -------------------------------------------------
 #[cfg(feature = "mcp-openai")]
-pub use crate::mcp::converters::openai::{ConvertOptions, ConverterError, OpenAIConverter};
+pub use crate::mcp::converters::openai::{
+    json_entry_to_scanned_module, ConvertOptions, ConverterError, OpenAIConverter,
+};
 pub use crate::mcp::converters::AnthropicConverter;
 
 // ---- Re-exports: helpers ----------------------------------------------------

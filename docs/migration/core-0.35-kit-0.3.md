@@ -1,5 +1,5 @@
 ---
-description: "Migration guide from APCore 0.34.x + APCore Kit 0.2.x to APCore 0.35.0 + APCore Kit 0.3.0: resolvable prerelease pairing, bridge release order, compilable 3-language import mappings, Option B npm install guidance, validation host checklists, and framework adapter dispositions."
+description: "Migration guide from APCore 0.34.x + APCore Kit 0.2.x to APCore 0.35.0 + APCore Kit 0.3.0: resolvable paired release, bridge release order, compilable 3-language import mappings, Option B npm install guidance, validation host checklists, and framework adapter dispositions."
 ---
 
 # Migrating to APCore 0.35 & APCore Kit 0.3
@@ -10,30 +10,29 @@ For the normative target architecture, acyclic consumer-to-dependency DAG, Optio
 
 ---
 
-## 1. Version Pairing and Candidate Verification
+## 1. Version Pairing and Release Verification
 
-APStack applies the governance exit to the `0.35.0` / `0.3.0` implementation and its paired candidates. The release sequence verifies those candidates, pilot cutover, and lockfile rollback before stable publication. [Core governance exit decision](https://apcore.apstack.org/spec/legacy-compatibility-exit/)
+APStack applies the governance exit to the `0.35.0` / `0.3.0` implementation. The release sequence verifies the paired releases, pilot cutover, and lockfile rollback before publication. [Core governance exit decision](https://apcore.apstack.org/spec/legacy-compatibility-exit/)
 
 ### 1.1 Resolvable Version Requirements Across Registries
 
-Prerelease candidates (`0.3.0-rc.*` / `0.3.0rc*`) MUST declare prerelease-compatible Core bounds so clean consumers can resolve the paired Core candidate from PyPI, npm, and crates.io:
+`apcore-kit 0.3.0` declares compatible Core bounds so clean consumers can resolve the paired Core release from PyPI, npm, and crates.io:
 
 | Stage | Python (PyPI / PEP 440) | TypeScript (npm) | Rust (crates.io) |
 | --- | --- | --- | --- |
 | **Current Baseline (`0.2.1`)** | `apcore-kit==0.2.1`<br>`apcore>=0.34.1,<0.35` | `apcore-kit@0.2.1`<br>`apcore-js: ^0.34.1` | `apcore-kit = "0.2.1"`<br>`apcore = ">=0.34.1, <0.35"` |
-| **Paired Release Candidate** | `apcore-kit==0.3.0rc0`<br>`apcore>=0.35.0rc0,<0.36` | `apcore-kit@0.3.0-rc.0` (`next`)<br>`apcore-js: >=0.35.0-rc.0 <0.36.0` | `apcore-kit = "0.3.0-rc.0"`<br>`apcore = ">=0.35.0-rc.0, <0.36.0"` |
-| **Target Stable (`0.3.0`)** | `apcore-kit==0.3.0`<br>`apcore>=0.35.0,<0.36` | `apcore-kit@0.3.0` (`latest`)<br>`apcore-js: ^0.35.0` | `apcore-kit = "0.3.0"`<br>`apcore = ">=0.35.0, <0.36.0"` |
+| **Paired Release (`0.3.0`)** | `apcore-kit==0.3.0`<br>`apcore>=0.35.0,<0.36` | `apcore-kit@0.3.0` (`latest`)<br>`apcore-js: ^0.35.0` | `apcore-kit = "0.3.0"`<br>`apcore = ">=0.35.0, <0.36.0"` |
 | **Core `1.0.0` Freeze** | `apcore>=1.0,<2` | `apcore-js: ^1.0.0` | `apcore = ">=1.0.0, <2.0.0"` |
 
-#### Installing Pinned Paired Prerelease Candidates & Rolling Back
+#### Installing Pinned Paired Releases & Rolling Back
 
-Published package manifests declare the compatibility ranges above, while validation host pilots MUST pin **both** exact Core and Kit candidate versions so rollback verification tests a reproducible artifact pair:
+Published package manifests declare the compatibility ranges above, while validation host pilots MUST pin **both** exact Core and Kit versions so rollback verification tests a reproducible artifact pair:
 
 === "Python"
 
     ```bash
-    # Install an exact paired candidate pair (select only the extras you use)
-    uv pip install --pre 'apcore==0.35.0rc0' 'apcore-kit[config,runtime]==0.3.0rc0'
+    # Install an exact paired release (select only the extras you use)
+    uv pip install 'apcore==0.35.0' 'apcore-kit[config,runtime]==0.3.0'
 
     # Roll back to pinned 0.2.1 / 0.34.1 lockfile
     git checkout -- pyproject.toml uv.lock && uv sync --locked
@@ -42,8 +41,8 @@ Published package manifests declare the compatibility ranges above, while valida
 === "TypeScript"
 
     ```bash
-    # Install and persist an exact paired candidate pair (avoid moving dist-tags in pilots) plus needed optional peers
-    pnpm add --save-exact apcore-js@0.35.0-rc.0 apcore-kit@0.3.0-rc.0 && pnpm add js-yaml
+    # Install and persist an exact paired release (avoid moving dist-tags in pilots) plus needed optional peers
+    pnpm add --save-exact apcore-js@0.35.0 apcore-kit@0.3.0 && pnpm add js-yaml
 
     # Roll back to pinned 0.2.1 / 0.34.1 lockfile
     git checkout -- package.json pnpm-lock.yaml && pnpm install --frozen-lockfile
@@ -52,9 +51,9 @@ Published package manifests declare the compatibility ranges above, while valida
 === "Rust"
 
     ```bash
-    # Pin an exact Core + Kit prerelease pair with native features (no core-* passthroughs)
-    cargo add apcore@=0.35.0-rc.0 --no-default-features
-    cargo add apcore-kit@=0.3.0-rc.0 --no-default-features --features config,runtime
+    # Pin an exact Core + Kit release pair with native features (no core-* passthroughs)
+    cargo add apcore@=0.35.0 --no-default-features
+    cargo add apcore-kit@=0.3.0 --no-default-features --features config,runtime
 
     # Roll back to pinned 0.2.1 / 0.34.1 lockfile
     git checkout -- Cargo.toml Cargo.lock && cargo test --locked
@@ -62,17 +61,17 @@ Published package manifests declare the compatibility ranges above, while valida
 
 ### 1.2 Execution Sequence
 
-1. **Core candidate (`0.35.0-rc.0` / `0.35.0rc0`)**. Verify typed assembly, two-phase authorization, nine-field single-use approval binding, audit recovery, registry generation and leases, and the six Phase 1 fixtures on the governed pipeline. Publish the verified Core candidate.
-2. **Kit candidate (`0.3.0-rc.0` / `0.3.0rc0`)**. Refresh the official Core locks and verify Kit's config, runtime, ops, app, toolkit, MCP, A2A, and CLI surfaces against the published Core. Verify import isolation and the wheel, tarball, and crate profiles. Publish the verified Kit candidate.
+1. **Core release (`0.35.0`)**. Verify typed assembly, two-phase authorization, nine-field single-use approval binding, audit recovery, registry generation and leases, and the six Phase 1 fixtures on the governed pipeline. Publish the verified Core release.
+2. **Kit release (`0.3.0`)**. Refresh the official Core locks and verify Kit's config, runtime, ops, app, toolkit, MCP, A2A, and CLI surfaces against the published Core. Verify import isolation and the wheel, tarball, and crate profiles. Publish the verified Kit release.
 3. **Host cutover and rollback**. Install the exact pinned pair in the four [validation host archetypes](#5-validation-host-archetype-checklists). Verify governance and audit behavior, and restore the previous `0.34.x` / `0.2.x` pair from its lockfiles.
 4. **Stable release (`0.35.0` / `0.3.0`)**. Require green SDK suites, packaging checks, host acceptance, and rollback evidence. Record size, memory, and hot-path baselines.
 5. **Core `1.0.0` freeze**. Require at least two paired `0.35.x` / `0.3.x` candidate cycles, complete behavioral gate coverage from `C-1` through `C-5`, and successful artifact and host validation.
 
-Build Core candidate artifacts using the Core **Core distribution verification** workflow on `main`. The aggregate run checks the standalone SDKs and uploads the three candidate artifacts. Kit SDK CI uses those artifacts from the selected Core commit. Set Kit’s `APCORE_CORE_CONFORMANCE_REF` to a full SHA when testing an earlier candidate on Core `main`.
+Build Core release artifacts using the Core **Core distribution verification** workflow on `main`. The aggregate run checks the standalone SDKs and uploads the three release artifacts. Kit SDK CI uses those artifacts from the selected Core commit. Set Kit’s `APCORE_CORE_CONFORMANCE_REF` to a full SHA when testing an earlier Core revision on `main`.
 
 Run Kit’s candidate compatibility workflow using that Core run ID and the reviewed Kit revision. Keep the Core release workflows paired with the verified Kit revision through Core’s `APCORE_KIT_CONFORMANCE_REF`. The stable Kit release preparation resolves Core from the public registries and verifies the resulting artifacts. Refresh developer registry lockfiles after publication.
 
-Kit release preparation for `0.3.0-rc.0` checks that all three locks resolve exactly Core `0.35.0-rc.0` (`0.35.0rc0` on PyPI) with registry-provided hashes or integrity metadata.
+Kit release preparation for `0.3.0` checks that all three locks resolve exactly Core `0.35.0` with registry-provided hashes or integrity metadata.
 
 ---
 
@@ -301,7 +300,7 @@ Verify every item below before declaring an application migration complete:
 
 *Profile:* TypeScript web application mounting HTTP routes and MCP endpoints through an edge/web HTTP framework adapter, combining read-only diagnostic capabilities with file-based approval rules and an idempotent domain evidence store.
 
-- [ ] **Prerequisite:** Publish a compatible **TypeScript HTTP-framework adapter prerelease candidate** targeting `apcore-js 0.35.0-rc.*` + `apcore-kit 0.3.0-rc.*` **before** cutting over the host, while keeping the currently supported adapter release maintained until cutover verification completes.
+- [ ] **Prerequisite:** Publish a compatible **TypeScript HTTP-framework adapter release** targeting `apcore-js 0.35.0` + `apcore-kit 0.3.0` **before** cutting over the host, while keeping the currently supported adapter release maintained until cutover verification completes.
 - [ ] Migrate read-only diagnostic capabilities and file-based approval capabilities in sequence; verify verified host request identity propagation, HTTP route mounting, file-based approval matching, and fail-closed remote governance (including when passing a prebuilt `Executor`).
 - [ ] Verify idempotent domain evidence writes remain decoupled from Core and tolerate retry suppression on post-dispatch audit failure.
 - [ ] Add CLI projection only where an explicit operator workflow requires it.
@@ -314,7 +313,7 @@ External framework adapter packages currently depending on legacy surface packag
 
 | Adapter Category | Language | Value to Standard / Ecosystem | 0.3 Disposition & Migration Notes |
 | --- | --- | --- | --- |
-| **Edge / Web HTTP Router Adapter** | TypeScript | Adapts HTTP request identity, route registration, and MCP mounting for web hosts | **Publish compatible prerelease candidate BEFORE Archetype 4 cutover** and maintain the current supported release through cutover verification. Document the boundary between demo identity mapping and verified host identity injection. |
+| **Edge / Web HTTP Router Adapter** | TypeScript | Adapts HTTP request identity, route registration, and MCP mounting for web hosts | **Publish a compatible release BEFORE Archetype 4 cutover** and maintain the current supported release through cutover verification. Document the boundary between demo identity mapping and verified host identity injection. |
 | **ASGI Web Framework Adapter** | Python | Native ASGI route scanning and request-context integration | **Keep as minimal Python framework reference.** Verify `toolkit` scanner and `core` / `config` integration on `0.35` / `0.3`. |
 | **Async HTTP Framework Adapter** | Rust | Injects HTTP request extensions into Core `Context` / `Identity` | **Keep as minimal Rust framework reference.** Verify `apcore_kit::core` identity wiring on `0.35` / `0.3`. |
 | **WSGI Web Framework Adapters** | Python | App lifecycle extensions, binding registration, and REST/API schema extraction scanners | **Transition to reference maintenance.** Verify existing config, identity source, binding, and scanning migration notes before freezing. |

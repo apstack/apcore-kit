@@ -6,7 +6,7 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
-## [0.3.0] - 2026-12-12
+## [0.3.0] - 2026-12-18
 
 - Target the paired **APCore 0.35 / APCore Kit 0.3** generation across Python,
   TypeScript, and Rust.
