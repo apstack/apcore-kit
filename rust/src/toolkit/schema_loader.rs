@@ -52,12 +52,7 @@ pub fn contained_schema_file(
     if !candidate.exists() {
         return Ok(None);
     }
-    let canonical = candidate.canonicalize().map_err(|e| {
-        ModuleError::new(
-            ErrorCode::SchemaNotFound,
-            format!("Cannot resolve schema path '{}': {e}", candidate.display()),
-        )
-    })?;
+    let canonical = crate::physical_path::resolve_physical_path(candidate);
     if !canonical.starts_with(physical_root) {
         return Err(ModuleError::new(
             ErrorCode::SchemaNotFound,
@@ -213,7 +208,7 @@ impl FileRefResolver {
         let root_file = self
             .current_file
             .as_ref()
-            .and_then(|f| f.canonicalize().ok().or_else(|| Some(f.clone())));
+            .map(|f| crate::physical_path::resolve_physical_path(f));
 
         if let Some(ref rf) = root_file {
             docs.insert(rf.to_string_lossy().into_owned(), schema.clone());
@@ -587,7 +582,7 @@ impl SchemaLoader {
             base.join(format!("{module_path}.schema.json")),
         ];
 
-        let physical_root = base.canonicalize().ok();
+        let physical_root = base.is_dir().then_some(base.clone());
         let mut last_err: Option<ModuleError> = None;
         for path in &candidates {
             if let Some(root) = physical_root.as_ref() {
