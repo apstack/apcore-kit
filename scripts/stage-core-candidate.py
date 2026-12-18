@@ -55,11 +55,11 @@ def main() -> None:
     options = parser.parse_args()
     directory = options.directory.resolve()
     if options.sdk == "python":
-        key, location = "APCORE_PYTHON_WHEEL", one_archive(directory, "apcore-[0-9]*.whl")
+        key, location = "KIT_CORE_PYTHON_WHEEL", one_archive(directory, "apcore-[0-9]*.whl")
     elif options.sdk == "typescript":
-        key, location = "APCORE_NPM_TARBALL", one_archive(directory, "apcore-js-[0-9]*.tgz")
+        key, location = "KIT_CORE_NPM_TARBALL", one_archive(directory, "apcore-js-[0-9]*.tgz")
     else:
-        key, location = "APCORE_CARGO_CONFIG", stage_rust(directory)
+        key, location = "KIT_CORE_CARGO_CONFIG", stage_rust(directory)
     with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8", newline="\n") as output:
         output.write(f"{key}={location}\n")
 

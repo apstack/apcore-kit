@@ -48,7 +48,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
           appendFileSync('typescript/pnpm-workspace.yaml', '\noverrides:\n  apcore-js: ' + JSON.stringify(
-            'file:' + process.env.APCORE_NPM_TARBALL.replaceAll('\\', '/'),
+            'file:' + process.env.KIT_CORE_NPM_TARBALL.replaceAll('\\', '/'),
           ) + '\n');
           JS
           pnpm --dir typescript install --no-frozen-lockfile
@@ -77,7 +77,7 @@ jobs:
           npm init -y
           peer_specs=$(node "$GITHUB_WORKSPACE/typescript/scripts/packaged-peer-specs.mjs" "$GITHUB_WORKSPACE/typescript/package.json" --types)
           mapfile -t peers < <(printf '%s\n' "$peer_specs" | grep -v '^apcore-js@')
-          npm install --no-audit --no-fund "$APCORE_NPM_TARBALL" ./apcore-kit-*.tgz "${peers[@]}"
+          npm install --no-audit --no-fund "$KIT_CORE_NPM_TARBALL" ./apcore-kit-*.tgz "${peers[@]}"
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -107,7 +107,7 @@ jobs:
           npm init -y
           $peers = node (Join-Path $sdk 'scripts/packaged-peer-specs.mjs') (Join-Path $sdk 'package.json') --types
           $peers = @($peers | Where-Object { $_ -notmatch '^apcore-js@' })
-          npm install --no-audit --no-fund $env:APCORE_NPM_TARBALL $archive.FullName @peers
+          npm install --no-audit --no-fund $env:KIT_CORE_NPM_TARBALL $archive.FullName @peers
           foreach ($command in 'apcore-mcp', 'apcore-a2a', 'apcore-cli') {
             & (Join-Path $consumer "node_modules/.bin/$command.cmd") --help
           }
