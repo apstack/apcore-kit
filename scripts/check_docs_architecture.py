@@ -142,6 +142,38 @@ def check_repo(root: Path) -> list[str]:
             if resolved in legacy:
                 errors.append(f"current doc {rel} links to legacy page {resolved}")
 
+    # Static LLM indexes and landing page links must not point at legacy pages either.
+    extra_files = [docs / "llms.txt", *sorted(docs.glob("*/llms.txt")), docs / "index.html"]
+    for path in extra_files:
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        raw = path.read_text(encoding="utf-8")
+        if path.suffix == ".html":
+            targets = re.findall(r'(?:href|src)="([^"]+)"', raw)
+        else:
+            targets = [match.group(2) for match in LINK_RE.finditer(strip_code(raw))]
+        base = path.parent.relative_to(docs).as_posix()
+        for target in targets:
+            if target.startswith(("#", "mailto:")):
+                continue
+            if target.startswith(("http://", "https://")):
+                candidates = doc_rel_from_url(target)
+                if candidates and any(candidate in legacy for candidate in candidates):
+                    errors.append(f"{rel} links to legacy URL {target}")
+                continue
+            if target.startswith("/"):
+                continue
+            link_path = target.split("#", 1)[0].split("?", 1)[0]
+            if not link_path:
+                continue
+            resolved = posixpath.normpath(posixpath.join(base, link_path))
+            candidates = [resolved]
+            if link_path.endswith("/") or path.suffix == ".html":
+                candidates.extend([f"{resolved}.md", f"{resolved}/index.md"])
+            if any(candidate in legacy for candidate in candidates):
+                errors.append(f"{rel} links to legacy page {resolved}")
+
     skill_manifest = root / "skills" / "apcore-kit" / "skill.yaml"
     if skill_manifest.is_file():
         try:

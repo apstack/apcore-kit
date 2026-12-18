@@ -1,56 +1,29 @@
-# A2A
+# APCore Kit A2A Surface
 
-> The A2A surface of `apcore-kit`: an A2A 1.0 protocol adapter for APCore — exposes a module registry as a discoverable agent with skills, task streaming, push notifications, auth, and a client.
-
-The `apcore-a2a` command and the `apcore_kit.a2a` library project APCore metadata into an A2A Agent Card and skills, runs the full task lifecycle, and routes every call through the Core executor so validation, ACL, and approval are unchanged.
+> Caller surface in `apcore-kit`: serves APCore modules as an A2A 1.0 agent with an Agent Card, skill metadata, task lifecycle, streaming, push notifications, and a client.
 
 ## Start Here
 
-- [Overview](https://apcore-kit.apstack.org/a2a/): What the adapter does and when to use it.
-- [Quickstart](https://apcore-kit.apstack.org/a2a/getting-started/): Serve an agent, call it, and secure it.
+- [A2A overview](https://apcore-kit.apstack.org/a2a/): What the surface does and when to use it.
+- [A2A quickstart](https://apcore-kit.apstack.org/a2a/getting-started/): Serve an agent, call a remote agent, and add authentication.
 - [Choose your surface](https://apcore-kit.apstack.org/choose-surface/): A2A versus MCP versus CLI.
 
-## Features
+## Related Layers and Shared Seams
 
-- [Feature Map](https://apcore-kit.apstack.org/a2a/features/overview/): Map of adapter, server, streaming, and client components.
-- [Adapters](https://apcore-kit.apstack.org/a2a/features/adapters/): Modules into skills, and Agent Card visibility rules.
-- [Public API](https://apcore-kit.apstack.org/a2a/features/public-api/): The stable surface of the adapter.
-- [Server Core](https://apcore-kit.apstack.org/a2a/features/server-core/): Request handling and the task lifecycle.
-- [Storage](https://apcore-kit.apstack.org/a2a/features/storage/): The `TaskStore` protocol and pluggable backends.
-- [Ops](https://apcore-kit.apstack.org/a2a/features/ops/): `/health`, `/metrics`, and logging.
-- [Streaming](https://apcore-kit.apstack.org/a2a/features/streaming/): SSE status and artifact updates.
-- [Push Notifications](https://apcore-kit.apstack.org/a2a/features/push-notifications/): Webhook task updates with retry.
-- [Auth](https://apcore-kit.apstack.org/a2a/features/auth/): JWT/Bearer authentication bridged to APCore ACL.
-- [Client](https://apcore-kit.apstack.org/a2a/features/client/): Call A2A agents from your application.
-- [Explorer](https://apcore-kit.apstack.org/a2a/features/explorer/): Browser UI for discovering and testing skills.
-- [Command Line](https://apcore-kit.apstack.org/a2a/features/cli/): Run the server without writing code.
-- [OpenAPI Backend](https://apcore-kit.apstack.org/a2a/features/openapi-backend/): Serve an OpenAPI document as skills.
-
-## Specifications
-
-- [Product Requirements (PRD)](https://apcore-kit.apstack.org/a2a/spec/prd/): Goals, scope, and requirements.
-- [Technical Design](https://apcore-kit.apstack.org/a2a/spec/tech-design/): Architecture and component design.
-- [Software Requirements (SRS)](https://apcore-kit.apstack.org/a2a/spec/srs/): Functional and non-functional requirements.
-- [Test Plan](https://apcore-kit.apstack.org/a2a/spec/test-plan/): Test strategy and coverage.
+- [OpenAPI Scanner and Extraction](https://apcore-kit.apstack.org/layers/toolkit-openapi/): Shared OpenAPI metadata and proxy-hazard helpers for the A2A OpenAPI backend.
+- [Output Writers and HTTP Proxy](https://apcore-kit.apstack.org/layers/toolkit-writers/): Shared HTTP proxy execution plumbing.
+- [Display Overlay](https://apcore-kit.apstack.org/layers/toolkit-display-overlay/): Per-surface skill names and descriptions.
+- [Host Layers overview](https://apcore-kit.apstack.org/layers/): How A2A consumes Core plus optional shared layers.
 
 ## Reference
 
-- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Extras, features, and entry points.
-- [Troubleshooting & FAQ](https://apcore-kit.apstack.org/troubleshooting/): Agent Card, streaming, and authentication problems.
-- [Changelog](https://apcore-kit.apstack.org/a2a/changelog/): Notable changes across releases.
-
-## Ecosystem
-
-- [apcore](https://apcore.apstack.org/): The runtime exposed over A2A.
-- [MCP](https://apcore-kit.apstack.org/mcp/): MCP server and OpenAI tools bridge.
-- [CLI](https://apcore-kit.apstack.org/cli/): Modules as command-line tools.
-- [Toolkit](https://apcore-kit.apstack.org/toolkit/): Shared scanners, schema extraction, and formatters.
-- [APStack](https://www.apstack.org/): Ecosystem hub.
+- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Extras, Cargo features, subpath exports, and entry points.
+- [Troubleshooting & FAQ](https://apcore-kit.apstack.org/troubleshooting/)
+- [Full current documentation bundle](https://apcore-kit.apstack.org/llms-full.txt)
+- [Legacy 0.2.x Archive](https://apcore-kit.apstack.org/legacy/): Historical pages only.
 
 ## Key Facts
 
-- Serves APCore modules as A2A 1.0 skills with an auto-generated Agent Card.
-- Full task state machine, SSE streaming, cancellation, and webhook push notifications.
-- Includes a server, a client, an Explorer UI, and an OpenAPI backend.
-- Governance is inherited from Core; the public card only advertises skills an anonymous caller may invoke.
-- Source: `python/src/apcore_kit/a2a`, `typescript/src/a2a`, `rust/src/a2a` in https://github.com/apstack/apcore-kit.
+- A2A projects the same Core registry and routes calls through Core's governed pipeline.
+- Transport-only A2A entries serve an in-memory registry/executor without forcing host layers.
+- The public Agent Card advertises only skills allowed by the configured ACL/visibility policy.

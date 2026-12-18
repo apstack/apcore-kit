@@ -1,51 +1,38 @@
-# Toolkit
+# APCore Kit Toolkit Layer
 
-> The Toolkit surface of `apcore-kit`: shared scanner, schema extraction, and output toolkit that APCore adapters and framework integrations build on — the metadata half of MCP, CLI, A2A, and the framework bindings.
-
-The Toolkit is a library, not a protocol server. It turns framework routes, convention-based functions, or OpenAPI 3.0/3.1 documents into portable `ScannedModule` values, then refines, presents, exports, or registers them. It ships in the Python, TypeScript, and Rust `apcore-kit` packages.
+> Shared metadata and authoring layer of `apcore-kit`: scanners, filesystem discovery, bindings, schema loading, display overlays, formatters, writers, shared `openai_strict`, and device authorization.
 
 ## Start Here
 
-- [Overview](https://apcore-kit.apstack.org/toolkit/): What the Toolkit provides, when to use it, and which adapters depend on it.
-- [Quickstart](https://apcore-kit.apstack.org/toolkit/getting-started/): Build a custom scanner and write its output.
+- [Toolkit overview](https://apcore-kit.apstack.org/toolkit/): What the shared layer provides and how `app` and caller surfaces use it.
+- [Toolkit quickstart](https://apcore-kit.apstack.org/toolkit/getting-started/): Build a custom scanner and write its output.
 - [Scope & Boundaries](https://apcore-kit.apstack.org/toolkit/scope/): What the Toolkit owns and what it deliberately leaves to adapters.
-- [How APCore Surfaces works](https://apcore-kit.apstack.org/concepts/): Where the metadata pipeline sits relative to runtime governance.
+- [Layered architecture](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/): Dependency DAG and shared seams.
 
-## Features
+## Capabilities
 
-- [Feature Map](https://apcore-kit.apstack.org/toolkit/features/overview/): Index of scanning, schema, binding, and output components.
-- [ScannedModule & BaseScanner](https://apcore-kit.apstack.org/toolkit/features/scanning/): The canonical model and the framework scanner abstraction.
-- [Convention Scanner](https://apcore-kit.apstack.org/toolkit/features/convention-scanning/): Python-only scanning of plain functions.
-- [OpenAPI Scanner](https://apcore-kit.apstack.org/toolkit/features/openapi-scanner/): One module per operation, with deterministic IDs across all three SDKs.
-- [OpenAPI Schema Extraction](https://apcore-kit.apstack.org/toolkit/features/openapi/): Extract and resolve schemas from OpenAPI operation objects.
-- [Schema Utilities](https://apcore-kit.apstack.org/toolkit/features/pydantic/): Pydantic-oriented helpers and target resolution.
-- [Display Overlay](https://apcore-kit.apstack.org/toolkit/features/display-overlay/): Per-surface names, descriptions, and tags.
-- [AI Enhancement](https://apcore-kit.apstack.org/toolkit/ai-enhancement/): Pluggable `Enhancer` protocol and the built-in `AIEnhancer`.
-- [Output Writers](https://apcore-kit.apstack.org/toolkit/features/output-writers/): YAML bindings, language wrappers, registry registration, HTTP proxies.
-- [Binding Loader](https://apcore-kit.apstack.org/toolkit/features/binding-loader/): Load bindings back into `ScannedModule` values.
-- [Prometheus HTTP Listener](https://apcore-kit.apstack.org/toolkit/features/prometheus-server/): Serve Core metrics, health, and readiness.
-- [Surface Formatting](https://apcore-kit.apstack.org/toolkit/features/formatting/): Markdown, SKILL.md, CSV, and JSONL contracts.
-- [TUI View Model](https://apcore-kit.apstack.org/toolkit/features/tui-view-model/): Byte-equivalent module-list shape for table renderers.
-- [Device Authorization Flow](https://apcore-kit.apstack.org/toolkit/features/device-auth/): RFC 8628 client (shipped in Toolkit 0.12.0; Rust behind the `device-auth` feature).
+- [Discovery and Scanning](https://apcore-kit.apstack.org/layers/toolkit-scanning/): `ScannedModule`, `BaseScanner`, explicit filesystem discovery, and `ConventionScanner`.
+- [Toolkit Discovery Specification](https://apcore-kit.apstack.org/spec/toolkit-discovery/): Bounded scanning, symlink containment, and canonical module IDs.
+- [Bindings and Schema Loading](https://apcore-kit.apstack.org/layers/toolkit-bindings/): `BindingLoader`, `SchemaLoader`, and `FileRefResolver`.
+- [Toolkit Binding Loader Specification](https://apcore-kit.apstack.org/spec/toolkit-bindings/): `.binding.yaml` format, target resolution, and `BINDING_*` errors.
+- [Surface Formatting](https://apcore-kit.apstack.org/layers/toolkit-formatting/): `to_markdown`, `format_schema`, `format_module`, CSV/JSONL, and skill style.
+- [Display Overlay](https://apcore-kit.apstack.org/layers/toolkit-display-overlay/): `DisplayResolver` presentation metadata for MCP, A2A, and CLI.
+- [OpenAPI Scanner and Extraction](https://apcore-kit.apstack.org/layers/toolkit-openapi/): `OpenAPIScanner`, `derive_module_id`, `load_spec`, and proxy hazards.
+- [Output Writers and HTTP Proxy](https://apcore-kit.apstack.org/layers/toolkit-writers/): YAML/language/registry writers, verifiers, and `HTTPProxyRegistryWriter`.
+- [Device Authorization](https://apcore-kit.apstack.org/layers/toolkit-device-auth/): RFC 8628 `DeviceAuthClient`, token lifecycle, and storage.
+- [AI Enhancement](https://apcore-kit.apstack.org/toolkit/ai-enhancement/): Pluggable `Enhancer` protocol and built-in `AIEnhancer`.
 
 ## Reference
 
-- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Extras, Cargo features, and import paths.
+- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): Extras, Cargo features, subpath exports, and import paths.
 - [Cross-SDK Conformance](https://apcore-kit.apstack.org/toolkit/reference/conformance/): Shared fixtures, tiers, and ownership rules.
-- [Changelog](https://apcore-kit.apstack.org/toolkit/changelog/): Notable changes across releases.
-
-## Ecosystem
-
-- [apcore](https://apcore.apstack.org/): The runtime and protocol the Toolkit describes.
-- [MCP](https://apcore-kit.apstack.org/mcp/): MCP bridge built on the Toolkit.
-- [A2A](https://apcore-kit.apstack.org/a2a/): A2A adapter built on the Toolkit.
-- [CLI](https://apcore-kit.apstack.org/cli/): CLI adapter built on the Toolkit.
-- [apcore-refinery](https://github.com/apstack/apcore-refinery): Production metadata enhancement.
-- [APStack](https://www.apstack.org/): Ecosystem hub.
+- [Troubleshooting & FAQ](https://apcore-kit.apstack.org/troubleshooting/)
+- [Full current documentation bundle](https://apcore-kit.apstack.org/llms-full.txt)
+- [Legacy 0.2.x Archive](https://apcore-kit.apstack.org/legacy/): Historical pages only.
 
 ## Key Facts
 
-- Library for adapter and framework authors; no transport, no server.
-- Provides scanning, OpenAPI extraction, display overlays, writers, and byte-equivalent formatters.
-- `ConventionScanner` is intentionally Python-only; TypeScript and Rust use bindings or their own scanners.
-- Available in `python/`, `typescript/`, and `rust/` inside https://github.com/apstack/apcore-kit.
+- The Toolkit is the shared host layer inside unified `apcore-kit`; it is not a separate package.
+- It has zero transport/server code and zero dependency on `runtime`, `ops`, `packs`, `app`, or caller surfaces.
+- `openai_strict` and formatters are shared seams consumed by adapters and `app`.
+- `ConventionScanner` is intentionally Python-only; TypeScript and Rust use explicit scanners or bindings.

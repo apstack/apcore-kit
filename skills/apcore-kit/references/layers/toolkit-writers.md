@@ -13,7 +13,7 @@ framework adapters and the MCP/A2A OpenAPI backends.
 | Writer | Output |
 | --- | --- |
 | `YAMLWriter` | One `.binding.yaml` file per module (round-trips with `BindingLoader`) |
-| Language writers (`PythonWriter`, `TypeScriptWriter`, `RustWriter`) | Language-native wrapper/module source for a scanned module |
+| Language writers | `PythonWriter` (Python), `TypeScriptWriter` (TypeScript), and `RustWriter` (Rust) generate language-native wrappers/modules |
 | `RegistryWriter` | Registers scanned modules directly into a Core `Registry` |
 | `HTTPProxyRegistryWriter` | Registers scanned modules as HTTP proxy modules that forward requests to a target API |
 

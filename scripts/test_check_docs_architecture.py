@@ -42,6 +42,22 @@ class DocsArchitectureTest(unittest.TestCase):
             self.make_repo(root)
             self.assertEqual(guard.check_repo(root), [])
 
+    def test_detects_legacy_links_in_llms_txt_and_landing_html(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_repo(root)
+            (root / "docs" / "toolkit").mkdir()
+            (root / "docs" / "toolkit" / "llms.txt").write_text(
+                "# Toolkit\n\n- [Old](https://apcore-kit.apstack.org/legacy/old/)\n",
+                encoding="utf-8",
+            )
+            (root / "docs" / "index.html").write_text(
+                '<a href="legacy/old/">Old</a>\n', encoding="utf-8"
+            )
+            errors = guard.check_repo(root)
+            self.assertTrue(any(error.startswith("docs/toolkit/llms.txt links") for error in errors))
+            self.assertTrue(any(error.startswith("docs/index.html links") for error in errors))
+
     def test_detects_relative_legacy_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

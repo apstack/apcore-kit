@@ -70,6 +70,10 @@ helpers. Import it from the Toolkit, not from `apcore`.
           }),
         ];
       }
+
+      getSourceName(): string {
+        return "my-framework";
+      }
     }
     ```
 
