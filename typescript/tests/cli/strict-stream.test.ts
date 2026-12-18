@@ -277,7 +277,8 @@ it.skipIf(process.platform === "win32").each([false, true])(
   }, 10_000,
 );
 
-it.skipIf(!hasCompletion)("closes a strict stream and records one failed audit when its pipe closes", async () => {
+// Windows pipe teardown does not reliably surface EPIPE to the child process.
+it.skipIf(!hasCompletion || process.platform === "win32")("closes a strict stream and records one failed audit when its pipe closes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "apcore-cli-closed-pipe-"));
   const audit = join(directory, "audit.jsonl");
   const closed = join(directory, "producer-closed");
