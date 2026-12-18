@@ -36,7 +36,7 @@ runs:
                 .path == ".github/workflows/packages.yml" and
                 (.event == "push" or .event == "workflow_dispatch")
               )][0].id // empty
-            '
+            ' | tr -d '\r'
         }
 
         candidate_sha=""
@@ -46,7 +46,7 @@ runs:
           run=$(resolve_run_for_sha "$sha")
           candidate_sha="$sha"
         else
-          sha=$(gh api repos/apstack/apcore/branches/main --jq .commit.sha)
+          sha=$(gh api repos/apstack/apcore/branches/main --jq .commit.sha | tr -d '\r\n')
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           run=$(resolve_run_for_sha "$sha")
           candidate_sha="$sha"
@@ -55,8 +55,10 @@ runs:
             # packages.yml. Fall back to the newest successful run on main
             # whose commit is still an ancestor of the current main tip.
             while IFS=$'\t' read -r id run_sha; do
+              id="${id%$'\r'}"
+              run_sha="${run_sha%$'\r'}"
               [[ -n "$id" && -n "$run_sha" ]] || continue
-              compare=$(gh api "repos/apstack/apcore/compare/${run_sha}...${sha}" --jq .status)
+              compare=$(gh api "repos/apstack/apcore/compare/${run_sha}...${sha}" --jq .status | tr -d '\r\n')
               if [[ "$compare" == "ahead" || "$compare" == "identical" ]]; then
                 run="$id"
                 candidate_sha="$run_sha"

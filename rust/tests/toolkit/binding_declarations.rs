@@ -130,7 +130,11 @@ fn configured_binding_limits_apply_to_scanning_and_registration() {
     );
 
     for (field, value, key) in [
-        ("description", json!("\u{4f60}\u{597d}\u{554a}"), "description_max_length"),
+        (
+            "description",
+            json!("\u{4f60}\u{597d}\u{554a}"),
+            "description_max_length",
+        ),
         ("documentation", json!("abcd"), "documentation_max_length"),
         ("tags", json!(["unsafe"]), "tags_pattern"),
         ("version", json!("1.2"), "version_require_semver"),
