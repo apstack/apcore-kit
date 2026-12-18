@@ -50,6 +50,7 @@ class _GatedModule:
         self.sessions: dict[str, str | None] = {}
         self.subprocess_target = subprocess_target
         self.child: asyncio.subprocess.Process | None = None
+        self.cleanup_task: asyncio.Task[None] | None = None
 
     async def execute(self, inputs: dict[str, Any], context: Context) -> dict[str, str]:
         name = inputs["name"]
@@ -67,21 +68,25 @@ class _GatedModule:
                 await asyncio.sleep(0.01)
             return {"name": name}
         finally:
-            try:
-                if child is not None:
-                    with anyio.CancelScope(shield=True):
-                        if child.returncode is None:
-                            child.terminate()
-                            try:
-                                await asyncio.wait_for(asyncio.shield(child.wait()), timeout=2)
-                            except (asyncio.TimeoutError, TimeoutError):
-                                child.kill()
-                                try:
-                                    await asyncio.wait_for(asyncio.shield(child.wait()), timeout=2)
-                                except (asyncio.TimeoutError, TimeoutError):
-                                    pass
-            finally:
+            if child is None:
                 self.exited.put_nowait((name, context.cancel_token.is_cancelled))
+            else:
+                async def _cleanup() -> None:
+                    if child.returncode is None:
+                        child.terminate()
+                        try:
+                            await asyncio.wait_for(child.wait(), timeout=4)
+                        except (asyncio.TimeoutError, TimeoutError):
+                            child.kill()
+                            try:
+                                await asyncio.wait_for(child.wait(), timeout=2)
+                            except (asyncio.TimeoutError, TimeoutError):
+                                pass
+
+                self.cleanup_task = asyncio.create_task(_cleanup())
+                self.cleanup_task.add_done_callback(
+                    lambda _: self.exited.put_nowait((name, context.cancel_token.is_cancelled))
+                )
 
 
 async def test_stdio_wire_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
