@@ -422,8 +422,6 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH=$(git -C release-source log -1 --format=%ct)
           python release-source/scripts/stage-rust-release.py "$RUNNER_TEMP/staged-rust"
-          # Reuse the verified release dependency set from preparation.
-          tar -xOzf "dist/$ARCHIVE" "${ARCHIVE%.crate}/Cargo.lock" > "$RUNNER_TEMP/staged-rust/Cargo.lock"
           CARGO_TARGET_DIR="$RUNNER_TEMP/kit-package-target" cargo package \
             --manifest-path "$RUNNER_TEMP/staged-rust/Cargo.toml" --locked --all-features --no-verify
           cmp "$RUNNER_TEMP/kit-package-target/package/$ARCHIVE" "dist/$ARCHIVE"
