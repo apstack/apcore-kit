@@ -213,7 +213,7 @@ Registers scanned modules as HTTP proxy classes that forward requests to a runni
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.1", features = ["http-proxy"] }
+    apcore-kit = { version = "0.3", features = ["http-proxy"] }
     ```
 
 ### Usage

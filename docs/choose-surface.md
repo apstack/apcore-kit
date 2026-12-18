@@ -4,8 +4,10 @@ description: "Pick the right APCore surface for your caller: MCP for AI clients,
 
 # Choose your surface
 
-All four components ship in the same `apcore-kit` package. You rarely need more
-than one to start; add a second when you gain a second kind of caller.
+MCP, A2A, the CLI, and the Toolkit layer all ship in the same unified
+`apcore-kit` package per language. The caller-facing surfaces are MCP, A2A, and CLI;
+the Toolkit is the shared metadata layer they and `app` compose, alongside the shared
+host layers (`config`, `runtime`, `ops`, `packs`, `app`).
 
 ## Start from the caller, not the feature
 

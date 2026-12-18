@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>APCore Kit — Documentation</title>
-  <meta name="description" content="Official metadata toolkit and protocol adapters (MCP, A2A, CLI) for the APCore runtime across Python, TypeScript, and Rust.">
+  <meta name="description" content="Unified SDK for the APCore runtime: Core re-export, shared host layers (config, runtime, ops, toolkit, packs, app), and MCP, A2A, and CLI caller surfaces across Python, TypeScript, and Rust.">
   <meta property="og:title" content="APCore Kit — Documentation">
-  <meta property="og:description" content="Project APCore modules to MCP tools, A2A 1.0 agents, and CLI commands across Python, TypeScript, and Rust.">
+  <meta property="og:description" content="Unified APCore Kit package with shared host layers and MCP, A2A, and CLI surfaces across Python, TypeScript, and Rust.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://apcore-kit.apstack.org/">
   <meta name="theme-color" id="theme-color-meta" content="#4f46e5">
@@ -72,9 +72,10 @@
             <span class="hero-title-accent">Every caller surface.</span>
           </h1>
           <p class="hero-subtitle">
-            Official metadata toolkit and protocol adapters for the
-            <a href="https://apcore.apstack.org/" target="_blank" rel="noopener">APCore runtime</a>.
-            Define module schemas, ACLs, and approval policies once — then expose them to MCP clients, A2A agents, and command-line terminals with identical governance.
+            Unified SDK for the
+            <a href="https://apcore.apstack.org/" target="_blank" rel="noopener">APCore runtime</a>:
+            shared host layers for configuration, runtime, observability, and metadata, plus
+            MCP, A2A, and CLI caller surfaces — with identical governance.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#surfaces">
@@ -94,29 +95,54 @@
             <span>Architecture Overview</span>
             <span>Same modules &middot; Same pipeline &middot; Zero shortcut</span>
           </div>
-          <div class="arch-flow">
+          <div class="arch-flow arch-flow--layered">
             <a class="arch-node arch-node--core" href="https://apcore.apstack.org/" target="_blank" rel="noopener">
               <div class="arch-node-head">
-                <span class="arch-node-title">apcore</span>
+                <span class="arch-node-title">apcore 0.35</span>
                 <span class="arch-node-tag">Runtime Core</span>
               </div>
-              <p class="arch-node-desc">Registry, JSON Schema validation, identity, ACL, approval gates, middleware, and audit trace.</p>
+              <p class="arch-node-desc">Registry, JSON Schema validation, identity, approval contracts, typed hooks, and governed audit outcomes. Re-exported exactly as <code>core</code>.</p>
             </a>
 
-            <div class="arch-arrow" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <div class="arch-arrow arch-arrow--down" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
             </div>
 
-            <a class="arch-node arch-node--toolkit" href="toolkit/">
-              <div class="arch-node-head">
-                <span class="arch-node-title">Toolkit</span>
-                <span class="arch-node-tag">Pipeline</span>
+            <div class="arch-layer-panel">
+              <div class="arch-layer-head">
+                <span>Shared Host Layers</span>
+                <a href="spec/0.3-layer-architecture/">Dependency DAG</a>
               </div>
-              <p class="arch-node-desc">Scanners, OpenAPI extraction, display overlays, AI enhancement, and byte-equivalent formatters.</p>
-            </a>
+              <div class="arch-layer-grid">
+                <a class="arch-layer" href="spec/config/">
+                  <span class="arch-layer-name">config</span>
+                  <span class="arch-layer-meta">Config Bus &amp; YAML ACL</span>
+                </a>
+                <a class="arch-layer" href="spec/runtime/">
+                  <span class="arch-layer-name">runtime</span>
+                  <span class="arch-layer-meta">Tasks &middot; Events &middot; Resilience</span>
+                </a>
+                <a class="arch-layer" href="spec/observability/">
+                  <span class="arch-layer-name">ops</span>
+                  <span class="arch-layer-meta">System modules &middot; Metrics</span>
+                </a>
+                <a class="arch-layer" href="toolkit/">
+                  <span class="arch-layer-name">toolkit</span>
+                  <span class="arch-layer-meta">Metadata &middot; Bindings &middot; Formatting</span>
+                </a>
+                <a class="arch-layer" href="packs/">
+                  <span class="arch-layer-name">packs</span>
+                  <span class="arch-layer-meta">Signed assets (opt-in)</span>
+                </a>
+                <a class="arch-layer" href="spec/0.3-layer-architecture/">
+                  <span class="arch-layer-name">app</span>
+                  <span class="arch-layer-meta">Explicit host composition</span>
+                </a>
+              </div>
+            </div>
 
-            <div class="arch-arrow" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <div class="arch-arrow arch-arrow--down" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
             </div>
 
             <div class="arch-surfaces">
@@ -153,8 +179,8 @@
           <span class="section-kicker">Documentation</span>
           <h2 class="section-title">Explore APCore Kit</h2>
           <p class="section-desc">
-            The Toolkit helps you prepare module metadata. The MCP, A2A, and CLI adapters expose those modules to AI clients, other agents, and terminals, respectively.
-            See <a href="concepts/">how APCore Kit works</a> or <a href="choose-surface/">compare the components</a> for your use case.
+            The unified package provides optional shared host layers — <code>config</code> (Config Bus and YAML ACL), <code>runtime</code>, <code>ops</code>, <code>toolkit</code>, <code>packs</code>, and explicit <code>app</code> composition — plus the MCP, A2A, and CLI caller surfaces.
+            See <a href="concepts/">how APCore Kit works</a>, the <a href="spec/0.3-layer-architecture/">layered architecture spec</a>, or <a href="choose-surface/">compare the components</a> for your use case.
           </p>
         </div>
 
@@ -318,10 +344,10 @@
             <div class="cmd-grid">
               <div class="cmd-row">
                 <div class="cmd-meta">
-                  <span class="cmd-label">Toolkit</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install apcore-kit</code>
+                  <span class="cmd-label">Toolkit (shared layer)</span>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>pip install 'apcore-kit[toolkit]'</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="pip install apcore-kit" aria-label="Copy pip install apcore-kit">Copy</button>
+                <button class="copy-btn" type="button" data-copy="pip install 'apcore-kit[toolkit]'" aria-label="Copy pip install 'apcore-kit[toolkit]'">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">
@@ -351,10 +377,10 @@
             <div class="cmd-grid">
               <div class="cmd-row">
                 <div class="cmd-meta">
-                  <span class="cmd-label">Toolkit, MCP, A2A, and CLI</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>npm install apcore-kit</code>
+                  <span class="cmd-label">Core + Kit layers/surfaces</span>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>npm install apcore-js apcore-kit</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="npm install apcore-kit" aria-label="Copy npm install apcore-kit">Copy</button>
+                <button class="copy-btn" type="button" data-copy="npm install apcore-js apcore-kit" aria-label="Copy npm install apcore-js apcore-kit">Copy</button>
               </div>
             </div>
           </div>
@@ -363,10 +389,10 @@
             <div class="cmd-grid">
               <div class="cmd-row">
                 <div class="cmd-meta">
-                  <span class="cmd-label">Toolkit</span>
-                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-kit</code>
+                  <span class="cmd-label">Toolkit (shared layer)</span>
+                  <code class="cmd-code"><span class="cmd-prompt">$</span>cargo add apcore-kit --features toolkit</code>
                 </div>
-                <button class="copy-btn" type="button" data-copy="cargo add apcore-kit" aria-label="Copy cargo add apcore-kit">Copy</button>
+                <button class="copy-btn" type="button" data-copy="cargo add apcore-kit --features toolkit" aria-label="Copy cargo add apcore-kit --features toolkit">Copy</button>
               </div>
               <div class="cmd-row">
                 <div class="cmd-meta">

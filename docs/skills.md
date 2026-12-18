@@ -5,9 +5,11 @@ description: "Install the APCore Kit Agent Skill or discover it through the stan
 # Agent Skills
 
 APCore Kit ships an [Agent Skills](https://agentskills.io/specification)
-package for AI coding agents. It covers host assembly, packaging, toolkit, and
-the MCP, A2A, and CLI surfaces, with references generated from these canonical
-docs. For Core-only modules, schemas, and governance, install the
+package for AI coding agents. It is organized around the current unified SDK
+structure: the Core re-export, shared host layers (`config`, `runtime`, `ops`,
+`toolkit`, `packs`, `app`), their shared seams, and the `mcp`, `a2a`, and `cli`
+surfaces. References are generated from these canonical docs. For Core-only
+modules, schemas, and governance, install the
 [APCore skill](https://apcore.apstack.org/skills/) as well.
 
 ## Discover and download
@@ -51,7 +53,7 @@ in this repository.
 
 - `docs/` is the single source of truth for technical facts.
 - `skills/apcore-kit/SKILL.md` is hand-authored and intentionally short:
-  triggers, layer/surface map, guardrails, and workflow.
+  triggers, current layer/surface map, shared seams, guardrails, and workflow.
 - `skills/apcore-kit/references/` is **generated** from the canonical docs pages
   listed in `skills/apcore-kit/skill.yaml`. Do not edit generated files by hand.
 - CI runs `python scripts/gen_agent_assets.py --check` and fails if any

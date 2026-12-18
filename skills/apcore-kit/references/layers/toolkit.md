@@ -8,18 +8,21 @@
 
 # Toolkit
 
-**The metadata half of APCore Kit: scan capabilities, normalise them into
-`ScannedModule` values, and render or register them for any surface.**
+**The shared metadata and authoring layer of APCore Kit: scan capabilities,
+normalise them into `ScannedModule` values, and render or register them for any
+surface.**
 
-The Toolkit is a library, not a protocol server. It is what MCP, A2A, CLI, and the
-framework integrations use to answer one question: *what capabilities exist, and how
-should each one be described to a caller?* If you are building your own adapter, start
-here instead of reimplementing scanners and formatters.
+The Toolkit is a library, not a protocol server, and it lives inside the unified
+`apcore-kit` package. It is the shared layer that `app`, MCP, A2A, CLI, and
+framework integrations use to answer one question: *what capabilities exist, and
+how should each one be described to a caller?* If you are building your own
+adapter, start here instead of reimplementing scanners and formatters.
 
-**Use the Toolkit when** you need metadata work — scanning a framework's routes, turning
-an OpenAPI document into modules, generating bindings, or producing identical bytes in
-several languages. **Use an adapter instead** when you need a transport. See
-[Choose your surface](https://apcore-kit.apstack.org/choose-surface/).
+**Use the Toolkit when** you need metadata work — scanning a framework's routes,
+turning an OpenAPI document into modules, generating bindings, or producing
+identical bytes in several languages. **Use a surface instead** when you need a
+transport. See [Choose your surface](https://apcore-kit.apstack.org/choose-surface/) and the
+[layered architecture specification](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/).
 
 ---
 
@@ -28,11 +31,13 @@ several languages. **Use an adapter instead** when you need a transport. See
 === "Python"
 
     ```bash
-    pip install apcore-kit
+    pip install 'apcore-kit[toolkit]'
     ```
 
-    Requires Python 3.11+ and Core 0.35.0. The base install is the Toolkit; add
-    `[mcp]`, `[a2a]`, or `[cli]` for the adapters.
+    Requires Python 3.11+ and Core 0.35.0. The base `apcore-kit` install contains
+    only the Core re-export; `[toolkit]` adds the Toolkit and its `config`/YAML
+    dependencies (`PyYAML`, `pydantic`). Add `[mcp]`, `[a2a]`, or `[cli]` for
+    caller surfaces, or `[app]` for host composition.
 
 === "TypeScript"
 
@@ -40,19 +45,22 @@ several languages. **Use an adapter instead** when you need a transport. See
     npm install apcore-kit
     ```
 
-    Requires Node.js 20.10+ and Core 0.35.0. Browser and worker code should import from
-    `apcore-kit/toolkit/browser`.
+    Requires Node.js 20.10+ and `apcore-js` 0.35.0. The package root re-exports
+    the Toolkit, and browser or worker code should import from
+    `apcore-kit/toolkit/browser`. Optional peers enable individual Toolkit
+    features; see [Packages and imports](https://apcore-kit.apstack.org/reference/packages/).
 
 === "Rust"
 
     ```toml
     [dependencies]
-    apcore-kit = "0.1"
+    apcore-kit = { version = "0.3", features = ["toolkit"] }
     ```
 
-    Requires Rust 1.88+ and Core 0.35.0. Enable `http-proxy` for
-    `HTTPProxyRegistryWriter`, `device-auth` for the device authorization client, and
-    `prometheus-server` for the metrics listener.
+    Requires Rust 1.88+ and Core 0.35.0. The base crate enables no optional layers
+    (`default = []`); enable `toolkit`, then opt into `http-proxy` for
+    `HTTPProxyRegistryWriter`, `device-auth` for the device authorization client,
+    and `prometheus-server` for the metrics listener.
 
 ---
 
@@ -272,8 +280,7 @@ different styles for the same input.
 **Rule for contributors adding a format**: ask whether a Python consumer and a Rust
 consumer must produce identical bytes. If yes, implement it in the Toolkit and add a
 fixture under `conformance/toolkit/fixtures/`. If no, it belongs in the consuming
-program. The same table appears in
-[Output Formatter](https://apcore-kit.apstack.org/cli/features/output-formatter/).
+program.
 
 ---
 
@@ -289,11 +296,12 @@ ships inside that package. See [Packages and imports](https://apcore-kit.apstack
 | --- | --- |
 | Build a scanner and write outputs | [Toolkit quickstart](https://apcore-kit.apstack.org/toolkit/getting-started/) |
 | Know what belongs here and what does not | [Scope & Boundaries](https://apcore-kit.apstack.org/toolkit/scope/) |
-| See every capability | [Feature Map](https://apcore-kit.apstack.org/toolkit/features/overview/) |
-| Turn an OpenAPI document into modules | [OpenAPI Scanner](https://apcore-kit.apstack.org/toolkit/features/openapi-scanner/) |
-| Override names per surface | [Display Overlay](https://apcore-kit.apstack.org/toolkit/features/display-overlay/) |
-| Render Markdown, CSV, JSONL, SKILL.md | [Surface Formatting](https://apcore-kit.apstack.org/toolkit/features/formatting/) |
+| Filesystem discovery, module IDs, and scanning rules | [Toolkit Discovery Specification](https://apcore-kit.apstack.org/spec/toolkit-discovery/) |
+| External `.binding.yaml` bindings and target resolution | [Toolkit Binding Loader Specification](https://apcore-kit.apstack.org/spec/toolkit-bindings/) |
+| Shared `openai_strict` schema compatibility | [Toolkit Binding Loader Specification](https://apcore-kit.apstack.org/spec/toolkit-bindings/) |
 | Fill metadata gaps with a local model | [AI Enhancement](https://apcore-kit.apstack.org/toolkit/ai-enhancement/) |
+| Packages, extras, features, and import paths | [Packages and imports](https://apcore-kit.apstack.org/reference/packages/) |
+| Layer boundaries and shared seams | [0.3 Layered Architecture Specification](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/) |
 | Check cross-SDK guarantees | [Cross-SDK Conformance](https://apcore-kit.apstack.org/toolkit/reference/conformance/) |
 
 ## Related

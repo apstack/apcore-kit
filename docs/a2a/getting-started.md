@@ -43,7 +43,7 @@ To serve native modules, start with an existing APCore project and at least one 
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.2", features = ["a2a"] }
+    apcore-kit = { version = "0.3", features = ["a2a"] }
     tokio = { version = "1", features = ["full"] }
     ```
 

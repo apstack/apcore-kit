@@ -5,7 +5,9 @@
 # Install and first run
 
 `apcore-kit` is the package name on PyPI, npm, and crates.io. It re-exports Core and
-provides the Toolkit, MCP, A2A, and CLI as opt-in host capabilities.
+provides optional host layers (`config`, `runtime`, `ops`, `toolkit`, `packs`, `app`)
+plus the callable surfaces (`mcp`, `a2a`, `cli`). The layers and surfaces are opt-in
+through extras, subpaths, and Cargo features.
 
 New here? Read [How APCore Kit works](https://apcore-kit.apstack.org/concepts/) first — five terms, two minutes —
 or jump straight to [Choose your surface](https://apcore-kit.apstack.org/choose-surface/) if you only want one adapter.

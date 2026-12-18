@@ -11,21 +11,23 @@ problem usually appears.
 
 ??? question "`ModuleNotFoundError: No module named 'apcore_kit.mcp'`"
 
-    The base Python install contains only the Toolkit. Install the extra for the adapter:
+    The base Python install contains only the Core re-export. Install the extra for the
+    layer or adapter you use:
 
     ```bash
     pip install 'apcore-kit[mcp]'
+    pip install 'apcore-kit[toolkit]'
     ```
 
-    The same applies to `apcore_kit.a2a` and `apcore_kit.cli`. See
-    [Packages and imports](reference/packages.md#python-extras).
+    The same applies to `apcore_kit.a2a`, `apcore_kit.cli`, and the other host layers.
+    See [Packages and imports](reference/packages.md#python-extras).
 
 ??? question "Rust: `unresolved import apcore_kit::mcp` (or `a2a`, `cli`)"
 
     Adapters are behind Cargo features. Add the feature for each module you use:
 
     ```toml
-    apcore-kit = { version = "0.1", features = ["mcp"] }
+    apcore-kit = { version = "0.3", features = ["mcp"] }
     ```
 
     `features = ["all"]` enables everything. If `HTTPProxyRegistryWriter`,

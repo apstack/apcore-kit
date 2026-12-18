@@ -55,7 +55,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
     ```
 
     Requires Rust 1.88+. For library embedding, add the crate with
-    `apcore-kit = { version = "0.1", features = ["cli"] }` instead.
+    `apcore-kit = { version = "0.3", features = ["cli"] }` instead.
 
 ## First run
 

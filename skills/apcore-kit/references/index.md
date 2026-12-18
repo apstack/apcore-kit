@@ -6,19 +6,23 @@ Start with [SKILL.md](../SKILL.md). Load only the reference pages needed for the
 
 | Topic | Snapshot | Canonical source |
 | --- | --- | --- |
-| Install and First Run | [getting-started.md](getting-started.md) | https://apcore-kit.apstack.org/getting-started/ |
-| How APCore Kit Works | [concepts.md](concepts.md) | https://apcore-kit.apstack.org/concepts/ |
-| Choose Your Surface | [choose-surface.md](choose-surface.md) | https://apcore-kit.apstack.org/choose-surface/ |
-| Packages and Imports | [reference/packages.md](reference/packages.md) | https://apcore-kit.apstack.org/reference/packages/ |
-| Toolkit Overview | [toolkit/index.md](toolkit/index.md) | https://apcore-kit.apstack.org/toolkit/ |
-| Toolkit Quickstart | [toolkit/getting-started.md](toolkit/getting-started.md) | https://apcore-kit.apstack.org/toolkit/getting-started/ |
-| Surface Formatting (SKILL.md Format) | [toolkit/features/formatting.md](toolkit/features/formatting.md) | https://apcore-kit.apstack.org/toolkit/features/formatting/ |
-| MCP Overview | [mcp/index.md](mcp/index.md) | https://apcore-kit.apstack.org/mcp/ |
-| MCP Quickstart | [mcp/getting-started.md](mcp/getting-started.md) | https://apcore-kit.apstack.org/mcp/getting-started/ |
-| A2A Overview | [a2a/index.md](a2a/index.md) | https://apcore-kit.apstack.org/a2a/ |
-| A2A Quickstart | [a2a/getting-started.md](a2a/getting-started.md) | https://apcore-kit.apstack.org/a2a/getting-started/ |
-| CLI Overview | [cli/index.md](cli/index.md) | https://apcore-kit.apstack.org/cli/ |
-| CLI Quickstart | [cli/getting-started.md](cli/getting-started.md) | https://apcore-kit.apstack.org/cli/getting-started/ |
-| Packs Overview | [packs/index.md](packs/index.md) | https://apcore-kit.apstack.org/packs/ |
-| 0.3 Layered Architecture Spec | [spec/0.3-layer-architecture.md](spec/0.3-layer-architecture.md) | https://apcore-kit.apstack.org/spec/0.3-layer-architecture/ |
-| Core 0.35 & Kit 0.3 Migration Guide | [migration/core-0.35-kit-0.3.md](migration/core-0.35-kit-0.3.md) | https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/ |
+| Getting Started | [overview/getting-started.md](overview/getting-started.md) | https://apcore-kit.apstack.org/getting-started/ |
+| Packages and Imports | [overview/packages-and-imports.md](overview/packages-and-imports.md) | https://apcore-kit.apstack.org/reference/packages/ |
+| 0.3 Layered Architecture and Dependency DAG | [overview/layered-architecture.md](overview/layered-architecture.md) | https://apcore-kit.apstack.org/spec/0.3-layer-architecture/ |
+| Core 0.35 and Kit 0.3 Migration Guide | [overview/migration.md](overview/migration.md) | https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/ |
+| Config Bus | [layers/config.md](layers/config.md) | https://apcore-kit.apstack.org/spec/config/ |
+| ACL Rule Engine | [layers/acl.md](layers/acl.md) | https://apcore-kit.apstack.org/spec/acl-rule-engine/ |
+| Runtime and Async Tasks | [layers/runtime.md](layers/runtime.md) | https://apcore-kit.apstack.org/spec/runtime/ |
+| Event System | [layers/events.md](layers/events.md) | https://apcore-kit.apstack.org/spec/events/ |
+| Ops Observability and Usage | [layers/ops-observability.md](layers/ops-observability.md) | https://apcore-kit.apstack.org/spec/observability/ |
+| Ops System Modules | [layers/ops-system-modules.md](layers/ops-system-modules.md) | https://apcore-kit.apstack.org/spec/system-modules/ |
+| Toolkit Overview | [layers/toolkit.md](layers/toolkit.md) | https://apcore-kit.apstack.org/toolkit/ |
+| Toolkit Discovery | [layers/toolkit-discovery.md](layers/toolkit-discovery.md) | https://apcore-kit.apstack.org/spec/toolkit-discovery/ |
+| Toolkit Bindings | [layers/toolkit-bindings.md](layers/toolkit-bindings.md) | https://apcore-kit.apstack.org/spec/toolkit-bindings/ |
+| Packs Overview | [layers/packs.md](layers/packs.md) | https://apcore-kit.apstack.org/packs/ |
+| MCP Surface | [surfaces/mcp.md](surfaces/mcp.md) | https://apcore-kit.apstack.org/mcp/ |
+| MCP Quickstart | [surfaces/mcp-quickstart.md](surfaces/mcp-quickstart.md) | https://apcore-kit.apstack.org/mcp/getting-started/ |
+| A2A Surface | [surfaces/a2a.md](surfaces/a2a.md) | https://apcore-kit.apstack.org/a2a/ |
+| A2A Quickstart | [surfaces/a2a-quickstart.md](surfaces/a2a-quickstart.md) | https://apcore-kit.apstack.org/a2a/getting-started/ |
+| CLI Surface | [surfaces/cli.md](surfaces/cli.md) | https://apcore-kit.apstack.org/cli/ |
+| CLI Quickstart | [surfaces/cli-quickstart.md](surfaces/cli-quickstart.md) | https://apcore-kit.apstack.org/cli/getting-started/ |

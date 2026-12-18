@@ -59,7 +59,7 @@ protocol — use [MCP](https://apcore-kit.apstack.org/mcp/) or [A2A](https://apc
     ```
 
     Requires Rust 1.88+. For library embedding, add the crate with
-    `apcore-kit = { version = "0.1", features = ["cli"] }` instead.
+    `apcore-kit = { version = "0.3", features = ["cli"] }` instead.
 
 ## First run
 

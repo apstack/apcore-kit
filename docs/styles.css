@@ -581,6 +581,99 @@ code {
   white-space: nowrap;
 }
 
+.arch-flow.arch-flow--layered {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.arch-flow.arch-flow--layered .arch-node--core {
+  width: 100%;
+}
+
+.arch-flow.arch-flow--layered .arch-arrow--down {
+  height: 20px;
+  transform: none;
+}
+
+.arch-flow.arch-flow--layered .arch-surfaces {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.arch-node-desc code {
+  color: var(--text-primary);
+}
+
+.arch-layer-panel {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-toolkit-border);
+  background: linear-gradient(180deg, var(--accent-toolkit-bg), transparent 85%), var(--bg-page);
+}
+
+.arch-layer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.arch-layer-head a {
+  color: var(--brand);
+  font-size: 0.75rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.arch-layer-head a:hover {
+  text-decoration: underline;
+}
+
+.arch-layer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.arch-layer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  transition: border-color 0.18s ease, transform 0.18s ease;
+}
+
+.arch-layer:hover {
+  border-color: var(--accent-toolkit-border);
+  transform: translateY(-1px);
+}
+
+.arch-layer-name {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.arch-layer-meta {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
 /* ---------- Sections ---------- */
 
 .section {
@@ -1197,6 +1290,11 @@ code {
 }
 
 @media (max-width: 720px) {
+  .arch-layer-grid,
+  .arch-flow.arch-flow--layered .arch-surfaces {
+    grid-template-columns: 1fr;
+  }
+
   .header-inner {
     flex-wrap: wrap;
     padding: 10px 0;

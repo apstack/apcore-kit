@@ -1,5 +1,5 @@
 ---
-description: "Mental model for APCore Kit: how modules, the runtime, the metadata toolkit, and the MCP, A2A, and CLI adapters fit together."
+description: "Mental model for APCore Kit: the Core re-export, shared host layers (config, runtime, ops, toolkit, packs, app), and the MCP, A2A, and CLI surfaces."
 ---
 
 # How APCore Kit works
@@ -13,47 +13,60 @@ If you already know [apcore Core Concepts](https://apcore.apstack.org/concepts/)
 short version is: Core defines and governs capabilities; the Kit's surfaces describe
 those capabilities to a protocol and route calls back into Core.
 
-## The three layers
+## The layered runtime
+
+`apcore-kit` is one unified package per language, not a collection of separate adapter
+packages. Its layers depend only downward toward Core; surfaces are thin projections
+over the same runtime:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  Callers                                                    │
-│  MCP clients (Claude, Cursor) · A2A agents · shells · CI    │
+│  MCP clients · A2A agents · shells/CI · application code    │
 └───────────────┬──────────────────────┬──────────────────────┘
-                │  protocol            │  argv
+                │  protocol            │  argv / call
 ┌───────────────▼──────────────────────▼──────────────────────┐
-│  APCore Kit — this repository                               │
-│  MCP · A2A · CLI                                            │
-│  (projection + transport + protocol error mapping)          │
+│  Caller surfaces: mcp · a2a · cli                            │
+│  (projection + transport + protocol error mapping)           │
+├─────────────────────────────────────────────────────────────┤
+│  Optional host layers                                        │
+│  app — explicit composition of config + runtime + ops + toolkit │
+│  toolkit — shared metadata: scanning, bindings, formatting   │
+│  ops — system.* modules, metrics, logging, usage export      │
+│  runtime — async tasks, in-memory events, resilience, reload │
+│  config — YAML/ENV Config Bus and official ACL rule engine   │
+│  packs — signed pure-data asset distribution (opt-in Track C)│
+├─────────────────────────────────────────────────────────────┤
+│  core — exact re-export of apcore (pure-memory, zero-I/O)    │
 └───────────────┬─────────────────────────────────────────────┘
                 │  Executor.call / Executor.stream
 ┌───────────────▼─────────────────────────────────────────────┐
-│  apcore runtime — one dependency, one pipeline              │
-│  Registry · schema validation · identity · ACL · approval   │
-│  middleware · audit · metrics                               │
+│  apcore runtime — one dependency, one fixed PEP pipeline     │
+│  Registry · schema validation · identity · approval · audit  │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-The Toolkit sits beside the adapters rather than between them: it is the shared
-**metadata** pipeline (scan, normalize, enrich, format) that adapters and framework
-integrations use to produce the descriptions the layers above exchange.
+The Toolkit is the shared metadata layer used by `app` and all three surfaces; the
+other host layers are shared through explicit, acyclic dependencies (`toolkit` may use
+`config`; `ops` may use `config` and `runtime`; `app` composes all four). `mcp`, `a2a`,
+and `cli` must not depend on `app` or on each other, and every call still goes through
+Core's governed pipeline.
 
-!!! info "0.2.x Stable vs 0.3.0 Layered Architecture"
-    The diagram above describes the stable **`apcore-kit 0.2.1`** paired with `apcore>=0.34.1,<0.35`, where configuration, ACL rule loading, discovery, system modules, and metrics still live inside `apcore`.
+See the [APCore Kit 0.3 Layered Architecture Specification](spec/0.3-layer-architecture.md),
+the [Packages and imports reference](reference/packages.md), and the
+[Core 0.35 & Kit 0.3 Migration Guide](migration/core-0.35-kit-0.3.md). Pages marked
+**Historical 0.2.x reference** describe the retired pre-0.3 package split and are kept
+only for migration context.
 
-    In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**), `apcore` refocuses as a pure in-memory, zero-I/O standard library + reference runtime (retaining module contracts, in-memory schema validation/redaction, `Registry`, PEP `Executor`, unified two-phase `Authorizer`, single-use final-snapshot approval binding, `AuditSink` side-effect recovery, and the opt-in pure-memory `perception/` trio), while `apcore-kit` introduces independently installable host layers — **`config`**, **`runtime`**, **`ops`**, **`toolkit`**, **`packs`**, and top-level **`app`** composition — beneath transport-only and host-assembled **`mcp`**, **`a2a`**, and **`cli`** surfaces.
-
-    See the [APCore Kit 0.3 Layered Architecture Specification](spec/0.3-layer-architecture.md) and the [Core 0.35 & Kit 0.3 Migration Guide](migration/core-0.35-kit-0.3.md).
-
-## The five words you need
+## The vocabulary you need
 
 | Term | What it is | Where it lives |
 | --- | --- | --- |
 | **Module** | One callable capability with an ID, a description, input/output JSON Schemas, behavior annotations, and an `execute()` body | Your application, via apcore |
 | **Registry** | The lookup table of modules the application has registered | apcore runtime |
 | **Executor** | The component that runs a module call through the governance pipeline | apcore runtime |
-| **Surface** (or adapter) | A protocol-specific projection of the registry: MCP tools, A2A skills, or CLI commands | This repository |
-| **Toolkit** | Language-neutral metadata helpers: scanners, schema extraction, writers, formatters | This repository |
+| **Surface** (or adapter) | A protocol-specific projection of the registry: MCP tools, A2A skills, or CLI commands | `apcore-kit` surfaces |
+| **Host layer** | Shared runtime/authoring services: `config`, `runtime`, `ops`, `toolkit`, `packs`, or explicit `app` composition | `apcore-kit` layers |
 
 A **surface** is sometimes called an **adapter** in the docs; the words are
 interchangeable. "Surface" emphasizes the caller-facing view, "adapter" emphasizes

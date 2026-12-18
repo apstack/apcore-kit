@@ -1,5 +1,5 @@
 ---
-description: "Install the Toolkit surface of apcore-kit (Python/TypeScript/Rust) and build a custom scanner to extract metadata and generate AI-perceivable outputs."
+description: "Install the Toolkit layer of apcore-kit (Python/TypeScript/Rust) and build a custom scanner to extract metadata and generate AI-perceivable outputs."
 ---
 
 # Toolkit quickstart
@@ -33,7 +33,7 @@ package and import names.
 === "Python"
 
     ```bash
-    pip install apcore-kit
+    pip install 'apcore-kit[toolkit]'
     ```
 
 === "TypeScript"
@@ -46,14 +46,14 @@ package and import names.
 
     ```toml
     [dependencies]
-    apcore-kit = "0.1"
+    apcore-kit = { version = "0.3", features = ["toolkit"] }
     ```
 
     Enable `http-proxy` to use `HTTPProxyRegistryWriter`:
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.1", features = ["http-proxy"] }
+    apcore-kit = { version = "0.3", features = ["http-proxy"] }
     ```
 
 ---
