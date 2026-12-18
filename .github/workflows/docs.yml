@@ -16,6 +16,8 @@ on:
       - 'scripts/gen_agent_assets.py'
       - 'scripts/mkdocs_skills.py'
       - 'scripts/test_gen_agent_assets.py'
+      - 'scripts/smoke_agent_skills.py'
+      - 'scripts/test_smoke_agent_skills.py'
       - 'scripts/pages_release.py'
       - 'scripts/test_pages_release.py'
       - 'scripts/release.py'
@@ -40,6 +42,7 @@ jobs:
       - run: python -m unittest discover -s scripts -p 'test_pages_release.py'
       - run: python -m unittest discover -s scripts -p 'test_gen_agent_assets.py'
       - run: python -m unittest discover -s scripts -p 'test_check_docs_architecture.py'
+      - run: python -m unittest discover -s scripts -p 'test_smoke_agent_skills.py'
       - run: python scripts/check_docs_architecture.py
       - run: python scripts/gen_agent_assets.py --check
       - run: ./scripts/build-site.sh _site
