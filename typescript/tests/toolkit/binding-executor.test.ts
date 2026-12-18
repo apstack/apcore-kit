@@ -45,7 +45,7 @@ describe('Binding + Registry + Executor', () => {
     );
     const yamlPath = writeTempYaml(
       'greet.binding.yaml',
-      `bindings:\n  - module_id: "test.greet"\n    target: "${modPath}:greet"\n    description: "Greet module"\n`,
+      `bindings:\n  - module_id: "test.greet"\n    target: ${JSON.stringify(`${modPath}:greet`)}\n    description: "Greet module"\n`,
     );
 
     await loader.loadBindings(yamlPath, registry);
@@ -63,7 +63,7 @@ describe('Binding + Registry + Executor', () => {
     );
     const yamlPath = writeTempYaml(
       'validated.binding.yaml',
-      `bindings:\n  - module_id: "test.validated"\n    target: "${modPath}:handle"\n    input_schema:\n      type: object\n      properties:\n        name:\n          type: string\n      required:\n        - name\n    output_schema:\n      type: object\n`,
+      `bindings:\n  - module_id: "test.validated"\n    target: ${JSON.stringify(`${modPath}:handle`)}\n    input_schema:\n      type: object\n      properties:\n        name:\n          type: string\n      required:\n        - name\n    output_schema:\n      type: object\n`,
     );
 
     await loader.loadBindings(yamlPath, registry);
@@ -85,11 +85,11 @@ describe('Binding + Registry + Executor', () => {
 
     writeTempYaml(
       'alpha.binding.yaml',
-      `bindings:\n  - module_id: "dir.alpha"\n    target: "${modPath}:alpha"\n`,
+      `bindings:\n  - module_id: "dir.alpha"\n    target: ${JSON.stringify(`${modPath}:alpha`)}\n`,
     );
     writeTempYaml(
       'beta.binding.yaml',
-      `bindings:\n  - module_id: "dir.beta"\n    target: "${modPath}:beta"\n`,
+      `bindings:\n  - module_id: "dir.beta"\n    target: ${JSON.stringify(`${modPath}:beta`)}\n`,
     );
 
     await loader.loadBindingDir(tmpDir, registry);
@@ -112,7 +112,7 @@ describe('Binding + Registry + Executor', () => {
     );
     const yamlPath = writeTempYaml(
       'traced.binding.yaml',
-      `bindings:\n  - module_id: "test.traced"\n    target: "${modPath}:handler"\n`,
+      `bindings:\n  - module_id: "test.traced"\n    target: ${JSON.stringify(`${modPath}:handler`)}\n`,
     );
 
     await loader.loadBindings(yamlPath, registry);
@@ -143,7 +143,7 @@ describe('Binding + Registry + Executor', () => {
     );
     const yamlPath = writeTempYaml(
       'ctx.binding.yaml',
-      `bindings:\n  - module_id: "test.ctx"\n    target: "${modPath}:handle"\n`,
+      `bindings:\n  - module_id: "test.ctx"\n    target: ${JSON.stringify(`${modPath}:handle`)}\n`,
     );
 
     await loader.loadBindings(yamlPath, registry);
@@ -180,7 +180,7 @@ describe('Binding + Registry + Executor', () => {
     );
     const yamlPath = writeTempYaml(
       'multiply.binding.yaml',
-      `bindings:\n  - module_id: "binding.multiply"\n    target: "${modPath}:multiply"\n`,
+      `bindings:\n  - module_id: "binding.multiply"\n    target: ${JSON.stringify(`${modPath}:multiply`)}\n`,
     );
     await loader.loadBindings(yamlPath, registry);
 

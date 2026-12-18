@@ -101,7 +101,7 @@ class TestInitModuleForce:
         files = list(tmp_path.rglob("*.py"))
         assert len(files) == 1
         target = files[0]
-        target.write_text("# user edits\ndef deploy(): return {'custom': True}\n")
+        target.write_text("# user edits\ndef deploy(): return {'custom': True}\n", encoding="utf-8")
         original = target.read_text(encoding="utf-8")
 
         # Second run — should refuse to overwrite
@@ -116,7 +116,7 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
         target = files[0]
-        target.write_text("# user impl")
+        target.write_text("# user impl", encoding="utf-8")
         runner.invoke(cli, ["init", "module", "ops.deploy", "--style", "decorator", "--dir", str(tmp_path)])
         assert target.read_text(encoding="utf-8") == "# user impl"
 
@@ -126,7 +126,7 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
         target = files[0]
-        target.write_text("# user edits")
+        target.write_text("# user edits", encoding="utf-8")
         r2 = runner.invoke(cli, ["init", "module", "ops.deploy", "--dir", str(tmp_path), "--force"])
         assert r2.exit_code == 0
         assert target.read_text(encoding="utf-8") != "# user edits"
@@ -138,7 +138,7 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         yaml_files = list(tmp_path.rglob("*.yaml"))
         target = yaml_files[0]
-        target.write_text("# hand-edited")
+        target.write_text("# hand-edited", encoding="utf-8")
         runner.invoke(cli, ["init", "module", "ops.deploy", "--style", "binding", "--dir", str(tmp_path)])
         assert target.read_text(encoding="utf-8") == "# hand-edited"
 
@@ -158,7 +158,7 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         py_files = list(tmp_path.rglob("*.py"))
         assert len(py_files) == 1
-        py_files[0].write_text("# user edits")
+        py_files[0].write_text("# user edits", encoding="utf-8")
 
         r2 = runner.invoke(cli, ["init", "module", "ops.deploy", "--style", "binding", "--dir", str(tmp_path)])
         assert r2.exit_code == 0

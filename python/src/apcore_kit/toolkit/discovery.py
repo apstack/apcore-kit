@@ -409,7 +409,7 @@ class FilesystemDiscoverer:
             rel_path: str | None = None
             for root in resolved_roots:
                 try:
-                    rel_path = str(dm.file_path.relative_to(root))
+                    rel_path = dm.file_path.relative_to(root).as_posix()
                     break
                 except ValueError:
                     continue

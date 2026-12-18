@@ -68,7 +68,7 @@ def _door_load(case: dict[str, Any]) -> ACL:
     doc = {"default_effect": case["default_effect"], "rules": [case["rule"]]}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
         return ACL.load(str(path))
 
 
@@ -190,6 +190,6 @@ def test_the_loader_message_names_the_rule_index() -> None:
     }
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
         with pytest.raises(ACLRuleError, match=r"Rule 1 has invalid effect 'Allow'"):
             ACL.load(str(path))

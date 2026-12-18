@@ -229,14 +229,14 @@ class TestCollectInput:
     def test_collect_input_reads_json_file(self, tmp_path):
         """W1: non-'-' value is treated as a file path and parsed as JSON."""
         f = tmp_path / "payload.json"
-        f.write_text('{"a": 1, "b": "x"}')
+        f.write_text('{"a": 1, "b": "x"}', encoding="utf-8")
         result = collect_input(str(f), {})
         assert result == {"a": 1, "b": "x"}
 
     def test_collect_input_file_cli_overrides(self, tmp_path):
         """W1: CLI kwargs still override file keys, matching stdin semantics."""
         f = tmp_path / "payload.json"
-        f.write_text('{"a": 1, "b": "x"}')
+        f.write_text('{"a": 1, "b": "x"}', encoding="utf-8")
         result = collect_input(str(f), {"a": 99})
         assert result == {"a": 99, "b": "x"}
 
@@ -248,14 +248,14 @@ class TestCollectInput:
 
     def test_collect_input_file_invalid_json_exits_2(self, tmp_path):
         f = tmp_path / "bad.json"
-        f.write_text("{not json")
+        f.write_text("{not json", encoding="utf-8")
         with pytest.raises(SystemExit) as exc_info:
             collect_input(str(f), {})
         assert exc_info.value.code == 2
 
     def test_collect_input_file_non_object_exits_2(self, tmp_path):
         f = tmp_path / "arr.json"
-        f.write_text("[1, 2, 3]")
+        f.write_text("[1, 2, 3]", encoding="utf-8")
         with pytest.raises(SystemExit) as exc_info:
             collect_input(str(f), {})
         assert exc_info.value.code == 2
@@ -263,14 +263,14 @@ class TestCollectInput:
     def test_collect_input_file_size_cap(self, tmp_path):
         """W1: file path is subject to the same 10 MB cap as STDIN."""
         f = tmp_path / "big.json"
-        f.write_text('{"x": "' + "a" * (11 * 1024 * 1024) + '"}')
+        f.write_text('{"x": "' + "a" * (11 * 1024 * 1024) + '"}', encoding="utf-8")
         with pytest.raises(SystemExit) as exc_info:
             collect_input(str(f), {}, large_input=False)
         assert exc_info.value.code == 2
 
     def test_collect_input_file_size_cap_bypassed_by_large_input(self, tmp_path):
         f = tmp_path / "big.json"
-        f.write_text('{"x": "' + "a" * (11 * 1024 * 1024) + '"}')
+        f.write_text('{"x": "' + "a" * (11 * 1024 * 1024) + '"}', encoding="utf-8")
         result = collect_input(str(f), {}, large_input=True)
         assert "x" in result
 
@@ -378,7 +378,7 @@ class TestMainEntryPoint:
         from apcore_kit.cli.__main__ import create_cli
 
         # Create a minimal extensions dir
-        (tmp_path / "apcore.yaml").write_text("modules: {}\n")
+        (tmp_path / "apcore.yaml").write_text("modules: {}\n", encoding="utf-8")
         runner = CliRunner()
         result = runner.invoke(
             create_cli(extensions_dir=str(tmp_path)),

@@ -21,7 +21,7 @@ class TestScanExtensionsBasic:
 
     def test_single_py_file(self, tmp_path: Path) -> None:
         """Single .py file returns one DiscoveredModule with correct fields."""
-        (tmp_path / "hello.py").write_text("")
+        (tmp_path / "hello.py").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path)
         assert len(result) == 1
         assert result[0].canonical_id == "hello"
@@ -32,18 +32,18 @@ class TestScanExtensionsBasic:
     def test_nested_directories(self, tmp_path: Path) -> None:
         """Nested directories generate dot-separated canonical_ids."""
         (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "module.py").write_text("")
+        (tmp_path / "sub" / "module.py").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path)
         assert len(result) == 1
         assert result[0].canonical_id == "sub.module"
 
     def test_multiple_files_at_different_depths(self, tmp_path: Path) -> None:
         """Multiple .py files at different depths all discovered."""
-        (tmp_path / "a.py").write_text("")
+        (tmp_path / "a.py").write_text("", encoding="utf-8")
         (tmp_path / "b").mkdir()
-        (tmp_path / "b" / "c.py").write_text("")
+        (tmp_path / "b" / "c.py").write_text("", encoding="utf-8")
         (tmp_path / "b" / "d").mkdir()
-        (tmp_path / "b" / "d" / "e.py").write_text("")
+        (tmp_path / "b" / "d" / "e.py").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path)
         ids = {m.canonical_id for m in result}
         assert ids == {"a", "b.c", "b.d.e"}
@@ -55,34 +55,34 @@ class TestScanExtensionsBasic:
 class TestScanExtensionsIgnore:
     def test_underscore_prefix_skipped(self, tmp_path: Path) -> None:
         """Files starting with _ are skipped."""
-        (tmp_path / "_private.py").write_text("")
+        (tmp_path / "_private.py").write_text("", encoding="utf-8")
         assert scan_extensions(tmp_path) == []
 
     def test_dot_prefix_skipped(self, tmp_path: Path) -> None:
         """Files starting with . are skipped."""
-        (tmp_path / ".hidden.py").write_text("")
+        (tmp_path / ".hidden.py").write_text("", encoding="utf-8")
         assert scan_extensions(tmp_path) == []
 
     def test_pycache_skipped(self, tmp_path: Path) -> None:
         """__pycache__ directories are skipped entirely."""
         (tmp_path / "__pycache__").mkdir()
-        (tmp_path / "__pycache__" / "cached.py").write_text("")
+        (tmp_path / "__pycache__" / "cached.py").write_text("", encoding="utf-8")
         assert scan_extensions(tmp_path) == []
 
     def test_node_modules_skipped(self, tmp_path: Path) -> None:
         """node_modules directories are skipped."""
         (tmp_path / "node_modules").mkdir()
-        (tmp_path / "node_modules" / "something.py").write_text("")
+        (tmp_path / "node_modules" / "something.py").write_text("", encoding="utf-8")
         assert scan_extensions(tmp_path) == []
 
     def test_pyc_files_skipped(self, tmp_path: Path) -> None:
         """.pyc files are skipped."""
-        (tmp_path / "compiled.pyc").write_text("")
+        (tmp_path / "compiled.pyc").write_text("", encoding="utf-8")
         assert scan_extensions(tmp_path) == []
 
     def test_init_py_skipped(self, tmp_path: Path) -> None:
         """__init__.py files are skipped (starts with _)."""
-        (tmp_path / "__init__.py").write_text("")
+        (tmp_path / "__init__.py").write_text("", encoding="utf-8")
         assert scan_extensions(tmp_path) == []
 
 
@@ -92,9 +92,9 @@ class TestScanExtensionsIgnore:
 class TestScanExtensionsDepthAndErrors:
     def test_max_depth_1(self, tmp_path: Path) -> None:
         """max_depth=1 only scans root level."""
-        (tmp_path / "root_mod.py").write_text("")
+        (tmp_path / "root_mod.py").write_text("", encoding="utf-8")
         (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "deep_mod.py").write_text("")
+        (tmp_path / "sub" / "deep_mod.py").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path, max_depth=1)
         ids = {m.canonical_id for m in result}
         assert ids == {"root_mod"}
@@ -104,7 +104,7 @@ class TestScanExtensionsDepthAndErrors:
         (tmp_path / "a").mkdir()
         (tmp_path / "a" / "b").mkdir()
         (tmp_path / "a" / "b" / "c").mkdir()
-        (tmp_path / "a" / "b" / "c" / "d.py").write_text("")
+        (tmp_path / "a" / "b" / "c" / "d.py").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path, max_depth=2)
         ids = {m.canonical_id for m in result}
         assert "a.b.c.d" not in ids
@@ -116,9 +116,9 @@ class TestScanExtensionsDepthAndErrors:
 
     def test_permission_error_continues(self, tmp_path: Path) -> None:
         """PermissionError on subdirectory is caught, scanning continues."""
-        (tmp_path / "good.py").write_text("")
+        (tmp_path / "good.py").write_text("", encoding="utf-8")
         (tmp_path / "forbidden").mkdir()
-        (tmp_path / "forbidden" / "secret.py").write_text("")
+        (tmp_path / "forbidden" / "secret.py").write_text("", encoding="utf-8")
 
         original_scandir = os.scandir
 
@@ -140,14 +140,14 @@ class TestScanExtensionsDepthAndErrors:
 class TestScanExtensionsMeta:
     def test_meta_yaml_detected(self, tmp_path: Path) -> None:
         """file.py with file_meta.yaml sets meta_path."""
-        (tmp_path / "task.py").write_text("")
-        (tmp_path / "task_meta.yaml").write_text("")
+        (tmp_path / "task.py").write_text("", encoding="utf-8")
+        (tmp_path / "task_meta.yaml").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path)
         assert result[0].meta_path == tmp_path / "task_meta.yaml"
 
     def test_no_meta_yaml(self, tmp_path: Path) -> None:
         """file.py without companion meta has meta_path=None."""
-        (tmp_path / "task.py").write_text("")
+        (tmp_path / "task.py").write_text("", encoding="utf-8")
         result = scan_extensions(tmp_path)
         assert result[0].meta_path is None
 
@@ -191,7 +191,7 @@ class TestScanExtensionsSymlinks:
         """follow_symlinks=False skips symlinked directories."""
         real_dir = tmp_path / "real"
         real_dir.mkdir()
-        (real_dir / "mod.py").write_text("")
+        (real_dir / "mod.py").write_text("", encoding="utf-8")
         link_dir = tmp_path / "link"
         link_dir.symlink_to(real_dir)
         result = scan_extensions(tmp_path, follow_symlinks=False)
@@ -212,7 +212,7 @@ class TestScanExtensionsSymlinks:
         """
         real_dir = tmp_path / "real"
         real_dir.mkdir()
-        (real_dir / "mod.py").write_text("")
+        (real_dir / "mod.py").write_text("", encoding="utf-8")
         link_dir = tmp_path / "link"
         link_dir.symlink_to(real_dir)
         result = scan_extensions(tmp_path, follow_symlinks=True)
@@ -223,7 +223,7 @@ class TestScanExtensionsSymlinks:
         """Symlink cycle detected and skipped without infinite recursion."""
         a_dir = tmp_path / "a"
         a_dir.mkdir()
-        (a_dir / "mod.py").write_text("")
+        (a_dir / "mod.py").write_text("", encoding="utf-8")
         (a_dir / "loop").symlink_to(a_dir)
         result = scan_extensions(tmp_path, follow_symlinks=True)
         ids = {m.canonical_id for m in result}
@@ -238,11 +238,11 @@ class TestScanExtensionsSymlinks:
         """
         root = tmp_path / "ext_root"
         root.mkdir()
-        (root / "ours.py").write_text("")
+        (root / "ours.py").write_text("", encoding="utf-8")
         # Outside the root
         outside = tmp_path / "sibling"
         outside.mkdir()
-        (outside / "escape.py").write_text("")
+        (outside / "escape.py").write_text("", encoding="utf-8")
         # Symlink into outside
         (root / "escape_link").symlink_to(outside)
 
@@ -263,10 +263,10 @@ class TestScanExtensionsSymlinks:
         """
         root = tmp_path / "ext_root"
         root.mkdir()
-        (root / "ours.py").write_text("")
+        (root / "ours.py").write_text("", encoding="utf-8")
         outside = tmp_path / "outside"
         outside.mkdir()
-        (outside / "evil.py").write_text("")
+        (outside / "evil.py").write_text("", encoding="utf-8")
 
         (root / "linked_evil.py").symlink_to(outside / "evil.py")
 
@@ -287,7 +287,7 @@ class TestScanExtensionsSymlinks:
         root.mkdir()
         sub = root / "sub"
         sub.mkdir()
-        (sub / "real.py").write_text("")
+        (sub / "real.py").write_text("", encoding="utf-8")
 
         (root / "alias.py").symlink_to(sub / "real.py")
 
@@ -309,7 +309,7 @@ class TestScanExtensionsSymlinks:
         root.mkdir()
         sub = root / "sub"
         sub.mkdir()
-        (sub / "real.py").write_text("")
+        (sub / "real.py").write_text("", encoding="utf-8")
         (root / "alias.py").symlink_to(sub / "real.py")
 
         result = scan_extensions(root, follow_symlinks=False)
@@ -328,8 +328,8 @@ class TestScanMultiRoot:
         root_b = tmp_path / "root_b"
         root_a.mkdir()
         root_b.mkdir()
-        (root_a / "mod.py").write_text("")
-        (root_b / "mod.py").write_text("")
+        (root_a / "mod.py").write_text("", encoding="utf-8")
+        (root_b / "mod.py").write_text("", encoding="utf-8")
         result = scan_multi_root(
             [
                 {"root": str(root_a), "namespace": "ns_a"},
@@ -343,7 +343,7 @@ class TestScanMultiRoot:
         """Auto-derive namespace from directory name."""
         ext_dir = tmp_path / "my_extensions"
         ext_dir.mkdir()
-        (ext_dir / "mod.py").write_text("")
+        (ext_dir / "mod.py").write_text("", encoding="utf-8")
         result = scan_multi_root([{"root": str(ext_dir)}])
         assert result[0].canonical_id == "my_extensions.mod"
         assert result[0].namespace == "my_extensions"
@@ -362,7 +362,7 @@ class TestScanMultiRoot:
         """Explicit namespace in config dict is used."""
         ext_dir = tmp_path / "dir"
         ext_dir.mkdir()
-        (ext_dir / "mod.py").write_text("")
+        (ext_dir / "mod.py").write_text("", encoding="utf-8")
         result = scan_multi_root([{"root": str(ext_dir), "namespace": "custom"}])
         assert result[0].canonical_id == "custom.mod"
         assert result[0].namespace == "custom"

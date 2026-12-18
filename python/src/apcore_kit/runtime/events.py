@@ -212,7 +212,11 @@ class _DeliveryWorker:
         thread = self._thread
         if thread is None or thread is threading.current_thread():
             return
-        thread.join(min(max(0.0, deadline - monotonic()), threading.TIMEOUT_MAX))
+        while thread.is_alive():
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            thread.join(min(remaining, threading.TIMEOUT_MAX))
 
     def _next_batch(self) -> Callable[[], Awaitable[None]] | None:
         with self._condition:

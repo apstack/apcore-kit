@@ -29,7 +29,7 @@ class TestSchemaLoaderEdges:
     def test_comment_only_file_raises(self, schemas_dir: Path) -> None:
         """Schema with only YAML comments raises SchemaParseError."""
         comment_file = schemas_dir / "comments_only.schema.yaml"
-        comment_file.write_text("# This is a comment\n# Another comment\n")
+        comment_file.write_text("# This is a comment\n# Another comment\n", encoding="utf-8")
         config = Config(data={"schema": {"root": str(schemas_dir)}})
         loader = SchemaLoader(config=config, schemas_dir=schemas_dir)
         with pytest.raises(SchemaParseError):
@@ -81,7 +81,7 @@ class TestSchemaLoaderEdges:
             "output_schema:\n"
             "  type: object\n"
             "  properties:\n"
-            "    result: {type: string}\n"
+            "    result: {type: string}\n", encoding="utf-8"
         )
         config = Config(data={"schema": {"root": str(schemas_dir)}})
         loader = SchemaLoader(config=config, schemas_dir=schemas_dir)

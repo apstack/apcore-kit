@@ -1,7 +1,5 @@
-import { fileURLToPath } from "node:url";
-
 export function stdioNodeArgs(entry: string, ...args: string[]): string[] {
-  const coreLoader = fileURLToPath(new URL("./local-core-loader.mjs", import.meta.url));
+  const coreLoader = new URL("./local-core-loader.mjs", import.meta.url).href;
   return ["--import", coreLoader, "--import", "tsx", entry, ...args];
 }
 

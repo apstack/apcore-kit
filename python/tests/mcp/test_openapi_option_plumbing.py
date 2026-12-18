@@ -166,7 +166,7 @@ class _FakeConfig:
 
 
 def test_relative_spec_resolves_against_config_project_root(tmp_path: Path) -> None:
-    (tmp_path / "openapi.json").write_text(json.dumps(_PETSTORE))
+    (tmp_path / "openapi.json").write_text(json.dumps(_PETSTORE), encoding="utf-8")
     assert tmp_path != Path.cwd()
 
     with patch("apcore_kit.config.Config") as config_cls:
@@ -176,7 +176,7 @@ def test_relative_spec_resolves_against_config_project_root(tmp_path: Path) -> N
 
 
 def test_explicit_project_root_wins_over_config(tmp_path: Path) -> None:
-    (tmp_path / "openapi.json").write_text(json.dumps(_PETSTORE))
+    (tmp_path / "openapi.json").write_text(json.dumps(_PETSTORE), encoding="utf-8")
 
     with patch("apcore_kit.config.Config") as config_cls:
         config_cls.get_instance.return_value = _FakeConfig("/nonexistent-project-root")

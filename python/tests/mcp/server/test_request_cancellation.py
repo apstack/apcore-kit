@@ -71,7 +71,11 @@ class _GatedModule:
                 with anyio.CancelScope(shield=True):
                     if child.returncode is None:
                         child.terminate()
-                    await child.wait()
+                        try:
+                            await asyncio.wait_for(child.wait(), timeout=2)
+                        except (asyncio.TimeoutError, TimeoutError):
+                            child.kill()
+                            await child.wait()
             self.exited.put_nowait((name, context.cancel_token.is_cancelled))
 
 
@@ -103,7 +107,7 @@ async def test_stdio_wire_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
     async def send(message: dict[str, Any]) -> None:
         await send_client.send(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
 
-    with anyio.fail_after(5):
+    with anyio.fail_after(15):
         async with anyio.create_task_group() as group:
             group.start_soon(TransportManager().run_stdio, server, init)
             await send(

@@ -46,7 +46,7 @@ class TestConfigResolverResolve:
 
     def test_resolve_tier1_cli_flag_wins(self, monkeypatch, tmp_path):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("extensions:\n  root: /config-path\n")
+        config_file.write_text("extensions:\n  root: /config-path\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_EXTENSIONS_ROOT", "/env-path")
         resolver = ConfigResolver(
             cli_flags={"--extensions-dir": "/cli-path"},
@@ -61,7 +61,7 @@ class TestConfigResolverResolve:
 
     def test_resolve_tier2_env_var_wins(self, monkeypatch, tmp_path):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("extensions:\n  root: /config-path\n")
+        config_file.write_text("extensions:\n  root: /config-path\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_EXTENSIONS_ROOT", "/env-path")
         resolver = ConfigResolver(config_path=str(config_file))
         result = resolver.resolve(
@@ -72,7 +72,7 @@ class TestConfigResolverResolve:
 
     def test_resolve_tier3_config_file_wins(self, tmp_path, clean_env):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("extensions:\n  root: /config-path\n")
+        config_file.write_text("extensions:\n  root: /config-path\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         result = resolver.resolve("extensions.root")
         assert result == "/config-path"
@@ -94,7 +94,7 @@ class TestConfigResolverResolve:
 
     def test_resolve_env_var_empty_string_skips(self, monkeypatch, tmp_path):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("extensions:\n  root: /config-path\n")
+        config_file.write_text("extensions:\n  root: /config-path\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_EXTENSIONS_ROOT", "")
         resolver = ConfigResolver(config_path=str(config_file))
         result = resolver.resolve(
@@ -114,7 +114,7 @@ class TestConfigFileLoading:
 
     def test_load_config_file_valid_yaml(self, tmp_path):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("extensions:\n  root: /custom/path\nlogging:\n  level: DEBUG\n")
+        config_file.write_text("extensions:\n  root: /custom/path\nlogging:\n  level: DEBUG\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         assert resolver._config_file is not None
         assert resolver._config_file["extensions.root"] == "/custom/path"
@@ -126,7 +126,7 @@ class TestConfigFileLoading:
 
     def test_load_config_file_malformed_yaml(self, tmp_path, caplog):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text(":\n  :\n    - [invalid{yaml")
+        config_file.write_text(":\n  :\n    - [invalid{yaml", encoding="utf-8")
         with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.config"):
             resolver = ConfigResolver(config_path=str(config_file))
         assert resolver._config_file is None
@@ -134,7 +134,7 @@ class TestConfigFileLoading:
 
     def test_load_config_file_not_dict(self, tmp_path, caplog):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("- item1\n- item2\n")
+        config_file.write_text("- item1\n- item2\n", encoding="utf-8")
         with caplog.at_level(logging.WARNING, logger="apcore_kit.cli.config"):
             resolver = ConfigResolver(config_path=str(config_file))
         assert resolver._config_file is None
@@ -155,7 +155,7 @@ class TestConfigFileLoading:
 
     def test_load_config_file_permission_denied_does_not_raise(self, tmp_path, caplog):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("extensions:\n  root: /custom/path\n")
+        config_file.write_text("extensions:\n  root: /custom/path\n", encoding="utf-8")
         config_file.chmod(0o000)
         try:
             if os.access(str(config_file), os.R_OK):
@@ -201,7 +201,7 @@ class TestNamespaceAwareConfigResolution:
     def test_resolve_namespace_key_from_legacy_config_file(self, tmp_path, clean_env):
         """Querying 'apcore-cli.stdin_buffer_limit' finds 'cli.stdin_buffer_limit' in file."""
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("cli:\n  stdin_buffer_limit: 5242880\n")
+        config_file.write_text("cli:\n  stdin_buffer_limit: 5242880\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         result = resolver.resolve("apcore-cli.stdin_buffer_limit")
         assert result == 5242880
@@ -209,7 +209,7 @@ class TestNamespaceAwareConfigResolution:
     def test_resolve_legacy_key_from_namespace_config_file(self, tmp_path, clean_env):
         """Querying 'cli.auto_approve' finds 'apcore-cli.auto_approve' in file."""
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("apcore-cli:\n  auto_approve: true\n")
+        config_file.write_text("apcore-cli:\n  auto_approve: true\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         result = resolver.resolve("cli.auto_approve")
         assert result is True
@@ -217,7 +217,7 @@ class TestNamespaceAwareConfigResolution:
     def test_direct_key_takes_precedence_over_alternate(self, tmp_path, clean_env):
         """When both keys exist in file, the directly-queried key wins."""
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("cli:\n  help_text_max_length: 500\napcore-cli:\n  help_text_max_length: 2000\n")
+        config_file.write_text("cli:\n  help_text_max_length: 500\napcore-cli:\n  help_text_max_length: 2000\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         assert resolver.resolve("cli.help_text_max_length") == 500
         assert resolver.resolve("apcore-cli.help_text_max_length") == 2000
@@ -234,13 +234,13 @@ class TestConfigExpose:
 
     def test_resolve_expose_mode_from_file(self, tmp_path):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("expose:\n  mode: include\n")
+        config_file.write_text("expose:\n  mode: include\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         assert resolver.resolve("expose.mode") == "include"
 
     def test_resolve_expose_include_from_file(self, tmp_path):
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text("expose:\n  include:\n    - admin.*\n    - jobs.*\n")
+        config_file.write_text("expose:\n  include:\n    - admin.*\n    - jobs.*\n", encoding="utf-8")
         resolver = ConfigResolver(config_path=str(config_file))
         result = resolver.resolve("expose.include")
         assert result == ["admin.*", "jobs.*"]

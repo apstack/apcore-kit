@@ -23,9 +23,9 @@ def write_yaml(path: Path, data: dict[str, Any] | str) -> Path:
     """Write a dict as YAML or raw string to a file, creating parent dirs."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(data, str):
-        path.write_text(data)
+        path.write_text(data, encoding="utf-8")
     else:
-        path.write_text(yaml.dump(data, default_flow_style=False))
+        path.write_text(yaml.dump(data, default_flow_style=False), encoding="utf-8")
     return path
 
 
@@ -371,21 +371,21 @@ class TestJsonPointer:
 class TestEdgeCases:
     def test_empty_file_returns_empty_dict(self, tmp_path: Path) -> None:
         empty_file = tmp_path / "empty.schema.yaml"
-        empty_file.write_text("")
+        empty_file.write_text("", encoding="utf-8")
         resolver = FileRefResolver(tmp_path)
         result = resolver._load_file(empty_file)
         assert result == {}
 
     def test_comment_only_file_returns_empty_dict(self, tmp_path: Path) -> None:
         comment_file = tmp_path / "comments.schema.yaml"
-        comment_file.write_text("# This is a comment\n")
+        comment_file.write_text("# This is a comment\n", encoding="utf-8")
         resolver = FileRefResolver(tmp_path)
         result = resolver._load_file(comment_file)
         assert result == {}
 
     def test_invalid_yaml_raises_parse_error(self, tmp_path: Path) -> None:
         bad_file = tmp_path / "bad.schema.yaml"
-        bad_file.write_text("key: [unclosed")
+        bad_file.write_text("key: [unclosed", encoding="utf-8")
         resolver = FileRefResolver(tmp_path)
         with pytest.raises(SchemaParseError):
             resolver._load_file(bad_file)

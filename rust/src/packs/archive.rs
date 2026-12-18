@@ -23,6 +23,7 @@ pub struct ArchiveLimits {
     pub max_entries: usize,
     pub max_plaintext_bytes: usize,
     pub allowed_extensions: Vec<String>,
+    pub package_root: Option<String>,
 }
 
 impl Default for ArchiveLimits {
@@ -34,6 +35,7 @@ impl Default for ArchiveLimits {
             max_entries: 10_000,
             max_plaintext_bytes: DEFAULT_MAX,
             allowed_extensions: DEFAULT_EXTENSIONS.iter().map(ToString::to_string).collect(),
+            package_root: None,
         }
     }
 }
@@ -63,6 +65,9 @@ impl ArchiveLimits {
                 .filter_map(Value::as_str)
                 .map(|value| value.trim_start_matches('.').to_lowercase())
                 .collect();
+        }
+        if let Some(root) = options.get("package_root").and_then(Value::as_str) {
+            limits.package_root = Some(root.to_owned());
         }
         limits
     }
@@ -130,6 +135,13 @@ fn safe_path(name: &str, limits: &ArchiveLimits, is_dir: bool) -> Result<String,
             .iter()
             .any(|allowed| allowed == &ext)
         {
+            return Err(fail("PACK_UNSAFE_PATH", name));
+        }
+    }
+    if let Some(root) = limits.package_root.as_deref() {
+        let root = root.trim_end_matches(['\\', '/']);
+        let full = format!("{root}\\{}", name.replace('/', "\\"));
+        if full.encode_utf16().count() > 240 {
             return Err(fail("PACK_UNSAFE_PATH", name));
         }
     }

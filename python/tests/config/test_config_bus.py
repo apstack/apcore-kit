@@ -190,7 +190,7 @@ schema:
 acl:
   root: ./acl
   default_effect: allow
-"""
+""", encoding="utf-8"
         )
         config = Config.load(str(yaml_file), validate=False)
         assert config._mode == "legacy"
@@ -210,7 +210,7 @@ apcore:
   acl:
     root: ./acl
     default_effect: allow
-"""
+""", encoding="utf-8"
         )
         config = Config.load(str(yaml_file), validate=False)
         assert config._mode == "namespace"
@@ -419,7 +419,7 @@ class TestMount:
 
     def test_mount_from_file(self, tmp_path: Path) -> None:
         mount_file = tmp_path / "extra.yaml"
-        mount_file.write_text("c: 3\n")
+        mount_file.write_text("c: 3\n", encoding="utf-8")
         config = Config(data={"ns": {"a": 1}})
         config.mount("ns", from_file=str(mount_file))
         assert config.namespace("ns")["c"] == 3
@@ -474,7 +474,7 @@ class TestNamespaceDefaults:
     def test_defaults_applied_when_namespace_absent(self, tmp_path: Path) -> None:
         Config.register_namespace("testdefaults", defaults={"level": "info", "enabled": True})
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("testdefaults.level") == "info"
         assert config.get("testdefaults.enabled") is True
@@ -482,7 +482,7 @@ class TestNamespaceDefaults:
     def test_file_data_overrides_defaults(self, tmp_path: Path) -> None:
         Config.register_namespace("testdefaults2", defaults={"level": "info"})
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\ntestdefaults2:\n  level: debug\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\ntestdefaults2:\n  level: debug\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("testdefaults2.level") == "debug"
 
@@ -503,7 +503,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("envtest", env_prefix="MYAPP__ENVTEST")
         monkeypatch.setenv("MYAPP__ENVTEST_LEVEL", "debug")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("envtest.level") == "debug"
 
@@ -512,7 +512,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("ns_b", env_prefix="APP__NS_B")
         monkeypatch.setenv("APP__NS_B_KEY", "from_b")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # APP__NS_B is longer than APP__NS, so it should match ns_b
         assert config.get("ns_b.key") == "from_b"
@@ -522,7 +522,7 @@ class TestNamespaceEnvOverrides:
         monkeypatch.setenv("MYFLAT_DEVTO_API_KEY", "abc123")
         monkeypatch.setenv("MYFLAT_LLM_MODEL", "gemini-pro")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # Flat style: underscores preserved, no nesting
         assert config.get("flattest.devto_api_key") == "abc123"
@@ -541,7 +541,7 @@ class TestNamespaceEnvOverrides:
         )
         monkeypatch.setenv("FLATDEF_DB_URL", "postgres://prod")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # Env override should win over default
         assert config.get("flatdef.db_url") == "postgres://prod"
@@ -552,7 +552,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("nestedtest", env_prefix="MYNEST")
         monkeypatch.setenv("MYNEST_API_TIMEOUT", "60")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # Default nested style: _ → . creates nesting
         assert config.get("nestedtest.api.timeout") == 60
@@ -576,7 +576,7 @@ class TestNamespaceEnvOverrides:
         monkeypatch.setenv("AUTOAPP_PUBLISH_DELAY", "10")
         monkeypatch.setenv("AUTOAPP_PUBLISH_RETRY", "7")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # Flat key matched
         assert config.get("autotest.devto_api_key") == "abc123"
@@ -601,7 +601,7 @@ class TestNamespaceEnvOverrides:
         )
         monkeypatch.setenv("AUTOFB_UNKNOWN_STUFF", "val")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # Unknown key falls back to nested conversion
         assert config.get("autofb.unknown.stuff") == "val"
@@ -614,7 +614,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("depthtest", env_prefix="DEPTHAPP", max_depth=3)
         monkeypatch.setenv("DEPTHAPP_A_B_C_D_E", "val")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # max_depth=3 means at most 3 segments (2 dots), rest are literal _
         assert config.get("depthtest.a.b.c_d_e") == "val"
@@ -627,7 +627,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("depth5", env_prefix="DEPTH5APP")
         monkeypatch.setenv("DEPTH5APP_A_B_C_D_E_F_G", "val")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         # Default max_depth=5: 5 segments, rest literal
         assert config.get("depth5.a.b.c.d.e_f_g") == "val"
@@ -640,7 +640,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("autoderive")  # no env_prefix → "AUTODERIVE"
         monkeypatch.setenv("AUTODERIVE_FOO", "bar")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("autoderive.foo") == "bar"
 
@@ -652,7 +652,7 @@ class TestNamespaceEnvOverrides:
         Config.register_namespace("my-app")  # → "MY_APP"
         monkeypatch.setenv("MY_APP_PORT", "9090")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("my-app.port") == 9090
 
@@ -668,7 +668,7 @@ class TestNamespaceEnvOverrides:
         monkeypatch.setenv("REDIS_URL", "redis://localhost")
         monkeypatch.setenv("STRIPE_KEY", "sk_test_123")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("maptest.cache_url") == "redis://localhost"
         assert config.get("maptest.payment_key") == "sk_test_123"
@@ -682,7 +682,7 @@ class TestNamespaceEnvOverrides:
         monkeypatch.setenv("PORT", "3000")
         monkeypatch.setenv("DATABASE_URL", "postgres://prod")
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("apcore:\n  version: '1.0.0'\n")
+        yaml_file.write_text("apcore:\n  version: '1.0.0'\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("port") == 3000
         assert config.get("db_url") == "postgres://prod"
@@ -730,7 +730,7 @@ apcore:
 _config:
   strict: true
 unknown_ns: {unknown_value}
-"""
+""", encoding="utf-8"
         )
         with pytest.raises(ConfigError, match="Unknown namespace"):
             Config.load(str(yaml_file), validate=True)
@@ -744,14 +744,14 @@ unknown_ns: {unknown_value}
     )
     def test_namespace_mode_applies_core_semantic_checks(self, tmp_path: Path, section: str, error: str) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text(f'apcore:\n  version: "1.0.0"\n  project: {{name: test}}\n  {section}\n')
+        yaml_file.write_text(f'apcore:\n  version: "1.0.0"\n  project: {{name: test}}\n  {section}\n', encoding="utf-8")
 
         with pytest.raises(ConfigError, match=error):
             Config.load(str(yaml_file))
 
     def test_explicit_validation_uses_namespace_mode(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text('apcore:\n  version: "1.0.0"\n  project: {name: test}\n_config: {strict: true}\n')
+        yaml_file.write_text('apcore:\n  version: "1.0.0"\n  project: {name: test}\n_config: {strict: true}\n', encoding="utf-8")
         config = Config.load(str(yaml_file))
 
         config.validate()
@@ -773,7 +773,7 @@ apcore:
     default_effect: allow
 unknown_ns:
   x: 1
-"""
+""", encoding="utf-8"
         )
         # Should not raise
         config = Config.load(str(yaml_file), validate=True)
@@ -809,7 +809,7 @@ class TestHotReload:
 
     def test_reload_reapplies_mounts(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text(_NAMESPACE_YAML_TEMPLATE)
+        yaml_file.write_text(_NAMESPACE_YAML_TEMPLATE, encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         config.mount("plugins", from_dict={"enabled": True})
         assert config.namespace("plugins")["enabled"] is True
@@ -820,11 +820,11 @@ class TestHotReload:
 
     def test_reload_updates_file_data(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text(_NAMESPACE_YAML_TEMPLATE)
+        yaml_file.write_text(_NAMESPACE_YAML_TEMPLATE, encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
 
         updated = _NAMESPACE_YAML_TEMPLATE.replace('version: "1.0.0"', 'version: "2.0.0"')
-        yaml_file.write_text(updated)
+        yaml_file.write_text(updated, encoding="utf-8")
         config.reload()
         assert config.get("apcore.version") == "2.0.0"
 

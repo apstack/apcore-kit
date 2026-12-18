@@ -25,7 +25,7 @@ def _run_main(*args: str) -> None:
 @pytest.fixture
 def governed_http_args(tmp_path):
     acl = tmp_path / "acl.yaml"
-    acl.write_text("default_effect: deny\nrules: []\n")
+    acl.write_text("default_effect: deny\nrules: []\n", encoding="utf-8")
     return (
         "--jwt-secret", "mcp-test-only-verification-key",
         "--acl-file", str(acl),
@@ -155,7 +155,7 @@ class TestNonExistentExtensionsDir:
     def test_file_instead_of_dir_exits_1(self, tmp_path, capsys):
         """A file (not a directory) produces exit code 1."""
         some_file = tmp_path / "file.txt"
-        some_file.write_text("hello")
+        some_file.write_text("hello", encoding="utf-8")
         with pytest.raises(SystemExit) as exc_info:
             _run_main("--extensions-dir", str(some_file))
         assert exc_info.value.code == 1
@@ -276,7 +276,7 @@ class TestTransportValidation:
         executed = []
         policy = tmp_path / "acl.yaml"
         policy.write_text(
-            "default_effect: deny\nrules:\n  - callers: ['@external']\n    targets: [demo.allowed]\n    effect: allow\n"
+            "default_effect: deny\nrules:\n  - callers: ['@external']\n    targets: [demo.allowed]\n    effect: allow\n", encoding="utf-8"
         )
         registry = Registry()
         registry.register("demo.allowed", Echo())
@@ -486,7 +486,7 @@ class TestJWTKeyFile:
     def test_jwt_key_file_reads_content(self, tmp_path):
         """--jwt-key-file reads key content from the file and passes it to JWTAuthenticator."""
         key_file = tmp_path / "public.pem"
-        key_file.write_text("my-pem-key-content\n")
+        key_file.write_text("my-pem-key-content\n", encoding="utf-8")
 
         mock_auth_cls = MagicMock()
         patches = _make_patches()
@@ -526,7 +526,7 @@ class TestJWTKeyFile:
     def test_jwt_key_file_takes_priority_over_secret(self, tmp_path):
         """--jwt-key-file takes priority over --jwt-secret."""
         key_file = tmp_path / "key.pem"
-        key_file.write_text("file-key\n")
+        key_file.write_text("file-key\n", encoding="utf-8")
 
         mock_auth_cls = MagicMock()
         patches = _make_patches()

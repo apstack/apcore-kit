@@ -319,7 +319,7 @@ class TestSpecVersion:
 class TestLoadFromFile:
     def test_single_file(self, loader: BindingLoader, tmp_path: Path, full_entry: dict) -> None:
         f = tmp_path / "one.binding.yaml"
-        f.write_text(yaml.dump({"spec_version": "1.0", "bindings": [full_entry]}))
+        f.write_text(yaml.dump({"spec_version": "1.0", "bindings": [full_entry]}), encoding="utf-8")
         modules = loader.load(f)
         assert len(modules) == 1
         assert modules[0].module_id == "users.get_user"
@@ -332,9 +332,9 @@ class TestLoadFromFile:
                         "spec_version": "1.0",
                         "bindings": [{"module_id": name, "target": f"pkg:f{i}"}],
                     }
-                )
+                ), encoding="utf-8"
             )
-        (tmp_path / "unrelated.yaml").write_text("irrelevant: true")
+        (tmp_path / "unrelated.yaml").write_text("irrelevant: true", encoding="utf-8")
         modules = loader.load(tmp_path)
         assert [m.module_id for m in modules] == ["a", "b", "c"]
 
@@ -344,25 +344,25 @@ class TestLoadFromFile:
 
     def test_malformed_yaml(self, loader: BindingLoader, tmp_path: Path) -> None:
         f = tmp_path / "bad.binding.yaml"
-        f.write_text("::: not yaml :::")
+        f.write_text("::: not yaml :::", encoding="utf-8")
         with pytest.raises(BindingLoadError, match="parse YAML"):
             loader.load(f)
 
     def test_empty_file_skipped(self, loader: BindingLoader, tmp_path: Path) -> None:
         f = tmp_path / "empty.binding.yaml"
-        f.write_text("")
+        f.write_text("", encoding="utf-8")
         modules = loader.load(f)
         assert modules == []
 
     def test_recursive_glob_opt_in(self, loader: BindingLoader, tmp_path: Path) -> None:
         """Default load is flat; recursive=True descends into subdirs."""
         (tmp_path / "top.binding.yaml").write_text(
-            yaml.dump({"spec_version": "1.0", "bindings": [{"module_id": "top", "target": "p:f"}]})
+            yaml.dump({"spec_version": "1.0", "bindings": [{"module_id": "top", "target": "p:f"}]}), encoding="utf-8"
         )
         nested = tmp_path / "sub" / "deep"
         nested.mkdir(parents=True)
         (nested / "deep.binding.yaml").write_text(
-            yaml.dump({"spec_version": "1.0", "bindings": [{"module_id": "deep", "target": "p:g"}]})
+            yaml.dump({"spec_version": "1.0", "bindings": [{"module_id": "deep", "target": "p:g"}]}), encoding="utf-8"
         )
 
         flat = loader.load(tmp_path)
@@ -520,7 +520,7 @@ class TestBindingLoaderLimits:
 
         # Write a minimal valid binding file
         binding_file = tmp_path / "big.binding.yaml"
-        binding_file.write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n")
+        binding_file.write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n", encoding="utf-8")
 
         # Patch Path.stat at the module level so only the size check is affected.
         # We call the real stat for is_file/is_dir checks (which use st_mode),
@@ -547,7 +547,7 @@ class TestBindingLoaderLimits:
 
         # Create one real file so the directory exists and is valid
         (tmp_path / "real.binding.yaml").write_text(
-            "spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n"
+            "spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n", encoding="utf-8"
         )
 
         # Build a fake traversal result with too many entries. The cap is
@@ -650,7 +650,7 @@ class TestPatternIsNeverRejected:
         ["", "sub/*.binding.yaml", "**/*.binding.yaml", "*.binding.yaml/", "/", "a[b", "{x,y}"],
     )
     def test_odd_pattern_yields_empty_not_an_error(self, loader: BindingLoader, tmp_path: Path, pattern: str) -> None:
-        (tmp_path / "a.binding.yaml").write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n")
+        (tmp_path / "a.binding.yaml").write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n", encoding="utf-8")
         assert loader.load(tmp_path, pattern=pattern) == []
 
     @pytest.mark.skipif(os.name == "nt", reason="Windows filenames cannot contain a literal backslash")
@@ -658,7 +658,7 @@ class TestPatternIsNeverRejected:
         """A25 requirement 4 names ``\\`` a literal, so a filename containing
         one is matchable rather than a rejected pattern."""
         (tmp_path / "sub\\x.binding.yaml").write_text(
-            "spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n"
+            "spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n", encoding="utf-8"
         )
         modules = loader.load(tmp_path, pattern="sub\\*.binding.yaml")
         assert [m.module_id for m in modules] == ["x"]
@@ -672,7 +672,7 @@ class TestPatternIsNeverRejected:
 
     def test_single_file_ignores_the_pattern_entirely(self, loader: BindingLoader, tmp_path: Path) -> None:
         f = tmp_path / "one.binding.yaml"
-        f.write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n")
+        f.write_text("spec_version: '1.0'\nbindings:\n  - module_id: x\n    target: m:f\n", encoding="utf-8")
         modules = loader.load(f, pattern="**/*.binding.yaml")
         assert [m.module_id for m in modules] == ["x"]
 
@@ -683,7 +683,7 @@ class TestLoadPattern:
     @staticmethod
     def _write(path: Path, module_id: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"spec_version: '1.0'\nbindings:\n  - module_id: {module_id}\n    target: m:f\n")
+        path.write_text(f"spec_version: '1.0'\nbindings:\n  - module_id: {module_id}\n    target: m:f\n", encoding="utf-8")
 
     def test_default_pattern_unchanged(self, loader: BindingLoader, tmp_path: Path) -> None:
         self._write(tmp_path / "a.binding.yaml", "a")
@@ -717,7 +717,7 @@ class TestLoadPattern:
         assert [m.module_id for m in loader.load(f, pattern="*.binding.yaml")] == ["odd"]
 
     def test_no_matches_returns_empty_list(self, loader: BindingLoader, tmp_path: Path) -> None:
-        (tmp_path / "notes.md").write_text("# notes\n")
+        (tmp_path / "notes.md").write_text("# notes\n", encoding="utf-8")
         assert loader.load(tmp_path) == []
 
     def test_bracket_pattern_is_literal_not_a_character_class(self, loader: BindingLoader, tmp_path: Path) -> None:
@@ -763,7 +763,7 @@ class TestLoadPattern:
         """
         self._write(tmp_path / "a.binding.yaml", "a")
         (tmp_path / "b.binding.yaml").mkdir()
-        (tmp_path / "b.binding.yaml" / "inner.txt").write_text("not a binding\n")
+        (tmp_path / "b.binding.yaml" / "inner.txt").write_text("not a binding\n", encoding="utf-8")
 
         assert [m.module_id for m in loader.load(tmp_path)] == ["a"]
 

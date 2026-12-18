@@ -75,11 +75,11 @@ function writeConfigDeclaringEveryPathKey(): string {
     filePath,
     [
       MINIMAL_YAML,
-      `acl:\n  root: "${declared['acl.root']}"`,
-      `bindings:\n  dir: "${declared['bindings.dir']}"`,
-      `extensions:\n  root: "${declared['extensions.root']}"`,
-      `schema:\n  root: "${declared['schema.root']}"`,
-      `id_map:\n  overrides: "${declared['id_map.overrides']}"`,
+      `acl:\n  root: ${JSON.stringify(declared['acl.root'])}`,
+      `bindings:\n  dir: ${JSON.stringify(declared['bindings.dir'])}`,
+      `extensions:\n  root: ${JSON.stringify(declared['extensions.root'])}`,
+      `schema:\n  root: ${JSON.stringify(declared['schema.root'])}`,
+      `id_map:\n  overrides: ${JSON.stringify(declared['id_map.overrides'])}`,
       '',
     ].join('\n'),
     'utf-8',
@@ -159,7 +159,7 @@ describe('an empty APCORE_* override of a path-typed key is discarded (§9.2.1 r
     const bindDir = join(tmpDir, 'declared-bindings');
     mkdirSync(bindDir);
     const configPath = join(tmpDir, 'apcore.yaml');
-    writeFileSync(configPath, `${MINIMAL_YAML}bindings:\n  dir: "${bindDir}"\n`, 'utf-8');
+    writeFileSync(configPath, `${MINIMAL_YAML}bindings:\n  dir: ${JSON.stringify(bindDir)}\n`, 'utf-8');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubEnv('APCORE_BINDINGS_DIR', '');
 

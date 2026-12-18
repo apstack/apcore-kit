@@ -10,6 +10,7 @@ import { parseAuditBlock, type AuditLogger } from './acl-audit.js';
 import { loadYamlParser } from '../internal/optional-yaml.js';
 import { ConfigError, ConfigNotFoundError } from './errors.js';
 import { ACLRuleError } from './errors.js';
+import { resolvePhysicalPath } from '../internal/realpath.js';
 
 export function loadAclFile(
   yamlPath: string, auditLogger?: AuditLogger | null, AclClass: typeof ACL = ACL,
@@ -115,8 +116,10 @@ export function discoverAcl(config: AclConfigLike, load: (path: string) => ACL =
   }
 
   const root = rawRoot === '' ? './acl' : String(rawRoot);
-  let policyPath = config.resolvePath('acl.root') ??
-    path.resolve(config.projectRoot ?? process.cwd(), root);
+  let policyPath = resolvePhysicalPath(
+    config.resolvePath('acl.root') ??
+      path.resolve(config.projectRoot ?? process.cwd(), root),
+  );
 
   // Missing path => no enforcement. CRITICAL: do NOT synthesize an empty
   // default-deny ACL — that would silently deny every inter-module call in

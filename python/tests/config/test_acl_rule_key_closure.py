@@ -52,7 +52,7 @@ def test_acl_rule_key_closure(case: dict[str, Any]) -> None:
     doc = {"default_effect": case["default_effect"], "rules": [case["rule"]]}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
         if case["expected_load"] == "ok":
             acl = ACL.load(str(path))

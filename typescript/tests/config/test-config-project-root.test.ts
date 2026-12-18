@@ -3,8 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { Config } from '../../src/config/config.js';
+import { SchemaLoader } from '../../src/toolkit/schema-loader.js';
 
 const MINIMAL_YAML = 'version: "1.0.0"\nproject:\n  name: project-root-test\n';
 
@@ -25,6 +26,7 @@ beforeEach(() => {
   originalCwd = process.cwd();
   vi.stubEnv('APCORE_CONFIG_FILE', undefined);
   vi.stubEnv('HOME', fakeHome);
+  vi.stubEnv('USERPROFILE', fakeHome);
 });
 
 afterEach(() => {
@@ -159,7 +161,7 @@ describe('Config.projectRoot — one case per §9.14 discovery tier', () => {
 
     const config = Config.load('apcore.yaml');
     expect(config.sourcePath).toBe(join(projectDir, 'apcore.yaml'));
-    expect(config.projectRoot.startsWith('/')).toBe(true);
+    expect(isAbsolute(config.projectRoot)).toBe(true);
   });
 });
 
@@ -238,7 +240,7 @@ describe('project-root path resolution', () => {
     const config = new Config({ acl: { root: path }, schema: { root: path } });
 
     expect(config.resolvePathValue(path)).toBe(absolute);
-    expect(readFileSync(`${config.resolvePathValue(path)}/probe.schema.yaml`, 'utf8')).toContain('description: physical');
+    expect(new SchemaLoader(config).load('probe').description).toBe('physical');
   });
 
   it('uses the default directories for empty programmatic path values', () => {

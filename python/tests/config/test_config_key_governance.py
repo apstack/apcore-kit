@@ -204,7 +204,7 @@ def _write_legacy(tmp_path: Path, case: dict[str, Any]) -> str:
     if meta is not None:
         document["_config"] = meta
     path = tmp_path / "legacy.yaml"
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return str(path)
 
 
@@ -216,7 +216,7 @@ def _write_namespace(tmp_path: Path, case: dict[str, Any]) -> str:
     if meta is not None:
         document["_config"] = meta
     path = tmp_path / "namespace.yaml"
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return str(path)
 
 
@@ -311,7 +311,7 @@ class TestUnknownFrameworkKeys:
         meta["allow_unknown"] = True
         document = {**_REQUIRED_SCAFFOLD, **tree, "_config": meta}
         path = tmp_path / "allow_unknown.yaml"
-        path.write_text(yaml.safe_dump(document, sort_keys=False))
+        path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
         with pytest.raises(ConfigError) as exc:
             Config.load(str(path), validate=True)
@@ -335,7 +335,7 @@ class TestUnknownFrameworkKeys:
             "sys_modules": {"enabled": True, "usage": {"enabled": True}},
         }
         path = tmp_path / "strict_ok.yaml"
-        path.write_text(yaml.safe_dump(document, sort_keys=False))
+        path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
         config = Config.load(str(path), validate=True)
         assert config.get("executor.max_call_depth") == 7
@@ -578,7 +578,7 @@ def test_sys_modules_namespace_supplies_every_declared_default() -> None:
 def _load_bare_namespace_document(tmp_path: Path) -> Config:
     """driver_contract.builtin_namespace: a namespace-mode document declaring nothing else."""
     path = tmp_path / "bare.yaml"
-    path.write_text(yaml.safe_dump({"apcore": dict(_REQUIRED_SCAFFOLD)}, sort_keys=False))
+    path.write_text(yaml.safe_dump({"apcore": dict(_REQUIRED_SCAFFOLD)}, sort_keys=False), encoding="utf-8")
     return Config.load(str(path), validate=True)
 
 

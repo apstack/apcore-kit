@@ -148,7 +148,7 @@ class TestLoadBindingsContract:
         # decorator_bindings.load_bindings.error.BINDING_FILE_INVALID
         # Empty file -> structural failure with exact code.
         f = tmp_path / "empty.binding.yaml"
-        f.write_text("")
+        f.write_text("", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError) as exc_info:
             loader.load_bindings(str(f), registry)
         assert exc_info.value.code == "BINDING_FILE_INVALID"
@@ -161,7 +161,7 @@ class TestLoadBindingsContract:
             "bindings:\n"
             "  - module_id: bad.target\n"
             "    target: binding_helpers.typed_function\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingInvalidTargetError) as exc_info:
             loader.load_bindings(str(f), registry)
@@ -174,7 +174,7 @@ class TestLoadBindingsContract:
             "bindings:\n"
             "  - module_id: missing.mod\n"
             "    target: definitely_not_a_real_module_xyz:fn\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingModuleNotFoundError) as exc_info:
             loader.load_bindings(str(f), registry)
@@ -187,7 +187,7 @@ class TestLoadBindingsContract:
             "bindings:\n"
             "  - module_id: missing.callable\n"
             "    target: tests.binding_helpers:no_such_callable\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingCallableNotFoundError) as exc_info:
             loader.load_bindings(str(f), registry)
@@ -201,7 +201,7 @@ class TestLoadBindingsContract:
             "bindings:\n"
             "  - module_id: not.callable\n"
             "    target: tests.binding_helpers:NOT_CALLABLE\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingNotCallableError) as exc_info:
             loader.load_bindings(str(f), registry)
@@ -219,7 +219,7 @@ class TestLoadBindingsContract:
             "bindings:\n"
             "  - module_id: schema.missing\n"
             "    target: tests.binding_helpers:untyped_function\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingSchemaInferenceFailedError) as exc_info:
             loader.load_bindings(str(f), registry)
@@ -229,7 +229,7 @@ class TestLoadBindingsContract:
     def test_property_async_false(self, loader, registry, tmp_path):
         # decorator_bindings.load_bindings.property.async.false
         f = tmp_path / "ok.binding.yaml"
-        f.write_text(_BINDING.format(mid="async.false"))
+        f.write_text(_BINDING.format(mid="async.false"), encoding="utf-8")
         result = loader.load_bindings(str(f), registry)
         assert not inspect.isawaitable(result)
         assert isinstance(result, list)
@@ -241,7 +241,7 @@ class TestLoadBindingsContract:
         # Registry raises a duplicate error on the second call. Observe via the
         # exception AND the post-state (id registered exactly once).
         f = tmp_path / "dup.binding.yaml"
-        f.write_text(_BINDING.format(mid="idem.false"))
+        f.write_text(_BINDING.format(mid="idem.false"), encoding="utf-8")
         first = loader.load_bindings(str(f), registry)
         assert len(first) == 1
         assert registry.has("idem.false")
@@ -278,8 +278,8 @@ class TestLoadBindingDirContract:
         # The loader globs files in sorted order; modules from 'a' must be
         # registered (and returned) before modules from 'b'. Observe ORDER via
         # the returned FunctionModule list (public post-state).
-        (tmp_path / "a.binding.yaml").write_text(_BINDING.format(mid="dir.a"))
-        (tmp_path / "b.binding.yaml").write_text(_BINDING.format(mid="dir.b"))
+        (tmp_path / "a.binding.yaml").write_text(_BINDING.format(mid="dir.a"), encoding="utf-8")
+        (tmp_path / "b.binding.yaml").write_text(_BINDING.format(mid="dir.b"), encoding="utf-8")
         result = loader.load_binding_dir(str(tmp_path), registry)
         ids = [m.module_id for m in result]
         assert ids == ["dir.a", "dir.b"]
@@ -289,7 +289,7 @@ class TestLoadBindingDirContract:
     def test_property_idempotent_false(self, loader, registry, tmp_path):
         # decorator_bindings.load_binding_dir.property.idempotent.false
         # Re-scanning the same directory re-registers -> duplicate error.
-        (tmp_path / "x.binding.yaml").write_text(_BINDING.format(mid="dir.idem"))
+        (tmp_path / "x.binding.yaml").write_text(_BINDING.format(mid="dir.idem"), encoding="utf-8")
         first = loader.load_binding_dir(str(tmp_path), registry)
         assert [m.module_id for m in first] == ["dir.idem"]
         with pytest.raises(Exception):  # noqa: B017,PT011 - duplicate registration

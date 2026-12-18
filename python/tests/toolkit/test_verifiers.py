@@ -55,13 +55,13 @@ class TestYAMLVerifier:
     def test_valid_yaml(self, tmp_path):
         f = tmp_path / "test.yaml"
         data = {"bindings": [{"module_id": "x", "target": "a.b:c"}]}
-        f.write_text(yaml.dump(data))
+        f.write_text(yaml.dump(data), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "x")
         assert r.ok is True
 
     def test_invalid_yaml(self, tmp_path):
         f = tmp_path / "bad.yaml"
-        f.write_text(": :\n  -\n  bad: [")
+        f.write_text(": :\n  -\n  bad: [", encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "x")
         assert r.ok is False
         assert r.error is not None
@@ -69,7 +69,7 @@ class TestYAMLVerifier:
 
     def test_missing_bindings(self, tmp_path):
         f = tmp_path / "test.yaml"
-        f.write_text(yaml.dump({"other": "data"}))
+        f.write_text(yaml.dump({"other": "data"}), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "x")
         assert r.ok is False
         assert r.error is not None
@@ -77,7 +77,7 @@ class TestYAMLVerifier:
 
     def test_missing_module_id(self, tmp_path):
         f = tmp_path / "test.yaml"
-        f.write_text(yaml.dump({"bindings": [{"target": "a:b"}]}))
+        f.write_text(yaml.dump({"bindings": [{"target": "a:b"}]}), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "x")
         assert r.ok is False
         assert r.error is not None
@@ -93,7 +93,7 @@ class TestYAMLVerifier:
             "    # missing target field\n"
         )
         f = tmp_path / "test.yaml"
-        f.write_text(yaml_content)
+        f.write_text(yaml_content, encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "user.update")
         assert r.ok is False
         assert r.error is not None
@@ -103,7 +103,7 @@ class TestYAMLVerifier:
         """D11-007: module_id with only spaces must be rejected (not truthy whitespace)."""
         data = {"bindings": [{"module_id": "   ", "target": "pkg:func"}]}
         f = tmp_path / "test.yaml"
-        f.write_text(yaml.dump(data))
+        f.write_text(yaml.dump(data), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "   ")
         assert r.ok is False
         assert r.error is not None
@@ -113,7 +113,7 @@ class TestYAMLVerifier:
         """D11-007: target with only spaces must be rejected."""
         data = {"bindings": [{"module_id": "valid.module", "target": "  \t  "}]}
         f = tmp_path / "test.yaml"
-        f.write_text(yaml.dump(data))
+        f.write_text(yaml.dump(data), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "valid.module")
         assert r.ok is False
         assert r.error is not None
@@ -123,7 +123,7 @@ class TestYAMLVerifier:
         """D11-007: non-string module_id (e.g. integer) must be rejected."""
         data = {"bindings": [{"module_id": 42, "target": "pkg:func"}]}
         f = tmp_path / "test.yaml"
-        f.write_text(yaml.dump(data))
+        f.write_text(yaml.dump(data), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "42")
         assert r.ok is False
         assert r.error is not None
@@ -136,13 +136,13 @@ class TestYAMLVerifier:
 class TestSyntaxVerifier:
     def test_valid_python(self, tmp_path):
         f = tmp_path / "ok.py"
-        f.write_text("x = 1\n")
+        f.write_text("x = 1\n", encoding="utf-8")
         r = SyntaxVerifier().verify(str(f), "m")
         assert r.ok is True
 
     def test_invalid_python(self, tmp_path):
         f = tmp_path / "bad.py"
-        f.write_text("def f(\n")
+        f.write_text("def f(\n", encoding="utf-8")
         r = SyntaxVerifier().verify(str(f), "m")
         assert r.ok is False
         assert r.error is not None
@@ -180,13 +180,13 @@ class TestMagicBytesVerifier:
 class TestJSONVerifier:
     def test_valid_json(self, tmp_path):
         f = tmp_path / "data.json"
-        f.write_text(json.dumps({"a": 1}))
+        f.write_text(json.dumps({"a": 1}), encoding="utf-8")
         r = JSONVerifier().verify(str(f), "m")
         assert r.ok is True
 
     def test_invalid_json(self, tmp_path):
         f = tmp_path / "bad.json"
-        f.write_text("{not json")
+        f.write_text("{not json", encoding="utf-8")
         r = JSONVerifier().verify(str(f), "m")
         assert r.ok is False
         assert r.error is not None
@@ -195,7 +195,7 @@ class TestJSONVerifier:
     def test_schema_validation_without_jsonschema(self, tmp_path, monkeypatch):
         """JSONVerifier with schema returns ok=False when jsonschema is not installed."""
         f = tmp_path / "data.json"
-        f.write_text(json.dumps({"a": 1}))
+        f.write_text(json.dumps({"a": 1}), encoding="utf-8")
 
         import builtins
 
@@ -443,7 +443,7 @@ class TestVerifierIOErrors:
     def test_yaml_verifier_non_dict_binding_entry(self, tmp_path):
         """bindings[0] that is not a dict must return an error, not AttributeError."""
         f = tmp_path / "test.yaml"
-        f.write_text(yaml.dump({"bindings": ["not-a-dict"]}))
+        f.write_text(yaml.dump({"bindings": ["not-a-dict"]}), encoding="utf-8")
         r = YAMLVerifier().verify(str(f), "m")
         assert r.ok is False
         assert r.error is not None

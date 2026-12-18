@@ -53,7 +53,7 @@ function bindingYaml(moduleId: string, target: string): string {
   return (
     'bindings:\n' +
     `  - module_id: ${moduleId}\n` +
-    `    target: "${target}:typedFunction"\n` +
+    `    target: ${JSON.stringify(`${target}:typedFunction`)}\n` +
     '    input_schema:\n' +
     '      type: object\n' +
     '      properties:\n' +
@@ -92,7 +92,7 @@ describe("Contract: BindingLoader.load_bindings", () => {
   it("decorator_bindings.load_bindings.error.BINDING_MODULE_NOT_FOUND: unimportable module path", async () => {
     const f = writeFile(
       't.binding.yaml',
-      'bindings:\n  - module_id: missing.mod\n    target: "/definitely/not/a/real/module_xyz.mjs:fn"\n    auto_schema: true\n',
+      'bindings:\n  - module_id: missing.mod\n    target: ${JSON.stringify(`/definitely/not/a/real/module_xyz.mjs:fn`)}\n    auto_schema: true\n',
     );
     const err = await loader.loadBindings(f, registry).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BindingModuleNotFoundError);
@@ -103,7 +103,7 @@ describe("Contract: BindingLoader.load_bindings", () => {
     const mod = writeTargetModule('callable_mod.mjs');
     const f = writeFile(
       't.binding.yaml',
-      `bindings:\n  - module_id: missing.callable\n    target: "${mod}:noSuchCallable"\n    auto_schema: true\n`,
+      `bindings:\n  - module_id: missing.callable\n    target: ${JSON.stringify(`${mod}:noSuchCallable`)}\n    auto_schema: true\n`,
     );
     const err = await loader.loadBindings(f, registry).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BindingCallableNotFoundError);
@@ -114,7 +114,7 @@ describe("Contract: BindingLoader.load_bindings", () => {
     const mod = writeFile('not_callable_mod.mjs', 'export const NOT_CALLABLE = 42;\n');
     const f = writeFile(
       't.binding.yaml',
-      `bindings:\n  - module_id: not.callable\n    target: "${mod}:NOT_CALLABLE"\n    auto_schema: true\n`,
+      `bindings:\n  - module_id: not.callable\n    target: ${JSON.stringify(`${mod}:NOT_CALLABLE`)}\n    auto_schema: true\n`,
     );
     const err = await loader.loadBindings(f, registry).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BindingNotCallableError);
@@ -129,7 +129,7 @@ describe("Contract: BindingLoader.load_bindings", () => {
     const mod = writeTargetModule('untyped_mod.mjs');
     const f = writeFile(
       't.binding.yaml',
-      `bindings:\n  - module_id: schema.missing\n    target: "${mod}:typedFunction"\n    auto_schema: true\n`,
+      `bindings:\n  - module_id: schema.missing\n    target: ${JSON.stringify(`${mod}:typedFunction`)}\n    auto_schema: true\n`,
     );
     const err = await loader.loadBindings(f, registry).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BindingSchemaInferenceFailedError);

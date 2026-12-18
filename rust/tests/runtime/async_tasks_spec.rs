@@ -364,7 +364,7 @@ async fn async_tasks_cancel_property_thread_safe() {
     for _ in 0..n {
         task_ids.push(
             manager
-                .submit("test.slow", json!({"delay": 1.0}), None)
+                .submit("test.slow", json!({"delay": 60.0}), None)
                 .await
                 .expect("submit"),
         );

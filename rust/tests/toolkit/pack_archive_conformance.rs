@@ -36,6 +36,20 @@ fn archive_safety_fixture() {
         if let Some(allowed) = case.get("allowed_extensions") {
             limit_map.insert("allowed_extensions".to_string(), allowed.clone());
         }
+        if let Some(units) = case
+            .get("windows_package_file_path_units")
+            .and_then(Value::as_u64)
+        {
+            let relative = case
+                .get("expected_files_utf8")
+                .and_then(Value::as_object)
+                .and_then(|files| files.keys().next())
+                .map_or("readme.txt", String::as_str)
+                .replace('/', "\\");
+            let root_len = units.saturating_sub(1 + relative.len() as u64) as usize;
+            let root = format!("C:\\{}", "a".repeat(root_len.saturating_sub(3)));
+            limit_map.insert("package_root".to_string(), Value::String(root));
+        }
         let limits = ArchiveLimits::from_options(&limit_map);
         let wire = base64::engine::general_purpose::STANDARD
             .decode(case["wire_base64"].as_str().expect("wire"))

@@ -140,7 +140,14 @@ function assertConsumers(config: Config, expected: ProjectRootCase['expected']):
   for (const [key, readable] of Object.entries(expected.config_path_file_readable ?? {})) {
     const value = config.get(key);
     expect(typeof value, key).toBe('string');
-    const read = () => readFileSync(config.resolvePathValue(value as string));
+    const read = () => {
+      const resolved = config.resolvePathValue(value as string);
+      const raw = value as string;
+      if (raw.endsWith("/") || raw.endsWith("\\") || raw.endsWith("/.") || raw.endsWith("\\.")) {
+        throw new Error(`path requires a directory: ${resolved}`);
+      }
+      return readFileSync(resolved);
+    };
     if (readable) {
       expect(read, key).not.toThrow();
     } else {

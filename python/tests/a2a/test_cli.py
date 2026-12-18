@@ -99,7 +99,7 @@ def test_serve_nonexistent_dir_exits_1(monkeypatch, tmp_path, capsys):
 def test_serve_not_a_dir_exits_1(monkeypatch, tmp_path, capsys):
     """--extensions-dir pointing to a file → exit 1, stderr message."""
     some_file = tmp_path / "some_file.txt"
-    some_file.write_text("not a directory")
+    some_file.write_text("not a directory", encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["apcore-a2a", "serve", "--extensions-dir", str(some_file)])
     with pytest.raises(SystemExit) as exc_info:
         main()
@@ -243,8 +243,8 @@ def test_serve_resolves_acl_and_optional_audit_policy(tmp_path, monkeypatch, opt
     policy_dir = project / "acl"
     extensions.mkdir(parents=True)
     policy_dir.mkdir()
-    (project / "apcore.yaml").write_text('version: "1.0"\nproject: {name: Example}\nacl: {root: ./acl}\n')
-    (policy_dir / "global_acl.yaml").write_text("default_effect: deny\nrules: []\n")
+    (project / "apcore.yaml").write_text('version: "1.0"\nproject: {name: Example}\nacl: {root: ./acl}\n', encoding="utf-8")
+    (policy_dir / "global_acl.yaml").write_text("default_effect: deny\nrules: []\n", encoding="utf-8")
     monkeypatch.chdir(project)
     audit_file = tmp_path / "audit.jsonl"
     argv = ["apcore-a2a", "serve", "--extensions-dir", str(extensions), "--audit-file", str(audit_file)]
@@ -482,7 +482,7 @@ def test_resolve_auth_key_literal():
 def test_resolve_auth_key_file(tmp_path):
     """Path to an existing file → returns file contents (stripped)."""
     key_file = tmp_path / "secret.key"
-    key_file.write_text("  file_secret_value  \n")
+    key_file.write_text("  file_secret_value  \n", encoding="utf-8")
     result = _resolve_auth_key(str(key_file))
     assert result == "file_secret_value"
 

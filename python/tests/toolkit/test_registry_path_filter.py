@@ -41,9 +41,9 @@ class {class_name}:
 def ext_dir(tmp_path: Path) -> Path:
     ext = tmp_path / "extensions"
     ext.mkdir()
-    (ext / "alpha.py").write_text(_MODULE_TEMPLATE.format(class_name="AlphaModule", description="alpha"))
-    (ext / "beta.py").write_text(_MODULE_TEMPLATE.format(class_name="BetaModule", description="beta"))
-    (ext / "gamma.py").write_text(_MODULE_TEMPLATE.format(class_name="GammaModule", description="gamma"))
+    (ext / "alpha.py").write_text(_MODULE_TEMPLATE.format(class_name="AlphaModule", description="alpha"), encoding="utf-8")
+    (ext / "beta.py").write_text(_MODULE_TEMPLATE.format(class_name="BetaModule", description="beta"), encoding="utf-8")
+    (ext / "gamma.py").write_text(_MODULE_TEMPLATE.format(class_name="GammaModule", description="gamma"), encoding="utf-8")
     return ext
 
 
@@ -76,7 +76,7 @@ def test_discover_path_filter_preserves_existing_unmatched_modules(ext_dir: Path
 
     # Touch alpha file — simulate a hot-reload of just alpha.
     alpha_path = ext_dir / "alpha.py"
-    alpha_path.write_text(_MODULE_TEMPLATE.format(class_name="AlphaModule", description="alpha v2"))
+    alpha_path.write_text(_MODULE_TEMPLATE.format(class_name="AlphaModule", description="alpha v2"), encoding="utf-8")
     registry.unregister(next(mid for mid in before_ids if "alpha" in mid))
     DefaultDiscoverer([ext_dir], path_filter="*alpha*").register_into(registry)
 

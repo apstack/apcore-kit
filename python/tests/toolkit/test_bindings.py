@@ -49,7 +49,7 @@ def test_binding_infers_result_envelope(loader, registry, tmp_path, monkeypatch,
     respond.__annotations__["return"] = annotation
     monkeypatch.setattr(loader, "resolve_target", lambda _: respond)
     source = tmp_path / "example.binding.yaml"
-    source.write_text("bindings:\n  - module_id: test.response\n    target: tests.binding_helpers:respond\n")
+    source.write_text("bindings:\n  - module_id: test.response\n    target: tests.binding_helpers:respond\n", encoding="utf-8")
     loader.load_bindings(str(source), registry)
 
     assert Executor(authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink(), registry=registry).call("test.response", {}) == expected
@@ -77,7 +77,7 @@ class TestYamlParsing:
         """Valid YAML with single auto_schema binding parsed correctly."""
         f = tmp_path / "test.binding.yaml"
         f.write_text(
-            "bindings:\n  - module_id: email.send\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n"
+            "bindings:\n  - module_id: email.send\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         assert len(result) == 1
@@ -92,7 +92,7 @@ class TestYamlParsing:
             "    target: tests.binding_helpers:typed_function\n"
             "    auto_schema: true\n"
             "    resources:\n"
-            "      timeout: 1234\n"
+            "      timeout: 1234\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         assert len(result) == 1
@@ -108,7 +108,7 @@ class TestYamlParsing:
             "    auto_schema: true\n"
             "  - module_id: func.two\n"
             "    target: tests.binding_helpers:typed_function\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         assert len(result) == 2
@@ -116,42 +116,42 @@ class TestYamlParsing:
     def test_empty_file_raises(self, loader, registry, tmp_path):
         """Empty file raises BindingFileInvalidError."""
         f = tmp_path / "empty.yaml"
-        f.write_text("")
+        f.write_text("", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
 
     def test_missing_bindings_key_raises(self, loader, registry, tmp_path):
         """Missing 'bindings' key raises BindingFileInvalidError."""
         f = tmp_path / "bad.yaml"
-        f.write_text("modules:\n  - id: test\n")
+        f.write_text("modules:\n  - id: test\n", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
 
     def test_bindings_not_list_raises(self, loader, registry, tmp_path):
         """'bindings' not a list raises BindingFileInvalidError."""
         f = tmp_path / "bad.yaml"
-        f.write_text("bindings: not_a_list\n")
+        f.write_text("bindings: not_a_list\n", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
 
     def test_missing_module_id_raises(self, loader, registry, tmp_path):
         """Missing module_id in binding entry raises BindingFileInvalidError."""
         f = tmp_path / "bad.yaml"
-        f.write_text("bindings:\n  - target: tests.binding_helpers:typed_function\n    auto_schema: true\n")
+        f.write_text("bindings:\n  - target: tests.binding_helpers:typed_function\n    auto_schema: true\n", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
 
     def test_missing_target_raises(self, loader, registry, tmp_path):
         """Missing target in binding entry raises BindingFileInvalidError."""
         f = tmp_path / "bad.yaml"
-        f.write_text("bindings:\n  - module_id: test.func\n    auto_schema: true\n")
+        f.write_text("bindings:\n  - module_id: test.func\n    auto_schema: true\n", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
 
     def test_yaml_syntax_error_raises(self, loader, registry, tmp_path):
         """YAML syntax error raises BindingFileInvalidError."""
         f = tmp_path / "bad.yaml"
-        f.write_text("bindings:\n  - module_id: [\n")
+        f.write_text("bindings:\n  - module_id: [\n", encoding="utf-8")
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
 
@@ -248,7 +248,7 @@ class TestSchemaMode:
         """auto_schema=true uses type inference on resolved callable."""
         f = tmp_path / "test.binding.yaml"
         f.write_text(
-            "bindings:\n  - module_id: test.typed\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n"
+            "bindings:\n  - module_id: test.typed\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         fm = result[0]
@@ -262,7 +262,7 @@ class TestSchemaMode:
             "bindings:\n"
             "  - module_id: test.untyped\n"
             "    target: tests.binding_helpers:untyped_function\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingSchemaMissingError):
             loader.load_bindings(str(f), registry)
@@ -283,7 +283,7 @@ class TestSchemaMode:
             "    output_schema:\n"
             "      properties:\n"
             "        result:\n"
-            "          type: string\n"
+            "          type: string\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         fm = result[0]
@@ -305,7 +305,7 @@ class TestSchemaMode:
             "    output_schema:\n"
             "      properties:\n"
             "        result:\n"
-            "          type: string\n"
+            "          type: string\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         fm = result[0]
@@ -333,7 +333,7 @@ class TestSchemaMode:
             "    output_schema:\n"
             "      properties:\n"
             "        result:\n"
-            "          type: string\n"
+            "          type: string\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         fm = result[0]
@@ -367,7 +367,7 @@ class TestSchemaMode:
             "    output_schema:\n"
             "      properties:\n"
             "        result:\n"
-            "          type: string\n"
+            "          type: string\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         fm = result[0]
@@ -388,7 +388,7 @@ class TestSchemaMode:
             "    output_schema:\n"
             "      properties:\n"
             "        result:\n"
-            "          type: string\n"
+            "          type: string\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         fm = result[0]
@@ -409,12 +409,12 @@ class TestSchemaMode:
         contract = {"input_schema": input_schema, "output_schema": {"type": "object"}}
         binding = {"module_id": "test.contract", "target": "tests.binding_helpers:typed_function"}
         if external:
-            (tmp_path / "contract.yaml").write_text(json.dumps(contract))
+            (tmp_path / "contract.yaml").write_text(json.dumps(contract), encoding="utf-8")
             binding["schema_ref"] = "contract.yaml"
         else:
             binding.update(contract)
         source = tmp_path / "example.binding.yaml"
-        source.write_text(json.dumps({"bindings": [binding]}))
+        source.write_text(json.dumps({"bindings": [binding]}), encoding="utf-8")
 
         [module] = loader.load_bindings(str(source), registry)
         assert module.input_schema.model_json_schema() == input_schema
@@ -439,14 +439,14 @@ class TestSchemaMode:
             "output_schema:\n"
             "  properties:\n"
             "    result:\n"
-            "      type: string\n"
+            "      type: string\n", encoding="utf-8"
         )
         binding_file = tmp_path / "test.binding.yaml"
         binding_file.write_text(
             "bindings:\n"
             "  - module_id: test.ref\n"
             "    target: tests.binding_helpers:typed_function\n"
-            "    schema_ref: schemas.yaml\n"
+            "    schema_ref: schemas.yaml\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(binding_file), registry)
         fm = result[0]
@@ -459,7 +459,7 @@ class TestSchemaMode:
             "bindings:\n"
             "  - module_id: test.ref\n"
             "    target: tests.binding_helpers:typed_function\n"
-            "    schema_ref: nonexistent_schema.yaml\n"
+            "    schema_ref: nonexistent_schema.yaml\n", encoding="utf-8"
         )
         with pytest.raises(BindingFileInvalidError):
             loader.load_bindings(str(f), registry)
@@ -470,13 +470,13 @@ class TestSchemaMode:
         if directory:
             path.mkdir()
         else:
-            path.write_text("single YAML string\n")
+            path.write_text("single YAML string\n", encoding="utf-8")
         binding = tmp_path / "test.binding.yaml"
         binding.write_text(
             "bindings:\n"
             "  - module_id: test.ref\n"
             "    target: tests.binding_helpers:typed_function\n"
-            "    schema_ref: schema.yaml\n"
+            "    schema_ref: schema.yaml\n", encoding="utf-8"
         )
 
         with pytest.raises(BindingFileInvalidError):
@@ -498,7 +498,7 @@ class TestRegistrationAndIntegration:
             "  - module_id: demo.email\n"
             "    target: tests.binding_helpers:typed_function\n"
             "    metadata: {team: ops}\n"
-            "    display: {alias: send, mcp: {alias: send_message}}\n"
+            "    display: {alias: send, mcp: {alias: send_message}}\n", encoding="utf-8"
         )
 
         loader.load_bindings(str(source), registry)
@@ -516,12 +516,12 @@ class TestRegistrationAndIntegration:
             "    target: tests.binding_helpers:typed_function\n"
             "  - module_id: demo.second\n"
         )
-        source.write_text(entries)
+        source.write_text(entries, encoding="utf-8")
         with pytest.raises(BindingFileInvalidError, match="missing 'target'"):
             loader.load_bindings(str(source), registry)
         assert registry.get("demo.first") is None
 
-        source.write_text(entries + "    target: tests.binding_helpers:typed_function\n")
+        source.write_text(entries + "    target: tests.binding_helpers:typed_function\n", encoding="utf-8")
         loader.load_bindings(str(source), registry)
         assert registry.list() == ["demo.first", "demo.second"]
 
@@ -535,7 +535,7 @@ class TestRegistrationAndIntegration:
             "    auto_schema: true\n"
             "  - module_id: func.two\n"
             "    target: tests.binding_helpers:typed_function\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         loader.load_bindings(str(f), registry)
         assert isinstance(registry.get("func.one"), FunctionModule)
@@ -545,7 +545,7 @@ class TestRegistrationAndIntegration:
         """load_bindings returns list of FunctionModule instances."""
         f = tmp_path / "test.binding.yaml"
         f.write_text(
-            "bindings:\n  - module_id: test.func\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n"
+            "bindings:\n  - module_id: test.func\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n", encoding="utf-8"
         )
         result = loader.load_bindings(str(f), registry)
         assert all(isinstance(fm, FunctionModule) for fm in result)
@@ -554,11 +554,11 @@ class TestRegistrationAndIntegration:
         """load_binding_dir processes all matching files."""
         f1 = tmp_path / "a.binding.yaml"
         f1.write_text(
-            "bindings:\n  - module_id: file1.func\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n"
+            "bindings:\n  - module_id: file1.func\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n", encoding="utf-8"
         )
         f2 = tmp_path / "b.binding.yaml"
         f2.write_text(
-            "bindings:\n  - module_id: file2.func\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n"
+            "bindings:\n  - module_id: file2.func\n    target: tests.binding_helpers:typed_function\n    auto_schema: true\n", encoding="utf-8"
         )
         result = loader.load_binding_dir(str(tmp_path), registry)
         assert len(result) == 2
@@ -583,7 +583,7 @@ class TestRegistrationAndIntegration:
             "    auto_schema: true\n"
             "  - module_id: good.func\n"
             "    target: tests.binding_helpers:typed_function\n"
-            "    auto_schema: true\n"
+            "    auto_schema: true\n", encoding="utf-8"
         )
         with pytest.raises(BindingModuleNotFoundError):
             loader.load_bindings(str(f), registry)
@@ -612,12 +612,12 @@ class TestBindingLoaderExecutorIntegration:
         """BindingLoader loads a binding, registers it, Executor.call() returns correct output."""
         # Create a Python module in tmp_path
         mod_file = tmp_path / "sample_mod.py"
-        mod_file.write_text("def greet(name: str) -> dict:\n    return {'greeting': f'Hello, {name}!'}\n")
+        mod_file.write_text("def greet(name: str) -> dict:\n    return {'greeting': f'Hello, {name}!'}\n", encoding="utf-8")
 
         # Create a YAML binding file
         binding_file = tmp_path / "sample.binding.yaml"
         binding_file.write_text(
-            "bindings:\n  - module_id: sample.greet\n    target: sample_mod:greet\n    auto_schema: true\n"
+            "bindings:\n  - module_id: sample.greet\n    target: sample_mod:greet\n    auto_schema: true\n", encoding="utf-8"
         )
 
         # Temporarily add tmp_path to sys.path

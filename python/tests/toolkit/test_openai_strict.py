@@ -157,7 +157,7 @@ class TestBindingLoaderStrictEnforcement:
     def _write(tmp_path: Path, target: str, auto_schema: str = "strict") -> str:
         f = tmp_path / "t.binding.yaml"
         f.write_text(
-            f"bindings:\n  - module_id: strict.case\n" f"    target: {target}\n    auto_schema: {auto_schema}\n"
+            f"bindings:\n  - module_id: strict.case\n" f"    target: {target}\n    auto_schema: {auto_schema}\n", encoding="utf-8"
         )
         return str(f)
 
@@ -191,7 +191,7 @@ class TestBindingLoaderStrictEnforcement:
     def test_implicit_auto_schema_does_not_enforce(self, tmp_path: Path) -> None:
         f = tmp_path / "t.binding.yaml"
         f.write_text(
-            "bindings:\n  - module_id: strict.implicit\n" "    target: tests.binding_helpers:strict_incompatible_function\n"
+            "bindings:\n  - module_id: strict.implicit\n" "    target: tests.binding_helpers:strict_incompatible_function\n", encoding="utf-8"
         )
 
         assert len(BindingLoader().load_bindings(str(f), Registry())) == 1

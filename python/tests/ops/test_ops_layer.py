@@ -406,6 +406,12 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
     from apcore_kit.app import create_app
     from apcore_kit.config import Config
 
+    from apcore.clock import FakeClock
+
+    clock = FakeClock()
+    started = _asyncio.Event()
+    release = _asyncio.Event()
+
     class SlowModule:
         description = "Sleep past the configured timeout"
         input_schema: dict[str, Any] = {"type": "object", "properties": {}}
@@ -413,7 +419,8 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
         annotations = ModuleAnnotations()
 
         async def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
-            await _asyncio.sleep(0.2)
+            started.set()
+            await release.wait()
             return {"ok": True}
 
     config = Config()
@@ -444,8 +451,13 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
     assert len(audit_sink.records) == 2
     assert all(record.redacted_inputs["value"] == "***REDACTED***" for record in audit_sink.records)
 
+    started.clear()
+    pending = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create(clock=clock)))
+    await _asyncio.wait_for(started.wait(), timeout=2)
+    clock.advance(50)
     with pytest.raises(ModuleTimeoutError):
-        await app.executor.call_async("demo.slow", {}, Context.create())
+        await pending
+    release.set()
 
 
 @pytest.mark.asyncio
@@ -460,6 +472,12 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     from apcore_kit.app import create_app
     from apcore_kit.config import Config
 
+    from apcore.clock import FakeClock
+
+    clock = FakeClock()
+    started = _asyncio.Event()
+    release = _asyncio.Event()
+
     class SlowModule:
         description = "Sleep past the original timeout"
         input_schema: dict[str, Any] = {"type": "object", "properties": {}}
@@ -467,7 +485,8 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
         annotations = ModuleAnnotations()
 
         async def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
-            await _asyncio.sleep(0.15)
+            started.set()
+            await release.wait()
             return {"ok": True}
 
     config = Config()
@@ -487,17 +506,24 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     app.registry.register("demo.slow", SlowModule())
     context = Context.create()
 
-    in_flight = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create()))
-    await _asyncio.sleep(0.02)
+    in_flight = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create(clock=clock)))
+    await _asyncio.wait_for(started.wait(), timeout=2)
     await app.executor.call_async(
         "system.control.update_config",
         {"key": "executor.default_timeout", "value": 20, "reason": "test"},
         context,
     )
     # The started call captured the original timeout.
+    release.set()
     assert (await in_flight) == {"ok": True}
+    started.clear()
+    release.clear()
+    pending = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create(clock=clock)))
+    await _asyncio.wait_for(started.wait(), timeout=2)
+    clock.advance(20)
     with pytest.raises(ModuleTimeoutError):
-        await app.executor.call_async("demo.slow", {}, Context.create())
+        await pending
+    release.set()
 
 
 @pytest.mark.asyncio

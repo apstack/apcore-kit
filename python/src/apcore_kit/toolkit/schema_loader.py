@@ -10,6 +10,8 @@ Responsibility split (0.35 Core / 0.3 Kit):
 
 from __future__ import annotations
 
+from apcore_kit._internal.paths import resolve_physical_path
+
 import copy
 import logging
 import re
@@ -88,7 +90,7 @@ class FileRefResolver:
     """
 
     def __init__(self, schemas_dir: str | Path, max_depth: int = 32) -> None:
-        self._schemas_dir = Path(schemas_dir).resolve()
+        self._schemas_dir = Path(resolve_physical_path(schemas_dir))
         self._max_depth = max_depth
         self._file_cache: dict[Path, dict[str, Any]] = {}
 
@@ -288,13 +290,13 @@ class SchemaLoader:
         self._config = config
         self._model_compiler = SchemaModelCompiler()
         if schemas_dir is not None:
-            self._schemas_dir = Path(schemas_dir).resolve()
+            self._schemas_dir = Path(resolve_physical_path(schemas_dir))
         elif config is not None:
             default_root = config.get_default("schema.root") or "./schemas"
             root = config.get("schema.root", default_root) or default_root
-            self._schemas_dir = Path(config.resolve_path(str(root))).resolve()
+            self._schemas_dir = Path(resolve_physical_path(config.resolve_path(str(root))))
         else:
-            self._schemas_dir = Path("./schemas").resolve()
+            self._schemas_dir = Path(resolve_physical_path("./schemas"))
 
         resolved_depth = (
             max_depth

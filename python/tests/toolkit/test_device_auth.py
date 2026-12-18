@@ -112,7 +112,7 @@ def test_file_store_loads_typescript_credentials(tmp_path: Path) -> None:
             "accessToken": "sample", "tokenType": "Bearer", "expiresAt": 60,
             "refreshToken": "refresh", "scope": ["read"], "obtainedAt": 10,
         },
-    }))
+    }), encoding="utf-8")
     path.chmod(0o600)
     assert FileTokenStore(path).load("provider|client") == TokenSet(
         "sample", expires_at=60, refresh_token="refresh", scope=["read"], obtained_at=10
@@ -138,7 +138,7 @@ def test_file_store_creates_file_with_0600(tmp_path: Path) -> None:
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
 def test_file_store_refuses_over_permissive_file(tmp_path: Path) -> None:
     path = tmp_path / "credentials.json"
-    path.write_text(json.dumps({"k": TokenSet(access_token="a").to_dict()}))
+    path.write_text(json.dumps({"k": TokenSet(access_token="a").to_dict()}), encoding="utf-8")
     path.chmod(0o644)
 
     store = FileTokenStore(path)
@@ -191,7 +191,7 @@ def test_file_store_writes_atomically(tmp_path: Path, monkeypatch: pytest.Monkey
 
 def test_file_store_ignores_unreadable_record(tmp_path: Path) -> None:
     path = tmp_path / "credentials.json"
-    path.write_text(json.dumps({"k": {"no_access_token": True}}))
+    path.write_text(json.dumps({"k": {"no_access_token": True}}), encoding="utf-8")
     if os.name == "posix":
         path.chmod(0o600)
     assert FileTokenStore(path).load("k") is None

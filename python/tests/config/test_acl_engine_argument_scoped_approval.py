@@ -100,7 +100,7 @@ def _ctx(projection_of: dict[str, Any] | None = None, **kwargs: Any) -> Context:
 def _load_yaml_acl(rule: dict[str, Any], default_effect: str = "deny") -> ACL:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump({"default_effect": default_effect, "rules": [rule]}))
+        path.write_text(yaml.safe_dump({"default_effect": default_effect, "rules": [rule]}), encoding="utf-8")
         return ACL.load(str(path))
 
 

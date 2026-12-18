@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { Type } from '@sinclair/typebox';
@@ -24,7 +24,7 @@ describe('SchemaLoader', () => {
 
   function writeSchema(relPath: string, content: string): void {
     const fullPath = join(schemasDir, relPath);
-    const dir = fullPath.replace(/\/[^/]+$/, '');
+    const dir = dirname(fullPath);
     mkdirSync(dir, { recursive: true });
     writeFileSync(fullPath, content, 'utf-8');
   }
