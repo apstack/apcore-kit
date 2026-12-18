@@ -36,14 +36,33 @@ class SmokeError(RuntimeError):
 
 
 class _LinkParser(HTMLParser):
+    """Collect links inside the Material content article, ignoring nav chrome."""
+
     def __init__(self) -> None:
         super().__init__()
         self.links: list[str] = []
+        self._capture = False
+        self._article_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        for name, value in attrs:
-            if name in ("href", "src") and value:
-                self.links.append(value)
+        attributes = dict(attrs)
+        if not self._capture:
+            classes = (attributes.get("class") or "").split()
+            if tag == "article" and "md-content__inner" in classes:
+                self._capture = True
+                self._article_depth = 1
+        elif tag == "article":
+            self._article_depth += 1
+        if self._capture:
+            for name, value in attrs:
+                if name in ("href", "src") and value:
+                    self.links.append(value)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._capture and tag == "article":
+            self._article_depth -= 1
+            if self._article_depth <= 0:
+                self._capture = False
 
 
 def fetch(url: str, method: str = "GET", timeout: float = 30.0) -> tuple[int, dict[str, str], bytes]:
@@ -164,6 +183,13 @@ def check_same_origin_links(
 
 def run_checks(base_url: str, skill_name: str = "apcore-kit", timeout: float = 30.0) -> None:
     base_url = base_url.rstrip("/") + "/"
+    parsed_base = urlsplit(base_url)
+    if (
+        parsed_base.scheme == "http"
+        and parsed_base.hostname not in ("localhost", "127.0.0.1", "::1")
+    ):
+        parsed_base = parsed_base._replace(scheme="https")
+        base_url = parsed_base.geturl()
     base = urlsplit(base_url)
     if base.scheme not in ("http", "https") or not base.netloc:
         raise SmokeError(f"invalid base URL {base_url!r}")

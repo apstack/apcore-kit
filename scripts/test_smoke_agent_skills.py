@@ -72,13 +72,15 @@ class SmokeTest(unittest.TestCase):
         (root / "skills" / "demo" / "SKILL.md").write_bytes(skill_md)
         (root / "skills" / "index.html").write_text(
             "<!doctype html><html><body>"
+            '<nav><a href="/not-in-content.html">theme nav</a></nav>'
+            '<article class="md-content__inner md-typeset">'
             '<a href="../.well-known/agent-skills/index.json">index</a>'
             '<a href="../.well-known/agent-skills/demo.tar.gz">archive</a>'
             '<a href="../.well-known/agent-skills/demo/SKILL.md">skill</a>'
             '<a href="../.well-known/agent-skills/demo/references/index.md">refs</a>'
             '<a href="../skills/demo/SKILL.md">mirror</a>'
             '<a href="https://example.org/external">external</a>'
-            "</body></html>",
+            "</article></body></html>",
             encoding="utf-8",
         )
 
@@ -118,7 +120,9 @@ class SmokeTest(unittest.TestCase):
 
             page = root / "skills" / "index.html"
             page.write_text(
-                page.read_text() + '<a href="/missing-page.html">broken</a>',
+                page.read_text().replace(
+                    "</article>", '<a href="/missing-page.html">broken</a></article>'
+                ),
                 encoding="utf-8",
             )
             # Re-run after restoring digest to reach the page-link check.
