@@ -2,7 +2,7 @@
 // Protocol spec: SEC-01 (AuditLogger)
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -43,6 +43,55 @@ fn sorted_json(v: &Value) -> String {
             format!("[{}]", parts.join(","))
         }
         other => other.to_string(),
+    }
+}
+
+/// Create `parent` if needed, returning whether this call created it.
+///
+/// The final `create_dir` is the ownership decision point: an `AlreadyExists`
+/// result (including from a racing creator) is reported as `false`, so the
+/// caller never tightens a directory it did not create.
+fn create_parent_directory(parent: &Path) -> std::io::Result<bool> {
+    fn create_restricted(parent: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder.create(parent)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir(parent)
+        }
+    }
+
+    fn create_final(parent: &Path) -> std::io::Result<Option<bool>> {
+        match create_restricted(parent) {
+            Ok(()) => Ok(Some(true)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if parent.is_dir() {
+                    Ok(Some(false))
+                } else {
+                    Err(error)
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    if let Some(created) = create_final(parent)? {
+        return Ok(created);
+    }
+    if let Some(ancestor) = parent.parent() {
+        if !ancestor.as_os_str().is_empty() {
+            std::fs::create_dir_all(ancestor)?;
+        }
+    }
+    match create_final(parent)? {
+        Some(created) => Ok(created),
+        None => create_restricted(parent).map(|()| true),
     }
 }
 
@@ -130,16 +179,10 @@ impl AuditLogger {
         if let Some(ref p) = resolved {
             if let Some(parent) = p.parent() {
                 // Best-effort; failure is silent.
-                let _ = std::fs::create_dir_all(parent);
-                // Restrict the parent dir to owner-only on Unix so audit-log
-                // entries are not enumerable by other local UIDs on shared
-                // systems.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ =
-                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-                }
+                // The leaf directory is created with owner-only permissions
+                // atomically on Unix. Never tighten a pre-existing host
+                // directory.
+                let _ = create_parent_directory(parent);
             }
         }
         Self {

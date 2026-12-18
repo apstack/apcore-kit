@@ -549,6 +549,11 @@ export function formatPreflightResult(result: PreflightResult, format?: string):
   }
 }
 
+/** Return the canonical CLI exit code for a completed preflight result. */
+export function preflightExitCode(result: PreflightResult): number {
+  return result.valid ? 0 : firstFailedExitCode(result);
+}
+
 /**
  * Return the exit code for the first failed check in a PreflightResult.
  *

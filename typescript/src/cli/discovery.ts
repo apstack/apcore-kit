@@ -8,7 +8,7 @@
  */
 
 import { Command, Option } from "commander";
-import { exitWith } from "./exit.js";
+import { exitAfterPreflight, exitWith } from "./exit.js";
 import { checkApproval, withCliApproval } from "./approval.js";
 import { getAnnotation } from "./annotations.js";
 import { listAllDefinitions } from "./cli.js";
@@ -24,7 +24,7 @@ import {
   formatModuleDetail,
   formatModuleList,
   formatPreflightResult,
-  firstFailedExitCode,
+  preflightExitCode,
   resolveFormat,
 } from "./output.js";
 import {
@@ -309,6 +309,7 @@ export function registerExecCommand(
     ) => {
       let merged: Record<string, unknown> = {};
       let invocation: CliInvocation | undefined;
+      let preflightExit: number | undefined;
       const startTime = performance.now();
       try {
         if (!opts.dryRun) {
@@ -365,6 +366,7 @@ export function registerExecCommand(
           if (executor.validate) {
             const preflight = await executor.validate(moduleId, merged, buildCliContext());
             formatPreflightResult(preflight, opts.format);
+            preflightExit = preflightExitCode(preflight);
           } else {
             process.stdout.write(JSON.stringify({ valid: true }) + "\n");
           }
@@ -430,6 +432,7 @@ export function registerExecCommand(
         await reportModuleError(failure, opts.strictStream ? { ...resultOptions, errorStream: "stderr" } : resultOptions, opts.format, audit);
       } finally {
         invocation?.close();
+        if (preflightExit) await exitAfterPreflight(preflightExit, resultOptions.exit);
       }
     });
   apcliGroup.addCommand(execCmd);
@@ -468,10 +471,11 @@ export function registerValidateCommand(
       // Mirror buildModuleCommand's dry-run path: no approval gate (preflight
       // does not execute), but audit-log exceptions so scripted callers
       // always produce a trail even on failed validation (main.ts:1151-1159).
+      let preflightExit: number;
       try {
         const preflight = await executor.validate(moduleId, merged, buildCliContext());
         formatPreflightResult(preflight, opts.format);
-        exitWith(preflight.valid ? 0 : firstFailedExitCode(preflight));
+        preflightExit = preflightExitCode(preflight);
       } catch (err: unknown) {
         const exitCode = exitCodeForError(err);
         try {
@@ -485,6 +489,7 @@ export function registerValidateCommand(
         process.stderr.write(`Error: ${err instanceof Error ? err.message : err}\n`);
         exitWith(exitCode);
       }
+      await exitAfterPreflight(preflightExit);
     });
   cli.addCommand(validateCmd);
 }

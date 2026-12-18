@@ -87,6 +87,9 @@ pub struct TaskInfo {
     pub retry_count: u32,
     #[serde(default)]
     pub max_retries: u32,
+    /// Whether `result` was projected for redaction before persistence.
+    #[serde(default)]
+    pub result_projected: bool,
 }
 
 #[derive(Deserialize)]
@@ -503,6 +506,12 @@ pub trait TaskExecutor: Send + Sync + std::fmt::Debug {
         false
     }
 
+    /// Whether successful outputs returned by this executor have already been
+    /// projected for redaction before the manager persists them.
+    fn projects_task_results(&self) -> bool {
+        false
+    }
+
     async fn call_async(
         &self,
         module_id: &str,
@@ -543,6 +552,10 @@ pub struct AsyncTaskManager {
     /// Single-reaper guard and stop sender. Retained so [`Self::shutdown`]
     /// can stop the current reaper even if its handle was dropped.
     reaper_stop: Arc<Mutex<Option<watch::Sender<bool>>>>,
+    /// Terminal outcomes whose module execution has already finished but
+    /// whose store write is still being retried (or failed). Once an outcome
+    /// is recorded here, cancellation must never overwrite it.
+    pending_terminals: Arc<Mutex<HashMap<String, TaskInfo>>>,
 }
 
 impl AsyncTaskManager {
@@ -581,6 +594,7 @@ impl AsyncTaskManager {
             semaphore: Arc::new(Semaphore::new(max_concurrent.min(Semaphore::MAX_PERMITS))),
             admission_lock: Arc::new(tokio::sync::Mutex::new(())),
             reaper_stop: Arc::new(Mutex::new(None)),
+            pending_terminals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -647,6 +661,7 @@ impl AsyncTaskManager {
             error: None,
             retry_count: 0,
             max_retries,
+            result_projected: false,
         };
 
         // Capacity check + persist must be atomic with respect to other
@@ -693,6 +708,7 @@ impl AsyncTaskManager {
         let finished_in_task = Arc::clone(&finished);
         let transition = Arc::new(tokio::sync::Mutex::new(()));
         let transition_in_task = Arc::clone(&transition);
+        let pending_terminals_for_run = Arc::clone(&self.pending_terminals);
 
         let handle = tokio::spawn(async move {
             run_task(
@@ -705,6 +721,7 @@ impl AsyncTaskManager {
                 semaphore,
                 store_for_run,
                 transition_in_task,
+                pending_terminals_for_run,
             )
             .await;
             // The store may already expose a timeout while the invocation is
@@ -842,6 +859,10 @@ impl AsyncTaskManager {
     /// it kept running. The cancellation OUTCOME is still the boolean —
     /// `Ok(false)` for an unknown or already-terminal task.
     pub async fn cancel(&self, task_id: &str) -> Result<bool, ModuleError> {
+        self.settle_task(task_id, false).await
+    }
+
+    async fn settle_task(&self, task_id: &str, shutting_down: bool) -> Result<bool, ModuleError> {
         let _cancellation = self.cancellation_lock.lock().await;
         let transition = self
             .handles
@@ -852,25 +873,74 @@ impl AsyncTaskManager {
             Some(lock) => Some(lock.lock().await),
             None => None,
         };
-        let Some(info) = self.store.get(task_id).await? else {
+        let outcome = self.cancel_or_flush_terminal(task_id, shutting_down).await;
+        if shutting_down {
+            // Shutdown owns physical teardown even when the store rejects the
+            // final write. The pending snapshot remains available for recovery.
+            self.stop_local_task(task_id).await;
+        }
+        outcome
+    }
+
+    async fn cancel_or_flush_terminal(
+        &self,
+        task_id: &str,
+        shutting_down: bool,
+    ) -> Result<bool, ModuleError> {
+        if self.flush_before_cancel(task_id, shutting_down).await? {
             return Ok(false);
-        };
-        if !info.status.is_active() {
+        }
+        let current = self.store.get(task_id).await;
+        // Execution can finish during the read. Its reported outcome takes
+        // precedence over cancelling the previously active store record.
+        if self.flush_before_cancel(task_id, shutting_down).await? {
+            return Ok(false);
+        }
+        if !current?.is_some_and(|info| info.status.is_active()) {
             return Ok(false);
         }
         self.stop_local_task(task_id).await;
 
-        // State may have changed while the physical execution was draining.
-        let Some(mut updated) = self.store.get(task_id).await? else {
-            return Ok(false);
-        };
-        if !updated.status.is_active() {
+        if self.flush_before_cancel(task_id, shutting_down).await? {
             return Ok(false);
         }
+        let Some(mut updated) = self
+            .store
+            .get(task_id)
+            .await?
+            .filter(|info| info.status.is_active())
+        else {
+            return Ok(false);
+        };
         updated.status = TaskStatus::Cancelled;
         updated.completed_at = Some(now_secs());
         self.store.save(&updated).await?;
         Ok(true)
+    }
+
+    async fn flush_before_cancel(
+        &self,
+        task_id: &str,
+        shutting_down: bool,
+    ) -> Result<bool, ModuleError> {
+        match flush_pending_terminal(
+            self.store.as_ref(),
+            self.pending_terminals.as_ref(),
+            task_id,
+            shutting_down,
+        )
+        .await
+        {
+            Err(error) if !shutting_down => {
+                debug!(
+                    task_id = %task_id,
+                    code = %error.wire_code(),
+                    "terminal outcome still awaiting persistence; cancellation declined"
+                );
+                Ok(true)
+            }
+            outcome => outcome,
+        }
     }
 
     async fn stop_local_task(&self, task_id: &str) {
@@ -931,30 +1001,13 @@ impl AsyncTaskManager {
         true
     }
 
-    /// Cancel all pending and running tasks, and stop the reaper.
-    ///
-    /// The reaper stop is what apcore-python's `shutdown` does first
-    /// (`await self.stop_reaper()`) and what apcore-typescript's clears; this
-    /// SDK left a started reaper sweeping after `shutdown()` returned.
-    ///
-    /// Every active task is attempted even after one cancellation fails, and the
-    /// first failure is returned once they all have been (D-122). The two
-    /// failure modes are not symmetric: if the store is unreachable every
-    /// cancellation fails and stopping early reaches the same outcome sooner,
-    /// but if ONE task fails, stopping leaves every remaining task uncancelled
-    /// when they could have been cancelled. An uncancelled task in a shared
-    /// store is a lasting cost — it holds a `max_tasks` slot for every manager
-    /// sharing that store, and outlives the process that could have cancelled
-    /// it — while a slower shutdown is transient. This method is already an
-    /// unbounded wait by contract and takes no timeout, so a caller needing a
-    /// bound already imposes one.
+    /// Stop the reaper, cancel active tasks, and flush pending terminal outcomes.
+    /// Local workers are drained before returning, even when a store write fails.
     ///
     /// # Errors
     ///
-    /// Propagates the store's error (D-81): the `list` failure immediately, or
-    /// the first `cancel` failure after every active task has been attempted.
-    /// The reaper is stopped before the store is touched, so a store outage
-    /// still leaves the reaper stopped.
+    /// Returns the first store error after attempting every known task.
+    /// Unpersisted terminal outcomes stay available for a subsequent shutdown.
     pub async fn shutdown(&self) -> Result<(), ModuleError> {
         self.stop_reaper();
 
@@ -969,18 +1022,13 @@ impl AsyncTaskManager {
             ),
             Err(error) => first_error = Some(error),
         }
+        task_ids.extend(self.pending_terminals.lock().keys().cloned());
         task_ids.sort();
         task_ids.dedup();
         for task_id in task_ids {
-            if let Err(err) = self.cancel(&task_id).await {
-                if first_error.is_none() {
-                    first_error = Some(err);
-                }
+            if let Err(error) = self.settle_task(&task_id, true).await {
+                first_error.get_or_insert(error);
             }
-            // Explicit shutdown owns physical teardown even for terminal
-            // records with late cleanup, or when the store is unavailable.
-            let _cancellation = self.cancellation_lock.lock().await;
-            self.stop_local_task(&task_id).await;
         }
         first_error.map_or(Ok(()), Err)
     }
@@ -1234,6 +1282,7 @@ async fn run_task(
     semaphore: Arc<Semaphore>,
     store: Arc<dyn TaskStore>,
     transition: Arc<tokio::sync::Mutex<()>>,
+    pending_terminals: Arc<Mutex<HashMap<String, TaskInfo>>>,
 ) {
     let max_retries = retry.as_ref().map_or(0, |r| r.max_retries);
     let mut start_delay = INITIAL_STORE_RETRY_DELAY;
@@ -1292,6 +1341,7 @@ async fn run_task(
             Ok(output) => {
                 info.status = TaskStatus::Completed;
                 info.result = Some(output);
+                info.result_projected = executor.projects_task_results();
             }
             Err(err) => {
                 let execution_state = audit_capture
@@ -1355,7 +1405,13 @@ async fn run_task(
         info.completed_at = Some(now_secs());
         // The attempt slot still owns any physical work that outlived a timeout.
         drop(slot);
-        save_terminal_if_not_cancelled(store.as_ref(), info, &transition).await;
+        save_terminal_if_not_cancelled(
+            store.as_ref(),
+            info,
+            &transition,
+            pending_terminals.as_ref(),
+        )
+        .await;
         return;
     }
 }
@@ -1416,43 +1472,83 @@ impl Drop for TaskAttemptSlot {
     }
 }
 
+fn permanently_rejected(error: &ModuleError) -> bool {
+    error.code == ErrorCode::official("TASK_STORE_UNAVAILABLE") && error.retryable == Some(false)
+}
+
+/// Flush the authoritative terminal snapshot under the per-task transition lock.
+/// Returns whether there was a pending outcome to settle.
+async fn flush_pending_terminal(
+    store: &dyn TaskStore,
+    pending_terminals: &Mutex<HashMap<String, TaskInfo>>,
+    task_id: &str,
+    final_attempt: bool,
+) -> Result<bool, ModuleError> {
+    let Some(mut pending) = pending_terminals.lock().get(task_id).cloned() else {
+        return Ok(false);
+    };
+    let mut retry_read = final_attempt;
+    loop {
+        let current = match store.get(task_id).await {
+            Err(error) if retry_read && error.retryable != Some(false) => {
+                retry_read = false;
+                store.get(task_id).await?
+            }
+            result => result?,
+        };
+        // A write may have committed despite returning an error. Respect any
+        // terminal state or deletion before attempting another write.
+        if !current.is_some_and(|info| info.status.is_active()) {
+            break;
+        }
+        match store.save(&pending).await {
+            Ok(()) => break,
+            Err(error)
+                if pending.status == TaskStatus::Completed
+                    && (final_attempt || permanently_rejected(&error)) =>
+            {
+                pending.status = TaskStatus::Failed;
+                pending.result = None;
+                pending.error = Some("Task result could not be persisted".to_owned());
+                pending_terminals
+                    .lock()
+                    .insert(task_id.to_owned(), pending.clone());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    pending_terminals.lock().remove(task_id);
+    Ok(true)
+}
+
 /// Publish a completed attempt separately from its business retry policy.
 async fn save_terminal_if_not_cancelled(
     store: &dyn TaskStore,
-    mut info: TaskInfo,
+    info: TaskInfo,
     transition: &tokio::sync::Mutex<()>,
+    pending_terminals: &Mutex<HashMap<String, TaskInfo>>,
 ) {
+    let task_id = info.task_id.clone();
+    // Publish before waiting for the transition lock so concurrent cancellation
+    // observes the determined outcome. All retries read this shared snapshot.
+    pending_terminals.lock().insert(task_id.clone(), info);
     let mut delay = INITIAL_STORE_RETRY_DELAY;
     loop {
-        let error = {
+        let result = {
             let _transition = transition.lock().await;
-            match store.get(&info.task_id).await {
-                Ok(Some(current)) if current.status.is_active() => match store.save(&info).await {
-                    Ok(()) => return,
-                    Err(error) => {
-                        if error.code == ErrorCode::official("TASK_STORE_UNAVAILABLE")
-                            && error.retryable == Some(false)
-                        {
-                            if info.status != TaskStatus::Completed {
-                                warn!(task_id = %info.task_id, "store rejected terminal state");
-                                return;
-                            }
-                            info.status = TaskStatus::Failed;
-                            info.result = None;
-                            info.error = Some("Task result could not be persisted".to_owned());
-                        }
-                        error
-                    }
-                },
-                Ok(_) => return,
-                Err(error) => error,
-            }
+            flush_pending_terminal(store, pending_terminals, &task_id, false).await
         };
-        if delay == INITIAL_STORE_RETRY_DELAY {
-            warn!(task_id = %info.task_id, code = %error.wire_code(), "retrying terminal task write");
+        match result {
+            Ok(_) => return,
+            Err(error) if permanently_rejected(&error) => {
+                warn!(%task_id, code = %error.wire_code(), "store rejected terminal state");
+                return;
+            }
+            Err(error) if delay == INITIAL_STORE_RETRY_DELAY => {
+                warn!(%task_id, code = %error.wire_code(), "retrying terminal task write");
+            }
+            Err(_) => {}
         }
-        // A failed save may already have committed. Retry with a fresh read,
-        // releasing the task lock during backoff so cancellation can win.
         wait_for_store_retry(&mut delay).await;
     }
 }
@@ -2161,8 +2257,13 @@ mod tests {
             max_retries: 0,
             ..TaskInfo::default()
         };
-        save_terminal_if_not_cancelled(store.as_ref(), terminal, &tokio::sync::Mutex::new(()))
-            .await;
+        save_terminal_if_not_cancelled(
+            store.as_ref(),
+            terminal,
+            &tokio::sync::Mutex::new(()),
+            &Mutex::new(HashMap::new()),
+        )
+        .await;
 
         let after = store.get(task_id).await.unwrap().expect("task present");
         assert_eq!(

@@ -196,7 +196,11 @@ class InMemoryApprovalStore:
     ) -> None:
         with self._lock:
             if len(self._records) >= self._max_records:
+                self._sweep()
+            if len(self._records) >= self._max_records:
                 self._evict_oldest_pending()
+            if len(self._records) >= self._max_records:
+                raise RuntimeError("Approval store capacity reached")
 
             self._records[approval_id] = {
                 "status": "pending",

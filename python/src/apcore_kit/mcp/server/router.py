@@ -491,21 +491,27 @@ class ExecutionRouter:
                     # both, silently breaking trace continuity and per-session
                     # cancellation for these callers.
                     trace_parent: TraceParent | None = None
+                    meta_in = None
                     if extra is not None:
                         meta_in = extra.get("_meta")
                         if isinstance(meta_in, dict):
                             raw_tp = meta_in.get("traceparent")
                             if isinstance(raw_tp, str):
                                 trace_parent = TraceContext.extract({"traceparent": raw_tp})
-                    # [A-D-210] Pass the already-registered cancel token as a
-                    # first-class Context.create() parameter (apcore 0.22.0
-                    # D-24) so the bridged submit observes cooperative
-                    # cancellation without the post-hoc-assignment anti-pattern.
+                    # A background task outlives the MCP request. Carry its
+                    # identity, trace context and idempotency key, but not the
+                    # request's cancellation token, which would cancel the task
+                    # when the submitting call ends or is cancelled. The task
+                    # manager derives its own attempt token for cooperative
+                    # manager.cancel().
                     submit_ctx = Context.create(
                         data={},
                         identity=self._resolve_identity(extra),
                         trace_parent=trace_parent,
-                        cancel_token=cancel_token,
+                        cancel_token=None,
+                        idempotency_key=request_idempotency_key(
+                            meta_in if isinstance(meta_in, dict) else None
+                        ),
                     )
                     # Forward the active transport session id so the bridge
                     # can record this task under that session for mass-cancel

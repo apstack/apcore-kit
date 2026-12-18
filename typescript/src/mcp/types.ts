@@ -124,6 +124,12 @@ export interface Registry {
   get?(moduleId: string, versionHint?: string): unknown;
   /** @internal Opaque generation of a public Core registration. */
   publicGeneration?(moduleId: string): object | null;
+  /** @internal Slot-qualified snapshot used for producing-registration checks. */
+  resolveSlotSnapshot?(moduleId: string, versionSlot?: string | null): {
+    module: unknown;
+    descriptor: ModuleDescriptor | null;
+    handle: { moduleId: string; versionSlot: string; generation: number };
+  };
   has?(moduleId: string): boolean;
   on(event: string, callback: (...args: unknown[]) => void): void;
   discover?(): Promise<number>;

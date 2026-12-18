@@ -37,6 +37,8 @@ export interface TaskInfo {
   readonly error: string | null;
   readonly retryCount: number;
   readonly maxRetries: number;
+  /** Whether `result` was projected for redaction before persistence. */
+  readonly resultProjected?: boolean;
 }
 
 /**
@@ -120,6 +122,14 @@ export interface TaskSubmitOptions {
   context?: Context | null;
   onTaskAllocated?: (taskId: string) => void;
   retry?: TaskRetryConfig;
+  /**
+   * Optional per-attempt factory returning a projector applied to a successful
+   * module result before it is persisted. The factory runs after the task
+   * transitions to RUNNING, so it captures the producing registration.
+   */
+  projectResult?: () =>
+    | ((result: Record<string, unknown>) => Record<string, unknown>)
+    | undefined;
 }
 
 export interface ReaperHandle {
@@ -215,6 +225,7 @@ export class AsyncTaskManager {
     const context = contextOrOptions && 'traceId' in contextOrOptions ? contextOrOptions : opts?.context;
     const taskId = `task-${randomUUID()}`;
     const retry = opts?.retry ?? null;
+    const projectResult = opts?.projectResult;
     const info: TaskInfo = {
       taskId,
       moduleId,
@@ -258,7 +269,7 @@ export class AsyncTaskManager {
       const scope = (context ?? Context.create()).deriveCancellationScope();
       const internal: InternalTask = { cancelled: false, cancelToken: scope.cancelToken };
       this._internal.set(taskId, internal);
-      this._enqueue(taskId, moduleId, inputs, scope.context, retry, internal, scope.dispose);
+      this._enqueue(taskId, moduleId, inputs, scope.context, retry, internal, scope.dispose, projectResult);
     });
     return taskId;
   }
@@ -303,19 +314,20 @@ export class AsyncTaskManager {
    */
   async cancel(taskId: string, callerId?: string | null): Promise<boolean> {
     const transition = await this._transition(taskId, async () => {
-      let info = await this._store.get(taskId);
+      const info = await this._store.get(taskId);
       if (info) this._assertOwner(info, callerId);
       if (this._pendingTerminals.has(taskId)) {
+        // Module execution already produced a terminal outcome that is only
+        // awaiting storage recovery. Attempt one flush, but never rewrite the
+        // outcome as CANCELLED or drop the pending snapshot.
         try {
           await this._flushTerminal(taskId);
         } catch {
-          // Cancellation can proceed if the store can commit it.
+          // Keep the pending terminal snapshot for the next recovery pass.
         }
-        info = await this._store.get(taskId);
-        if (info) this._assertOwner(info, callerId);
+        return { cancelled: false } as const;
       }
       if (!info || (info.status !== TaskStatus.PENDING && info.status !== TaskStatus.RUNNING)) {
-        this._pendingTerminals.delete(taskId);
         return { cancelled: false } as const;
       }
 
@@ -407,7 +419,8 @@ export class AsyncTaskManager {
     let listFailure: { error: unknown } | undefined;
     try {
       for (const task of await this._store.list()) {
-        if (task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING) {
+        if ((task.status === TaskStatus.PENDING || task.status === TaskStatus.RUNNING) &&
+            !this._pendingTerminals.has(task.taskId)) {
           cancels.push(this.cancel(task.taskId));
         }
       }
@@ -416,9 +429,18 @@ export class AsyncTaskManager {
     }
     const outcomes = await Promise.allSettled(cancels);
     await Promise.allSettled(workers);
+    const finalizeFailures: unknown[] = [];
+    for (const taskId of [...this._pendingTerminals.keys()]) {
+      try {
+        await this._transition(taskId, () => this._flushTerminal(taskId, true));
+      } catch (error) {
+        finalizeFailures.push(error);
+      }
+    }
     const failedCancel = outcomes.find((outcome) => outcome.status === 'rejected');
     if (listFailure !== undefined) throw listFailure.error;
     if (failedCancel?.status === 'rejected') throw failedCancel.reason;
+    if (finalizeFailures.length > 0) throw finalizeFailures[0];
   }
 
   /**
@@ -490,9 +512,12 @@ export class AsyncTaskManager {
 
   /** Retain a completed attempt's result across store errors. */
   private async _publishTerminal(info: TaskInfo, internal: InternalTask): Promise<void> {
+    if (internal.cancelled && !(info.status === TaskStatus.CANCELLED && info.audit)) return;
+    // Record the determined outcome synchronously: a cancellation arriving
+    // before this publish reaches the transition queue must already observe
+    // the pending terminal instead of overwriting it.
+    this._pendingTerminals.set(info.taskId, info);
     await this._transition(info.taskId, async () => {
-      if (internal.cancelled && !(info.status === TaskStatus.CANCELLED && info.audit)) return;
-      this._pendingTerminals.set(info.taskId, info);
       try {
         try {
           await this._flushTerminal(info.taskId);
@@ -507,16 +532,27 @@ export class AsyncTaskManager {
     });
   }
 
-  private async _flushTerminal(taskId: string): Promise<void> {
+  private async _flushTerminal(taskId: string, final = false): Promise<void> {
     const pending = this._pendingTerminals.get(taskId);
     if (pending === undefined) return;
-    const current = await this._store.get(taskId);
+    let current: TaskInfo | null;
+    try {
+      current = await this._store.get(taskId);
+    } catch (error) {
+      if (!final || (error instanceof ModuleError && error.retryable === false)) throw error;
+      // Retry the read without degrading the result. Read failures provide no
+      // evidence that the backend refuses the completed payload.
+      current = await this._store.get(taskId);
+    }
     if (current !== null && !TERMINAL_STATUSES.has(current.status)) {
       try {
         await this._store.save(pending);
       } catch (error) {
-        if (pending.status === TaskStatus.COMPLETED && error instanceof ModuleError &&
-            error.code === RUNTIME_ERROR_CODE.TASK_STORE_UNAVAILABLE && error.retryable === false) {
+        const rejectedResult = pending.status === TaskStatus.COMPLETED && (final || (
+          error instanceof ModuleError && error.code === RUNTIME_ERROR_CODE.TASK_STORE_UNAVAILABLE &&
+          error.retryable === false
+        ));
+        if (rejectedResult) {
           // Recheck the stored record on the next flush before publishing the
           // fallback. A store may have committed despite reporting an error.
           this._pendingTerminals.set(taskId, {
@@ -524,7 +560,9 @@ export class AsyncTaskManager {
             status: TaskStatus.FAILED,
             result: null,
             error: 'Task result could not be persisted',
+            resultProjected: false,
           });
+          if (final) return this._flushTerminal(taskId, true);
         }
         throw error;
       }
@@ -677,6 +715,7 @@ export class AsyncTaskManager {
     retry: TaskRetryConfig | null,
     internal: InternalTask,
     disposeScope: () => void,
+    projectResult?: TaskSubmitOptions["projectResult"],
   ): void {
     const cancelToken = internal.cancelToken;
     const run = async (): Promise<void> => {
@@ -704,9 +743,13 @@ export class AsyncTaskManager {
           if (info === null || internal.cancelled) return;
 
           const capture = taskContext.withAuditDiagnosticCapture();
+          let projector: ((result: Record<string, unknown>) => Record<string, unknown>) | undefined;
           let attempt: { result: Record<string, unknown> } | { error: unknown };
           try {
-            attempt = { result: await this._executor.callAsync(moduleId, inputs, capture.context) };
+            projector = projectResult?.();
+            let result = await this._executor.callAsync(moduleId, inputs, capture.context);
+            if (projector !== undefined) result = projector(result);
+            attempt = { result };
           } catch (error) {
             attempt = { error };
           }
@@ -724,6 +767,7 @@ export class AsyncTaskManager {
             const { result } = attempt;
             await this._publishTerminal({
               ...info, audit, status: TaskStatus.COMPLETED, completedAt: Date.now() / 1000, result,
+              resultProjected: projector !== undefined,
             }, internal);
             return;
           }

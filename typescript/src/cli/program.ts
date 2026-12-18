@@ -12,7 +12,7 @@ import { Executor as CoreExecutor, Registry as CoreRegistry, type Authorizer } f
 import { Argument, Command, Option } from "commander";
 import { VERSION } from "../version.js";
 import { EXIT_CODES, MaxDepthExceededError, CircularRefError, UnresolvableRefError, SchemaValidationError, ModuleExecutionError, InvalidCliInputError } from "./errors.js";
-import { exitWith } from "./exit.js";
+import { exitAfterPreflight, exitWith } from "./exit.js";
 import { emitAuditDiagnostic, reportModuleError, resolveModuleError } from "./error-output.js";
 import type { ErrorStream } from "./error-output.js";
 import { resolveRefs } from "./ref-resolver.js";
@@ -20,7 +20,7 @@ import { decodeStructuredFlag, getPositionalOptions, schemaToCliOptions } from "
 import { parseMaxInputBytes, readInputText, resolveInputLimit } from "./input-limits.js";
 import { checkApproval, GovernedCliApprovalHandler, withCliApproval } from "./approval.js";
 import { getAnnotation } from "./annotations.js";
-import { formatExecResult, formatPreflightResult, firstFailedExitCode, resolveFormat } from "./output.js";
+import { formatExecResult, formatPreflightResult, preflightExitCode as preflightExitCodeFor, resolveFormat } from "./output.js";
 import { setLogLevel, warn as logWarn } from "./logger.js";
 import { registerInitCommand } from "./init-cmd.js";
 import { getCliDescriptions, getCliDisplay } from "./display-helpers.js";
@@ -1210,7 +1210,7 @@ export function buildModuleCommand(
             }
           }
         }
-        preflightExitCode = preflight.valid ? 0 : firstFailedExitCode(preflight);
+        preflightExitCode = preflightExitCodeFor(preflight);
         return;
       }
 
@@ -1396,7 +1396,7 @@ export function buildModuleCommand(
       invocation?.close();
       // A preflight already wrote its result. Keep the host's exit outside
       // the dispatch catch so an exception from it is never reported again.
-      if (preflightExitCode !== undefined) exit(preflightExitCode);
+      if (preflightExitCode !== undefined) await exitAfterPreflight(preflightExitCode, exit);
     }
   });
 

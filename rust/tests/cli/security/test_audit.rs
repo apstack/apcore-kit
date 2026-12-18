@@ -189,3 +189,40 @@ fn test_audit_logger_write_failure_warning_is_deduped() {
         warns
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn audit_logger_preserves_existing_parent_directory_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().expect("tempdir");
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))
+        .expect("chmod 0755");
+    let logger = AuditLogger::new(Some(dir.path().join("audit.jsonl")));
+    logger.log_execution("m", &json!({}), "success", 0, 0);
+    let mode = std::fs::metadata(dir.path())
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        mode, 0o755,
+        "pre-existing host directory must not be tightened"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_logger_creates_new_parent_directory_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().expect("tempdir");
+    let nested = dir.path().join("created").join("nested");
+    let _logger = AuditLogger::new(Some(nested.join("audit.jsonl")));
+    let mode = std::fs::metadata(&nested)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o700);
+}

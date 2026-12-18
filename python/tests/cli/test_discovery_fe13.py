@@ -270,4 +270,53 @@ class TestApcliExecPolicyFlags:
         assert "stream" in param_names, "--stream option must be registered on apcli exec"
 
 
-_ = pytest  # silence unused import
+def test_apcli_exec_dry_run_invalid_input_exits_with_check_code():
+    from types import SimpleNamespace
+
+    module_def = _make_module_def("foo.bar")
+    registry = MagicMock()
+    registry.get_definition.return_value = module_def
+    executor = MagicMock()
+    executor.validate.return_value = SimpleNamespace(
+        valid=False,
+        requires_approval=False,
+        checks=[SimpleNamespace(check="schema", passed=False, error=None, warnings=[])],
+    )
+    cli = _build_apcli_with(register_exec_command, registry, executor)
+    result = CliRunner().invoke(
+        cli,
+        ["exec", "foo.bar", "--input", "{}", "--dry-run", "--yes", "--format", "json"],
+    )
+    assert result.exit_code == 45, result.output
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_apcli_exec_dry_run_preserves_embedded_exit_handling(valid):
+    from types import SimpleNamespace
+
+    class HostExit(Exception):
+        pass
+
+    registry = MagicMock()
+    registry.get_definition.return_value = _make_module_def()
+    executor = MagicMock()
+    executor.validate.return_value = SimpleNamespace(
+        valid=valid,
+        requires_approval=False,
+        checks=[SimpleNamespace(check="schema", passed=valid, error=None, warnings=[])],
+    )
+    host_exit = MagicMock(side_effect=HostExit)
+    on_error = MagicMock()
+    cli = _build_apcli_with(register_exec_command, registry, executor, exit=host_exit, on_error=on_error)
+    args = ["exec", "foo.bar", "--dry-run", "--yes", "--format", "json"]
+
+    result = CliRunner().invoke(cli, args, standalone_mode=False)
+
+    if valid:
+        assert result.exception is None
+        host_exit.assert_not_called()
+    else:
+        host_exit.assert_called_once_with(45)
+        assert isinstance(result.exception, HostExit)
+    on_error.assert_not_called()
+    executor.call.assert_not_called()

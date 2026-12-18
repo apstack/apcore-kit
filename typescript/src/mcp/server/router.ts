@@ -20,7 +20,7 @@ import type { ArtifactOutputDeclaration } from "../artifacts.js";
 import { ErrorMapper } from "../adapters/errors.js";
 import { ErrorCodes } from "../types.js";
 import type { AdapterTraceCall, Executor, ModuleDescriptor, TextContentDict, McpErrorResponse, StreamCompletion, StreamExecution, StreamStepOutcome } from "../types.js";
-import { createBridgeContext } from "./context.js";
+import { createBridgeContext, withoutRequestCancellation } from "./context.js";
 import { MCP_PROGRESS_KEY, MCP_ELICIT_KEY, withCoreInteractions } from "../helpers.js";
 import type { ElicitResult } from "../helpers.js";
 import { getCurrentIdentity } from "../auth/storage.js";
@@ -620,6 +620,8 @@ export class ExecutionRouter {
       // UUID. The internal context still has a UUID for child() chains.
       const effectiveTraceId: string | undefined =
         hasCallbacks || identity || inboundTraceId ? context.traceId : undefined;
+      // Background work outlives the MCP request; never inherit its cancel token.
+      const taskContext = withoutRequestCancellation(context);
 
       // ── F-043: Async Task Bridge meta-tool dispatch ────────────────────
       if (this._asyncTaskBridge && this._asyncTaskBridge.isMetaTool(toolName)) {
@@ -628,7 +630,7 @@ export class ExecutionRouter {
           const metaResult = await this._asyncTaskBridge.handleMetaTool(
             toolName,
             args,
-            context,
+            taskContext,
             extra?.sessionId,
             extra?.onAudit,
           );
@@ -669,7 +671,7 @@ export class ExecutionRouter {
             const envelope = await this._asyncTaskBridge.submit(
               toolName,
               args,
-              context,
+              taskContext,
               {
                 progressToken:
                   typeof submitProgressToken === "string" ||

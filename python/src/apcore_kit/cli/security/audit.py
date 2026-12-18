@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import logging
@@ -61,9 +60,7 @@ class AuditLogger:
         self._ensure_directory()
 
     def _ensure_directory(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(self._path.parent, 0o700)
+        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def governed_sink(self) -> GovernedAuditLog:
         return GovernedAuditLog(self._path.with_name(f"{self._path.stem}.governed.jsonl"))
@@ -116,10 +113,10 @@ class AuditLogger:
         drift between the two record kinds.
         """
         try:
-            with open(self._path, "a") as f:
+            with open(self._path, "a", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+                if os.name == "posix":
+                    os.fchmod(f.fileno(), 0o600)
                 f.write(json.dumps(entry) + "\n")
-            with contextlib.suppress(OSError):
-                os.chmod(self._path, 0o600)
         except OSError as e:
             if not self._write_failure_warned:
                 logger.warning("Could not write audit log: %s", e)

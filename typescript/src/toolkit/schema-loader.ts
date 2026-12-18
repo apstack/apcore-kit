@@ -13,7 +13,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import * as nodePath from 'node:path';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import type { TSchema } from '@sinclair/typebox';
 import { loadYamlParser } from "../internal/optional-yaml.js";
 import {
   InMemoryRefResolver,
@@ -25,6 +24,8 @@ import {
   type ResolvedSchema,
   type SchemaDefinition,
 } from 'apcore-js';
+
+type NativeSchema = ResolvedSchema['schema'];
 
 export interface SchemaConfigLike {
   get(key: string, defaultValue?: unknown): unknown;
@@ -420,8 +421,8 @@ export class SchemaLoader {
 
   getSchema(
     moduleId: string,
-    nativeInputSchema?: TSchema | null,
-    nativeOutputSchema?: TSchema | null,
+    nativeInputSchema?: NativeSchema | null,
+    nativeOutputSchema?: NativeSchema | null,
   ): [ResolvedSchema, ResolvedSchema] {
     const rawStrategy = String(this._config?.get('schema.strategy', 'yaml_first') ?? 'yaml_first');
     const strategy =
@@ -478,8 +479,8 @@ export class SchemaLoader {
 
   private _wrapNative(
     moduleId: string,
-    inputSchema: TSchema,
-    outputSchema: TSchema,
+    inputSchema: NativeSchema,
+    outputSchema: NativeSchema,
   ): [ResolvedSchema, ResolvedSchema] {
     return [
       {

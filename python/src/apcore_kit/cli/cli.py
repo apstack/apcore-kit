@@ -531,11 +531,12 @@ _ERROR_CODE_MAP = APCORE_ERROR_CODE_MAP
 # Re-imported here for back-compat with legacy callers that did
 # ``from apcore_kit.cli.cli import format_preflight_result``.
 from apcore_kit.cli.validate import (  # noqa: E402
-    first_failed_exit_code as _first_failed_exit_code,
-)
-from apcore_kit.cli.validate import (  # noqa: E402
+    first_failed_exit_code,
     format_preflight_result,
+    preflight_exit_code as _preflight_exit_code,
 )
+
+_first_failed_exit_code = first_failed_exit_code
 
 
 def _emit_error_json(e: Exception, exit_code: int, file: Any = None) -> None:
@@ -837,7 +838,7 @@ def build_module_command(
                             click.echo(f"  \u2713 {s:<24} (pure — would execute)", err=True)
                         else:
                             click.echo(f"  \u25cb {s:<24} (impure — skipped in dry-run)", err=True)
-                preflight_exit_code = 0 if preflight.valid else _first_failed_exit_code(preflight)
+                preflight_exit_code = _preflight_exit_code(preflight)
                 return
 
             # 3. Validate against schema (if schema has properties)

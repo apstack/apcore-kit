@@ -19,6 +19,7 @@
 import { Context } from "apcore-js";
 import type { CancelToken, TraceParent } from "apcore-js";
 import type { Identity } from "../auth/types.js";
+import { withCoreInteractions } from "../helpers.js";
 
 /**
  * Public type alias for the apcore execution context produced by this bridge.
@@ -64,4 +65,30 @@ export function createBridgeContext(
       }
     : null;
   return Context.create(identity ?? null, traceParent, cancelToken ?? null, data);
+}
+
+/**
+ * Derive a background-task context from a request context.
+ *
+ * Preserves identity, trace, call chain, data and idempotency metadata, but
+ * drops the request's cancellation token. A background task outlives the MCP
+ * request; the task manager derives its own cancellation scope for it.
+ */
+export function withoutRequestCancellation(context: Context): Context {
+  const detached = new Context(
+    context.traceId,
+    context.callerId,
+    [...context.callChain],
+    context.executor,
+    context.identity,
+    context.redactedInputs,
+    context.data,
+    null,
+    context.services,
+    context.globalDeadline,
+    context.redactedOutput,
+    context.idempotencyKey,
+    context.clock,
+  );
+  return withCoreInteractions(detached);
 }

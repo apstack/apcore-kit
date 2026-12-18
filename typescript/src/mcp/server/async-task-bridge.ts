@@ -12,7 +12,9 @@
  * Full spec: apcore-mcp/docs/features/async-task-bridge.md (F-043).
  */
 
-import { InvalidInputError, redactSensitive } from "apcore-js";
+import { InvalidInputError, REDACTED_VALUE, redactSensitive } from "apcore-js";
+
+const REDACTED_RESULT = REDACTED_VALUE as unknown as Record<string, unknown>;
 import { AsyncTaskManager } from "../../runtime/index.js";
 import type { InvocationAuditMetadata } from "../../internal/audit-metadata.js";
 import { markBackgroundApprovalContext } from "../approval-reply.js";
@@ -105,6 +107,16 @@ interface ManagerTaskInfo {
   result: Record<string, unknown> | null;
   error: string | null;
   audit?: InvocationAuditMetadata;
+  resultProjected?: boolean;
+}
+
+/** Structural subset of the Core registry used to capture output schemas. */
+export interface OutputSchemaRegistryLike {
+  resolveSlotSnapshot?(moduleId: string, versionSlot?: string | null): {
+    module: unknown;
+    descriptor: ModuleDescriptor | null;
+    handle: { moduleId: string; versionSlot: string; generation: number };
+  };
 }
 
 /**
@@ -119,7 +131,13 @@ export interface AsyncTaskManagerLike {
   submit(
     moduleId: string,
     inputs: Record<string, unknown>,
-    opts?: { context?: unknown | null; onTaskAllocated?: (taskId: string) => void },
+    opts?: {
+      context?: unknown | null;
+      onTaskAllocated?: (taskId: string) => void;
+      projectResult?: () =>
+        | ((result: Record<string, unknown>) => Record<string, unknown>)
+        | undefined;
+    },
   ): Promise<string>;
   getStatus(taskId: string): ManagerTaskInfo | null | undefined | Promise<ManagerTaskInfo | null | undefined>;
   getResult?(taskId: string): Promise<Record<string, unknown>>;
@@ -182,6 +200,8 @@ export interface AsyncTaskBridgeOptions {
   ) => Record<string, unknown>;
   /** Map of module_id → output_schema used by `redactSensitive`. */
   outputSchemaMap?: Record<string, Record<string, unknown>>;
+  /** Live Core registry used to resolve the producing output schema. */
+  registry?: OutputSchemaRegistryLike;
   /**
    * Look up a module's descriptor by id. Used by `__apcore_task_submit` to
    * enforce the spec rule "non-async module → ASYNC_MODULE_NOT_ASYNC".
@@ -231,6 +251,7 @@ export class AsyncTaskBridge {
   private readonly _enabled: boolean;
   private readonly _redactSensitive?: AsyncTaskBridgeOptions["redactSensitive"];
   private readonly _outputSchemaMap: Record<string, Record<string, unknown>>;
+  private readonly _registry?: OutputSchemaRegistryLike;
   private readonly _descriptorLookup?: AsyncTaskBridgeOptions["descriptorLookup"];
   private readonly _executor?: ExecutorLike;
   private readonly _scopedTasks: boolean;
@@ -256,6 +277,8 @@ export class AsyncTaskBridge {
     this._enabled = options?.enabled ?? true;
     this._redactSensitive = options?.redactSensitive;
     this._outputSchemaMap = options?.outputSchemaMap ?? {};
+    this._registry = options?.registry ??
+      (options?.executor as { registry?: OutputSchemaRegistryLike } | undefined)?.registry;
     this._descriptorLookup = options?.descriptorLookup;
     this._executor = options?.executor;
     this._scopedTasks = options?.scopedTasks === true;
@@ -392,7 +415,12 @@ export class AsyncTaskBridge {
       }
       invocationContext = withCoreInteractions(context as { data: Record<string, unknown> });
     }
-    const taskId = await this._submitOwnedTask(moduleId, inputs, invocationContext ?? null, owner);
+    const projectResult = this._hasProjectionSource(moduleId)
+      ? () => this._captureResultProjection(moduleId)
+      : undefined;
+    const taskId = await this._submitOwnedTask(
+      moduleId, inputs, invocationContext ?? null, owner, projectResult,
+    );
     if (options?.progressToken !== undefined || detach) {
       this._taskNotifications.set(taskId, { progressToken: options?.progressToken, detach, sessionKey: callbackSessionKey });
     }
@@ -405,13 +433,23 @@ export class AsyncTaskBridge {
   }
 
   private async _submitOwnedTask(
-    moduleId: string, inputs: Record<string, unknown>, context: unknown, owner: string | null,
+    moduleId: string,
+    inputs: Record<string, unknown>,
+    context: unknown,
+    owner: string | null,
+    projectResult?: () => ((result: Record<string, unknown>) => Record<string, unknown>) | undefined,
   ): Promise<string> {
-    if (owner === null) return this._manager.submit(moduleId, inputs, { context });
+    const options: {
+      context: unknown;
+      onTaskAllocated?: (taskId: string) => void;
+      projectResult?: () => ((result: Record<string, unknown>) => Record<string, unknown>) | undefined;
+    } = { context };
+    if (projectResult !== undefined) options.projectResult = projectResult;
+    if (owner === null) return this._manager.submit(moduleId, inputs, options);
     const binding: ScopedTaskBinding = { owner, state: "pending" };
     try {
       const taskId = await this._manager.submit(moduleId, inputs, {
-        context,
+        ...options,
         onTaskAllocated: id => { this._scopedTaskOwners.set(id, binding); },
       });
       binding.state = "published";
@@ -678,14 +716,9 @@ export class AsyncTaskBridge {
         // A configured redactor must succeed before a completed result leaves
         // the bridge. The router maps failures to a safe tool error.
         if (info.status === "completed") {
-          const schema = this._outputSchemaMap[info.moduleId] ?? {};
           let redacted: Record<string, unknown> | null = info.result;
-          if (this._redactSensitive && info.result) {
-            try {
-              redacted = this._redactSensitive(info.result, schema);
-            } catch {
-              throw new Error("Output redaction failed");
-            }
+          if (info.resultProjected !== true && info.result) {
+            redacted = this._projectCompletedResultOnRead(info.moduleId, info.result);
           }
           projection.result = redacted;
         } else if (info.status === "failed" && info.error) {
@@ -850,6 +883,100 @@ export class AsyncTaskBridge {
     }
   }
 
+  private _hasProjectionSource(moduleId: string): boolean {
+    return this._redactSensitive !== undefined && (
+      typeof this._registry?.resolveSlotSnapshot === "function" ||
+      this._descriptorLookup !== undefined ||
+      Object.hasOwn(this._outputSchemaMap, moduleId)
+    );
+  }
+
+  /**
+   * Capture the producing output schema and return a projector that fails
+   * closed if the producing registration is gone or replaced.
+   */
+  private _captureResultProjection(
+    moduleId: string,
+  ): (result: Record<string, unknown>) => Record<string, unknown> {
+    const redact = (result: Record<string, unknown>, schema: Record<string, unknown>) => {
+      if (!this._redactSensitive) return REDACTED_RESULT;
+      try {
+        return this._redactSensitive(result, schema);
+      } catch {
+        return REDACTED_RESULT;
+      }
+    };
+    const registry = this._registry;
+    if (typeof registry?.resolveSlotSnapshot === "function") {
+      try {
+        const { module, descriptor, handle } = registry.resolveSlotSnapshot(moduleId);
+        const schema = descriptor?.outputSchema ??
+          (module as { outputSchema?: Record<string, unknown> }).outputSchema ?? {};
+        return (result) => {
+          try {
+            const current = registry.resolveSlotSnapshot!(moduleId);
+            if (
+              current.module === module &&
+              current.handle.moduleId === handle.moduleId &&
+              current.handle.versionSlot === handle.versionSlot &&
+              current.handle.generation === handle.generation
+            ) {
+              return redact(result, schema);
+            }
+          } catch {
+            // Fall through to fail closed.
+          }
+          return REDACTED_RESULT;
+        };
+      } catch {
+        return () => REDACTED_RESULT;
+      }
+    }
+    if (this._descriptorLookup) {
+      const descriptor = this._descriptorLookup(moduleId);
+      if (!descriptor) return () => REDACTED_RESULT;
+      const schema = descriptor.outputSchema ?? {};
+      return (result) => {
+        const current = this._descriptorLookup!(moduleId);
+        if (!current || current.outputSchema !== schema) return REDACTED_RESULT;
+        return redact(result, schema);
+      };
+    }
+    if (Object.hasOwn(this._outputSchemaMap, moduleId)) {
+      const schema = this._outputSchemaMap[moduleId];
+      return (result) => redact(result, schema);
+    }
+    return () => REDACTED_RESULT;
+  }
+
+  private _projectCompletedResultOnRead(
+    moduleId: string,
+    result: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (!this._redactSensitive) return result;
+    let schema: Record<string, unknown> = {};
+    if (typeof this._registry?.resolveSlotSnapshot === "function") {
+      try {
+        const snapshot = this._registry.resolveSlotSnapshot(moduleId);
+        schema = snapshot.descriptor?.outputSchema ??
+          (snapshot.module as { outputSchema?: Record<string, unknown> }).outputSchema ?? {};
+      } catch {
+        return REDACTED_RESULT;
+      }
+    } else if (this._descriptorLookup) {
+      const descriptor = this._descriptorLookup(moduleId);
+      if (!descriptor) return REDACTED_RESULT;
+      schema = descriptor.outputSchema ?? {};
+    } else if (Object.hasOwn(this._outputSchemaMap, moduleId)) {
+      schema = this._outputSchemaMap[moduleId];
+    }
+    try {
+      return this._redactSensitive(result, schema);
+    } catch {
+      throw new Error("Output redaction failed");
+    }
+  }
+
   private _canReadTask(info: { taskId: string; moduleId: string }, context: unknown): boolean {
     const binding = this._scopedTaskOwners.get(info.taskId);
     const owner = this._scopedOwner(context);
@@ -882,6 +1009,7 @@ export async function createAsyncTaskBridge(
     maxConcurrent?: number;
     maxTasks?: number;
     outputSchemaMap?: Record<string, Record<string, unknown>>;
+    registry?: OutputSchemaRegistryLike;
     /**
      * Optional descriptor lookup (typically `(id) => registry.getDefinition(id)`).
      * When provided, `__apcore_task_submit` enforces the spec's
@@ -909,6 +1037,8 @@ export async function createAsyncTaskBridge(
         throw new Error("Output redaction failed");
       },
       outputSchemaMap: options?.outputSchemaMap,
+      registry: options?.registry ??
+        (executor as { registry?: OutputSchemaRegistryLike } | null | undefined)?.registry,
       descriptorLookup: options?.descriptorLookup,
       executor: executorLike,
     });

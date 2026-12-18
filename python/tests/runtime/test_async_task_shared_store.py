@@ -2,8 +2,8 @@
 
 Three contracts, all of which the in-process-only happy path hides:
 
-1. ``cancel()`` — the spec's cancel Contract defines exactly two ``False``
-   cases: the task did not exist, or it had already reached a terminal state.
+1. ``cancel()`` returns ``False`` for a missing task or a determined terminal
+   outcome, including one still awaiting persistence.
    A missing local ``asyncio.Task`` handle is not a third one; a record left
    PENDING/RUNNING by a previous process must still be cancellable, or it
    consumes the ``max_tasks`` active budget forever.
@@ -25,7 +25,10 @@ from typing import Any
 
 import pytest
 
+from apcore.context import Context
 from apcore.errors import ModuleError
+from apcore.executor import Executor
+from apcore.registry import Registry
 
 from apcore_kit.runtime.async_task import (
     AsyncTaskManager,
@@ -463,3 +466,329 @@ class TestReaperUsesListExpired:
             await handle.stop()
 
         assert store.attempts >= 2, "reaper loop stopped after the first failure"
+
+
+# ---------------------------------------------------------------------------
+# 4. Determined terminal outcomes survive cancellation races and snapshots
+# ---------------------------------------------------------------------------
+
+
+class TestPendingTerminalPreservation:
+    @pytest.mark.asyncio
+    async def test_nonretryable_acknowledgment_error_keeps_committed_result(self) -> None:
+        class Store(InMemoryTaskStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.committed = asyncio.Event()
+
+            async def save(self, info: TaskInfo) -> None:
+                await super().save(copy(info))
+                if info.status is TaskStatus.COMPLETED:
+                    self.committed.set()
+                    raise TaskStoreError("save", "acknowledgment lost", retryable=False)
+
+        store = Store()
+        manager = AsyncTaskManager(_StubExecutor(), store=store)
+        task_id = await manager.submit("demo.receipt", {})
+        await asyncio.wait_for(store.committed.wait(), 1)
+
+        await manager.shutdown()
+
+        assert await manager.get_result_async(task_id) == {"ok": True}
+
+    @pytest.mark.asyncio
+    async def test_shutdown_waits_for_late_cancel_to_finish_its_terminal_write(self) -> None:
+        class Store(InMemoryTaskStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.initial_failure = asyncio.Event()
+                self.cancel_is_writing = asyncio.Event()
+                self.release_write = asyncio.Event()
+                self.shutdown_listing = asyncio.Event()
+                self.canceller: asyncio.Task[bool] | None = None
+
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED:
+                    if asyncio.current_task() is not self.canceller:
+                        self.initial_failure.set()
+                        raise TaskStoreError("save", "result refused")
+                    self.cancel_is_writing.set()
+                    await self.release_write.wait()
+                await super().save(copy(info))
+
+            async def list(self, status: TaskStatus | None = None) -> list[TaskInfo]:
+                if self.cancel_is_writing.is_set():
+                    self.shutdown_listing.set()
+                return await super().list(status)
+
+        store = Store()
+        manager = AsyncTaskManager(_StubExecutor(), store=store)
+        task_id = await manager.submit("demo.receipt", {})
+        await asyncio.wait_for(store.initial_failure.wait(), 1)
+        store.canceller = asyncio.create_task(manager.cancel(task_id))
+        await asyncio.wait_for(store.cancel_is_writing.wait(), 1)
+        shutdown = asyncio.create_task(manager.shutdown())
+        try:
+            await asyncio.wait_for(store.shutdown_listing.wait(), 1)
+            assert not shutdown.done()
+        finally:
+            store.release_write.set()
+            cancelled = await asyncio.wait_for(store.canceller, 1)
+            await asyncio.wait_for(shutdown, 1)
+
+        assert cancelled is False
+        assert await manager.get_result_async(task_id) == {"ok": True}
+
+    @pytest.mark.asyncio
+    async def test_shutdown_retries_a_transient_read_before_saving_result(self) -> None:
+        class Store(InMemoryTaskStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.initial_failure = asyncio.Event()
+                self.recovering = False
+                self.read_failed = False
+
+            async def get(self, task_id: str) -> TaskInfo | None:
+                if self.recovering and not self.read_failed:
+                    self.read_failed = True
+                    raise TaskStoreError("get", "temporary read failure")
+                return await super().get(task_id)
+
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED and not self.recovering:
+                    self.initial_failure.set()
+                    raise TaskStoreError("save", "temporary write failure")
+                await super().save(copy(info))
+
+        store = Store()
+        manager = AsyncTaskManager(_StubExecutor(), store=store)
+        task_id = await manager.submit("demo.receipt", {})
+        await asyncio.wait_for(store.initial_failure.wait(), 1)
+
+        store.recovering = True
+        await manager.shutdown()
+
+        assert store.read_failed
+        assert await manager.get_result_async(task_id) == {"ok": True}
+
+    @pytest.mark.asyncio
+    async def test_rejected_shutdown_fallback_stops_worker_and_remains_recoverable(self) -> None:
+        class Store(InMemoryTaskStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.initial_failure = asyncio.Event()
+                self.allow_fallback = False
+
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED:
+                    self.initial_failure.set()
+                    raise TaskStoreError("save", "result refused")
+                if info.status is TaskStatus.FAILED and not self.allow_fallback:
+                    raise TaskStoreError("save", "fallback refused", retryable=False)
+                await super().save(copy(info))
+
+        store = Store()
+        manager = AsyncTaskManager(_StubExecutor(), store=store)
+        task_id = await manager.submit("demo.receipt", {})
+        worker = manager._async_tasks[task_id]
+        await asyncio.wait_for(store.initial_failure.wait(), 1)
+
+        with pytest.raises(TaskStoreError, match="fallback refused"):
+            await manager.shutdown()
+
+        assert worker.done()
+        active = await store.get(task_id)
+        assert active is not None and active.status is TaskStatus.RUNNING
+        store.allow_fallback = True
+        await manager.shutdown()
+        terminal = await store.get(task_id)
+        assert terminal is not None and terminal.status is TaskStatus.FAILED
+
+    @pytest.mark.asyncio
+    async def test_cooperative_cancel_waits_for_execution_without_joining_store_retries(self) -> None:
+        started = asyncio.Event()
+
+        class DispatchExecutor(Executor):
+            async def call_async(
+                self,
+                module_id: str,
+                inputs: dict[str, Any] | None = None,
+                context: Context | None = None,
+                version_hint: str | None = None,
+            ) -> dict[str, Any]:
+                assert context is not None
+                assert context.cancel_token is not None
+                started.set()
+                while not context.cancel_token.is_cancelled:
+                    await asyncio.sleep(0)
+                return {"ok": True}
+
+        class Store(InMemoryTaskStore):
+            online = False
+
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED and not self.online:
+                    raise TaskStoreError("save", "temporary write failure")
+                await super().save(copy(info))
+
+        store = Store()
+        manager = AsyncTaskManager(DispatchExecutor(Registry()), store=store)
+        task_id = await manager.submit("demo.receipt", {}, Context.create())
+        await asyncio.wait_for(started.wait(), 1)
+        cancel = asyncio.create_task(manager.cancel(task_id))
+        try:
+            assert await asyncio.wait_for(asyncio.shield(cancel), 1) is False
+        finally:
+            store.online = True
+            await asyncio.wait_for(cancel, 1)
+            await manager.shutdown()
+
+        assert await manager.get_result_async(task_id) == {"ok": True}
+
+    @pytest.mark.asyncio
+    async def test_late_cancel_does_not_overwrite_completed_result(self) -> None:
+        from apcore_kit.runtime.errors import TaskStoreError
+
+        class TransientCompletionStore(InMemoryTaskStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.failed = asyncio.Event()
+
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED and not self.failed.is_set():
+                    self.failed.set()
+                    raise TaskStoreError("save", "transient")
+                await super().save(copy(info))
+
+        class ReceiptExecutor:
+            writes = 0
+
+            async def call_async(self, module_id: str, inputs: Any = None, context: Any = None, **kwargs: Any) -> Any:
+                self.writes += 1
+                return {"receipt": {"id": self.writes}}
+
+        store = TransientCompletionStore()
+        executor = ReceiptExecutor()
+        mgr = AsyncTaskManager(executor, store=store)
+        task_id = await mgr.submit("demo.receipt", {})
+        await asyncio.wait_for(store.failed.wait(), 2)
+
+        assert await mgr.cancel(task_id) is False
+        info = await mgr.get_status_async(task_id)
+        assert info is not None
+        assert info.status is TaskStatus.COMPLETED
+        assert info.result == {"receipt": {"id": 1}}
+        assert executor.writes == 1
+        await mgr.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_nested_snapshot_mutation_does_not_change_store(self) -> None:
+        class NestedExecutor:
+            async def call_async(self, module_id: str, inputs: Any = None, context: Any = None, **kwargs: Any) -> Any:
+                return {"receipt": {"id": 2}}
+
+        store = InMemoryTaskStore()
+        mgr = AsyncTaskManager(NestedExecutor(), store=store)
+        task_id = await mgr.submit("demo.receipt", {})
+        for _ in range(200):
+            info = await mgr.get_status_async(task_id)
+            if info is not None and info.status is TaskStatus.COMPLETED:
+                break
+            await asyncio.sleep(0.005)
+        assert info is not None and info.status is TaskStatus.COMPLETED
+        info.result["receipt"]["id"] = 99
+        fresh = await mgr.get_status_async(task_id)
+        assert fresh is not None and fresh.result == {"receipt": {"id": 2}}
+        await mgr.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_shutdown_degrades_unpersistable_result_to_terminal_record(self) -> None:
+        from apcore_kit.runtime.errors import TaskStoreError
+
+        class RejectCompletedStore(InMemoryTaskStore):
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED and info.result == {"value": 77}:
+                    raise TaskStoreError("save", "result refused", retryable=True)
+                await super().save(copy(info))
+
+        class ValueExecutor:
+            async def call_async(self, module_id: str, inputs: Any = None, context: Any = None, **kwargs: Any) -> Any:
+                return {"value": 77}
+
+        store = RejectCompletedStore()
+        mgr = AsyncTaskManager(ValueExecutor(), store=store)
+        task_id = await mgr.submit("demo.value", {})
+        for _ in range(200):
+            if task_id in mgr._pending_terminals:
+                break
+            await asyncio.sleep(0.005)
+        assert task_id in mgr._pending_terminals
+        await mgr.shutdown()
+        info = await store.get(task_id)
+        assert info is not None
+        assert info.status is TaskStatus.FAILED
+        assert info.result is None
+        assert task_id not in mgr._pending_terminals
+
+
+class TestShutdownPreservesInFlightTerminalWrites:
+    @pytest.mark.asyncio
+    async def test_shutdown_does_not_cancel_an_in_progress_terminal_save(self) -> None:
+        class Store(InMemoryTaskStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.writing = asyncio.Event()
+                self.release = asyncio.Event()
+                self.write_cancelled = False
+                self.completed_once = False
+
+            async def save(self, info: TaskInfo) -> None:
+                if info.status is TaskStatus.COMPLETED and not self.completed_once:
+                    self.completed_once = True
+                    self.writing.set()
+                    try:
+                        await self.release.wait()
+                    except asyncio.CancelledError:
+                        self.write_cancelled = True
+                        raise
+                await super().save(copy(info))
+
+        store = Store()
+        manager = AsyncTaskManager(_StubExecutor(), store=store)
+        task_id = await manager.submit("demo.receipt", {})
+        await asyncio.wait_for(store.writing.wait(), 1)
+
+        shutdown = asyncio.create_task(manager.shutdown())
+        try:
+            await asyncio.sleep(0)
+            assert not shutdown.done()
+            assert store.write_cancelled is False
+        finally:
+            store.release.set()
+            await asyncio.wait_for(shutdown, 1)
+
+        assert store.write_cancelled is False
+        assert await manager.get_result_async(task_id) == {"ok": True}
+
+
+class TestGetResultSnapshotIsolation:
+    @pytest.mark.asyncio
+    async def test_mutating_get_result_snapshot_does_not_change_store(self) -> None:
+        class NestedExecutor:
+            async def call_async(
+                self, module_id: str, inputs: Any = None, context: Any = None, **kwargs: Any
+            ) -> Any:
+                return {"receipt": {"id": 3}}
+
+        manager = AsyncTaskManager(NestedExecutor())
+        task_id = await manager.submit("demo.receipt", {})
+        for _ in range(200):
+            info = await manager.get_status_async(task_id)
+            if info is not None and info.status is TaskStatus.COMPLETED:
+                break
+            await asyncio.sleep(0.005)
+        result = manager.get_result(task_id)
+        result["receipt"]["id"] = 99
+        fresh = await manager.get_status_async(task_id)
+        assert fresh is not None and fresh.result == {"receipt": {"id": 3}}
+        await manager.shutdown()

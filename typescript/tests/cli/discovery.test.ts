@@ -2,8 +2,11 @@
  * Tests for discovery commands (list, describe, exec, validate).
  */
 
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Command } from "commander";
+import { stdioNodeArgs } from "../mcp/fixtures/stdio-node-args.js";
 import {
   registerListCommand,
   registerDescribeCommand,
@@ -428,5 +431,119 @@ describe("registerListCommand() --annotation paginated (apcore 0.19.0)", () => {
     );
     const parsed = JSON.parse(output);
     expect(parsed.map((m: { id: string }) => m.id)).toEqual(["reports.list"]);
+  });
+});
+
+
+describe("registerExecCommand() dry-run exit codes", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("exits with the first failed check code on invalid preflight input", async () => {
+    const apcliGroup = new Command("apcli");
+    const mods = [makeMod("math.add", "Add")];
+    const executor = makeExecutor({
+      validate: vi.fn(async () => ({
+        valid: false,
+        requiresApproval: false,
+        checks: [{ check: "schema", passed: false }],
+      })),
+    } as Partial<Executor>);
+    registerExecCommand(apcliGroup, makeRegistry(mods), executor);
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("exit");
+    });
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    await expect(
+      apcliGroup.parseAsync(
+        ["exec", "math.add", "--input", "{}", "--dry-run", "--format", "json"],
+        { from: "user" },
+      ),
+    ).rejects.toThrow("exit");
+    expect(exitSpy).toHaveBeenCalledWith(45);
+  });
+
+  it.each([true, false])("preserves embedded exit handling when preflight validity is %s", async (valid) => {
+    const apcliGroup = new Command("apcli");
+    const hostExit = new Error("host exit");
+    const exit = vi.fn(() => { throw hostExit; });
+    const onError = vi.fn();
+    const globalExit = vi.spyOn(process, "exit").mockImplementation(() => { throw new Error("global exit"); });
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const executor = makeExecutor({
+      validate: vi.fn(async () => ({
+        valid,
+        requiresApproval: false,
+        checks: [{ check: "schema", passed: valid }],
+      })),
+    });
+    registerExecCommand(apcliGroup, makeRegistry([makeMod("math.add", "Add")]), executor, { exit, onError });
+
+    const invocation = apcliGroup.parseAsync(
+      ["exec", "math.add", "--dry-run", "--format", "json"],
+      { from: "user" },
+    );
+    if (valid) {
+      await invocation;
+      expect(exit).not.toHaveBeenCalled();
+    } else {
+      await expect(invocation).rejects.toBe(hostExit);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(45);
+    }
+    expect(globalExit).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(executor.call).not.toHaveBeenCalled();
+  });
+
+  it("throws CliExit when a custom exit handler returns after failed preflight", async () => {
+    const apcliGroup = new Command("apcli");
+    const exit = vi.fn();
+    const executor = makeExecutor({
+      validate: vi.fn(async () => ({
+        valid: false,
+        requiresApproval: false,
+        checks: [{ check: "schema", passed: false }],
+      })),
+    });
+    registerExecCommand(apcliGroup, makeRegistry([makeMod("math.add", "Add")]), executor, { exit });
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    await expect(
+      apcliGroup.parseAsync(
+        ["exec", "math.add", "--input", "{}", "--dry-run", "--format", "json"],
+        { from: "user" },
+      ),
+    ).rejects.toMatchObject({ name: "CliExit", code: 45 });
+    expect(exit).toHaveBeenCalledWith(45);
+  });
+
+  it("flushes a large failed preflight JSON response to a pipe before exiting", () => {
+    const entry = new URL("../../src/cli/discovery.ts", import.meta.url).href;
+    const cwd = fileURLToPath(new URL("../..", import.meta.url));
+    const fixture = `
+      import { Command } from "commander";
+      const { registerExecCommand } = await import(process.argv[1]);
+      const group = new Command("apcli");
+      registerExecCommand(group, {
+        list: () => ["math.add"],
+        getDefinition: () => ({ moduleId: "math.add", description: "Add" }),
+      }, {
+        call: async () => { throw new Error("unexpected execution"); },
+        validate: async () => ({
+          valid: false,
+          requiresApproval: false,
+          checks: [{ check: "schema", passed: false, error: "x".repeat(1024 * 1024) }],
+        }),
+      });
+      await group.parseAsync(["exec", "math.add", "--dry-run", "--format", "json"], { from: "user" });
+    `;
+    const result = spawnSync(
+      process.execPath,
+      stdioNodeArgs("--input-type=module", "-e", fixture, entry),
+      { cwd, encoding: "utf8", maxBuffer: 2 * 1024 * 1024, timeout: 5_000 },
+    );
+    expect(result.status, result.stderr).toBe(45);
+    const report = JSON.parse(result.stdout);
+    expect(report.checks[0].error).toHaveLength(1024 * 1024);
   });
 });

@@ -690,7 +690,7 @@ impl APCoreMCP {
             Some(entry) => AsyncTaskBridge::for_bound_entry(Arc::clone(entry)),
             None => AsyncTaskBridge::new(Arc::clone(&self.executor)),
         };
-        let bridge = Arc::new(bridge.with_output_schemas(output_schema_map.clone()));
+        let bridge = Arc::new(bridge);
 
         // Append the four `__apcore_task_*` meta-tools to the tool list so
         // clients see them in `tools/list`.

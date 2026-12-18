@@ -764,7 +764,7 @@ class APCoreMCP:
                 max_concurrent=self._async_max_concurrent,
                 max_tasks=self._async_max_tasks,
             )
-            async_bridge = AsyncTaskBridge(mgr)
+            async_bridge = AsyncTaskBridge(mgr, redact_output=self._redact_output)
             self._async_bridge = async_bridge
 
         approval_bridge = None

@@ -1020,6 +1020,7 @@ async function serveInternal(
           maxConcurrent: asyncOpt?.maxConcurrent,
           maxTasks: asyncOpt?.maxTasks,
           outputSchemaMap,
+          registry,
           // [A-D-008]: enable ASYNC_MODULE_NOT_ASYNC enforcement on
           // __apcore_task_submit by giving the bridge a way to fetch the
           // descriptor for a module id.
@@ -1349,6 +1350,7 @@ export async function asyncServe(
           maxConcurrent: asyncOpt?.maxConcurrent,
           maxTasks: asyncOpt?.maxTasks,
           outputSchemaMap,
+          registry,
           // [A-D-008]: enable ASYNC_MODULE_NOT_ASYNC enforcement on
           // __apcore_task_submit by giving the bridge a way to fetch the
           // descriptor for a module id.

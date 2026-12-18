@@ -1054,9 +1054,8 @@ describe('AsyncTaskManager', () => {
       });
       await manager.shutdown();
       expect((await store.get('external-pending'))?.status).toBe(TaskStatus.CANCELLED);
-      expect((await store.get(rejected))?.status).toBe(
-        retryable ? TaskStatus.CANCELLED : TaskStatus.FAILED,
-      );
+      expect((await store.get(rejected))?.status).toBe(TaskStatus.FAILED);
+      expect((await store.get(rejected))?.result).toBeNull();
       expect(calls).toHaveBeenCalledTimes(2);
     });
 
@@ -1156,5 +1155,76 @@ describe('AsyncTaskManager', () => {
 
       await manager.cancel(taskId);
     });
+  });
+});
+
+
+describe('AsyncTaskManager pending terminal recovery', () => {
+  it('retries a transient shutdown read before writing the completed result', async () => {
+    class Store extends InMemoryTaskStore {
+      completedWrites = 0;
+      recovering = false;
+      readFailures = 0;
+
+      override async get(taskId: string): Promise<TaskInfo | null> {
+        if (this.recovering && this.readFailures === 0) {
+          this.readFailures++;
+          throw new TaskStoreError('get', 'temporary read failure');
+        }
+        return super.get(taskId);
+      }
+
+      override async save(info: TaskInfo): Promise<void> {
+        if (info.status === TaskStatus.COMPLETED) {
+          this.completedWrites++;
+          if (!this.recovering) throw new TaskStoreError('save', 'temporary write failure');
+        }
+        await super.save(info);
+      }
+    }
+
+    const store = new Store();
+    const execute = vi.fn(async () => ({ receipt: 1 }));
+    const manager = new AsyncTaskManager({ callAsync: execute }, { store });
+    const taskId = await manager.submit('demo.receipt', {});
+    await vi.waitFor(() => expect(store.completedWrites).toBe(2));
+
+    store.recovering = true;
+    await manager.shutdown();
+
+    expect(store.readFailures).toBe(1);
+    expect(await manager.getResult(taskId)).toEqual({ receipt: 1 });
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('late cancel keeps a completed result awaiting store recovery', async () => {
+    let signal!: () => void;
+    const firstFailure = new Promise<void>((resolve) => { signal = resolve; });
+    let offline = true;
+    class Store extends InMemoryTaskStore {
+      override async save(info: TaskInfo): Promise<void> {
+        if (info.status === TaskStatus.COMPLETED && offline) {
+          signal();
+          throw new Error('temporary write failure');
+        }
+        await super.save(info);
+      }
+    }
+    let writes = 0;
+    const store = new Store();
+    const manager = new AsyncTaskManager(
+      { callAsync: async () => ({ receipt: ++writes }) },
+      { store },
+    );
+    const taskId = await manager.submit('demo.receipt', {});
+    await firstFailure;
+    const cancelled = await manager.cancel(taskId);
+    offline = false;
+    const info = await manager.getStatus(taskId);
+    expect(cancelled).toBe(false);
+    expect(writes).toBe(1);
+    expect(info?.status).toBe(TaskStatus.COMPLETED);
+    expect(info?.result).toEqual({ receipt: 1 });
+    await manager.shutdown();
   });
 });

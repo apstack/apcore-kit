@@ -8,7 +8,7 @@
 //!   detaches rather than stops, so it does NOT release the guard;
 //!   `AsyncTaskManager::stop_reaper` (and `shutdown`) do.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,17 +89,21 @@ enum TerminalFault {
     ReadAtStart,
     CommitRunningThenError,
     ReadOnce,
+    ReadOnceAtShutdown,
     WriteOnce,
     CommitThenError,
     RejectResult,
     DeleteBeforeRetry,
     AlwaysRejectResult,
+    RejectFallback,
 }
 
 struct TerminalFaultStore {
     inner: InMemoryTaskStore,
     calls: Arc<AtomicUsize>,
     failures: AtomicUsize,
+    allow_recovery: AtomicBool,
+    shutdown_read_failed: AtomicBool,
     fault: TerminalFault,
 }
 
@@ -121,6 +125,8 @@ impl TaskStore for TerminalFaultStore {
                     | TerminalFault::RejectResult
                     | TerminalFault::DeleteBeforeRetry
                     | TerminalFault::AlwaysRejectResult
+                    | TerminalFault::ReadOnceAtShutdown
+                    | TerminalFault::RejectFallback
             )
         {
             let failure = self.failures.fetch_add(1, Ordering::SeqCst);
@@ -129,7 +135,14 @@ impl TaskStore for TerminalFaultStore {
                     task_store_unavailable("save", "result too large").with_retryable(false)
                 );
             }
-            if failure == 0 || self.fault == TerminalFault::AlwaysRejectResult {
+            if failure == 0
+                || matches!(
+                    self.fault,
+                    TerminalFault::AlwaysRejectResult | TerminalFault::RejectFallback
+                )
+                || (self.fault == TerminalFault::ReadOnceAtShutdown
+                    && !self.allow_recovery.load(Ordering::SeqCst))
+            {
                 if self.fault == TerminalFault::CommitThenError {
                     self.inner.save(task).await?;
                 }
@@ -139,10 +152,24 @@ impl TaskStore for TerminalFaultStore {
                 return Err(task_store_unavailable("save", "connection interrupted"));
             }
         }
+        if task.status == TaskStatus::Failed
+            && self.fault == TerminalFault::RejectFallback
+            && !self.allow_recovery.load(Ordering::SeqCst)
+        {
+            return Err(
+                task_store_unavailable("save", "terminal writes refused").with_retryable(false)
+            );
+        }
         self.inner.save(task).await
     }
 
     async fn get(&self, id: &str) -> Result<Option<TaskInfo>, ModuleError> {
+        if self.fault == TerminalFault::ReadOnceAtShutdown
+            && self.allow_recovery.load(Ordering::SeqCst)
+            && !self.shutdown_read_failed.swap(true, Ordering::SeqCst)
+        {
+            return Err(task_store_unavailable("get", "temporary read failure"));
+        }
         if (self.fault == TerminalFault::ReadAtStart
             || (self.fault == TerminalFault::ReadOnce && self.calls.load(Ordering::SeqCst) > 0))
             && self.failures.fetch_add(1, Ordering::SeqCst) == 0
@@ -171,6 +198,8 @@ fn counted_task_manager(fault: TerminalFault) -> (AsyncTaskManager, Arc<Terminal
         inner: InMemoryTaskStore::new(),
         calls: calls.clone(),
         failures: AtomicUsize::new(0),
+        allow_recovery: AtomicBool::new(false),
+        shutdown_read_failed: AtomicBool::new(false),
         fault,
     });
     let registry = Registry::new();
@@ -249,7 +278,10 @@ async fn terminal_storage_retry_preserves_cancellation_and_deletion() {
         .await
         .unwrap();
         if fault == TerminalFault::AlwaysRejectResult {
-            assert!(manager.cancel(&task_id).await.unwrap());
+            // The module already completed; cancellation must not overwrite
+            // that outcome with Cancelled. The non-retryable result rejection
+            // degrades the pending record to Failed instead.
+            assert!(!manager.cancel(&task_id).await.unwrap());
         }
         manager.shutdown().await.unwrap();
         let stored_status = manager
@@ -259,7 +291,8 @@ async fn terminal_storage_retry_preserves_cancellation_and_deletion() {
             .map(|task| task.status);
         assert_eq!(
             stored_status,
-            (fault == TerminalFault::AlwaysRejectResult).then_some(TaskStatus::Cancelled)
+            (fault == TerminalFault::AlwaysRejectResult).then_some(TaskStatus::Failed),
+            "shutdown degrades an unpersistable completed result to a lightweight FAILED record"
         );
         assert_eq!(store.calls.load(Ordering::SeqCst), 1);
     }
@@ -495,4 +528,93 @@ async fn shutdown_stops_the_reaper() {
         .expect("shutdown must have stopped the reaper")
         .stop()
         .await;
+}
+
+#[tokio::test]
+async fn late_cancel_preserves_completed_result_awaiting_persistence() {
+    let (manager, store) = counted_task_manager(TerminalFault::WriteOnce);
+    let task_id = manager
+        .submit("tasks.counted", json!({}), None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while store.failures.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        !manager.cancel(&task_id).await.unwrap(),
+        "cancellation after execution completed must return false"
+    );
+    let info = manager
+        .get_status_async(&task_id)
+        .await
+        .unwrap()
+        .expect("task record");
+    assert_eq!(info.status, TaskStatus::Completed);
+    assert_eq!(info.result, Some(json!({"attempt": 1})));
+    assert_eq!(store.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_retries_a_terminal_read_without_discarding_the_result() {
+    let (manager, store) = counted_task_manager(TerminalFault::ReadOnceAtShutdown);
+    let task_id = manager
+        .submit("tasks.counted", json!({}), None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while store.failures.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    store.allow_recovery.store(true, Ordering::SeqCst);
+    manager.shutdown().await.unwrap();
+    assert!(store.shutdown_read_failed.load(Ordering::SeqCst));
+    assert_eq!(
+        manager.get_result_async(&task_id).await.unwrap(),
+        json!({"attempt": 1})
+    );
+    assert_eq!(store.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_reports_a_rejected_fallback_and_retains_it_for_recovery() {
+    let (manager, store) = counted_task_manager(TerminalFault::RejectFallback);
+    let task_id = manager
+        .submit("tasks.counted", json!({}), None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while store.failures.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let error = manager.shutdown().await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::official("TASK_STORE_UNAVAILABLE"));
+    assert_eq!(error.retryable, Some(false));
+    assert_eq!(
+        store.inner.get(&task_id).await.unwrap().unwrap().status,
+        TaskStatus::Running
+    );
+    let completed_writes = store.failures.load(Ordering::SeqCst);
+    tokio::time::advance(Duration::from_millis(30)).await;
+    assert_eq!(store.failures.load(Ordering::SeqCst), completed_writes);
+
+    store.allow_recovery.store(true, Ordering::SeqCst);
+    manager.shutdown().await.unwrap();
+    let terminal = store.inner.get(&task_id).await.unwrap().unwrap();
+    assert_eq!(terminal.status, TaskStatus::Failed);
+    assert_eq!(terminal.result, None);
+    assert_eq!(store.failures.load(Ordering::SeqCst), completed_writes);
+    assert_eq!(store.calls.load(Ordering::SeqCst), 1);
 }

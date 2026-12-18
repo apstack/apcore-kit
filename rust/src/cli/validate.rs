@@ -199,10 +199,12 @@ pub fn register_validate_command(cli: Command) -> Command {
 
 /// Build a preflight result for `module_def` against `input`.
 ///
-/// Calls `system.validate` via the apcore executor when available; on failure
-/// (module not registered, internal error) constructs a synthetic preflight
-/// JSON shape with the same `{ checks: [...], valid, requires_approval }`
-/// schema so callers can format and exit uniformly.
+/// Calls Core's `Executor::validate` directly so the preflight enforces the
+/// same identity, ACL, schema, approval and call-chain governance checks as
+/// actual execution. On an unexpected error (module not registered, internal
+/// failure) constructs a synthetic preflight JSON shape with the same
+/// `{ checks: [...], valid, requires_approval }` schema so callers can format
+/// and exit uniformly.
 ///
 /// Used by both [`dispatch_validate`] (the standalone `validate` subcommand)
 /// and the `--dry-run` branch of `dispatch_module` in cli.rs (D9-004 — was
@@ -215,26 +217,22 @@ pub async fn build_preflight_result(
     module_def: &apcore::registry::registry::ModuleDescriptor,
     input: &Value,
 ) -> Value {
-    let preflight_input = serde_json::json!({
-        "module_id": module_def.module_id,
-        "input": input,
-    });
-
     // FE-14 §4.3: the preflight call carries the same identity assertion the
     // real execution would, so an `acl` check row reflects the rule set as the
     // asserted caller would meet it. `None` when no identity flag was given.
     let cli_ctx = crate::cli::identity::identity_context();
 
     match apcore_executor
-        .call("system.validate", preflight_input, cli_ctx.as_ref(), None)
+        .validate(&module_def.module_id, input, cli_ctx.as_ref())
         .await
     {
-        Ok(preflight) => preflight,
+        Ok(preflight) => serde_json::to_value(preflight)
+            .unwrap_or_else(|_| Value::Object(serde_json::Map::new())),
         Err(e) => {
             tracing::debug!(
-                "system.validate call failed: {e}; falling back to basic schema validation"
+                "executor.validate call failed: {e}; falling back to basic schema validation"
             );
-            // Synthetic preflight with the same shape system.validate emits.
+            // Synthetic preflight with the same shape Executor::validate emits.
             // module_id and module_lookup are passed because the caller has
             // already validated those.
             let merged: std::collections::HashMap<String, Value> = match input.as_object() {

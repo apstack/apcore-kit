@@ -74,6 +74,7 @@ Rules:
 | `max_retries` | integer | Configured retry budget |
 | `audit_diagnostic` | object \| null | Core audit recovery payload, when available |
 | `audit_error_code` | string \| null | Core error code associated with the diagnostic |
+| `result_projected` | boolean | Whether `result` was projected for redaction before persistence |
 
 Status and list methods return **snapshots**, not live handles. Mutating a returned
 `TaskInfo` **MUST NOT** change manager state.
@@ -113,7 +114,14 @@ Cancellation is **cooperative**:
 2. A module that observes the token exits with a cancellation error; the record becomes
    `cancelled`.
 3. If the module has already completed, cancellation reports no active task and does not
-   rewrite the terminal result.
+   rewrite the terminal result. This holds even while the terminal record is still being
+   retried against an unavailable store: the manager keeps the determined outcome in
+   recovery and cancellation neither overwrites it nor interrupts its persistence.
+   `shutdown()` makes a final persistence attempt for such outcomes. A read failure
+   preserves the outcome for recovery. If the store rejects the completed result write,
+   the manager rechecks the record for a committed outcome before attempting to write a
+   lightweight `failed` terminal record. If final persistence fails, `shutdown()` stops
+   the local workers, reports the store error, and retains the outcome for a later retry.
 
 The manager preserves the Core audit diagnostic attached to the failed attempt (when
 present) so a surface can distinguish governance failures from ordinary module errors.

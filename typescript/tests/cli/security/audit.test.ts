@@ -3,10 +3,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { stdioNodeArgs } from "../../mcp/fixtures/stdio-node-args.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,6 +56,48 @@ describe("AuditLogger", () => {
     expect(entry.timestamp).toBeDefined();
     expect(entry.user).toBeDefined();
     expect(entry.input_hash).toBeDefined();
+  });
+
+  it.skipIf(process.platform === "win32")("protects audit files at creation and before writes", () => {
+    const entry = new URL("../../../src/cli/security/audit.ts", import.meta.url).href;
+    const cwd = fileURLToPath(new URL("../../..", import.meta.url));
+    const fixture = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const [entry, logPath] = process.argv.slice(1);
+      const { AuditLogger } = await import(entry);
+      const modesAtOpen = [];
+      const modesAtAppend = [];
+      const open = fs.openSync;
+      const append = fs.appendFileSync;
+      process.umask(0o022);
+      fs.openSync = (file, flags, mode) => {
+        const fd = open(file, flags, mode);
+        if (file === logPath) modesAtOpen.push(fs.fstatSync(fd).mode & 0o777);
+        return fd;
+      };
+      fs.appendFileSync = (file, data, options) => {
+        const stat = typeof file === "number" ? fs.fstatSync(file) : fs.statSync(file);
+        modesAtAppend.push(stat.mode & 0o777);
+        append(file, data, options);
+      };
+      syncBuiltinESMExports();
+      const logger = new AuditLogger(logPath);
+      logger.logExecution("test.mod", {}, "success", 0, 0);
+      fs.chmodSync(logPath, 0o644);
+      logger.logExecution("test.mod", {}, "success", 0, 0);
+      process.stdout.write(JSON.stringify({ modesAtOpen, modesAtAppend }));
+    `;
+    const result = spawnSync(process.execPath, stdioNodeArgs("--input-type=module", "-e", fixture, entry, logPath), {
+      cwd, encoding: "utf8", timeout: 5_000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      modesAtOpen: [0o600, 0o644],
+      modesAtAppend: [0o600, 0o600],
+    });
+    const records = fs.readFileSync(logPath, "utf8").trim().split("\n");
+    expect(records.map((record) => JSON.parse(record).module_id)).toEqual(["test.mod", "test.mod"]);
   });
 
   it("hashes input with random salt (different hashes for same input)", () => {
@@ -195,5 +239,32 @@ describe("setAuditLogger / getAuditLogger", () => {
     setAuditLogger(logger);
     setAuditLogger(null);
     expect(getAuditLogger()).toBeNull();
+  });
+});
+
+
+describe("AuditLogger directory permissions", () => {
+  it("does not tighten a pre-existing parent directory", () => {
+    if (process.platform === "win32") return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "audit-perm-"));
+    try {
+      fs.chmodSync(dir, 0o755);
+      new AuditLogger(path.join(dir, "audit.jsonl"));
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("creates a new parent directory owner-only", () => {
+    if (process.platform === "win32") return;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "audit-perm-new-"));
+    try {
+      const dir = path.join(root, "created", "nested");
+      new AuditLogger(path.join(dir, "audit.jsonl"));
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

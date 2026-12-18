@@ -1043,6 +1043,67 @@ fn exec_allowed_by_acl_still_runs() {
     assert_eq!(result, json!({"sum": 7}));
 }
 
+#[test]
+fn t_acl_25_validate_and_dry_run_report_acl_denial() {
+    let project = Project::new();
+    project.write_raw(
+        "acl/global_acl.yaml",
+        "default_effect: deny\nrules:\n  - callers: ['*']\n    targets: ['math.add']\n    effect: deny\n",
+    );
+    project.write_raw("apcore.yaml", "acl:\n  root: ./acl\n");
+    project.write_raw("input.json", "{\"a\":1,\"b\":2}");
+    let ext = math_add_extensions();
+    let ext_path = ext
+        .path()
+        .to_str()
+        .expect("utf8 extension path")
+        .to_string();
+    let input_path = project.path().join("input.json");
+    let input_arg = input_path.to_str().expect("utf8 input path").to_string();
+    let cases: [Vec<&str>; 2] = [
+        vec![
+            "--extensions-dir",
+            &ext_path,
+            "apcli",
+            "validate",
+            "math.add",
+            "--input",
+            &input_arg,
+            "--format",
+            "json",
+        ],
+        vec![
+            "--extensions-dir",
+            &ext_path,
+            "math.add",
+            "--a",
+            "1",
+            "--b",
+            "2",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    ];
+    for args in cases {
+        let out = project.run(&args);
+        assert_eq!(
+            out.status.code(),
+            Some(77),
+            "args={args:?} stdout={} stderr={}",
+            stdout(&out),
+            stderr(&out)
+        );
+        let payload: Value = serde_json::from_slice(&out.stdout).expect("preflight json");
+        assert_eq!(payload["valid"], false, "payload={payload}");
+        let acl_row = payload["checks"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["check"] == "acl"))
+            .expect("acl check row");
+        assert_eq!(acl_row["passed"], false);
+    }
+}
+
 #[tokio::test]
 async fn t_acl_23_preflight_reports_a_failed_acl_check_row() {
     // Driven against the executor rather than the binary: `apcli validate`

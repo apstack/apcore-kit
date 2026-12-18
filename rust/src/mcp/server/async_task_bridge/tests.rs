@@ -1439,3 +1439,310 @@ async fn cancel_invokes_manager_cancel_before_dropping_progress_maps() {
         captured.lock().unwrap()
     );
 }
+
+#[tokio::test]
+async fn async_submission_inherits_idempotency_key_and_trace() {
+    use crate::mcp::server::router::ExecutionRouter;
+    use crate::mcp::server::transport::WIRE_CALL_CANCEL;
+    use tokio::sync::Notify;
+
+    struct CaptureModule {
+        started: Arc<Notify>,
+        finish: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl apcore::module::Module for CaptureModule {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn description(&self) -> &str {
+            "capture idempotency key"
+        }
+        async fn execute(
+            &self,
+            _inputs: Value,
+            ctx: &Context<Value>,
+        ) -> Result<Value, apcore::errors::ModuleError> {
+            self.started.notify_one();
+            self.finish.notified().await;
+            Ok(json!({"key": ctx.idempotency_key(), "trace": ctx.trace_id}))
+        }
+    }
+
+    let started = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let registry = Registry::default();
+    let mut metadata = HashMap::new();
+    metadata.insert("async".to_string(), json!(true));
+    let descriptor = ModuleDescriptor {
+        module_id: "demo.idem".to_string(),
+        name: None,
+        description: "capture".to_string(),
+        documentation: None,
+        input_schema: json!({"type": "object", "properties": {}}),
+        output_schema: json!({"type": "object"}),
+        version: "1.0.0".to_string(),
+        tags: vec![],
+        annotations: Some(ModuleAnnotations::default()),
+        examples: vec![],
+        metadata,
+        display: None,
+        sunset_date: None,
+        dependencies: vec![],
+        enabled: true,
+    };
+    registry
+        .register(
+            "demo.idem",
+            Box::new(CaptureModule {
+                started: Arc::clone(&started),
+                finish: Arc::clone(&finish),
+            }),
+            descriptor,
+        )
+        .expect("register");
+    let executor = Arc::new(Executor::in_memory_governed(
+        Arc::new(registry),
+        trusted_governance(),
+    ));
+    let bridge = Arc::new(AsyncTaskBridge::new(executor));
+    let router =
+        ExecutionRouter::new_with_formatter(false, None).with_async_bridge(Arc::clone(&bridge));
+
+    let trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    let extra = json!({"_meta": {
+        "apcore": {"idempotency_key": "demo-42"},
+        "traceparent": format!("00-{trace_id}-00f067aa0ba902b7-01")
+    }});
+    for (tool, args) in [
+        ("demo.idem", json!({})),
+        (
+            META_TOOL_SUBMIT,
+            json!({"module_id": "demo.idem", "arguments": {}}),
+        ),
+    ] {
+        let request_cancel = apcore::CancelToken::new();
+        let (reply, is_error, _) = WIRE_CALL_CANCEL
+            .scope(
+                request_cancel.clone(),
+                router.handle_call(tool, &args, Some(&extra)),
+            )
+            .await;
+        assert!(!is_error);
+        let envelope: Value = serde_json::from_str(reply[0].data.as_str().unwrap()).unwrap();
+        let task_id = envelope["task_id"].as_str().expect("task_id");
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), started.notified())
+            .await
+            .expect("task starts");
+        request_cancel.cancel();
+        finish.notify_one();
+        let completed = wait_for_projected_result(&bridge, task_id).await;
+        assert_eq!(completed, json!({"key": "demo-42", "trace": trace_id}));
+    }
+}
+
+async fn wait_for_projected_result(bridge: &AsyncTaskBridge, task_id: &str) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let info = bridge.get_status(task_id).unwrap().unwrap();
+            match info.status {
+                TaskStatus::Completed => break info.result.unwrap(),
+                TaskStatus::Failed | TaskStatus::Cancelled => panic!("task failed: {info:?}"),
+                _ => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await
+    .expect("task completes")
+}
+
+#[tokio::test]
+async fn task_list_is_summary_and_status_redacts_sensitive_result() {
+    use tokio::sync::Notify;
+
+    struct SensitiveModule {
+        sensitive: bool,
+        hold: Option<(Arc<Notify>, Arc<Notify>)>,
+    }
+
+    #[async_trait::async_trait]
+    impl apcore::module::Module for SensitiveModule {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object", "properties": {
+                "token": {"type": "string", "x-sensitive": self.sensitive},
+                "note": {"type": "string"}
+            }})
+        }
+        fn description(&self) -> &str {
+            "sensitive output"
+        }
+        async fn execute(
+            &self,
+            inputs: Value,
+            _ctx: &Context<Value>,
+        ) -> Result<Value, apcore::errors::ModuleError> {
+            if inputs["hold"] == true {
+                let (started, finish) = self.hold.as_ref().unwrap();
+                started.notify_one();
+                finish.notified().await;
+            }
+            Ok(json!({"token": "dummy-value", "note": "fixture note"}))
+        }
+    }
+
+    let started = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let registry = Registry::default();
+    registry
+        .register_module(
+            "demo.secret",
+            Box::new(SensitiveModule {
+                sensitive: true,
+                hold: Some((Arc::clone(&started), Arc::clone(&finish))),
+            }),
+        )
+        .expect("register");
+    let registry = Arc::new(registry);
+    let executor = Arc::new(Executor::in_memory_governed(
+        Arc::clone(&registry),
+        trusted_governance(),
+    ));
+    let bridge = AsyncTaskBridge::new(executor).with_output_schemas(HashMap::from([(
+        "demo.secret".to_owned(),
+        json!({"type": "object", "properties": {"note": {"x-sensitive": true}}}),
+    )]));
+    let submitted = bridge
+        .submit("demo.secret", json!({}), None, None, None, None)
+        .await
+        .expect("submit");
+    wait_for_projected_result(&bridge, &submitted.task_id).await;
+
+    let list = bridge
+        .handle_meta_tool(META_TOOL_LIST, &json!({}), None, None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = &list["tasks"][0];
+    assert!(
+        task.get("result").is_none(),
+        "list must be a summary projection: {task:?}"
+    );
+    assert_eq!(task["task_id"], submitted.task_id);
+
+    let in_flight = bridge
+        .submit("demo.secret", json!({"hold": true}), None, None, None, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), started.notified())
+        .await
+        .expect("task starts before replacement");
+    registry
+        .replace(
+            "demo.secret",
+            SensitiveModule {
+                sensitive: false,
+                hold: None,
+            },
+            None,
+        )
+        .unwrap();
+    finish.notify_one();
+    assert_eq!(
+        wait_for_projected_result(&bridge, &in_flight.task_id).await,
+        apcore::REDACTED_VALUE,
+    );
+
+    let status = bridge
+        .handle_meta_tool(
+            META_TOOL_STATUS,
+            &json!({"task_id": submitted.task_id}),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status["result"]["token"], apcore::REDACTED_VALUE);
+    assert_eq!(status["result"]["note"], apcore::REDACTED_VALUE);
+
+    let new_task = bridge
+        .submit("demo.secret", json!({}), None, None, None, None)
+        .await
+        .expect("submit against replacement");
+    assert_eq!(
+        wait_for_projected_result(&bridge, &new_task.task_id).await,
+        json!({"token": "dummy-value", "note": apcore::REDACTED_VALUE}),
+    );
+}
+
+#[tokio::test]
+async fn submit_with_context_does_not_mark_the_callers_shared_data() {
+    let bridge = AsyncTaskBridge::new(make_executor_with_async("demo.context"));
+    let caller_context = Context::<Value>::anonymous();
+    let submitted = bridge
+        .submit_with_context(
+            "demo.context",
+            json!({}),
+            caller_context.clone(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("submit");
+    assert!(!submitted.task_id.is_empty());
+    assert!(
+        caller_context
+            .data
+            .read()
+            .get(crate::mcp::adapters::approval::BACKGROUND_APPROVAL_CONTEXT_KEY)
+            .is_none(),
+        "background marker must not leak into the caller's shared context data"
+    );
+    bridge.manager().shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn status_fails_closed_for_externally_stored_completed_result() {
+    let bridge = AsyncTaskBridge::new(make_executor());
+    let mut info = TaskInfo::default();
+    info.task_id = "external-complete".to_owned();
+    info.module_id = "demo.secret".to_owned();
+    info.status = TaskStatus::Completed;
+    info.result = Some(json!({"token": "secret"}));
+    info.submitted_at = 0.0;
+    bridge
+        .manager()
+        .store()
+        .save(&info)
+        .await
+        .expect("store seeded record");
+
+    let status = bridge
+        .handle_meta_tool(
+            META_TOOL_STATUS,
+            &json!({"task_id": "external-complete"}),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("meta-tool routed")
+        .expect("status ok");
+    assert_eq!(status["result"], json!(apcore::REDACTED_VALUE));
+    assert!(
+        status.get("result_projected").is_none(),
+        "projection provenance is internal and must not leak on the wire"
+    );
+}

@@ -1324,7 +1324,10 @@ impl ExecutionRouter {
         let (context_value, _context_data, mut apcore_ctx, _interaction_guard) =
             Self::build_context_with_trace(&call_extra, trace_parent.clone(), Some(cancel_token));
         if let Some(key) = extra
-            .and_then(|meta| meta.pointer("/apcore/idempotency_key"))
+            .and_then(|meta| {
+                meta.pointer("/_meta/apcore/idempotency_key")
+                    .or_else(|| meta.pointer("/apcore/idempotency_key"))
+            })
             .and_then(Value::as_str)
         {
             apcore_ctx = apcore_ctx.with_idempotency_key(key);
@@ -1373,13 +1376,16 @@ impl ExecutionRouter {
                 .and_then(|v| v.get("sessionId"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            // [A-D-FA-7] Same three-tier resolution the context builder uses.
-            // Reading only `call_extra.identity` here left the bridge blind to
-            // the ambient identity, so any transport path that binds
-            // AUTH_IDENTITY without populating `extra` submitted tasks
-            // anonymously — where Python reads `auth_identity_var` and
-            // TypeScript `getCurrentIdentity()` inside their handlers.
-            let resolved_identity = Self::resolve_identity(&call_extra);
+            // A background task outlives the request's cancellation and
+            // interaction guards. Carry only the request metadata it needs.
+            let mut task_context = apcore::Context::builder()
+                .identity(apcore_ctx.identity.clone())
+                .trace_parent(trace_parent.clone())
+                .build();
+            task_context.trace_id.clone_from(&apcore_ctx.trace_id);
+            if let Some(key) = apcore_ctx.idempotency_key() {
+                task_context = task_context.with_idempotency_key(key);
+            }
             // [A-D-220] Pass send_notification through so the bridge can
             // store it in its progress_senders map and fan out
             // `notifications/progress` via emit_progress(). Cloning the
@@ -1387,10 +1393,10 @@ impl ExecutionRouter {
             // non-bridge code paths below.
             let bridge_sender = call_extra.send_notification.as_ref().map(Arc::clone);
             if let Some(result) = bridge
-                .handle_meta_tool(
+                .handle_meta_tool_with_context(
                     tool_name,
                     arguments,
-                    resolved_identity.clone(),
+                    task_context.clone(),
                     progress_token_val.clone(),
                     bridge_sender.clone(),
                     session_key.as_deref(),
@@ -1411,10 +1417,10 @@ impl ExecutionRouter {
                     );
                 }
                 let res = bridge
-                    .submit(
+                    .submit_with_context(
                         tool_name,
                         arguments.clone(),
-                        resolved_identity,
+                        task_context,
                         progress_token_val,
                         bridge_sender,
                         session_key.as_deref(),

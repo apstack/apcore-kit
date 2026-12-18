@@ -27,7 +27,6 @@ from apcore_kit.cli.acl_loader import cli_context, enforce_acl_for_unguarded_pat
 from apcore_kit.cli.cli import (
     _assert_valid_module_id,
     _check_sandbox_options,
-    _first_failed_exit_code,
     _invocation_context,
     _read_module_input,
     _run_stream,
@@ -46,6 +45,7 @@ from apcore_kit.cli.output import (
     format_module_list,
     resolve_format,
 )
+from apcore_kit.cli.validate import preflight_exit_code
 
 logger = logging.getLogger("apcore_kit.cli.discovery")
 
@@ -394,6 +394,7 @@ def register_exec_command(
 
         merged: dict[str, Any] = {}
         context = None
+        dry_run_exit_code = None
         audit_start = time.monotonic()
         try:
             strict_opener = _strict_stream_opener(
@@ -444,17 +445,12 @@ def register_exec_command(
                 )
 
             if dry_run:
-                # D11-013: defensive guard mirroring TS discovery.ts:334. Some
-                # embedder-provided Executor subclasses lack `validate`; emit a
-                # synthetic `{valid: True}` preflight instead of crashing with
-                # AttributeError. Rust uses build_preflight_result for the same
-                # synthetic fallback.
-                preflight = (
-                    _validate_with_context(executor, module_id, merged)
-                    if hasattr(executor, "validate")
-                    else {"valid": True}
-                )
-                format_preflight_result(preflight, output_format)
+                if hasattr(executor, "validate"):
+                    preflight = _validate_with_context(executor, module_id, merged)
+                    format_preflight_result(preflight, output_format)
+                    dry_run_exit_code = preflight_exit_code(preflight)
+                else:
+                    click.echo(json.dumps({"valid": True}))
                 return
 
             context = _invocation_context(executor, sandbox=sandbox)
@@ -516,6 +512,10 @@ def register_exec_command(
                 error_stream="stderr" if strict_stream else error_stream,
                 audit=audit,
             )
+        finally:
+            if dry_run_exit_code:
+                (exit or exit_with)(dry_run_exit_code)
+                raise SystemExit(dry_run_exit_code)
 
     _ = exec_cmd
 
@@ -562,7 +562,7 @@ def register_validate_command(
                 _al.log_execution(module_id, merged, "error", exit_code, 0)
             _emit_error_tty(e, exit_code)
             exit_with(exit_code)
-        exit_with(0 if preflight.valid else _first_failed_exit_code(preflight))
+        exit_with(preflight_exit_code(preflight))
 
     _ = validate_cmd
 

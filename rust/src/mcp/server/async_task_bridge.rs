@@ -17,8 +17,8 @@
 //! * When the caller supplies `_meta.progressToken`, the progress token is
 //!   recorded and (future) progress events are fanned out via
 //!   `notifications/progress`.
-//! * On `__apcore_task_status`, completed results are redacted via
-//!   `apcore::redact_sensitive` using the module's output schema.
+//! * Completed results are redacted using the producing registration's
+//!   output schema before the task manager persists them.
 
 // apcore::ModuleError is a large enum; the bridge returns it through the
 // normal apcore error mapper rather than boxing, matching the convention
@@ -81,8 +81,7 @@ pub struct AsyncTaskBridge {
     /// the spec's `ASYNC_MODULE_NOT_ASYNC` rejection rule. [A-D-008]
     executor: Arc<ApcoreExecutor>,
     bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
-    /// Cached output schemas (per module id) used for result redaction.
-    output_schemas: HashMap<String, Value>,
+    task_executor: Arc<BridgeTaskExecutor>,
     /// Map of task_id → progressToken recorded at submit time for
     /// progress fan-out on terminal transitions.
     progress_tokens: Arc<Mutex<HashMap<String, Value>>>,
@@ -109,23 +108,34 @@ pub struct AsyncTaskBridge {
     task_capacity: usize,
 }
 
-struct BoundTaskExecutor(Arc<apcore::entry::BoundEntry>);
+struct BridgeTaskExecutor {
+    executor: Arc<ApcoreExecutor>,
+    bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
+    output_schemas: std::sync::RwLock<HashMap<String, Value>>,
+}
 
-impl std::fmt::Debug for BoundTaskExecutor {
+impl std::fmt::Debug for BridgeTaskExecutor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("BoundTaskExecutor")
-            .field(self.0.scope())
+        f.debug_struct("BridgeTaskExecutor")
+            .field(
+                "scope",
+                &self.bound_entry.as_ref().map(|entry| entry.scope()),
+            )
             .finish()
     }
 }
 
 #[async_trait::async_trait]
-impl TaskExecutor for BoundTaskExecutor {
+impl TaskExecutor for BridgeTaskExecutor {
     fn enable_nested_calls(self: Arc<Self>) {
-        self.0.executor().enable_nested_calls();
+        ApcoreExecutor::enable_nested_calls(&self.executor);
     }
 
     fn requires_audited_retry_state(&self) -> bool {
+        true
+    }
+
+    fn projects_task_results(&self) -> bool {
         true
     }
 
@@ -135,7 +145,43 @@ impl TaskExecutor for BoundTaskExecutor {
         inputs: Value,
         ctx: &Context<Value>,
     ) -> Result<Value, apcore::errors::ModuleError> {
-        self.0.call(module_id, inputs, Some(ctx), None).await
+        let registry = self.executor.registry();
+        let producing = registry.resolve_slot_snapshot(module_id, None);
+        let output = if let Some(entry) = &self.bound_entry {
+            entry.call(module_id, inputs, Some(ctx), None).await?
+        } else {
+            self.executor
+                .call(module_id, inputs, Some(ctx), None)
+                .await?
+        };
+        let Ok((module, descriptor, handle)) = producing else {
+            return Ok(json!(apcore::REDACTED_VALUE));
+        };
+        if !registry.resolve_slot_snapshot(module_id, None).is_ok_and(
+            |(current, _, current_handle)| {
+                current_handle == handle && Arc::ptr_eq(&current, &module)
+            },
+        ) {
+            // The dispatch may have run under another slot or generation.
+            return Ok(json!(apcore::REDACTED_VALUE));
+        }
+
+        let configured = self
+            .output_schemas
+            .read()
+            .unwrap_or_else(|p| p.into_inner());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let projected = apcore::redact_sensitive(&output, &descriptor.output_schema);
+            let projected = apcore::redact_sensitive(&projected, &module.output_schema());
+            match configured.get(module_id) {
+                Some(schema) => apcore::redact_sensitive(&projected, schema),
+                None => projected,
+            }
+        }));
+        Ok(result.unwrap_or_else(|_| {
+            tracing::debug!(module_id, "task-result projection failed");
+            json!(apcore::REDACTED_VALUE)
+        }))
     }
 }
 
@@ -169,13 +215,14 @@ impl AsyncTaskBridge {
         max_concurrent: usize,
         max_tasks: usize,
     ) -> Self {
-        let task_executor: Arc<dyn TaskExecutor> = match &bound_entry {
-            Some(entry) => Arc::new(BoundTaskExecutor(Arc::clone(entry))),
-            None => Arc::clone(&executor) as Arc<dyn TaskExecutor>,
-        };
+        let task_executor = Arc::new(BridgeTaskExecutor {
+            executor: Arc::clone(&executor),
+            bound_entry: bound_entry.clone(),
+            output_schemas: std::sync::RwLock::default(),
+        });
         Self {
             manager: Arc::new(AsyncTaskManager::new(
-                task_executor,
+                Arc::clone(&task_executor) as Arc<dyn TaskExecutor>,
                 if max_concurrent == 0 {
                     tokio::sync::Semaphore::MAX_PERMITS
                 } else {
@@ -185,7 +232,7 @@ impl AsyncTaskBridge {
             )),
             executor,
             bound_entry,
-            output_schemas: HashMap::new(),
+            task_executor,
             progress_tokens: Arc::new(Mutex::new(HashMap::new())),
             progress_senders: Arc::new(Mutex::new(HashMap::new())),
             session_tasks: Arc::new(Mutex::new(HashMap::new())),
@@ -194,10 +241,13 @@ impl AsyncTaskBridge {
         }
     }
 
-    /// Set the output schemas used for result redaction on
-    /// `__apcore_task_status` responses.
-    pub fn with_output_schemas(mut self, schemas: HashMap<String, Value>) -> Self {
-        self.output_schemas = schemas;
+    /// Apply additional output schemas when redacting task results.
+    pub fn with_output_schemas(self, schemas: HashMap<String, Value>) -> Self {
+        *self
+            .task_executor
+            .output_schemas
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = schemas;
         self
     }
 
@@ -298,14 +348,44 @@ impl AsyncTaskBridge {
         send_notification: Option<SendNotificationFn>,
         session_key: Option<&str>,
     ) -> Result<SubmitResult, apcore::errors::ModuleError> {
+        let context: Context<Value> = identity.map_or_else(Context::anonymous, Context::new);
+        self.submit_with_context(
+            module_id,
+            inputs,
+            context,
+            progress_token,
+            send_notification,
+            session_key,
+        )
+        .await
+    }
+
+    /// Submit a module using a context derived from the original MCP call.
+    ///
+    /// Preserves the caller's identity, trace information and idempotency key
+    /// (and any other governance-relevant context attributes) while marking
+    /// the execution as a background task.
+    pub async fn submit_with_context(
+        &self,
+        module_id: &str,
+        inputs: Value,
+        context: Context<Value>,
+        progress_token: Option<Value>,
+        send_notification: Option<SendNotificationFn>,
+        session_key: Option<&str>,
+    ) -> Result<SubmitResult, apcore::errors::ModuleError> {
         if inputs.get("_approval_token").is_some() {
             return Err(apcore::errors::ModuleError::new(
                 apcore::errors::ErrorCode::GeneralInvalidInput,
                 "Background tasks do not support approval resumption",
             ));
         }
-        let owner = identity.as_ref().and_then(Identity::owner_key);
-        let context: Context<Value> = identity.map_or_else(Context::anonymous, Context::new);
+        let owner = context.identity.as_ref().and_then(Identity::owner_key);
+        // `Context::clone()` shares the data map. Detach before marking the
+        // background invocation so the caller's original context stays clean.
+        let mut context = context;
+        let detached_data = context.data.read().clone();
+        context.data = Arc::new(parking_lot::RwLock::new(detached_data));
         context.data.write().insert(
             crate::mcp::adapters::approval::BACKGROUND_APPROVAL_CONTEXT_KEY.into(),
             Value::Bool(true),
@@ -427,56 +507,30 @@ impl AsyncTaskBridge {
         }
     }
 
-    /// Retrieve the current `TaskInfo` for a task id, or `None` if unknown.
+    /// Retrieve a projected task record or `None` when the task is unknown.
     ///
-    /// When the task is in `Completed` state, the embedded `result` is
-    /// redacted via the module's registered output schema (if any). If the
-    /// redactor panics, the unredacted result is returned and the panic is
-    /// logged at debug level — matches apcore-mcp-python and
-    /// apcore-mcp-typescript try/except behaviour.
-    ///
-    /// # Errors
-    ///
-    /// Propagates the underlying `AsyncTaskManager`'s store error (apcore
-    /// 0.31.0, D-81): a store outage is now an `Err`, never silently
-    /// reported as "not found". `Ok(None)` still means the store answered
-    /// and has no such task.
+    /// Store errors propagate to the caller.
     pub fn get_status(
         &self,
         task_id: &str,
     ) -> Result<Option<TaskInfo>, apcore::errors::ModuleError> {
-        let Some(mut info) = self.manager.get_status(task_id)? else {
-            return Ok(None);
-        };
-        self.redact_task_result(&mut info);
-        Ok(Some(info))
+        self.manager.get_status(task_id)
     }
 
-    fn redact_task_result(&self, info: &mut TaskInfo) {
-        if info.status == TaskStatus::Completed {
-            if let Some(result) = &info.result {
-                if let Some(schema) = self.output_schemas.get(&info.module_id) {
-                    // The apcore redactor is best-effort; if it panics we degrade
-                    // to the unredacted result rather than poisoning the response.
-                    let result_for_redact = result.clone();
-                    let schema_for_redact = schema.clone();
-                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                        apcore::redact_sensitive(&result_for_redact, &schema_for_redact)
-                    })) {
-                        Ok(redacted) => {
-                            info.result = Some(redacted);
-                        }
-                        Err(_) => {
-                            tracing::debug!(
-                                task_id = %info.task_id,
-                                module_id = %info.module_id,
-                                "task-result redactor panicked; falling back to unredacted result"
-                            );
-                        }
-                    }
-                }
-            }
-        }
+    /// Project a task as a summary for list responses.
+    ///
+    /// Mirrors the Python and TypeScript list projections: task metadata only,
+    /// never the execution result payload. Sensitive output is exposed solely
+    /// through `__apcore_task_status`, where it is redacted per module schema.
+    fn task_summary_json(task: &TaskInfo) -> Value {
+        json!({
+            "task_id": task.task_id,
+            "module_id": task.module_id,
+            "status": task.status,
+            "submitted_at": task.submitted_at,
+            "started_at": task.started_at,
+            "completed_at": task.completed_at,
+        })
     }
 
     /// Cancel a running or pending task.
@@ -751,21 +805,47 @@ impl AsyncTaskBridge {
         send_notification: Option<SendNotificationFn>,
         session_key: Option<&str>,
     ) -> Option<Result<Value, apcore::errors::ModuleError>> {
+        self.handle_meta_tool_with_context(
+            tool_name,
+            arguments,
+            identity.map_or_else(Context::anonymous, Context::new),
+            progress_token,
+            send_notification,
+            session_key,
+        )
+        .await
+    }
+
+    pub(crate) async fn handle_meta_tool_with_context(
+        &self,
+        tool_name: &str,
+        arguments: &Value,
+        context: Context<Value>,
+        progress_token: Option<Value>,
+        send_notification: Option<SendNotificationFn>,
+        session_key: Option<&str>,
+    ) -> Option<Result<Value, apcore::errors::ModuleError>> {
         match tool_name {
             META_TOOL_SUBMIT => Some(
                 self.handle_submit(
                     arguments,
-                    identity,
+                    context,
                     progress_token,
                     send_notification,
                     session_key,
                 )
                 .await,
             ),
-            META_TOOL_STATUS => Some(self.handle_status(arguments, identity.as_ref()).await),
-            META_TOOL_CANCEL => Some(self.handle_cancel(arguments, identity.as_ref()).await),
-            META_TOOL_LIST => Some(self.handle_list(arguments, identity.as_ref()).await),
-            META_TOOL_PREVIEW => Some(self.handle_preview(arguments, identity).await),
+            META_TOOL_STATUS => Some(
+                self.handle_status(arguments, context.identity.as_ref())
+                    .await,
+            ),
+            META_TOOL_CANCEL => Some(
+                self.handle_cancel(arguments, context.identity.as_ref())
+                    .await,
+            ),
+            META_TOOL_LIST => Some(self.handle_list(arguments, context.identity.as_ref()).await),
+            META_TOOL_PREVIEW => Some(self.handle_preview(arguments, context.identity).await),
             _ => None,
         }
     }
@@ -773,7 +853,7 @@ impl AsyncTaskBridge {
     async fn handle_submit(
         &self,
         arguments: &Value,
-        identity: Option<Identity>,
+        context: Context<Value>,
         progress_token: Option<Value>,
         send_notification: Option<SendNotificationFn>,
         session_key: Option<&str>,
@@ -834,13 +914,11 @@ impl AsyncTaskBridge {
                 ));
             }
         };
-        // submit() now returns SubmitResult{task_id, status} — the exact
-        // envelope shape Python+TS return. [D10-003]
         let result = self
-            .submit(
+            .submit_with_context(
                 module_id,
                 inputs,
-                identity,
+                context,
                 progress_token,
                 send_notification,
                 session_key,
@@ -871,9 +949,17 @@ impl AsyncTaskBridge {
                 )
             })?;
         match self.task_for_request(task_id, identity).await? {
-            Some(mut info) => {
-                self.redact_task_result(&mut info);
-                Ok(serde_json::to_value(info).unwrap_or(Value::Null))
+            Some(info) => {
+                let mut value = serde_json::to_value(&info).unwrap_or(Value::Null);
+                if let Some(object) = value.as_object_mut() {
+                    object.remove("result_projected");
+                    if info.status == TaskStatus::Completed && !info.result_projected {
+                        // Externally stored records have no verified producing
+                        // registration; never surface their raw result.
+                        object.insert("result".to_owned(), json!(apcore::REDACTED_VALUE));
+                    }
+                }
+                Ok(value)
             }
             // [D11-014] Align with Python's `_text_response({"error":
             // "ASYNC_TASK_NOT_FOUND", "task_id": ...}, is_error=True)` — return
@@ -965,12 +1051,7 @@ impl AsyncTaskBridge {
                     owners.get(&task.task_id).map(String::as_str),
                 )
             })
-            .map(|mut task| {
-                if current_owner.is_some() {
-                    self.redact_task_result(&mut task);
-                }
-                serde_json::to_value(task).unwrap_or(Value::Null)
-            })
+            .map(|task| Self::task_summary_json(&task))
             .collect();
         Ok(json!({ "tasks": tasks_json }))
     }

@@ -40,10 +40,21 @@ def first_failed_exit_code(result: Any) -> int:
         "approval": 46,
         "module_preflight": 1,
     }
-    for check in getattr(result, "checks", []):
-        if not check.passed:
-            return _check_to_exit.get(check.check, 1)
+    checks = result.get("checks", []) if isinstance(result, dict) else getattr(result, "checks", [])
+    for check in checks or []:
+        passed = check.get("passed") if isinstance(check, dict) else getattr(check, "passed", True)
+        if not passed:
+            name = check.get("check") if isinstance(check, dict) else getattr(check, "check", "")
+            return _check_to_exit.get(name, 1)
     return 1
+
+
+def preflight_exit_code(result: Any) -> int:
+    """Return the canonical exit code for a completed preflight result."""
+    valid = getattr(result, "valid", None)
+    if valid is None and isinstance(result, dict):
+        valid = result.get("valid")
+    return 0 if valid else first_failed_exit_code(result)
 
 
 def format_preflight_result(result: Any, fmt: str | None = None) -> None:

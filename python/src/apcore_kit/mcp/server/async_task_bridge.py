@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
-from apcore import Context, Identity
+from apcore import Context, Identity, REDACTED_VALUE, redact_sensitive
 from apcore.errors import ACLDeniedError
 from apcore_kit.runtime.errors import TaskLimitExceededError
 from apcore.trace_context import TraceContext, TraceParent
@@ -130,14 +130,17 @@ class AsyncTaskBridge:
         *,
         redactor: Callable[[str, Any], Any] | None = None,
         executor: Any | None = None,
+        redact_output: bool = True,
     ) -> None:
         self._manager = manager
         self._redactor = redactor
+        self._redact_output = redact_output
+        task_executor = getattr(manager, "_executor", None)
         # Executor reference used by ``__apcore_module_preview`` to drive
         # ``executor.validate()``. Falls back to the manager's bound
         # executor when not supplied (the common path — bridge is intimate
         # with its manager and the manager always has one).
-        self._executor = executor if executor is not None else getattr(manager, "_executor", None)
+        self._executor = executor if executor is not None else task_executor
         self._error_mapper = ErrorMapper()
         # Maps task_id -> (progress_token, send_notification) for fan-out.
         self._progress_bindings: dict[str, tuple[Any, Callable[[dict[str, Any]], Awaitable[None]]]] = {}
@@ -159,6 +162,7 @@ class AsyncTaskBridge:
         max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         max_tasks: int = DEFAULT_MAX_TASKS,
         redactor: Callable[[str, Any], Any] | None = None,
+        redact_output: bool = True,
     ) -> AsyncTaskBridge:
         """Construct a bridge with explicit AsyncTaskManager limits.
 
@@ -170,11 +174,15 @@ class AsyncTaskBridge:
         on caller correctness. [A-D-028]
         """
         manager = AsyncTaskManager(executor, max_concurrent, max_tasks)
-        return cls(manager, redactor=redactor, executor=executor)
+        return cls(manager, redactor=redactor, executor=executor, redact_output=redact_output)
 
     @property
     def manager(self) -> AsyncTaskManager:
         return self._manager
+
+    @property
+    def _task_registry(self) -> Any:
+        return getattr(getattr(self._manager, "_executor", None), "registry", None)
 
     @staticmethod
     def is_async_module(descriptor: Any) -> bool:
@@ -281,8 +289,14 @@ class AsyncTaskBridge:
         if context is not None and progress_token is not None and send_notification is not None:
             self._install_progress_sink(context, progress_token, send_notification)
             context = _bind_core_progress(context)
+        options: dict[str, Any] = {}
+        if (
+            self._redact_output
+            and getattr(self._manager, "supports_result_projection", False) is True
+        ):
+            options["project_result"] = lambda: self._capture_result_projection(module_id)
         if owner is None:
-            task_id = await self._manager.submit(module_id, arguments, context)
+            task_id = await self._manager.submit(module_id, arguments, context, **options)
         else:
             binding = _ScopedTaskBinding(owner)
 
@@ -290,7 +304,9 @@ class AsyncTaskBridge:
                 self._scoped_task_owners[task_id] = binding
 
             try:
-                task_id = await self._manager.submit(module_id, arguments, context, on_task_allocated=reserve)
+                task_id = await self._manager.submit(
+                    module_id, arguments, context, on_task_allocated=reserve, **options
+                )
                 binding.state = "published"
             finally:
                 # A store may have persisted the record before reporting a failure.
@@ -506,16 +522,52 @@ class AsyncTaskBridge:
         payload = _task_info_to_dict(info)
         if info.status == TaskStatus.COMPLETED:
             result = info.result
-            if self._redactor is not None:
-                try:
-                    result = self._redactor(info.module_id, result)
-                except Exception:
-                    logger.debug("task-result redactor raised", exc_info=True)
+            if self._redact_output and not getattr(info, "result_projected", False):
+                if self._redactor is not None:
+                    result = self._apply_redactor(info.module_id, result)
+                elif self._task_registry is not None:
+                    # Reapply the registered schema when a store did not carry
+                    # the projection marker. Unknown registrations fail closed.
+                    result = self._capture_result_projection(info.module_id)(result)
             payload["result"] = result
         elif info.status == TaskStatus.FAILED:
             payload["error"] = info.error
         project_audit_metadata(response, info.audit_diagnostic, info.audit_error_code)
         return self._text_response(payload)
+
+    def _apply_redactor(self, module_id: str, result: Any) -> Any:
+        try:
+            if self._redactor is not None:
+                return self._redactor(module_id, result)
+        except Exception:
+            logger.debug("task-result redactor raised", exc_info=True)
+        return REDACTED_VALUE
+
+    def _capture_result_projection(self, module_id: str) -> Callable[[Any], Any]:
+        if self._redactor is not None:
+            return lambda result: self._apply_redactor(module_id, result)
+
+        registry = self._task_registry
+        if registry is None:
+            return lambda result: result
+
+        try:
+            module, descriptor, handle = registry.resolve_slot_snapshot(module_id)
+            schema = descriptor.output_schema
+        except Exception:
+            return lambda _result: REDACTED_VALUE
+
+        def project(result: Any) -> Any:
+            try:
+                if self._task_registry is registry:
+                    current_module, _, current_handle = registry.resolve_slot_snapshot(module_id)
+                    if current_module is module and current_handle == handle:
+                        return redact_sensitive(result, schema)
+            except Exception:
+                logger.debug("task-result projection failed", exc_info=True)
+            return REDACTED_VALUE
+
+        return project
 
     async def _handle_cancel_tool(
         self, args: dict[str, Any], identity: Identity | None

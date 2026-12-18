@@ -10,10 +10,12 @@ import time
 import uuid
 import warnings
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
 from functools import partial
 from typing import Any, Protocol, TypeVar, cast, runtime_checkable
+from weakref import WeakValueDictionary
 
 from apcore.audit import AuditRecoveryPayload
 from apcore.cancel import CancelToken, ExecutionCancelledError
@@ -154,6 +156,7 @@ class TaskInfo:
     max_retries: int = 0
     audit_diagnostic: AuditRecoveryPayload | None = None
     audit_error_code: str | None = None
+    result_projected: bool = dataclasses.field(default=False, repr=False, compare=False)
 
     # ----- Deprecated aliases (D-13) -----
 
@@ -370,17 +373,22 @@ _TERMINAL_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.FAILED, TaskSta
 
 
 def _snapshot(info: TaskInfo | None) -> TaskInfo | None:
-    """Return a shallow copy of ``info`` so callers cannot mutate live state.
+    """Return a detached copy of ``info`` so callers cannot mutate live state.
 
     Per D-clarification on ``AsyncTaskManager.get_status`` / ``list_tasks``
     (A-D-AT-06): the manager MUST hand out copies, matching the TypeScript
-    SDK's ``{ ...info }`` and the Rust SDK's ``info.clone()``. Without this
-    shim, Python callers could mutate the live dataclass and silently
-    corrupt the store's view of task state.
+    SDK's structured clone and the Rust SDK's ``info.clone()``. Result payloads
+    can contain nested mutable JSON values, so the copy must be deep enough
+    that editing a nested field of a returned snapshot never mutates the live
+    record held by the store.
     """
     if info is None:
         return None
-    return dataclasses.replace(info)
+    return dataclasses.replace(
+        info,
+        result=deepcopy(info.result),
+        audit_diagnostic=deepcopy(info.audit_diagnostic),
+    )
 
 
 def _completed_result(task_id: str, info: TaskInfo | None) -> Any:
@@ -434,6 +442,7 @@ class AsyncTaskManager:
     """
 
     supports_task_allocation_callback = True
+    supports_result_projection = True
 
     def __init__(
         self,
@@ -454,6 +463,13 @@ class AsyncTaskManager:
         self._admission_lock = asyncio.Lock()
         self._async_tasks: dict[str, asyncio.Task[Any]] = {}
         self._task_tokens: dict[str, CancelToken] = {}
+        # Terminal outcomes whose module execution has already finished but
+        # whose store write is still being retried (or failed). Once an
+        # outcome is determined here, cancellation must never overwrite it.
+        self._pending_terminals: dict[str, TaskInfo] = {}
+        self._terminal_transitions: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._cancel_settled: dict[str, asyncio.Event] = {}
+        self._shutdown_tasks: set[str] = set()
         self._reaper_task: asyncio.Task[Any] | None = None
         self._reaper_interval: float = 3600.0
         self._reaper_max_age: float = 3600.0
@@ -519,6 +535,7 @@ class AsyncTaskManager:
         retry_policy: "RetryPolicy | RetryConfig | None" = None,
         *,
         on_task_allocated: Callable[[str], None] | None = None,
+        project_result: Callable[[], Callable[[Any], Any]] | None = None,
     ) -> str:
         """Submit a module for background execution.
 
@@ -534,6 +551,8 @@ class AsyncTaskManager:
                 None means no retries.
             on_task_allocated: Synchronous bookkeeping callback called with the
                 task ID immediately before the first store write. The write may fail.
+            project_result: Optional factory called before each invocation. Its
+                projector transforms successful output before task storage.
 
         Returns:
             The generated task_id (UUID4 string).
@@ -560,7 +579,7 @@ class AsyncTaskManager:
                 on_task_allocated(task_id)
             await self._save(info)
 
-        async_task = asyncio.create_task(self._run(task_id, module_id, inputs, context, retry_policy))
+        async_task = asyncio.create_task(self._run(task_id, module_id, inputs, context, retry_policy, project_result))
         async_task.add_done_callback(partial(self._runner_finished, task_id))
         self._async_tasks[task_id] = async_task
 
@@ -568,15 +587,16 @@ class AsyncTaskManager:
 
     def _runner_finished(self, task_id: str, task: asyncio.Task[None]) -> None:
         self._async_tasks.pop(task_id, None)
+        if (settled := self._cancel_settled.pop(task_id, None)) is not None:
+            settled.set()
         if not task.cancelled() and (error := task.exception()) is not None:
             _logger.error("Task %s runner stopped: %s", task_id, error, exc_info=error)
 
     def get_status(self, task_id: str) -> TaskInfo | None:
         """Return a snapshot of the TaskInfo for a task, or None if not found.
 
-        The returned object is a shallow copy (A-D-AT-06): callers MUST
-        treat it as a read-only snapshot. Mutating the copy never affects
-        the live store. A store operation can await I/O when called from
+        Mutating the returned copy never affects the live store (A-D-AT-06).
+        A store operation can await I/O when called from
         synchronous code. Inside a running event loop, use :meth:`get_status_async`
         for a custom async store. This method raises :class:`InvalidInputError`
         in that case. Use the async variant on the owning loop if the store is
@@ -595,7 +615,7 @@ class AsyncTaskManager:
         return _snapshot(await self._store_get(task_id))
 
     def get_result(self, task_id: str) -> Any:
-        """Return the result of a completed task.
+        """Return a detached snapshot of a completed task's result.
 
         Raises:
             KeyError: If the task_id is not found.
@@ -603,7 +623,7 @@ class AsyncTaskManager:
             InvalidInputError: If a custom asynchronous store is called inside a running event loop.
                 In that case await :meth:`get_result_async`.
         """
-        return _completed_result(task_id, self._get_store_sync(task_id, "get_result_async"))
+        return _completed_result(task_id, _snapshot(self._get_store_sync(task_id, "get_result_async")))
 
     async def get_result_async(self, task_id: str) -> Any:
         """Async variant of :meth:`get_result` for I/O-backed stores (D-17).
@@ -630,33 +650,67 @@ class AsyncTaskManager:
         Returns:
             True if the task was successfully cancelled, False otherwise.
         """
-        info = await self._store_get(task_id)
-        if info is None:
-            return False
-        if info.status not in _ACTIVE_STATUSES:
-            return False
+        async with self._terminal_transition(task_id):
+            info = await self._store_get(task_id)
+            if info is None or info.status not in _ACTIVE_STATUSES:
+                self._pending_terminals.pop(task_id, None)
+                return False
+            if task_id in self._pending_terminals:
+                await self._try_flush_pending_terminal(task_id)
+                return False
+            settled = None
+            if task_id in self._task_tokens:
+                settled = self._cancel_settled.setdefault(task_id, asyncio.Event())
+            task = self._signal_local_task(task_id)
+            if task is None:
+                await self._save(self._cancelled_info(info))
+                return True
 
-        await self._stop_local_task(task_id)
+        # The runner takes the same lock to persist its outcome. Wait for the
+        # cooperative invocation to settle independently of store recovery.
+        if settled is not None:
+            await settled.wait()
+        else:
+            await self._wait_local_task(task_id, task)
+        async with self._terminal_transition(task_id):
+            pending = self._pending_terminals.get(task_id)
+            if pending is not None:
+                if pending.status is TaskStatus.CANCELLED:
+                    await self._flush_pending_terminal(task_id)
+                    return True
+                await self._try_flush_pending_terminal(task_id)
+                return False
+            info = await self._store_get(task_id)
+            if info is not None and info.status in _ACTIVE_STATUSES:
+                await self._save(self._cancelled_info(info))
+                return True
+            return info is not None and info.status is TaskStatus.CANCELLED
 
-        # Re-read after the task settles in case the runner already
-        # transitioned to a terminal state inside its cancel-handler.
-        info = await self._store_get(task_id)
-        if info is not None and info.status in _ACTIVE_STATUSES:
-            info.status = TaskStatus.CANCELLED
-            info.completed_at = time.time()
-            await self._save(info)
+    def _terminal_transition(self, task_id: str) -> asyncio.Lock:
+        # Each caller keeps its lock alive while holding it or waiting on it.
+        lock = self._terminal_transitions.get(task_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._terminal_transitions[task_id] = lock
+        return lock
 
-        return True
+    @staticmethod
+    def _cancelled_info(info: TaskInfo) -> TaskInfo:
+        return dataclasses.replace(info, status=TaskStatus.CANCELLED, completed_at=time.time())
 
-    async def _stop_local_task(self, task_id: str) -> None:
+    def _signal_local_task(self, task_id: str) -> asyncio.Task[Any] | None:
         task = self._async_tasks.get(task_id)
         if task is None or task.done():
-            return
+            return None
         token = self._task_tokens.get(task_id)
         if token is not None:
             token.cancel("caller_cancelled")
         else:
             task.cancel()
+        return task
+
+    @staticmethod
+    async def _wait_local_task(task_id: str, task: asyncio.Task[Any]) -> None:
         try:
             await task
         except asyncio.CancelledError:
@@ -683,23 +737,49 @@ class AsyncTaskManager:
             first_error = exc
             task_ids = []
 
-        for task_id in dict.fromkeys([*task_ids, *self._async_tasks]):
+        task_ids = list(dict.fromkeys([*task_ids, *self._async_tasks, *self._pending_terminals]))
+        for task_id in task_ids:
+            self._shutdown_tasks.add(task_id)
             try:
-                await self.cancel(task_id)
+                # A determined terminal outcome may be in the middle of a store
+                # write. Cancelling the runner here would inject CancelledError
+                # into that write; let the final flush below settle it instead.
+                if task_id not in self._pending_terminals:
+                    task = self._signal_local_task(task_id)
+                    if task is not None:
+                        await self._wait_local_task(task_id, task)
+                # A running worker can finish while shutdown waits for it. It
+                # leaves its outcome for this final attempt instead of retrying.
+                async with self._terminal_transition(task_id):
+                    if task_id in self._pending_terminals:
+                        try:
+                            await self._flush_pending_terminal(task_id, final=True)
+                        finally:
+                            # Stop the runner's retry loop only after the final
+                            # flush settles, so its in-flight store write is not
+                            # interrupted by cancellation.
+                            task = self._async_tasks.get(task_id)
+                            if task is not None and not task.done():
+                                task.cancel()
+                                await self._wait_local_task(task_id, task)
+                    else:
+                        info = await self._store_get(task_id)
+                        if info is not None and info.status in _ACTIVE_STATUSES:
+                            await self._save(self._cancelled_info(info))
             except Exception as exc:  # noqa: BLE001 — re-raised after the loop
                 if first_error is None:
                     first_error = exc
                 else:
-                    _logger.warning("Could not cancel task %s during shutdown", task_id, exc_info=True)
+                    _logger.warning("Could not shut down task %s", task_id, exc_info=True)
             finally:
-                await self._stop_local_task(task_id)
+                self._shutdown_tasks.discard(task_id)
         if first_error is not None:
             raise first_error
 
     def list_tasks(self, status: TaskStatus | None = None) -> list[TaskInfo]:
         """Return snapshots of all tasks, optionally filtered by status.
 
-        Each entry is a shallow copy of the live :class:`TaskInfo` — see
+        Each entry is a detached copy of the live :class:`TaskInfo` — see
         :meth:`get_status` for the mutation-safety contract (A-D-AT-06).
         Inside a running event loop, use :meth:`list_tasks_async` for a custom
         asynchronous store. This method raises :class:`InvalidInputError` in
@@ -843,7 +923,7 @@ class AsyncTaskManager:
             except Exception:  # pragma: no cover - defensive
                 pass
         for task_id, task in list(self._async_tasks.items()):
-            if task_id in self._task_tokens or task.done():
+            if task_id in self._task_tokens or task_id in self._pending_terminals or task.done():
                 continue
             try:
                 task.cancel()
@@ -944,36 +1024,61 @@ class AsyncTaskManager:
                 await asyncio.sleep(delay)
         return await self._store_get(task_id)
 
+    async def _try_flush_pending_terminal(self, task_id: str) -> None:
+        """Attempt a late cancellation's recovery write under the transition lock."""
+        try:
+            await self._flush_pending_terminal(task_id)
+        except Exception as error:  # noqa: BLE001 - recovery remains pending
+            _logger.warning("Task %s pending terminal flush failed: %s", task_id, error)
+
+    async def _flush_pending_terminal(self, task_id: str, *, final: bool = False) -> None:
+        """Persist a buffered outcome while holding its transition lock."""
+        while (pending := self._pending_terminals.get(task_id)) is not None:
+            # Re-read before every write, even the fallback. A store may
+            # have committed despite reporting an error.
+            current = await (self._read_for_runner(task_id) if final else self._store_get(task_id))
+            if current is not None and current.status in _ACTIVE_STATUSES:
+                try:
+                    await self._save(pending)
+                except Exception as error:
+                    rejected_result = pending.status is TaskStatus.COMPLETED and (
+                        final or (isinstance(error, TaskStoreError) and error.retryable is False)
+                    )
+                    if not rejected_result:
+                        raise
+                    self._pending_terminals[task_id] = dataclasses.replace(
+                        pending,
+                        status=TaskStatus.FAILED,
+                        result=None,
+                        error="Task result could not be persisted",
+                        result_projected=False,
+                    )
+                    if not final:
+                        raise
+                    continue
+            self._pending_terminals.pop(task_id, None)
+
     async def _persist_terminal(self, info: TaskInfo) -> None:
         """Finish the record independently of module execution and its retries."""
+        self._remember_terminal(info)
         delay = 0.01
-        while True:
-            writing = False
+        while info.task_id not in self._shutdown_tasks:
             try:
-                # A write can commit despite a reported failure. A retry
-                # also must respect cancellation or removal by another worker.
-                current = await self._store_get(info.task_id)
-                if current is None or current.status in _TERMINAL_STATUSES:
-                    return
-                writing = True
-                await self._save(info)
+                async with self._terminal_transition(info.task_id):
+                    if info.task_id not in self._shutdown_tasks:
+                        await self._flush_pending_terminal(info.task_id)
                 return
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - persistence keeps retrying
                 if delay == 0.01:
                     _logger.warning("Task %s could not persist its terminal state; retrying", info.task_id)
-                if (
-                    writing
-                    and info.status is TaskStatus.COMPLETED
-                    and isinstance(error, TaskStoreError)
-                    and not error.retryable
-                ):
-                    # A store can reject the result itself (e.g. its size).
-                    # Persist a lightweight terminal record without its payload.
-                    info = dataclasses.replace(
-                        info, status=TaskStatus.FAILED, result=None, error="Task result could not be persisted"
-                    )
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 1.0)
+                _logger.debug("Task %s terminal persistence error: %s", info.task_id, error)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 1.0)
+
+    def _remember_terminal(self, info: TaskInfo) -> None:
+        self._pending_terminals[info.task_id] = info
+        if (settled := self._cancel_settled.get(info.task_id)) is not None:
+            settled.set()
 
     async def _run(
         self,
@@ -982,6 +1087,7 @@ class AsyncTaskManager:
         inputs: dict[str, Any],
         context: Context | None,
         retry_policy: "RetryPolicy | RetryConfig | None",
+        project_result: Callable[[], Callable[[Any], Any]] | None = None,
     ) -> None:
         """Internal coroutine: execute a module with optional retry/backoff."""
         max_retries = retry_policy.max_retries if retry_policy is not None else 0
@@ -1011,6 +1117,7 @@ class AsyncTaskManager:
                         if info.started_at is None:
                             info.started_at = time.time()
                         await self._save(info)
+                        projector = project_result() if project_result is not None else None
                         if requires_audit_state and isinstance(call_context, Context):
                             attempt_token = (
                                 call_context.cancel_token.child()
@@ -1025,6 +1132,8 @@ class AsyncTaskManager:
                                 self._task_tokens.pop(task_id, None)
                         else:
                             result = await self._executor.call_async(module_id, inputs, call_context)
+                        if projector is not None:
+                            result = projector(result)
                 except Exception as error:
                     attempt_error = error
                 else:
@@ -1032,12 +1141,11 @@ class AsyncTaskManager:
                         dataclasses.replace(
                             info, status=TaskStatus.COMPLETED, completed_at=time.time(), result=result,
                             audit_diagnostic=captured_context.audit_diagnostic if captured_context is not None else None,
+                            result_projected=projector is not None,
                         )
                     )
                     return
 
-                if await self._store_reached_terminal(task_id):
-                    return
                 diagnostic = captured_context.audit_diagnostic if captured_context is not None else None
                 exec_state = captured_context.settled_execution_state if captured_context is not None else None
                 if exec_state is None and diagnostic is not None:
@@ -1075,6 +1183,8 @@ class AsyncTaskManager:
                         _logger.error("Task %s failed: %s", task_id, attempt_error, exc_info=attempt_error)
                     return
 
+                if await self._store_reached_terminal(task_id):
+                    return
                 info.retry_count += 1
                 delay = retry_policy.delay_for(info.retry_count)
                 # A task waiting through backoff is PENDING (D-12).
@@ -1085,12 +1195,18 @@ class AsyncTaskManager:
                 )
                 await asyncio.sleep(delay)
             except asyncio.CancelledError:
-                if not await self._store_reached_terminal(task_id):
-                    info.status = TaskStatus.CANCELLED
-                    info.completed_at = time.time()
-                    info.audit_diagnostic = captured_context.audit_diagnostic if captured_context is not None else None
-                    if info.audit_diagnostic is not None:
-                        info.audit_error_code = ErrorCodes.EXECUTION_CANCELLED
-                    await self._save(info)
+                if task_id in self._pending_terminals or task_id in self._shutdown_tasks:
+                    # A determined outcome is already awaiting persistence, or
+                    # shutdown already settled this task; never replace it with
+                    # a cancellation state.
+                    return
+                cancelled = self._cancelled_info(info)
+                cancelled.audit_diagnostic = captured_context.audit_diagnostic if captured_context is not None else None
+                if cancelled.audit_diagnostic is not None:
+                    cancelled.audit_error_code = ErrorCodes.EXECUTION_CANCELLED
+                self._remember_terminal(cancelled)
+                async with self._terminal_transition(task_id):
+                    if task_id not in self._shutdown_tasks:
+                        await self._flush_pending_terminal(task_id)
                 _logger.info("Task %s cancelled", task_id)
                 return

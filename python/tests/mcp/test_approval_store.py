@@ -403,3 +403,13 @@ async def test_store_backed_handler_verifies_and_consumes_a_governed_grant_once(
     assert consumed.consumed is True
     replay = await handler.consume_approval(credential, binding, 0)
     assert replay.consumed is False
+
+
+@pytest.mark.asyncio
+async def test_max_records_rejects_when_only_resolved_records_remain() -> None:
+    store = InMemoryApprovalStore(max_records=1)
+    await store.save_pending("first", "mod", {})
+    assert await store.resolve("first", approved=True) is True
+    with pytest.raises(RuntimeError, match="capacity"):
+        await store.save_pending("second", "mod", {})
+    assert await store.get_result("second") is None
