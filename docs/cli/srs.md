@@ -4,6 +4,9 @@ description: "Software Requirements Specification (SRS-APCORE-CLI-001) defining 
 
 # Software Requirements Specification: apcore-cli
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 ---
 
 ## 1. Document Information
@@ -436,8 +439,8 @@ The system provides eight feature groups:
 
 **Acceptance Criteria:**
 
-- **AC-1:** Given a downstream project installs entry-point `myproject = "apcore_cli.__main__:main"`, when the user runs `myproject --help`, then the output shall contain `myproject` as the command name, not `apcore-cli`.
-- **AC-2:** Given a downstream project installs entry-point `myproject = "apcore_cli.__main__:main"`, when the user runs `myproject --version`, then the output shall be `myproject, version X.Y.Z`.
+- **AC-1:** Given a downstream project installs entry-point `myproject = "apcore_kit.cli.__main__:main"`, when the user runs `myproject --help`, then the output shall contain `myproject` as the command name, not `apcore-cli`.
+- **AC-2:** Given a downstream project installs entry-point `myproject = "apcore_kit.cli.__main__:main"`, when the user runs `myproject --version`, then the output shall be `myproject, version X.Y.Z`.
 - **AC-3:** Given `create_cli(prog_name="custom-name")` is called programmatically, when `--help` is invoked, then the output shall contain `custom-name` regardless of `argv[0]`.
 - **AC-4:** Given the default `apcore-cli` entry point is used, when `apcore-cli --version` is run, then the output shall be `apcore-cli, version X.Y.Z`.
 - **AC-5:** Given `prog_name=None` is passed to `create_cli()`, when `--help` is invoked, then the output shall contain the `argv[0]` basename (Tier 2 resolution applies).
@@ -1151,7 +1154,7 @@ The system provides eight feature groups:
 - **AF-1: Module Not Found.** If `<module_id>` is not in the Registry, the system shall write to stderr: `Error: Module '{module_id}' not found.` and exit with code 44 (`MODULE_NOT_FOUND`).
 - **AF-2: JSON Output Format.** If `--format json` is specified, the system shall output the module metadata as a single JSON object without syntax highlighting.
 - **AF-3: Module Without Optional Fields.** If the module lacks `output_schema`, annotations, or extension metadata, the system shall omit those sections from the display rather than showing empty sections.
-- **AF-4: Markdown / Skill Output Format.** If `--format markdown` or `--format skill` is specified, the system shall delegate rendering to `apcore_toolkit.format_module(..., style="markdown"|"skill", display=True)` so the body is byte-identical to the toolkit's contract (see FR-DISC-004 main flow steps 5–6 and apcore-toolkit `formatting.md` § "Style Matrix").
+- **AF-4: Markdown / Skill Output Format.** If `--format markdown` or `--format skill` is specified, the system shall delegate rendering to `apcore_kit.toolkit.format_module(..., style="markdown"|"skill", display=True)` so the body is byte-identical to the toolkit's contract (see FR-DISC-004 main flow steps 5–6 and apcore-toolkit `formatting.md` § "Style Matrix").
 
 **Postconditions:**
 - Full module metadata is displayed. Exit code is 0 or 44.
@@ -1176,7 +1179,7 @@ The system provides eight feature groups:
 
 **Description:** The system shall accept a `--format` flag whose canonical choice set depends on the subcommand's data shape:
 
-- **`list` and `describe`** (render `ScannedModule` metadata) accept the full set `[table, json, csv, yaml, jsonl, markdown, skill]`. The `markdown` and `skill` styles delegate to `apcore_toolkit.format_module(s)` so output is byte-identical across the Python / TypeScript / Rust SDKs (see apcore-toolkit `formatting.md` § "Annotations Rendering").
+- **`list` and `describe`** (render `ScannedModule` metadata) accept the full set `[table, json, csv, yaml, jsonl, markdown, skill]`. The `markdown` and `skill` styles delegate to `apcore_kit.toolkit.format_module(s)` so output is byte-identical across the Python / TypeScript / Rust SDKs (see apcore-toolkit `formatting.md` § "Annotations Rendering").
 - **`apcli system *`, `apcli strategy *`, and `apcli exec`** (render arbitrary business / health / strategy results, not `ScannedModule`) accept `[table, json, csv, yaml, jsonl]`. `markdown` and `skill` are deliberately excluded — the surface-aware toolkit formatters target `ScannedModule` and are not meaningful for these payloads.
 
 The default shall be TTY-adaptive: `table` when `sys.stdout.isatty()` returns `True`, `json` when `sys.stdout.isatty()` returns `False`. The `--format` flag shall override the TTY-adaptive default.
@@ -1190,9 +1193,9 @@ The default shall be TTY-adaptive: `table` when `sys.stdout.isatty()` returns `T
 1. The system shall check for a `--format` flag.
 2. If `--format table` is specified, render output as a formatted table using `rich` (or the SDK's idiomatic equivalent).
 3. If `--format json` is specified, render output as a JSON document (array for `list`, object for `describe`) with 2-space indentation.
-4. If `--format csv` or `--format jsonl` is specified, the SDK MUST delegate to `apcore_toolkit.format_csv(rows)` or `apcore_toolkit.format_jsonl(rows)` respectively. Per-SDK reimplementation is prohibited; output MUST be byte-identical across Python / TypeScript / Rust (see tech-design ADR-09 and `conformance/toolkit/fixtures/format_csv.json` / `format_jsonl.json`). If `--format yaml` is specified, render via the SDK's idiomatic YAML library (currently Tier 2 SDK-native — byte-equivalent YAML pending). (added v0.6.0; csv/jsonl promoted to toolkit-delegated tier v0.7.0)
-5. If `--format markdown` is specified, delegate to `apcore_toolkit.format_module(s)(..., style="markdown")`. For `list`, the result is the per-module Markdown bodies joined by a blank line (optionally grouped by tag/prefix).
-6. If `--format skill` is specified, delegate to `apcore_toolkit.format_module(s)(..., style="skill")` — Markdown body prefixed with the vendor-neutral YAML frontmatter (`name`, `description`). The output is shaped to be written as `.claude/skills/<id>/SKILL.md` or `.gemini/skills/<id>/SKILL.md`.
+4. If `--format csv` or `--format jsonl` is specified, the SDK MUST delegate to `apcore_kit.toolkit.format_csv(rows)` or `apcore_kit.toolkit.format_jsonl(rows)` respectively. Per-SDK reimplementation is prohibited; output MUST be byte-identical across Python / TypeScript / Rust (see tech-design ADR-09 and `conformance/toolkit/fixtures/format_csv.json` / `format_jsonl.json`). If `--format yaml` is specified, render via the SDK's idiomatic YAML library (currently Tier 2 SDK-native — byte-equivalent YAML pending). (added v0.6.0; csv/jsonl promoted to toolkit-delegated tier v0.7.0)
+5. If `--format markdown` is specified, delegate to `apcore_kit.toolkit.format_module(s)(..., style="markdown")`. For `list`, the result is the per-module Markdown bodies joined by a blank line (optionally grouped by tag/prefix).
+6. If `--format skill` is specified, delegate to `apcore_kit.toolkit.format_module(s)(..., style="skill")` — Markdown body prefixed with the vendor-neutral YAML frontmatter (`name`, `description`). The output is shaped to be written as `.claude/skills/<id>/SKILL.md` or `.gemini/skills/<id>/SKILL.md`.
 7. If no `--format` is specified:
    a. If `sys.stdout.isatty()` is `True`, default to `table`.
    b. If `sys.stdout.isatty()` is `False`, default to `json`.
@@ -1210,10 +1213,10 @@ The default shall be TTY-adaptive: `table` when `sys.stdout.isatty()` returns `T
 - **AC-1:** Given a TTY session, when the user runs `apcore-cli list` without `--format`, then the output shall be a formatted table.
 - **AC-2:** Given a non-TTY context (e.g., piped output), when the agent runs `apcore-cli list` without `--format`, then the output shall be valid JSON.
 - **AC-3:** Given a TTY session, when the user runs `apcore-cli list --format json`, then the output shall be valid JSON (overriding the TTY default).
-- **AC-4:** Given `--format markdown` on `list` or `describe`, then the output shall match the Markdown rendering produced by `apcore_toolkit.format_module(s)(..., style="markdown")` byte-for-byte.
+- **AC-4:** Given `--format markdown` on `list` or `describe`, then the output shall match the Markdown rendering produced by `apcore_kit.toolkit.format_module(s)(..., style="markdown")` byte-for-byte.
 - **AC-5:** Given `--format skill` on `describe <id>`, then the first line of stdout shall be `---`, followed by `name:` and `description:` lines, followed by `---`, followed by the same Markdown body as `--format markdown`. The result shall be loadable by Claude Code and Gemini CLI as a SKILL definition.
 - **AC-6:** Given `--format <unknown>` on any covered subcommand, then the SDK's CLI parser shall reject the value and exit with code 2.
-- **AC-7 (added v0.7.0):** Given `--format csv` or `--format jsonl` on any covered subcommand, the SDK's stdout shall be byte-identical to `apcore_toolkit.format_csv(rows)` / `format_jsonl(rows)` respectively. The 3 SDKs (Python / TypeScript / Rust) shall pass the shared conformance corpus at `conformance/toolkit/fixtures/`. Nested values shall be serialized as canonical compact JSON (no Python repr, no `[object Object]`). CSV header columns shall be the union of keys across all rows (heterogeneous rows shall not drop fields). CSV line terminator shall be CRLF per RFC 4180.
+- **AC-7 (added v0.7.0):** Given `--format csv` or `--format jsonl` on any covered subcommand, the SDK's stdout shall be byte-identical to `apcore_kit.toolkit.format_csv(rows)` / `format_jsonl(rows)` respectively. The 3 SDKs (Python / TypeScript / Rust) shall pass the shared conformance corpus at `conformance/toolkit/fixtures/`. Nested values shall be serialized as canonical compact JSON (no Python repr, no `[object Object]`). CSV header columns shall be the union of keys across all rows (heterogeneous rows shall not drop fields). CSV line terminator shall be CRLF per RFC 4180.
 
 ---
 
@@ -1635,7 +1638,7 @@ The system shall provide `build_program_man_page()` and `configure_man_help()` a
 | **Priority Rationale** | Enables zero-configuration workflow: scaffold a module with `init`, then run the CLI immediately. |
 | **Source** | Feature Spec FE-10 FR-10-07, FR-10-08 |
 
-**Description:** The `create_cli()` function shall accept an optional `commands_dir` parameter. When provided, the system shall attempt to import `ConventionScanner` from `apcore_toolkit.convention_scanner` and scan the given directory for convention-style modules. Discovered modules shall be registered in the Registry via `RegistryWriter`. The `--commands-dir` value shall also be exposed as a CLI option so users can pass it at invocation time. If `apcore-toolkit` is not installed, the system shall log a WARNING and continue without convention module scanning.
+**Description:** The `create_cli()` function shall accept an optional `commands_dir` parameter. When provided, the system shall attempt to import `ConventionScanner` from `apcore_kit.toolkit.convention_scanner` and scan the given directory for convention-style modules. Discovered modules shall be registered in the Registry via `RegistryWriter`. The `--commands-dir` value shall also be exposed as a CLI option so users can pass it at invocation time. If `apcore-toolkit` is not installed, the system shall log a WARNING and continue without convention module scanning.
 
 **Actors:** Developer
 
@@ -1994,12 +1997,12 @@ The system shall provide `build_program_man_page()` and `configure_man_help()` a
 | **Priority Rationale** | Foundation of the feature. The CLI already surfaces ACL denials (exit 77) and an `acl` preflight row, but has never attached an ACL, so both paths are unreachable and `governance_state()` reports an unprotected control surface for every project. |
 | **Source** | Feature Spec FE-14 FR-14-01, FR-14-02, FR-14-08, FR-14-09; Tech Design v2.0 §8.15 |
 
-**Description:** The system shall resolve an ACL root through the 4-tier precedence chain (`create_cli(acl=)` / `--acl` > `APCORE_ACL_ROOT` > `apcore.yaml` `acl.root` > `./acl`), load it via apcore's `ACL.load`, and attach it with `Executor.set_acl()`. When the resolved path does not exist, or is a directory containing no `global_acl.yaml`, the system shall attach nothing and shall NOT synthesize an empty ACL. The system shall not parse ACL rule YAML itself. Attachment shall be skipped when the caller supplied its own executor and did not pass an explicit `acl=`. The system shall provide `--identity-id`, `--identity-type`, and `--role` flags that construct a `Context` identity, and shall NOT provide any flag that sets `Context.caller_id`.
+**Description:** The system shall resolve an ACL root through the 4-tier precedence chain (`create_cli(acl=)` / `--acl` > `APCORE_ACL_ROOT` > `apcore.yaml` `acl.root` > `./acl`), load it via Kit's `ACL.load`, and install it on the CLI-owned governed executor as an `ACLAuthorizer`. A host-supplied executor must already carry its authorizer. When the resolved path does not exist, or is a directory containing no `global_acl.yaml`, the system shall attach nothing and shall NOT synthesize an empty ACL. The system shall not parse ACL rule YAML itself. Attachment shall be skipped when the caller supplied its own executor and did not pass an explicit `acl=`. The system shall provide `--identity-id`, `--identity-type`, and `--role` flags that construct a `Context` identity, and shall NOT provide any flag that sets `Context.caller_id`.
 
 **Acceptance Criteria:**
 
 - **AC-1:** Given no `acl/` directory, then no ACL shall be attached and CLI behaviour shall be identical to the pre-FE-14 baseline, exit 0.
-- **AC-2:** Given `./acl/global_acl.yaml` exists, then `Executor.set_acl()` shall be called and `apcli acl status` shall report `acl_configured: true`.
+- **AC-2:** Given `./acl/global_acl.yaml` exists, then the CLI-owned executor shall run Governed Assembly with an `ACLAuthorizer`, and `apcli acl status` shall report `acl_configured: true`.
 - **AC-3:** Given `--acl ./custom.yaml` and an `acl.root` in `apcore.yaml`, then the flag value shall win.
 - **AC-4:** Given a structurally invalid ACL file, then the CLI shall exit `47` with a message naming the file and the fault, and shall not exit `1` or `77`.
 - **AC-5:** Given an embedded caller supplying its own `executor` and no `acl=`, then no ACL shall be attached over the host's configuration.
@@ -2270,7 +2273,7 @@ The system shall provide `build_program_man_page()` and `configure_man_help()` a
 | **Title** | Structured Logging |
 | **Metric** | Percentage of components with dedicated logger namespace and configurable verbosity |
 | **Target** | 100% of components (dispatcher, schema, approval, discovery) |
-| **Measurement Method** | Code review verifying each component uses `logging.getLogger("apcore_cli.{component}")` and respects `APCORE_CLI_LOGGING_LEVEL` (CLI-specific, highest priority) / `APCORE_LOGGING_LEVEL` (global fallback) / `--log-level`. |
+| **Measurement Method** | Code review verifying each component uses `logging.getLogger("apcore_kit.cli.{component}")` and respects `APCORE_CLI_LOGGING_LEVEL` (CLI-specific, highest priority) / `APCORE_LOGGING_LEVEL` (global fallback) / `--log-level`. |
 | **Threshold Rationale** | Tech Design v2.0 section 8.4 specifies structured logging with namespace `apcore_cli`. Consistent logging enables debugging in production and integration with centralized log aggregation. |
 
 ---

@@ -1,78 +1,44 @@
-"""Cross-language conformance: middleware Config Bus loading.
+"""Cross-language conformance: retired `mcp.middleware` Config Bus guard (§3.2).
 
-Drives the Python builder from the shared fixture at
-``apcore-mcp/conformance/fixtures/middleware_config.json``. The TypeScript
-and Rust bridges run the same fixture through their own builders; all three
-implementations must agree on the resulting middleware names and on which
-inputs are rejected.
+Drives ``build_middleware_from_config`` against ``middleware_config.json`` to
+verify that every non-empty declarative ``mcp.middleware`` entry fails closed
+with ``CONFIG_INVALID`` in APCore Kit 0.3.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from apcore.errors import InvalidInputError
 from apcore_kit.mcp.middleware_builder import build_middleware_from_config
 from tests.mcp.conformance_fixtures import load_fixture
 
-# ---------------------------------------------------------------------------
-# Fixture loader
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Built-in name mapping (apcore Middleware.name() ↔ conformance label)
-# ---------------------------------------------------------------------------
-
-
-_CLASS_TO_LABEL = {
-    "RetryMiddleware": "retry",
-    # ObsLoggingMiddleware (D5-002 migration from deprecated LoggingMiddleware)
-    "ObsLoggingMiddleware": "logging",
-    "ErrorHistoryMiddleware": "error_history",
-}
-
-
-def _labels(instances: list[object]) -> list[str]:
-    out: list[str] = []
-    for mw in instances:
-        cls = mw.__class__.__name__
-        label = _CLASS_TO_LABEL.get(cls)
-        if label is None:
-            raise AssertionError(f"Unexpected middleware class {cls!r}")
-        out.append(label)
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Success cases
-# ---------------------------------------------------------------------------
+_FIXTURE = load_fixture("middleware_config.json")
 
 
 @pytest.mark.parametrize(
     "case",
-    load_fixture("middleware_config.json")["test_cases"],
+    _FIXTURE["test_cases"],
     ids=lambda c: c["id"],
 )
-def test_conformance_success_case(case: dict):
-    result = build_middleware_from_config(case["input_entries"])
-    assert _labels(result) == case["expected_middleware_names"], (
-        f"{case['id']}: got {_labels(result)}, expected " f"{case['expected_middleware_names']}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Error cases
-# ---------------------------------------------------------------------------
+def test_conformance_retired_entries_fail_closed(case: dict):
+    entries = case["input_entries"]
+    if not entries:
+        assert build_middleware_from_config(entries) == []
+        return
+    with pytest.raises(InvalidInputError) as exc_info:
+        build_middleware_from_config(entries)
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "mcp.middleware" in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
     "case",
-    load_fixture("middleware_config.json")["error_cases"],
+    _FIXTURE["error_cases"],
     ids=lambda c: c["id"],
 )
-def test_conformance_error_case(case: dict):
-    with pytest.raises(ValueError) as exc_info:
+def test_conformance_error_entries_fail_closed(case: dict):
+    with pytest.raises(InvalidInputError) as exc_info:
         build_middleware_from_config(case["input_entries"])
-    assert case["expected_error_substring"] in str(exc_info.value), (
-        f"{case['id']}: error message {exc_info.value!r} missing substring " f"{case['expected_error_substring']!r}"
-    )
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "mcp.middleware" in str(exc_info.value)

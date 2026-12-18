@@ -4,6 +4,9 @@ description: "Formatting utilities converting data structures to Markdown via to
 
 # Formatting Utilities
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 The Toolkit includes powerful tools for converting complex data structures into formatted, human-readable Markdown. This is especially useful for creating "AI-perceivable" documentation or for logging results in a readable format.
 
 ## `to_markdown()`
@@ -12,7 +15,7 @@ The `to_markdown()` function converts an arbitrary dictionary or list into a str
 
 Python hosts can resolve formatter paths from trusted local configuration with
 `resolve_formatter_target("apcore_kit.toolkit.to_markdown")`. Paths
-beginning with `apcore_toolkit.` resolve through the unified namespace, including
+beginning with `apcore_kit.toolkit.` resolve through the unified namespace, including
 paths into its submodules. Malformed paths raise `ValueError`, unknown modules
 raise `ImportError`, and missing attributes raise `AttributeError`.
 

@@ -1,10 +1,11 @@
 //! Behavioral tests for the `fs_discoverer` module.
 
+use apcore_kit::toolkit::Discoverer;
 use std::fs;
 use std::sync::Arc;
 
-use apcore::registry::registry::{DiscoveredModule, Discoverer};
 use apcore_kit::cli::FsDiscoverer;
+use apcore_kit::toolkit::DiscoveredModule;
 use tempfile::TempDir;
 
 #[test]

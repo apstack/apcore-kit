@@ -61,9 +61,9 @@ class TestApplyToolkitIntegration:
         fake_writer_cls = MagicMock(return_value=fake_writer)
 
         with (
-            patch("apcore_kit.cli.factory.BindingLoader", fake_loader_cls),
-            patch("apcore_kit.cli.factory.DisplayResolver", fake_resolver_cls),
-            patch("apcore_kit.cli.factory.RegistryWriter", fake_writer_cls),
+            patch("apcore_kit.toolkit.BindingLoader", fake_loader_cls),
+            patch("apcore_kit.toolkit.DisplayResolver", fake_resolver_cls),
+            patch("apcore_kit.toolkit.RegistryWriter", fake_writer_cls),
         ):
             registry = MagicMock()
             _apply_toolkit_integration(
@@ -92,9 +92,9 @@ class TestApplyToolkitIntegration:
         fake_writer.write.return_value = []
 
         with (
-            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
-            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.toolkit.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.toolkit.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
+            patch("apcore_kit.toolkit.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -121,10 +121,10 @@ class TestApplyToolkitIntegration:
         fake_writer.write.return_value = []
 
         with (
-            patch("apcore_kit.cli.factory.ConventionScanner", fake_scanner_cls),
-            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
-            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.toolkit.convention_scanner.ConventionScanner", fake_scanner_cls),
+            patch("apcore_kit.toolkit.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.toolkit.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
+            patch("apcore_kit.toolkit.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -162,9 +162,9 @@ class TestApplyToolkitIntegration:
 
         with (
             caplog.at_level(pylogging.WARNING, logger="apcore_kit.cli"),
-            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock()),
-            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock()),
+            patch("apcore_kit.toolkit.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.toolkit.DisplayResolver", MagicMock()),
+            patch("apcore_kit.toolkit.RegistryWriter", MagicMock()),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -182,9 +182,9 @@ class TestApplyToolkitIntegration:
         fake_writer = MagicMock()
 
         with (
-            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock()),
-            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.toolkit.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.toolkit.DisplayResolver", MagicMock()),
+            patch("apcore_kit.toolkit.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             _apply_toolkit_integration(
                 MagicMock(),
@@ -283,9 +283,9 @@ class TestBindingPathStandaloneE2E:
         fake_writer.write.return_value = []
 
         with (
-            patch("apcore_kit.cli.factory.BindingLoader", MagicMock(return_value=fake_loader)),
-            patch("apcore_kit.cli.factory.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
-            patch("apcore_kit.cli.factory.RegistryWriter", MagicMock(return_value=fake_writer)),
+            patch("apcore_kit.toolkit.BindingLoader", MagicMock(return_value=fake_loader)),
+            patch("apcore_kit.toolkit.DisplayResolver", MagicMock(return_value=MagicMock(resolve=lambda m, **kw: m))),
+            patch("apcore_kit.toolkit.RegistryWriter", MagicMock(return_value=fake_writer)),
         ):
             cli = create_cli(
                 extensions_dir=str(tmp_path),
@@ -320,8 +320,8 @@ class TestBindingPathStandaloneE2E:
             ["apcore-cli", "--extensions-dir", str(tmp_path), "--binding", str(binding), "apcli", "list"],
         )
         with (
-            patch("apcore_kit.cli.factory.BindingLoader") as loader,
-            patch("apcore_kit.cli.factory.DisplayResolver") as resolver,
+            patch("apcore_kit.toolkit.BindingLoader") as loader,
+            patch("apcore_kit.toolkit.DisplayResolver") as resolver,
         ):
             loader.return_value.load.return_value = [scanned]
             resolver.return_value.resolve.return_value = [scanned]

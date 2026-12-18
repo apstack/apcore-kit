@@ -53,7 +53,7 @@
 // Mirrors the Python `acl_builder.build_acl_from_config` contract. Invalid
 // entries return an error so misconfiguration fails loudly at startup.
 
-use apcore::{ACLRule, ApprovalRequirement, ACL};
+use crate::config::{ACLRule, ApprovalRequirement, ACL};
 use serde_json::Value;
 
 use crate::mcp::apcore_mcp::APCoreMCPError;
@@ -68,7 +68,7 @@ const ALLOWED_RULE_KEYS: &[&str] = &[
     "conditions",
 ];
 /// The accepted string values for the `approval` rule key — the same closed
-/// set `apcore::ApprovalRequirement` deserializes (PROTOCOL_SPEC §6.1.6),
+/// set `crate::config::ApprovalRequirement` deserializes (PROTOCOL_SPEC §6.1.6),
 /// where `not_required` is both a spec-sanctioned value and the default.
 ///
 /// This bridge deliberately does **not** narrow the set. An earlier version
@@ -82,7 +82,7 @@ const ALLOWED_RULE_KEYS: &[&str] = &[
 /// configuration, so the redundant spelling is accepted and passed through.
 const ALLOWED_APPROVALS: &[&str] = &["required", "not_required"];
 
-/// Construct an `apcore::ACL` from a Config Bus `mcp.acl` value.
+/// Construct an `crate::config::ACL` from a Config Bus `mcp.acl` value.
 ///
 /// Returns `Ok(None)` when `acl_config` is `None`, `Value::Null`, or an empty
 /// object (no rules / no default_effect). Returns `Err` on malformed entries.
@@ -520,7 +520,10 @@ mod tests {
         });
         let acl = build_acl_from_config(Some(&cfg)).unwrap().unwrap();
         let rule = &acl.rules()[0];
-        assert_eq!(rule.approval, Some(apcore::ApprovalRequirement::Required));
+        assert_eq!(
+            rule.approval,
+            Some(crate::config::ApprovalRequirement::Required)
+        );
     }
 
     #[test]
@@ -574,7 +577,7 @@ mod tests {
         let acl = build_acl_from_config(Some(&cfg)).unwrap().unwrap();
         assert_eq!(
             acl.rules()[0].approval,
-            Some(apcore::ApprovalRequirement::NotRequired)
+            Some(crate::config::ApprovalRequirement::NotRequired)
         );
         // ...and it composes to the same verdict as omitting the key.
         assert!(!acl.rules()[0].approval_required());
@@ -613,21 +616,26 @@ mod tests {
     fn acl_template_targets_match_real_sys_module_ids() {
         use std::sync::Arc;
 
-        use apcore::config::Config;
         use apcore::executor::Executor;
         use apcore::registry::Registry;
-        use apcore::sys_modules::register_sys_modules;
+
+        use crate::ops::RegisterSysModulesOptions;
 
         let registry = Arc::new(Registry::new());
-        let mut config = Config::default();
-        config.set("sys_modules.enabled", json!(true));
+        let mut options = RegisterSysModulesOptions::default();
+        options
+            .initial_config
+            .insert("sys_modules.enabled".to_string(), json!(true));
+        options.include_control = Some(true);
         // Control modules (system.control.*) only register with events
         // enabled — needed so the "system.control.*" pattern below has a
         // real module id to match.
-        config.set("sys_modules.events.enabled", json!(true));
-        let executor = Executor::new(Arc::clone(&registry), Config::default());
+        options
+            .initial_config
+            .insert("sys_modules.events.enabled".to_string(), json!(true));
+        let _executor = Executor::new_default(Arc::clone(&registry));
 
-        register_sys_modules(Arc::clone(&registry), &executor, &config, None)
+        crate::ops::register_sys_modules(&registry, options)
             .expect("register_sys_modules should succeed with sys_modules.enabled=true");
 
         let registered_ids = registry.list(None, None, None);

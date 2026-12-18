@@ -169,7 +169,7 @@ def test_relative_spec_resolves_against_config_project_root(tmp_path: Path) -> N
     (tmp_path / "openapi.json").write_text(json.dumps(_PETSTORE))
     assert tmp_path != Path.cwd()
 
-    with patch("apcore.config.Config") as config_cls:
+    with patch("apcore_kit.config.Config") as config_cls:
         config_cls.get_instance.return_value = _FakeConfig(str(tmp_path))
         registry = build_openapi_backend_from_config({"spec": "./openapi.json", "base_url": "https://api.example.com"})
     assert "list_pets" in _ids(registry)
@@ -178,7 +178,7 @@ def test_relative_spec_resolves_against_config_project_root(tmp_path: Path) -> N
 def test_explicit_project_root_wins_over_config(tmp_path: Path) -> None:
     (tmp_path / "openapi.json").write_text(json.dumps(_PETSTORE))
 
-    with patch("apcore.config.Config") as config_cls:
+    with patch("apcore_kit.config.Config") as config_cls:
         config_cls.get_instance.return_value = _FakeConfig("/nonexistent-project-root")
         registry = openapi_backend(
             "./openapi.json",
@@ -189,7 +189,7 @@ def test_explicit_project_root_wins_over_config(tmp_path: Path) -> None:
 
 
 def test_falls_back_to_cwd_when_config_has_no_project_root() -> None:
-    with patch("apcore.config.Config") as config_cls:
+    with patch("apcore_kit.config.Config") as config_cls:
         config_cls.get_instance.return_value = _FakeConfig("")
         with pytest.raises(FileNotFoundError):
             openapi_backend("./definitely-not-here.json", base_url="https://api.example.com")

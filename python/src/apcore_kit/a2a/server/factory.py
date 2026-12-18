@@ -48,7 +48,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from apcore_kit.a2a._config import register_a2a_namespace
 from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
 from apcore_kit.a2a.adapters.card_visibility import build_extended_card, build_public_card, scoped_skill_callable
 from apcore_kit.a2a.adapters.errors import ErrorMapper
@@ -57,9 +56,11 @@ from apcore_kit.a2a.adapters.schema import SchemaConverter
 from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 from apcore_kit.a2a.artifacts import ArtifactLinkPolicy
 from apcore_kit.a2a.server.context import (
+    _RPC_AUDIT_KEY,
     TASK_OWNER_KEY,
     TASK_SKILL_KEY,
     AuthIdentityServerCallContextBuilder,
+    _RpcAudit,
     anonymous_context,
     scoped_owner,
 )
@@ -255,7 +256,10 @@ class _TerminalAwareRequestHandler(DefaultRequestHandler):
         # same identity-scoped path as GetTask.
         task = await self.on_get_task(GetTaskRequest(id=task_id), context)
         if task is not None and task.status.state in _TERMINAL_STATES:
-            yield TaskStatusUpdateEvent(task_id=task.id, context_id=task.context_id, status=task.status)
+            event = TaskStatusUpdateEvent(task_id=task.id, context_id=task.context_id, status=task.status)
+            if "apcore" in task.metadata:
+                event.metadata.fields["apcore"].CopyFrom(task.metadata.fields["apcore"])
+            yield event
 
     async def on_get_task(self, params: GetTaskRequest, context: ServerCallContext) -> Task | None:
         task = await super().on_get_task(params, context)
@@ -277,7 +281,7 @@ class _MetricsState:
     These count A2A *task-state transitions* (submitted/working/completed/...)
     on the wire protocol, which is a distinct concern from apcore's per-module
     observability metrics (latency, error rates) collected via
-    ``ObsLoggingMiddleware`` / ``ErrorHistoryMiddleware``. The two are
+    ``LoggingObserver`` / ``ErrorHistoryObserver``. The two are
     intentionally separate: this surfaces A2A protocol state, apcore surfaces
     module-execution telemetry.
     """
@@ -389,22 +393,12 @@ class _RequestCountMiddleware(BaseHTTPMiddleware):
 
 
 def _warn_on_unprotected_control_surface(executor: Any) -> None:
-    """Warn when ``system.control.*`` is served with nothing gating it (srs FR-AGC-007).
+    """Report missing host authorization or approval coverage on the control surface.
 
-    Reads apcore's ``Executor.governance_state()`` (apcore ``PROTOCOL_SPEC``
-    §6.6.5), which answers "is a gate *engaging*" rather than "is an ACL
-    *attached*" — the ACL and approval gates are pipeline *steps*, and the
-    ``internal``, ``testing`` and ``minimal`` strategies remove them, so an
-    executor can hold an ACL that no step ever consults. Re-deriving the question
-    from the raw ``acl`` / ``approval_handler`` attributes would answer the wrong
-    one.
-
-    The public Agent Card omits ``system.*`` (FR-AGC-003 criterion 12).
-    Registered controls still have dispatch routes. Core's default approval
-    gate fails closed for annotated controls without a handler. Explicit
-    non-strict policies or strategies without governance gates can leave
-    controls unprotected.
-    A failure to read the diagnostic must never stop a server from starting.
+    Core evaluates authorization for each invocation and requires approval
+    whenever its governed pipeline identifies an approval requirement. This
+    startup diagnostic uses Core's own readiness observation. The public
+    Agent Card independently omits the management namespace.
     """
     accessor = getattr(executor, "governance_state", None)
     if not callable(accessor):
@@ -419,10 +413,8 @@ def _warn_on_unprotected_control_surface(executor: Any) -> None:
     # nobody reads.
     if getattr(state, "unprotected_control_surface", None) is True:
         logger.warning(
-            "apcore system.control.* modules are registered and no built-in governance gate "
-            "engages for them (no ACL, no ApprovalHandler, or a strategy without the gates). "
-            "They are withheld from the public Agent Card but remain callable. Configure an "
-            "acl/ directory, an ApprovalHandler, or ExecutionPolicy(strict=True)."
+            "apcore reports that system.control.* modules lack host authorization or complete "
+            "approval coverage. Configure an Authorizer or require approval on every control module."
         )
 
 
@@ -440,7 +432,10 @@ def _jsonrpc_route(
     async def dispatch(request: Request) -> Response:
         version = request.headers.get(VERSION_HEADER)
         if not version or version in supported:
-            return await dispatcher.handle_requests(request)
+            audit = _RpcAudit()
+            request.scope[_RPC_AUDIT_KEY] = audit
+            response = await dispatcher.handle_requests(request)
+            return _preserve_rpc_audit(response, audit)
 
         # The SDK dispatches legacy method names before it validates the
         # version, then maps their version exception to an internal error.
@@ -457,6 +452,41 @@ def _jsonrpc_route(
     return Route("/", dispatch, methods=["POST"])
 
 
+def _preserve_rpc_audit(response: Response, audit: _RpcAudit) -> Response:
+    def rewrite(content: str | bytes) -> dict[str, Any] | None:
+        if audit.recovery is None:
+            return None
+        try:
+            body = json.loads(content)
+        except (ValueError, UnicodeDecodeError):
+            return None
+        error = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(error, dict) or error.get("code") != -32603:
+            return None
+        body["error"] = {"code": -32603, "message": "Invocation audit failed", "data": audit.recovery}
+        return body
+
+    if isinstance(response, JSONResponse):
+        rewritten = rewrite(response.body)
+        if rewritten is not None:
+            response.body = response.render(rewritten)
+            response.headers["content-length"] = str(len(response.body))
+    elif response.headers.get("content-type", "").partition(";")[0] == "text/event-stream":
+        source = getattr(response, "body_iterator", None)
+        if source is not None:
+            async def stream() -> AsyncGenerator[Any, None]:
+                async with contextlib.aclosing(source):
+                    async for frame in source:
+                        data = frame.get("data") if isinstance(frame, dict) else None
+                        rewritten = rewrite(data) if isinstance(data, str | bytes) else None
+                        if rewritten is not None:
+                            frame = {**frame, "data": json.dumps(rewritten)}
+                        yield frame
+
+            response.body_iterator = stream()  # type: ignore[attr-defined]
+    return response
+
+
 class A2AServerFactory:
     def __init__(self) -> None:
         self._schema_converter = SchemaConverter()
@@ -467,8 +497,6 @@ class A2AServerFactory:
         self._error_mapper = ErrorMapper()
         self._part_converter = PartConverter(self._schema_converter)
 
-        # apcore 0.22.0: register config namespace and error formatter
-        register_a2a_namespace()
         try:
             ErrorFormatterRegistry.register("a2a", self._error_mapper)
         except Exception:
@@ -476,6 +504,59 @@ class A2AServerFactory:
             logger.debug("Error formatter 'a2a' already registered")
 
     def create(
+        self,
+        registry: Any,
+        executor: Any,
+        *,
+        name: str,
+        description: str,
+        version: str,
+        url: str,
+        task_store: Any | None = None,
+        auth: Any | None = None,
+        push_notifications: bool = False,
+        cancel_on_disconnect: bool = True,
+        execution_timeout: int = 300,
+        cors_origins: list[str] | None = None,
+        explorer: bool = False,
+        explorer_prefix: str = "/explorer",
+        metrics: bool = False,
+        sys_modules: bool = False,
+        disclose_refusal_reason: bool = False,
+        artifact_links: ArtifactLinkPolicy | None = None,
+        extensions: Sequence[AgentExtension] = (),
+        validate_required_extensions: bool = False,
+    ) -> tuple[Starlette, AgentCard]:
+        """Build an ASGI app for an authenticated remote Core entry."""
+        from apcore_kit._internal.surface_executor import require_remote_entry
+
+        bound = require_remote_entry(executor, auth, surface="A2A ASGI serving")
+        if registry is not bound.registry:
+            raise ValueError("A2A ASGI registry does not match the supplied BoundEntry")
+        return self._create(
+            registry,
+            bound,
+            name=name,
+            description=description,
+            version=version,
+            url=url,
+            task_store=task_store,
+            auth=auth,
+            push_notifications=push_notifications,
+            cancel_on_disconnect=cancel_on_disconnect,
+            execution_timeout=execution_timeout,
+            cors_origins=cors_origins,
+            explorer=explorer,
+            explorer_prefix=explorer_prefix,
+            metrics=metrics,
+            sys_modules=sys_modules,
+            disclose_refusal_reason=disclose_refusal_reason,
+            artifact_links=artifact_links,
+            extensions=extensions,
+            validate_required_extensions=validate_required_extensions,
+        )
+
+    def _create(
         self,
         registry: Any,
         executor: Any,
@@ -569,11 +650,11 @@ class A2AServerFactory:
 
         # P1-B: register system.* modules BEFORE building the AgentCard so they
         # are subject to the same visibility rules as every other skill.
-        # Requires sys_modules=True and an executor that accepts .use() middleware.
-        if sys_modules and hasattr(executor, "use"):
+        # Requires sys_modules=True and a governed executor.
+        if sys_modules and hasattr(executor, "add_outcome_observer"):
             try:
-                from apcore.config import Config
-                from apcore.sys_modules.registration import register_sys_modules
+                from apcore_kit.config import Config
+                from apcore_kit.ops import register_sys_modules
 
                 # `sys_modules` is a TOP-LEVEL section of apcore's config
                 # (apcore config.py DEFAULTS), and `register_sys_modules` reads
@@ -597,7 +678,7 @@ class A2AServerFactory:
                         "enabled": True,
                     },
                 }
-                register_sys_modules(registry, executor, Config(data=sys_data))
+                register_sys_modules(registry, config=Config(data=sys_data))
             except Exception:
                 logger.warning("register_sys_modules failed — continuing without sys modules", exc_info=True)
             else:
@@ -659,21 +740,18 @@ class A2AServerFactory:
             load_task=load_task,
         )
 
-        # P1-A: wire apcore observability middleware into the executor.
-        # ObsLoggingMiddleware: structured per-call logging (always, low overhead).
-        # ErrorHistoryMiddleware: tracks error patterns per module (only when metrics=True,
-        # since register_sys_modules may already add it when sys_modules=True).
-        if hasattr(executor, "use"):
+        # Explicitly enabled operations may attach host observability.
+        if (metrics or sys_modules) and hasattr(executor, "add_outcome_observer"):
             try:
-                from apcore.observability.context_logger import ObsLoggingMiddleware
+                from apcore_kit.ops import LoggingObserver
 
-                executor.use(ObsLoggingMiddleware())
+                executor.add_outcome_observer(LoggingObserver())
                 if metrics and not sys_modules:
-                    from apcore.middleware.error_history_middleware import ErrorHistoryMiddleware
+                    from apcore.perception import ErrorHistory, ErrorHistoryObserver
 
-                    executor.use(ErrorHistoryMiddleware())
+                    executor.add_outcome_observer(ErrorHistoryObserver(ErrorHistory()))
             except Exception:
-                logger.debug("Could not add observability middleware", exc_info=True)
+                logger.debug("Could not add observability observer", exc_info=True)
 
         # Build push config store
         push_config_store = InMemoryPushNotificationConfigStore() if push_notifications else None
@@ -752,15 +830,17 @@ class A2AServerFactory:
                 "/health",
                 "/metrics",
             }
-            exempt_prefixes: set[str] = set()
-            if explorer:
-                exempt_prefixes.add(explorer_prefix)
+            from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
+            entry = executor.bound_entry if isinstance(executor, BoundEntryExecutor) else None
+            exempt_prefixes = {explorer_prefix} if explorer and entry is None else set()
             middleware.append(
                 Middleware(
                     AuthMiddleware,
                     authenticator=auth,
                     exempt_paths=exempt_paths,
                     exempt_prefixes=exempt_prefixes,
+                    require_partition=entry is not None and entry.scope.multi_tenant,
                 )
             )
         if cors_origins:

@@ -24,7 +24,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeFixtureLocation } from "../../platform.js";
 import { Type } from "@sinclair/typebox";
-import { ACL, FunctionModule, Registry, createIdentity } from "apcore-js";
+import { FunctionModule, Registry, createIdentity } from "apcore-js";
+import { ACL } from "apcore-kit/config";
 import { cloneModule, type ScannedModule } from "apcore-kit/toolkit";
 import type { AgentCard } from "@a2a-js/sdk";
 import { AgentCardBuilder } from "../../../src/a2a/adapters/agent-card.js";
@@ -818,7 +819,34 @@ function cases(group: string): any[] {
       const log = recorder();
       const registry = await openapiBackend(c.document, optionsFor(c, log));
       const card = cardFor(registry);
-      const executor = c.acl ? { _acl: new ACL(c.acl.rules, c.acl.default_effect) } : {};
+      const acl = c.acl ? new ACL(c.acl.rules, c.acl.default_effect) : null;
+      const executor = acl
+        ? {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            listCallable(context: any) {
+              const items = registry.list().flatMap((moduleId: string) => {
+                try {
+                  const vis = acl.evaluateVisibility(
+                    context?.callerId ?? null,
+                    moduleId,
+                    context,
+                    true,
+                  );
+                  if (!vis.visible) return [];
+                  const accessHint = vis.approvalConditional
+                    ? "conditional"
+                    : vis.approvalRequired
+                      ? "requires_approval"
+                      : "allowed";
+                  return [{ moduleId, accessHint }];
+                } catch {
+                  return [];
+                }
+              });
+              return { items, nextCursor: null };
+            },
+          }
+        : {};
 
       expect(skillIds(buildPublicCard(card, executor, registry as unknown as RegistryLike))).toEqual(
         [...c.expected_public_card_skills].sort(),

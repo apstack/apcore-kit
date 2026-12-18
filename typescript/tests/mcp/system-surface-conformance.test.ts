@@ -1,5 +1,5 @@
-import { Config } from "apcore-js/config";
-import { registerSysModules } from "apcore-js/sys-modules";
+import { Config } from "../../src/config/index.js";
+import { registerSysModules } from "../../src/ops/index.js";
 /**
  * Cross-language conformance: the nine canonical system.* modules -> exact MCP primitive.
  *
@@ -52,7 +52,7 @@ async function realRegistryAndExecutor(): Promise<{ registry: unknown; executor:
   const registry = new apcore.Registry();
   const executor = new apcore.Executor({ registry });
   const config = new Config(FIXTURE!.setup.config);
-  registerSysModules(registry, executor, config, null);
+  await registerSysModules(registry, { config });
   return { registry, executor };
 }
 

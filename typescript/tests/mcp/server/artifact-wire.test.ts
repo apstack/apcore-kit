@@ -1,9 +1,11 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ACL, createIdentity, Executor, Middleware, readArtifact, Registry } from "apcore-js";
+import { createIdentity, Executor, InMemoryAuditSink, readArtifact, Registry } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { expect, it } from "vitest";
 import { MCPArtifactStore, asyncServe } from "../../../src/mcp/index.js";
 import { projectArtifactLinks } from "../../../src/mcp/artifacts.js";
@@ -75,20 +77,20 @@ it.each(["legacy", "canonical", "size-mismatch", "media-mismatch", "over-limit",
         required: ["artifact"],
         ...(scenario === "ambiguous" ? { allOf: [{}] } : {}),
       },
-      execute: () => emitted,
+      execute: async () => {
+        if (scenario === "stale") {
+          await registry.unregister(moduleId);
+          await registry.register(moduleId, module);
+        }
+        return finalOutput;
+      },
     };
     await registry.register(moduleId, module);
     const acl = new ACL([{
       callers: ["@external"], targets: [moduleId], effect: "allow", description: "",
       conditions: { roles: ["renderer"] },
     }], "deny");
-    class FinalOutput extends Middleware {
-      override after() {
-        if (scenario === "stale") Object.assign(module.outputSchema, { description: "Changed after Core execution" });
-        return finalOutput;
-      }
-    }
-    const executor = new Executor({ registry, acl }).use(new FinalOutput());
+    const executor = remoteTestEntry(registry, { authorizer: new ACLAuthorizer(acl), auditSink: new InMemoryAuditSink() });
     const app = await asyncServe(executor as never, {
       async: false,
       artifactStore: store,
@@ -117,17 +119,30 @@ it.each(["legacy", "canonical", "size-mismatch", "media-mismatch", "over-limit",
 
       const uri = "apcore-artifact://" + key;
       const result = await reader.callTool({ name: moduleId, arguments: {} });
-      expect(result.isError).not.toBe(true);
-      expect(result.structuredContent).toEqual(finalOutput);
       const text = { type: "text", text: JSON.stringify(finalOutput) };
+      const rejected = ["over-limit", "downgrade", "stale"].includes(scenario);
       const links = ["legacy", "canonical", "duplicate"].includes(scenario)
         ? [{ type: "resource_link", uri, name: "preview.png", mimeType: "image/png", size: 7 }] : [];
-      expect(result.content).toEqual([text, ...links]);
+      if (rejected) {
+        expect(result.isError).toBe(true);
+        expect(result.structuredContent).toBeUndefined();
+        expect(result.content.every(part => part.type !== "resource_link")).toBe(true);
+      } else {
+        expect(result.isError).not.toBe(true);
+        expect(result.structuredContent).toEqual(finalOutput);
+        expect(result.content).toEqual([text, ...links]);
+      }
       expect((await reader.readResource({ uri })).contents).toEqual([
         { uri, blob: contents.toString("base64"), mimeType: "image/png" },
       ]);
       authorization = "Bearer guest";
-      expect((await reader.callTool({ name: moduleId, arguments: {} })).content).toEqual([text]);
+      const guestResult = await reader.callTool({ name: moduleId, arguments: {} });
+      if (rejected) {
+        expect(guestResult.isError).toBe(true);
+        expect(guestResult.content.every(part => part.type !== "resource_link")).toBe(true);
+      } else {
+        expect(guestResult.content).toEqual([text]);
+      }
       await expect(reader.readResource({ uri })).rejects.toThrow(/artifact not found/i);
     } finally {
       await reader.close();

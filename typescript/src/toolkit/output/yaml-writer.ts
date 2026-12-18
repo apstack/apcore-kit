@@ -1,4 +1,4 @@
-import yaml from 'js-yaml';
+import { loadYamlParser } from "../../internal/optional-yaml.js";
 import { writeFileSync, mkdirSync, realpathSync, lstatSync, renameSync, unlinkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import type { ScannedModule } from '../types.js';
@@ -123,7 +123,7 @@ export class YAMLWriter {
         `# Generated: ${timestamp}\n` +
         `# Do not edit manually unless you intend to customize schemas.\n\n`;
 
-      const yamlContent = yaml.dump(bindingData, {
+      const yamlContent = loadYamlParser("apcore-kit/toolkit").dump(bindingData, {
         flowLevel: -1,
         sortKeys: false,
       });

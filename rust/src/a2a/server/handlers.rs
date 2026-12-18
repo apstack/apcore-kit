@@ -8,12 +8,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use a2a_protocol::TaskPushNotificationConfig;
+use apcore::audit::AuditDiagnosticCapture;
 use apcore::cancel::CancelToken;
 use apcore::context::Identity;
-use apcore::errors::{ErrorCode, ModuleError};
+use apcore::errors::{
+    ErrorCode, ModuleError, AUDIT_POST_COMMIT_FAILED_CODE, AUDIT_RESERVATION_FAILED_CODE,
+};
+use apcore::{AuditStatus, ModuleOutcome};
 use axum::{
     body::Bytes,
     extract::{FromRequestParts, OriginalUri, State},
@@ -23,7 +27,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     Json,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
@@ -123,94 +127,26 @@ pub async fn explorer_card(
     )
 }
 
-/// Remove from a card the skills `identity` is not allowed to invoke.
+/// Project each card through the active executor's discovery policy.
 ///
-/// The ACL gated the call but not the advertisement, so a deny-all-but-one ACL
-/// still listed every module — telling a caller about capabilities it will
-/// always be refused, and disclosing the module inventory of a locked-down
-/// deployment. apcore's ACL is the authority on who may invoke what, and the
-/// discovery surface reflects that authority rather than ignoring it.
-///
-/// Called with `identity = None` once at build time to produce the **public**
-/// card (srs FR-AGC-003), and per authenticated identity to produce the
-/// **extended** card (srs FR-AGC-004).
-///
-/// No ACL configured is the common case and costs nothing: the card is
-/// returned as-is.
-///
-/// The filter and the enforcement path must reach the *same* verdict, or the
-/// card advertises skills every call will refuse, or hides skills the caller can
-/// invoke. Both failures existed: the filter evaluated the authenticated
-/// principal, while an inbound A2A request reaches apcore's `BuiltinACLCheck` as
-/// `@external` no matter who sent it, and the filter passed `ctx: None`, which
-/// makes apcore's `check_conditions` return `false` — so a rule with a
-/// `conditions:` block was inert here and live there. A `deny @external` rule
-/// therefore advertised the whole inventory to an authenticated caller and then
-/// refused every call.
-///
-/// The two surfaces now agree by construction: each skill is checked exactly as
-/// the pipeline checks it — against
-/// `ApCoreAgentExecutor::acl_context(identity).child(skill_id)`, which is what
-/// `BuiltinContextCreation` hands to `BuiltinACLCheck` — using that context's
-/// own `caller_id`. Deriving the caller from `child()` rather than hardcoding
-/// `@external` is what makes the agreement structural: it is the same one line
-/// of apcore, so the two cannot drift apart under a pipeline change.
-///
-/// `caller_id` is `None` here for every inbound request, authenticated or not,
-/// and `ACL::check` maps that to `@external`. That is apcore's contract, not a
-/// gap: `caller_id` names the *calling module* in a nested call chain and is
-/// managed exclusively by `Context::child`. The authenticated principal is
-/// carried in `identity` and reaches the ACL through the context passed here,
-/// so `@system` and the `identity_types` / `roles` conditions discriminate
-/// callers on both surfaces.
-///
-/// Authorization and approval are two independent results, not one (apcore
-/// PROTOCOL_SPEC §6.1.6), and this reads them apart. `ACL::check` folds them
-/// into a boolean that **fails closed** on an approval requirement — correct for
-/// a caller about to execute, wrong for a discovery surface, where it would
-/// delete a skill from the extended card for the one reason FR-AGC-004 says to
-/// keep it. `ACL::check_access` carries both axes: `is_allowed()` decides
-/// visibility, and `approval_required` decides only whether the public card is
-/// the right surface, which is what `hide_approval_gated` selects.
-///
-/// The projection argument is `None`, because a card is discovery and there is
-/// no call site yet. An `arguments` condition (§6.1.7) is therefore unevaluable,
-/// so a rule carrying one neither denies nor grants — but an `allow` rule's
-/// `approval: required` stays *pending* and composes with whatever grants
-/// (§6.1.1 rule 5). A skill gated only for some argument shapes thus reports
-/// `approval_required` here: at discovery time "this may need approval" is the
-/// honest answer, and it is the one that keeps such a skill off the public card.
+/// Governed Assembly reads Core capability summaries. The public card includes
+/// unconditionally allowed skills. The extended card also includes visible
+/// skills whose invocation depends on arguments or approval. Legacy Assembly
+/// evaluates its structured ACL decision using the prospective call context.
 fn acl_filtered_card(
     card: &Value,
     executor: &ApCoreAgentExecutor,
     identity: Option<&Identity>,
     hide_approval_gated: bool,
 ) -> Value {
-    if let Some(identity) = identity.filter(|identity| identity.scopes().is_some()) {
-        let mut filtered = card.clone();
-        if let Some(skills) = filtered.get_mut("skills").and_then(Value::as_array_mut) {
-            skills.retain(|skill| {
-                skill
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| executor.scoped_skill_visible(id, identity))
-            });
-        }
-        return filtered;
-    }
-    let Some(acl) = executor.acl() else {
-        return card.clone();
-    };
-    let base = executor.acl_context(identity.cloned());
-
+    let visible = executor.card_skills(identity, hide_approval_gated);
     let mut filtered = card.clone();
     if let Some(skills) = filtered.get_mut("skills").and_then(Value::as_array_mut) {
         skills.retain(|skill| {
-            skill.get("id").and_then(Value::as_str).is_some_and(|id| {
-                let ctx = base.child(id);
-                let decision = acl.check_access(ctx.caller_id.as_deref(), id, Some(&ctx), None);
-                decision.is_allowed() && !(hide_approval_gated && decision.approval_required)
-            })
+            skill
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| visible.contains(id))
         });
     }
     filtered
@@ -384,6 +320,109 @@ fn rpc_error(id: &Value, code: i32, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+struct InvocationFailure {
+    error: RpcFailure,
+    recovery: Option<Value>,
+}
+
+impl From<RpcFailure> for InvocationFailure {
+    fn from(error: RpcFailure) -> Self {
+        Self {
+            error,
+            recovery: None,
+        }
+    }
+}
+
+impl InvocationFailure {
+    fn after_execution(error: RpcFailure, metadata: Option<&Map<String, Value>>) -> Self {
+        let recovery = metadata
+            .and_then(|metadata| metadata.get("apcore"))
+            .and_then(|audit| {
+                audit
+                    .get("recovery")
+                    .or_else(|| audit.get("audit_diagnostic"))
+            })
+            .cloned();
+        Self { error, recovery }
+    }
+
+    fn rpc_error(self, id: &Value) -> Value {
+        let mut response = rpc_error(id, self.error.0, &self.error.1);
+        if let Some(recovery) = self.recovery {
+            response["error"]["data"] = recovery;
+        }
+        response
+    }
+}
+
+fn invocation_idempotency_key(params: &Value) -> Option<String> {
+    params
+        .pointer("/message/metadata/idempotency_key")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn execution_metadata(
+    capture: &AuditDiagnosticCapture,
+    state: TaskState,
+    error: Option<&ModuleError>,
+) -> Option<Map<String, Value>> {
+    let mut apcore = Map::new();
+    if let Some(diagnostic) = capture.diagnostic() {
+        if state != TaskState::Completed {
+            let code = match diagnostic.audit_status {
+                AuditStatus::PostCommitFailed => AUDIT_POST_COMMIT_FAILED_CODE.into(),
+                AuditStatus::ReservationFailed => AUDIT_RESERVATION_FAILED_CODE.into(),
+                _ => error.map_or(
+                    ErrorCode::ExecutionCancelled.as_str().into(),
+                    ModuleError::wire_code,
+                ),
+            };
+            let mut fields = diagnostic.to_details();
+            fields.insert("error_code".into(), Value::String(code.into_owned()));
+            apcore.insert("recovery".into(), Value::Object(fields));
+        } else if diagnostic.audit_status == AuditStatus::DroppedFailOpen {
+            apcore.insert(
+                "audit_diagnostic".into(),
+                Value::Object(diagnostic.to_details()),
+            );
+        }
+    }
+    if let Some(correlation_id) = error
+        .filter(|error| {
+            state == TaskState::InputRequired && error.code == ErrorCode::ApprovalPending
+        })
+        .and_then(|error| error.details.get("approval_correlation_id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+    {
+        apcore.insert(
+            "approval_correlation_id".into(),
+            Value::String(correlation_id.into()),
+        );
+    }
+    (!apcore.is_empty()).then(|| Map::from_iter([("apcore".into(), Value::Object(apcore))]))
+}
+
+fn terminal_status(
+    error: &ModuleError,
+    capture: &AuditDiagnosticCapture,
+    disclose_refusal_reason: bool,
+) -> TaskStatus {
+    if capture
+        .diagnostic()
+        .is_some_and(|audit| audit.module_outcome == ModuleOutcome::Cancelled)
+    {
+        TaskStatus::with_message(
+            TaskState::Canceled,
+            Message::agent_text("Execution cancelled"),
+        )
+    } else {
+        error_to_status(error, disclose_refusal_reason)
+    }
+}
+
 /// Render one stream event as an SSE frame.
 ///
 /// The `data:` payload is a full JSON-RPC response carrying the event as its
@@ -447,17 +486,17 @@ fn skill_id_of(params: &Value) -> Option<String> {
 /// Map an apcore execution error to the resulting terminal task status.
 ///
 /// This is the surface that matters most on `message/send`: that response is a
-/// JSON-RPC `result`, so the error *code* never reaches the caller at all —
-/// the state and this message are the entire payload it receives.
+/// JSON-RPC `result` with a public status message and optional task metadata.
 fn error_to_status(err: &ModuleError, disclose_refusal_reason: bool) -> TaskStatus {
     match err.code {
         ErrorCode::ExecutionCancelled => TaskStatus::with_message(
             TaskState::Canceled,
             Message::agent_text("Execution cancelled"),
         ),
-        ErrorCode::ApprovalPending => {
-            TaskStatus::with_message(TaskState::InputRequired, Message::agent_text(&err.message))
-        }
+        ErrorCode::ApprovalPending => TaskStatus::with_message(
+            TaskState::InputRequired,
+            Message::agent_text("Approval required"),
+        ),
         ErrorCode::ModuleTimeout => TaskStatus::with_message(
             TaskState::Failed,
             Message::agent_text("Execution timed out"),
@@ -637,7 +676,13 @@ async fn dispatch_jsonrpc(
     use WireVersion::{Legacy, V1};
     let result = match (version, method) {
         (Legacy, "message/send") | (V1, "SendMessage") => {
-            dispatch_send(&state, identity, &ctx, params, version).await
+            return Json(
+                match dispatch_send(&state, identity, &ctx, params, version).await {
+                    Ok(task) => rpc_result(&id, task),
+                    Err(failure) => failure.rpc_error(&id),
+                },
+            )
+            .into_response();
         }
         (Legacy, "message/stream") | (V1, "SendStreamingMessage") => {
             return handle_stream(&state, identity, &ctx, params, id, version).await;
@@ -784,6 +829,7 @@ async fn fail_task(
         status: status.clone(),
         artifacts: vec![],
         history: vec![],
+        metadata: None,
     };
     let task_json = serde_json::to_value(&task).unwrap();
     save_new_task(state, task_id, task_json.clone(), ctx, None, config).await?;
@@ -795,6 +841,7 @@ async fn fail_task(
             task_id: task_id.to_string(),
             context_id: context_id.to_string(),
             status,
+            metadata: None,
         }),
     )
     .await;
@@ -831,6 +878,7 @@ async fn failed_task_stream(
         task_id: task.id.clone(),
         context_id: task.context_id,
         status: task.status,
+        metadata: task.metadata,
     });
     notify_push(state, &task.id, ctx, &terminal).await;
     let events = [initial, terminal];
@@ -848,6 +896,7 @@ fn submitted_task(task_id: &str, context_id: &str) -> Task {
         status: TaskStatus::new(TaskState::Submitted),
         artifacts: vec![],
         history: vec![],
+        metadata: None,
     }
 }
 
@@ -859,6 +908,7 @@ fn initial_stream_event(task: Task, version: WireVersion) -> StreamEvent {
             task_id: task.id,
             context_id: task.context_id,
             status: task.status,
+            metadata: task.metadata,
         })
     }
 }
@@ -890,7 +940,7 @@ async fn dispatch_send(
     ctx: &CallContext,
     params: &Value,
     version: WireVersion,
-) -> Result<Value, RpcFailure> {
+) -> Result<Value, InvocationFailure> {
     if version == WireVersion::Legacy {
         return handle_send(state, identity, ctx, params, SendOptions::default()).await;
     }
@@ -926,7 +976,7 @@ async fn handle_send(
     ctx: &CallContext,
     params: &Value,
     options: SendOptions,
-) -> Result<Value, RpcFailure> {
+) -> Result<Value, InvocationFailure> {
     let SendOptions {
         return_immediately,
         task_push_notification_config: config,
@@ -934,12 +984,16 @@ async fn handle_send(
     } = options;
     let (skill_id, task_id, context_id, inputs) = match parse_request(state, params) {
         Ok(v) => v,
-        Err(ParseFailure::Rpc(code, msg)) => return Err((code, msg)),
+        Err(ParseFailure::Rpc(code, msg)) => return Err((code, msg).into()),
         Err(ParseFailure::Task {
             task_id,
             context_id,
             message,
-        }) => return fail_task(state, &task_id, &context_id, ctx, message, config).await,
+        }) => {
+            return fail_task(state, &task_id, &context_id, ctx, message, config)
+                .await
+                .map_err(Into::into)
+        }
     };
     check_scoped_continuation(state, ctx, params).await?;
 
@@ -953,7 +1007,8 @@ async fn handle_send(
             format!("Skill not found: {skill_id}"),
             config,
         )
-        .await;
+        .await
+        .map_err(Into::into);
     }
 
     let task = submitted_task(&task_id, &context_id);
@@ -979,6 +1034,7 @@ async fn handle_send(
         running,
         skill_id,
         inputs,
+        idempotency_key: invocation_idempotency_key(params),
     };
     if return_immediately {
         let state = state.clone();
@@ -998,6 +1054,7 @@ struct SubmittedSend {
     running: RunningTask,
     skill_id: String,
     inputs: Value,
+    idempotency_key: Option<String>,
 }
 
 impl SubmittedSend {
@@ -1006,44 +1063,51 @@ impl SubmittedSend {
         state: &AppState,
         identity: Option<Identity>,
         ctx: &CallContext,
-    ) -> Result<Value, RpcFailure> {
+    ) -> Result<Value, InvocationFailure> {
         let SubmittedSend {
             mut task,
             running,
             skill_id,
             inputs,
+            idempotency_key,
         } = self;
         let task_id = &task.id;
         let execution = &running.execution;
+        let (context, audit) =
+            state
+                .executor
+                .audited_context(identity, execution.token.clone(), idempotency_key);
+        let _ = execution.audit.set(audit.clone());
         let result = state
             .executor
-            .call_artifact(
-                &skill_id,
-                inputs,
-                identity,
-                execution.token.clone(),
-                task_id,
-            )
+            .call_artifact(&skill_id, inputs, &context, &execution.token, task_id)
             .await;
+        execution.audit_finished.send_replace(true);
 
         let terminal = execution.terminal.lock().await;
         if execution.canceled_status().is_some() {
             return read_task(state, task_id, ctx)
                 .await?
-                .ok_or((CODE_TASK_NOT_FOUND, "Task not found".to_string()));
+                .ok_or_else(|| (CODE_TASK_NOT_FOUND, "Task not found".to_string()).into());
         }
 
-        match result {
+        let error = match result {
             Ok(artifact) => {
                 task.artifacts = vec![artifact];
                 task.status = TaskStatus::new(TaskState::Completed);
+                None
             }
             Err(err) => {
-                task.status = error_to_status(&err, state.executor.disclose_refusal_reason());
+                task.status =
+                    terminal_status(&err, &audit, state.executor.disclose_refusal_reason());
+                Some(err)
             }
-        }
+        };
+        task.metadata = execution_metadata(&audit, task.status.state, error.as_ref());
         let task_json = serde_json::to_value(&task).unwrap();
-        save_task(state, task_id, task_json.clone(), ctx, Some(&skill_id)).await?;
+        save_task(state, task_id, task_json.clone(), ctx, Some(&skill_id))
+            .await
+            .map_err(|error| InvocationFailure::after_execution(error, task.metadata.as_ref()))?;
         let artifact = task.artifacts.pop().map(|artifact| {
             StreamEvent::ArtifactUpdate(TaskArtifactUpdateEvent {
                 task_id: task_id.clone(),
@@ -1060,6 +1124,7 @@ impl SubmittedSend {
             task_id: task_id.clone(),
             context_id: task.context_id,
             status: task.status,
+            metadata: task.metadata,
         });
         execution.publish(&terminal_event);
         drop(terminal);
@@ -1127,6 +1192,7 @@ async fn handle_stream(
     // scope its own stores writes and webhook lookup.
     let ctx2 = ctx.clone();
     let skill_known = state.skill_ids.contains(&skill_id);
+    let idempotency_key = invocation_idempotency_key(params);
     let started = tokio::time::Instant::now();
 
     tokio::spawn(async move {
@@ -1145,7 +1211,7 @@ async fn handle_stream(
             )
             .await
             {
-                publish_stream_storage_error(terminal_slot, &id, error);
+                publish_stream_storage_error(terminal_slot, &id, error.into());
                 return;
             }
         }
@@ -1167,6 +1233,7 @@ async fn handle_stream(
                 status: status.clone(),
                 artifacts: vec![],
                 history: vec![],
+                metadata: None,
             };
             if let Err(error) = save_new_task(
                 &state2,
@@ -1178,13 +1245,14 @@ async fn handle_stream(
             )
             .await
             {
-                publish_stream_storage_error(terminal_slot, &id, error);
+                publish_stream_storage_error(terminal_slot, &id, error.into());
                 return;
             }
             let terminal_event = StreamEvent::StatusUpdate(TaskStatusUpdateEvent {
                 task_id: task_id.clone(),
                 context_id: context_id.clone(),
                 status,
+                metadata: None,
             });
             if let Some(slot) = terminal_slot {
                 slot.send(sse_event(&id, &terminal_event));
@@ -1199,6 +1267,7 @@ async fn handle_stream(
             task_id: task_id.clone(),
             context_id: context_id.clone(),
             status: task.status.clone(),
+            metadata: None,
         });
         let _ = tx.send(sse_event(&id, &working)).await;
         push::notify(&state2, &ctx2, &task_id, &working).await;
@@ -1207,6 +1276,12 @@ async fn handle_stream(
             .executor
             .execution_timeout()
             .saturating_sub(started.elapsed());
+        let (context, audit) =
+            state2
+                .executor
+                .audited_context(identity, execution.token.clone(), idempotency_key);
+        let _ = execution.audit.set(audit.clone());
+        let mut driver = None;
         let forward = async {
             if remaining.is_zero() {
                 return Err(Box::new(ModuleError::new(
@@ -1214,40 +1289,48 @@ async fn handle_stream(
                     "Execution timed out",
                 )));
             }
-            let chunks = state2.executor.stream_channel(
+            let (chunks, task_driver) = state2.executor.stream_channel_with_context(
                 skill_id.clone(),
                 inputs,
-                identity,
+                context,
                 execution.token.clone(),
             );
+            driver = Some(task_driver);
             forward_artifacts(&state2, &task, chunks, &tx, &id, execution, &ctx2).await
         };
         let mut canceled = execution.client_canceled.subscribe();
-        let (status, append_marker) = tokio::select! {
+        let (status, append_marker, error) = tokio::select! {
             biased;
-            _ = canceled.wait_for(Option::is_some) => (canceled_by_client(), None),
+            _ = canceled.wait_for(Option::is_some) => (canceled_by_client(), None, None),
             _ = tx.closed() => {
                 execution.token.cancel();
-                (TaskStatus::with_message(TaskState::Canceled, Message::agent_text("Client disconnected")), None)
+                (TaskStatus::with_message(TaskState::Canceled, Message::agent_text("Client disconnected")), None, None)
             }
             result = tokio::time::timeout(remaining, forward) => match result {
-                Ok(Ok(append)) => (TaskStatus::new(TaskState::Completed), Some(append)),
-                Ok(Err(error)) => (error_to_status(&error, state2.executor.disclose_refusal_reason()), None),
+                Ok(Ok(append)) => (TaskStatus::new(TaskState::Completed), Some(append), None),
+                Ok(Err(error)) => (terminal_status(&error, &audit, state2.executor.disclose_refusal_reason()), None, Some(error)),
                 Err(_) => {
-                    execution.token.cancel();
-                    (TaskStatus::with_message(TaskState::Failed, Message::agent_text("Execution timed out")), None)
+                    execution.token.cancel_with_reason(apcore::CancelReason::Timeout);
+                    let error = Box::new(ModuleError::new(ErrorCode::ModuleTimeout, "Execution timed out"));
+                    (error_to_status(&error, false), None, Some(error))
                 }
             },
         };
+        if let Some(driver) = driver {
+            let _ = driver.await;
+        }
+        execution.audit_finished.send_replace(true);
         // Serialize the terminal store write with tasks/cancel. The accepted
         // cancel path already persisted the status and owns push delivery.
         let notify = {
             let _terminal = execution.terminal.lock().await;
             if let Some(canceled) = execution.canceled_status() {
                 task.status = canceled;
+                task.metadata = execution_metadata(&audit, task.status.state, None);
                 false
             } else {
                 task.status = status;
+                task.metadata = execution_metadata(&audit, task.status.state, error.as_deref());
                 if let Err(error) = save_task(
                     &state2,
                     &task_id,
@@ -1257,7 +1340,11 @@ async fn handle_stream(
                 )
                 .await
                 {
-                    publish_stream_storage_error(terminal_slot, &id, error);
+                    publish_stream_storage_error(
+                        terminal_slot,
+                        &id,
+                        InvocationFailure::after_execution(error, task.metadata.as_ref()),
+                    );
                     return;
                 }
                 true
@@ -1281,6 +1368,7 @@ async fn handle_stream(
             task_id: task_id.clone(),
             context_id,
             status: task.status,
+            metadata: task.metadata,
         });
         if let Some(slot) = terminal_slot {
             slot.send(sse_event(&id, &terminal_event));
@@ -1365,10 +1453,10 @@ async fn handle_subscribe(
 fn publish_stream_storage_error(
     slot: Option<mpsc::OwnedPermit<Event>>,
     id: &Value,
-    error: (i32, String),
+    error: InvocationFailure,
 ) {
     if let Some(slot) = slot {
-        slot.send(Event::default().data(rpc_error(id, error.0, &error.1).to_string()));
+        slot.send(Event::default().data(error.rpc_error(id).to_string()));
     }
 }
 
@@ -1494,10 +1582,22 @@ async fn handle_cancel(
     // Update in place: artifacts and history a non-terminal task already
     // accumulated belong to it and survive the cancellation.
     task.status = canceled_by_client();
+    if let Some(execution) = &execution {
+        execution.token.cancel();
+        if let Some(capture) = execution.audit.get() {
+            // The worker publishes audit settlement before taking `terminal`.
+            // This preserves the single terminal write and its recovery metadata.
+            let _ = execution
+                .audit_finished
+                .subscribe()
+                .wait_for(|finished| *finished)
+                .await;
+            task.metadata = execution_metadata(capture, task.status.state, None);
+        }
+    }
     let context_id = task.context_id.clone();
     let task_json = serde_json::to_value(&task).unwrap();
-    // Persist the accepted cancellation before waking the worker. The store
-    // write is serialized with local execution's competing terminal write.
+    // The accepted cancellation owns the terminal store write and publication.
     save_task(
         state,
         task_id,
@@ -1510,12 +1610,12 @@ async fn handle_cancel(
         task_id: task_id.to_string(),
         context_id,
         status: task.status.clone(),
+        metadata: task.metadata,
     });
     if let Some(execution) = &execution {
         execution
             .client_canceled
             .send_replace(Some(task.status.clone()));
-        execution.token.cancel();
         execution.publish(&canceled_event);
     }
     drop(terminal);
@@ -1821,6 +1921,8 @@ struct TaskExecution {
     client_canceled: watch::Sender<Option<TaskStatus>>,
     terminal: tokio::sync::Mutex<()>,
     events: broadcast::Sender<Arc<StreamEvent>>,
+    audit: OnceLock<AuditDiagnosticCapture>,
+    audit_finished: watch::Sender<bool>,
 }
 
 impl TaskExecution {
@@ -1849,6 +1951,8 @@ impl RunningTasks {
             client_canceled,
             terminal: tokio::sync::Mutex::new(()),
             events: broadcast::channel(32).0,
+            audit: OnceLock::new(),
+            audit_finished: watch::channel(false).0,
         });
         let key = (ctx.owner().clone(), task_id.to_string());
         self.0
@@ -1877,6 +1981,7 @@ struct RunningTask {
 
 impl Drop for RunningTask {
     fn drop(&mut self) {
+        self.execution.audit_finished.send_replace(true);
         let mut tasks = self.tasks.0.lock().unwrap();
         if tasks
             .get(&self.key)
@@ -2000,19 +2105,23 @@ mod tests {
     }
 
     #[test]
-    fn approval_pending_stays_a_resumable_pause() {
-        // The one approval code that must NOT move: it carries the approval_id
-        // the caller resumes with, and `rejected` is terminal.
+    fn approval_pending_projects_only_the_public_correlation() {
         let err = ModuleError::new(
             ErrorCode::ApprovalPending,
-            "Approval required: approval_id=7f3c1e",
-        );
-        let status = error_to_status(&err, false);
+            "Approval required: approval_id=credential-must-not-appear",
+        )
+        .with_details(HashMap::from([
+            ("approval_id".into(), json!("credential-must-not-appear")),
+            ("approval_correlation_id".into(), json!("public-reference")),
+        ]));
+        let status = error_to_status(&err, true);
         assert_eq!(status.state, TaskState::InputRequired);
+        assert_eq!(status_text(&status).as_deref(), Some("Approval required"));
+        let metadata =
+            execution_metadata(&AuditDiagnosticCapture::default(), status.state, Some(&err));
         assert_eq!(
-            status_text(&status).as_deref(),
-            Some("Approval required: approval_id=7f3c1e"),
-            "the message must reach the caller verbatim"
+            json!(metadata),
+            json!({"apcore": {"approval_correlation_id": "public-reference"}})
         );
     }
 

@@ -4,7 +4,7 @@ use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::toolkit::schema_utils::artifact_fields;
+use crate::schema_projection::artifact_fields;
 use apcore::{ArtifactRef, Identity, SchemaValidator};
 use async_trait::async_trait;
 use regex::Regex;

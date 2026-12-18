@@ -1324,19 +1324,14 @@ describe("createCli — CliApprovalHandler wiring", () => {
     getDefinition: () => undefined,
   });
 
-  it("calls executor.setApprovalHandler when the method is available", () => {
+  it("leaves approval owned by the supplied executor", () => {
     const setHandler = vi.fn();
     const executor = {
       call: vi.fn(),
       setApprovalHandler: setHandler,
     } as unknown as Executor;
     createCli({ registry: makeRegistry(), executor, progName: "test-cli" });
-    expect(setHandler).toHaveBeenCalledTimes(1);
-    // The wired object should quack like CliApprovalHandler — at minimum
-    // expose requestApproval / checkApproval.
-    const handler = setHandler.mock.calls[0][0];
-    expect(typeof handler.requestApproval).toBe("function");
-    expect(typeof handler.checkApproval).toBe("function");
+    expect(setHandler).not.toHaveBeenCalled();
   });
 
   it("silently skips wiring when executor lacks setApprovalHandler", () => {

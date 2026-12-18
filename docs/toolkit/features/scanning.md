@@ -4,6 +4,12 @@ description: "The BaseScanner ABC for framework adapters: filtering, deduplicati
 
 # Smart Scanning
 
+!!! note "Normative discovery specification"
+    Filesystem traversal, symlink containment, hidden-entry filtering, and canonical ID
+    derivation are specified in the [Toolkit Discovery Specification](../../spec/toolkit-discovery.md).
+    This page covers the framework-adapter `BaseScanner`, which consumes scanned metadata
+    rather than defining the storage layout.
+
 The `BaseScanner` ABC (Abstract Base Class) provides a consistent interface and shared utilities for framework-specific adapters (e.g., `django-apcore`, `flask-apcore`).
 
 ## `BaseScanner` Core Methods

@@ -19,6 +19,7 @@ pub struct AuthMiddlewareLayer {
     authenticator: Arc<dyn Authenticator>,
     exempt_paths: Vec<String>,
     require_auth: bool,
+    require_partition: bool,
 }
 
 impl AuthMiddlewareLayer {
@@ -29,6 +30,7 @@ impl AuthMiddlewareLayer {
             authenticator,
             exempt_paths,
             require_auth: true,
+            require_partition: false,
         }
     }
 
@@ -46,7 +48,13 @@ impl AuthMiddlewareLayer {
             authenticator,
             exempt_paths,
             require_auth,
+            require_partition: false,
         }
+    }
+
+    pub(crate) fn require_trusted_partition(mut self, required: bool) -> Self {
+        self.require_partition = required;
+        self
     }
 }
 
@@ -59,6 +67,7 @@ impl<S> Layer<S> for AuthMiddlewareLayer {
             authenticator: self.authenticator.clone(),
             exempt_paths: self.exempt_paths.clone(),
             require_auth: self.require_auth,
+            require_partition: self.require_partition,
         }
     }
 }
@@ -69,6 +78,7 @@ pub struct AuthMiddlewareService<S> {
     authenticator: Arc<dyn Authenticator>,
     exempt_paths: Vec<String>,
     require_auth: bool,
+    require_partition: bool,
 }
 
 impl<S> Service<Request> for AuthMiddlewareService<S>
@@ -95,6 +105,7 @@ where
 
         let authenticator = self.authenticator.clone();
         let require_auth = self.require_auth;
+        let require_partition = self.require_partition;
         let mut inner = self.inner.clone();
 
         Box::pin(async move {
@@ -107,7 +118,16 @@ where
 
             let invalid_credential_is_fatal = headers.contains_key("authorization")
                 && authenticator.rejects_invalid_credentials();
-            match authenticator.authenticate(&headers).await {
+            let identity = authenticator
+                .authenticate(&headers)
+                .await
+                .filter(|identity| {
+                    !identity.id().trim().is_empty()
+                        && identity.identity_type() != "anonymous"
+                        && (!require_partition
+                            || crate::internal::remote_entry::has_trusted_partition(identity))
+                });
+            match identity {
                 None => {
                     if (!exempt && require_auth) || invalid_credential_is_fatal {
                         // JSON body + headers match Python/TS middleware so clients

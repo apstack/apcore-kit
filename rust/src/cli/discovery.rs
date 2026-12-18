@@ -512,8 +512,13 @@ impl ApCoreRegistryProvider {
     /// The registry is wrapped in an `Arc` internally so the same underlying
     /// store can be shared without copying.
     pub fn new(registry: apcore::Registry) -> Self {
+        Self::from_shared(std::sync::Arc::new(registry))
+    }
+
+    /// Project commands from the same registry an executor uses for dispatch.
+    pub fn from_shared(registry: std::sync::Arc<apcore::Registry>) -> Self {
         Self {
-            registry: std::sync::Arc::new(registry),
+            registry,
             discovered_names: Vec::new(),
             descriptions: std::collections::HashMap::new(),
         }

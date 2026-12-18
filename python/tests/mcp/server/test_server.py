@@ -291,12 +291,11 @@ class TestMCPServerRun:
         registry = StubRegistry()
         sentinel_handler = object()
         sentinel_store = object()
-        sentinel_acl = object()
+        sentinel_governance = object()
         server = MCPServer(
             registry,
             transport="stdio",
             validate_inputs=True,
-            strategy="performance",
             output_format="csv",
             redact_output=False,
             trace=True,
@@ -304,14 +303,13 @@ class TestMCPServerRun:
             dynamic=True,
             approval_handler=sentinel_handler,
             approval_store=sentinel_store,
-            acl=sentinel_acl,
+            governance=sentinel_governance,
         )
         with patch("apcore_kit.mcp.apcore_mcp.APCoreMCP") as mock_cls:
             mock_cls.return_value._build_serve_coro.return_value = lambda: _done()
             server._build_app()
         kwargs = mock_cls.call_args.kwargs
         assert kwargs["validate_inputs"] is True
-        assert kwargs["strategy"] == "performance"
         assert kwargs["output_format"] == "csv"
         assert kwargs["redact_output"] is False
         assert kwargs["trace"] is True
@@ -319,7 +317,7 @@ class TestMCPServerRun:
         assert kwargs["dynamic"] is True
         assert kwargs["approval_handler"] is sentinel_handler
         assert kwargs["approval_store"] is sentinel_store
-        assert kwargs["acl"] is sentinel_acl
+        assert kwargs["governance"] is sentinel_governance
 
     def test_run_closes_loop_on_error(self) -> None:
         """_run closes the event loop and captures errors raised by the coroutine."""

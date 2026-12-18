@@ -1,16 +1,25 @@
-"""Tests for middleware exposure — builder + serve()/APCoreMCP integration."""
+"""Tests for MCP observer wiring & retirement of legacy `mcp.middleware` / `mcp.pipeline` config (§3.2)."""
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from apcore.errors import InvalidInputError
+from apcore.resources import Observer
 from apcore_kit.mcp._utils import resolve_executor
 from apcore_kit.mcp.middleware_builder import build_middleware_from_config
 
+
+class _DummyObserver(Observer):
+    def observe(self, redacted_outcome: dict[str, Any]) -> None:
+        return None
+
+
 # ---------------------------------------------------------------------------
-# build_middleware_from_config — unit tests
+# build_middleware_from_config — retirement guard
 # ---------------------------------------------------------------------------
 
 
@@ -18,200 +27,142 @@ def test_build_empty_returns_empty_list():
     assert build_middleware_from_config([]) == []
 
 
-def test_build_retry_middleware_with_defaults():
-    from apcore import RetryMiddleware
-
-    result = build_middleware_from_config([{"type": "retry"}])
-    assert len(result) == 1
-    assert isinstance(result[0], RetryMiddleware)
-
-
-def test_build_retry_middleware_with_custom_config():
-    from apcore import RetryMiddleware
-
-    result = build_middleware_from_config([{"type": "retry", "max_retries": 5, "base_delay_ms": 50}])
-    assert len(result) == 1
-    assert isinstance(result[0], RetryMiddleware)
-
-
-def test_build_logging_middleware():
-    from apcore.observability.context_logger import ObsLoggingMiddleware
-
-    result = build_middleware_from_config([{"type": "logging"}])
-    assert len(result) == 1
-    assert isinstance(result[0], ObsLoggingMiddleware)
-
-
-def test_build_error_history_middleware_with_shorthand_keys():
-    from apcore import ErrorHistoryMiddleware
-
-    result = build_middleware_from_config(
-        [
-            {
-                "type": "error_history",
-                "max_entries_per_module": 25,
-                "max_total_entries": 500,
-            }
-        ]
-    )
-    assert len(result) == 1
-    assert isinstance(result[0], ErrorHistoryMiddleware)
-
-
-def test_build_multiple_in_order():
-    from apcore import RetryMiddleware
-    from apcore.observability.context_logger import ObsLoggingMiddleware
-
-    result = build_middleware_from_config([{"type": "retry"}, {"type": "logging"}])
-    assert [type(m) for m in result] == [RetryMiddleware, ObsLoggingMiddleware]
-
-
-def test_build_unknown_type_raises():
-    with pytest.raises(ValueError, match="unknown type 'bogus'"):
-        build_middleware_from_config([{"type": "bogus"}])
-
-
-def test_build_missing_type_raises():
-    with pytest.raises(ValueError, match="missing required 'type' key"):
-        build_middleware_from_config([{"max_retries": 3}])
-
-
-def test_build_non_mapping_entry_raises():
-    with pytest.raises(ValueError, match="must be an object"):
-        build_middleware_from_config(["retry"])  # type: ignore[list-item]
-
-
-def test_build_error_history_rejects_unknown_keys():
-    with pytest.raises(ValueError, match="unexpected keys"):
-        build_middleware_from_config([{"type": "error_history", "bogus_key": True}])
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [{"type": "retry"}],
+        [{"type": "logging"}],
+        [{"type": "error_history", "max_entries_per_module": 25}],
+        [{"type": "bogus"}],
+        [{"max_retries": 3}],
+    ],
+)
+def test_build_non_empty_rejects_retired_mcp_middleware_with_config_invalid(entries):
+    with pytest.raises(InvalidInputError) as exc_info:
+        build_middleware_from_config(entries)
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "mcp.middleware" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
-# resolve_executor — middleware wiring
+# resolve_executor — Step 11 OutcomeObserver wiring
 # ---------------------------------------------------------------------------
 
 
 class _Exec:
-    """Pre-existing Executor stub: has call_async + use()."""
+    """Pre-existing Executor stub supporting add_outcome_observer()."""
 
     def __init__(self):
-        self.used: list[object] = []
+        self.observers: list[object] = []
 
     async def call_async(self, *_args, **_kwargs):
         return {}
 
-    def use(self, mw):
-        self.used.append(mw)
+    def add_outcome_observer(self, obs):
+        self.observers.append(obs)
         return self
 
 
-def test_middleware_applied_to_existing_executor():
+def test_observers_applied_to_existing_executor():
     exc = _Exec()
-    mw1, mw2 = MagicMock(), MagicMock()
+    obs1, obs2 = _DummyObserver(), _DummyObserver()
 
-    result = resolve_executor(exc, middleware=[mw1, mw2])
+    result = resolve_executor(exc, middleware=[obs1, obs2])
 
     assert result is exc
-    assert exc.used == [mw1, mw2]
+    assert exc.observers == [obs1, obs2]
 
 
-def test_middleware_none_means_no_use_calls():
+def test_middleware_none_means_no_observer_calls():
     exc = _Exec()
     result = resolve_executor(exc)
     assert result is exc
-    assert exc.used == []
+    assert exc.observers == []
 
 
-def test_middleware_applied_to_new_executor():
-    from apcore import Registry, RetryMiddleware
+def test_observers_applied_to_new_executor():
+    from apcore import Registry
+    from apcore_kit.ops import LoggingObserver
 
     registry = Registry()
-    mw = RetryMiddleware()
-    executor = resolve_executor(registry, middleware=[mw])
+    obs = LoggingObserver()
+    executor = resolve_executor(registry, middleware=[obs])
 
-    # Verify the middleware was registered on the new Executor.
-    assert mw in list(executor._middleware_manager._middlewares)
+    assert obs in executor._governed_config.outcome_observers
 
 
 def test_middleware_empty_list_is_noop():
     exc = _Exec()
     resolve_executor(exc, middleware=[])
-    assert exc.used == []
+    assert exc.observers == []
 
 
-def test_middleware_on_executor_without_use_raises():
-    class _ExecNoUse:
+def test_legacy_middleware_without_observe_is_rejected():
+    exc = _Exec()
+    with pytest.raises(RuntimeError, match="OutcomeObserver"):
+        resolve_executor(exc, middleware=[object()])
+
+
+def test_observer_on_executor_without_add_outcome_observer_raises():
+    class _ExecNoObserver:
         async def call_async(self, *_args, **_kwargs):
             return {}
 
-    exc = _ExecNoUse()
-    with pytest.raises(RuntimeError, match="does not support .use"):
-        resolve_executor(exc, middleware=[MagicMock()])
+    exc = _ExecNoObserver()
+    with pytest.raises(RuntimeError, match="OutcomeObserver"):
+        resolve_executor(exc, middleware=[_DummyObserver()])
 
 
 # ---------------------------------------------------------------------------
-# serve() + APCoreMCP — Config Bus integration
+# APCoreMCP — Config Bus retirement + observer constructor integration
 # ---------------------------------------------------------------------------
 
 
-def test_apcore_mcp_reads_config_bus_middleware():
-    """APCoreMCP should load middleware from Config Bus `mcp.middleware`."""
-    from apcore import Registry, RetryMiddleware
+def test_apcore_mcp_rejects_retired_mcp_pipeline_with_config_invalid(monkeypatch, tmp_path):
+    from apcore import Executor, Registry
+    from apcore_kit.config import Config
+    from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
+    config_path = tmp_path / "apcore.yaml"
+    config_path.write_text(
+        'version: "1.0"\nproject: {name: pipeline}\n'
+        'mcp: {pipeline: {configure: {output_validation: {timeout_ms: 21}}}}\n',
+        encoding="utf-8",
+    )
+    config = Config.load(str(config_path))
+    monkeypatch.setattr(Config, "load", lambda: config)
+
+    with pytest.raises(InvalidInputError) as exc_info:
+        APCoreMCP(Executor(Registry()), load_host_config=True)
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "mcp.pipeline" in str(exc_info.value)
+
+
+def test_apcore_mcp_rejects_retired_config_bus_middleware():
+    from apcore import Registry
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
 
     registry = Registry()
-
-    # Return key-specific values so mcp.acl / mcp.pipeline don't receive the
-    # middleware list (which would trigger ValueError in build_acl_from_config).
     config_data = {"mcp.middleware": [{"type": "retry", "max_retries": 2}]}
     fake_config = MagicMock()
     fake_config.get.side_effect = lambda key, *a, **kw: config_data.get(key)
 
-    with patch("apcore.config.Config.load", return_value=fake_config):
-        mcp = APCoreMCP(registry)
+    with patch("apcore_kit.config.Config.load", return_value=fake_config):
+        with pytest.raises(InvalidInputError) as exc_info:
+            APCoreMCP(registry, load_host_config=True)
+    assert exc_info.value.code == "CONFIG_INVALID"
+    assert "mcp.middleware" in str(exc_info.value)
 
-    mws = list(mcp._executor._middleware_manager._middlewares)
-    assert any(isinstance(m, RetryMiddleware) for m in mws)
 
-
-def test_apcore_mcp_merges_config_and_constructor_middleware():
-    """Config Bus and constructor middleware both end up installed.
-
-    Execution order is determined by ``Middleware.priority`` (higher first) and
-    insertion order within equal priorities — caller supplies one of each source
-    and verifies both show up in the manager.
-    """
-    from apcore import Registry, RetryMiddleware
-    from apcore.observability.context_logger import ObsLoggingMiddleware
-
+def test_apcore_mcp_no_config_bus_accepts_outcome_observers():
+    from apcore import Registry
     from apcore_kit.mcp.apcore_mcp import APCoreMCP
+    from apcore_kit.ops import LoggingObserver
 
     registry = Registry()
+    obs = LoggingObserver()
 
-    config_data = {"mcp.middleware": [{"type": "retry"}]}
-    fake_config = MagicMock()
-    fake_config.get.side_effect = lambda key, *a, **kw: config_data.get(key)
+    with patch("apcore_kit.config.Config.load", return_value=None):
+        mcp = APCoreMCP(registry, middleware=[obs])
 
-    user_mw = ObsLoggingMiddleware()
-    with patch("apcore.config.Config.load", return_value=fake_config):
-        mcp = APCoreMCP(registry, middleware=[user_mw])
-
-    mws = list(mcp._executor._middleware_manager._middlewares)
-    assert any(isinstance(m, RetryMiddleware) for m in mws), "Config Bus retry missing"
-    assert user_mw in mws, "Caller-supplied ObsLoggingMiddleware missing"
-
-
-def test_apcore_mcp_no_config_bus_still_works():
-    """If Config.load() returns None, constructor still accepts middleware."""
-    from apcore import Registry, RetryMiddleware
-
-    from apcore_kit.mcp.apcore_mcp import APCoreMCP
-
-    registry = Registry()
-    user_mw = RetryMiddleware()
-
-    with patch("apcore.config.Config.load", return_value=None):
-        mcp = APCoreMCP(registry, middleware=[user_mw])
-
-    assert user_mw in list(mcp._executor._middleware_manager._middlewares)
+    assert obs in mcp._executor._governed_config.outcome_observers

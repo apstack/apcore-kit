@@ -41,6 +41,52 @@ npm package carries a deprecation notice that points at `apcore-kit`.
 
 Run stable releases and release candidates in separate batches. Release candidate tags, npm versions, and Cargo versions use `X.Y.Z-rc.N`. Python uses `X.Y.ZrcN` in its manifest and distributions.
 
+## Coordinated 0.35 / 0.3 release order
+
+The Core and Kit candidates are published in this order:
+
+1. `apcore-macros 0.35.0`, the stable macro dependency shared by Rust Core's and Kit's release.
+2. `apcore 0.35.0` in Python, TypeScript, and Rust.
+3. `apcore-kit 0.3.0` in Python, TypeScript, and Rust.
+
+Before publishing, point Core's `APCORE_KIT_CONFORMANCE_REF` Actions variable at
+the reviewed Kit source commit. Core's **Core distribution verification** workflow
+builds the Rust Core and macro archives together. Use its run ID in Kit's **Core
+candidate compatibility** workflow to test the archives before publication.
+
+After merging Core, its **Release SDK** workflow publishes the macro crate first
+and verifies Core's Rust package against the published macro archive. After Core
+is public, refresh the Kit locks from the registry before merging and releasing Kit:
+
+```bash
+# Kit Python
+uv lock --project python --upgrade-package 'apcore==0.35.0'
+
+# Kit TypeScript
+pnpm --dir typescript install --lockfile-only --no-frozen-lockfile
+
+# Kit Rust
+cargo update --manifest-path rust/Cargo.toml -p apcore --precise 0.35.0
+```
+
+The Kit release workflow checks PyPI distribution hashes in `python/uv.lock`,
+npm tarball integrity in `typescript/pnpm-lock.yaml`, and the public registry
+source and checksum in `rust/Cargo.lock`. Refresh all three against the published
+Core release before preparing the Kit release.
+
+After Kit is public, refresh the host locks:
+
+```bash
+# FlowVane
+uv lock --upgrade-package apcore --upgrade-package apcore-kit
+
+# CallPact
+cargo update -p apcore -p apcore-kit
+```
+
+Then rerun the host suites and the clean-install candidate gates. Host lockfiles
+must point at the registry artifacts, not the local worktrees.
+
 ## Publish the selected SDKs
 
 1. Merge the version and changelog changes after CI passes. Merging does not publish packages.

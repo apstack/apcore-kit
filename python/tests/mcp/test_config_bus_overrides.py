@@ -52,11 +52,10 @@ class TestLoadConfigBusOverridesScalars:
         }
         fake_cfg = _FakeConfig(store)
 
-        with patch("apcore.config.Config") as mock_cfg_cls:
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
-                strategy=None,
                 load_pipeline=False,
             )
 
@@ -74,94 +73,80 @@ class TestLoadConfigBusOverridesScalars:
     def test_port_string_coerced_to_int(self, fake_registry: _FakeRegistry) -> None:
         """``mcp.port`` may arrive as a string from env vars — coerce to int."""
         fake_cfg = _FakeConfig({"mcp.port": "8080"})
-        with patch("apcore.config.Config") as mock_cfg_cls:
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
-                strategy=None,
                 load_pipeline=False,
             )
         assert cast(dict[str, Any], result["scalars"])["port"] == 8080
 
     def test_port_garbage_string_is_ignored(self, fake_registry: _FakeRegistry) -> None:
         fake_cfg = _FakeConfig({"mcp.port": "not-a-number"})
-        with patch("apcore.config.Config") as mock_cfg_cls:
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
-                strategy=None,
                 load_pipeline=False,
             )
         assert "port" not in cast(dict[str, Any], result["scalars"])
 
     def test_empty_config_returns_empty_scalars(self, fake_registry: _FakeRegistry) -> None:
         fake_cfg = _FakeConfig({})
-        with patch("apcore.config.Config") as mock_cfg_cls:
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
-                strategy=None,
                 load_pipeline=False,
             )
         assert result["scalars"] == {}
         assert result["config_middleware"] == []
         assert result["config_acl"] is None
-        assert result["pipeline_strategy"] is None
 
-    def test_missing_apcore_returns_blank_envelope(self, fake_registry: _FakeRegistry) -> None:
-        """No apcore install ⇒ helper returns blank dict, never raises."""
+    def test_missing_config_package_returns_blank_envelope(self, fake_registry: _FakeRegistry) -> None:
+        """Config Bus is optional for the base MCP package."""
         import builtins
 
         real_import = builtins.__import__
 
         def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-            if name == "apcore":
+            if name == "apcore_kit.config":
                 raise ImportError("simulated")
             return real_import(name, *args, **kwargs)
 
         with patch("builtins.__import__", side_effect=fake_import):
             result = apcore_kit.mcp._load_config_bus_overrides(
                 registry=fake_registry,
-                strategy=None,
                 load_pipeline=True,
             )
         assert result["scalars"] == {}
         assert result["config_middleware"] == []
         assert result["config_acl"] is None
-        assert result["pipeline_strategy"] is None
 
 
 class TestLoadConfigBusOverridesPipelineFlag:
-    """``load_pipeline=False`` matches the historical async_serve() behaviour."""
+    """Retired pipeline entries fail even when no legacy config pipeline is requested."""
 
-    def test_pipeline_skipped_when_flag_false(self, fake_registry: _FakeRegistry) -> None:
-        fake_cfg = _FakeConfig({"mcp.pipeline": {"name": "standard"}})
-        with (
-            patch("apcore.config.Config") as mock_cfg_cls,
-            patch("apcore.pipeline_config.build_strategy_from_config") as mock_build,
-        ):
-            mock_cfg_cls.load.return_value = fake_cfg
-            mock_build.return_value = "BUILT"
-            result = apcore_kit.mcp._load_config_bus_overrides(
-                registry=fake_registry,
-                strategy=None,
-                load_pipeline=False,
-            )
-        assert result["pipeline_strategy"] is None
-        mock_build.assert_not_called()
+    def test_pipeline_rejected_when_flag_false(self, fake_registry: _FakeRegistry) -> None:
+        from apcore.errors import InvalidInputError
 
-    def test_pipeline_consumed_when_flag_true(self, fake_registry: _FakeRegistry) -> None:
-        fake_cfg = _FakeConfig({"mcp.pipeline": {"name": "standard"}})
-        with (
-            patch("apcore.config.Config") as mock_cfg_cls,
-            patch("apcore.pipeline_config.build_strategy_from_config") as mock_build,
-        ):
+        fake_cfg = _FakeConfig({"mcp.pipeline": {"strategy": "standard"}})
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
-            mock_build.return_value = "BUILT"
-            result = apcore_kit.mcp._load_config_bus_overrides(
-                registry=fake_registry,
-                strategy=None,
-                load_pipeline=True,
-            )
-        assert result["pipeline_strategy"] == "BUILT"
-        mock_build.assert_called_once()
+            with pytest.raises(InvalidInputError) as error:
+                apcore_kit.mcp._load_config_bus_overrides(registry=fake_registry, load_pipeline=False)
+        assert error.value.code == "CONFIG_INVALID"
+
+    def test_pipeline_rejected_when_flag_true(self, fake_registry: _FakeRegistry) -> None:
+        from apcore.errors import InvalidInputError
+
+        fake_cfg = _FakeConfig({"mcp.pipeline": {"strategy": "standard"}})
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
+            mock_cfg_cls.load.return_value = fake_cfg
+            with pytest.raises(InvalidInputError) as exc_info:
+                apcore_kit.mcp._load_config_bus_overrides(
+                    registry=fake_registry,
+                    load_pipeline=True,
+                )
+        assert exc_info.value.code == "CONFIG_INVALID"
+        assert "mcp.pipeline" in str(exc_info.value)

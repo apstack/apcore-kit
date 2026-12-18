@@ -68,7 +68,7 @@ describe("formatUnprotectedControlSurfaceWarning()", () => {
       }),
     );
     expect(warning).not.toBeNull();
-    expect(warning).toContain("No ACL is configured");
+    expect(warning).toContain("Configure an authorizer");
   });
 
   it("names 'ACL configured but built-in gate not wired' when aclConfigured but not builtinAclGateWired", () => {

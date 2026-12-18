@@ -6,8 +6,8 @@ import asyncio
 from unittest.mock import patch
 
 import pytest
-from apcore import Executor, ModuleAnnotations, ModuleError, Registry
-from apcore.approval import AlwaysDenyHandler, AutoApproveHandler
+from apcore import Executor, ModuleAnnotations, ModuleError, InMemoryAuditSink, Registry, StaticAllowlistAuthorizer
+from apcore.approval import InMemoryApprovalHandler
 
 from apcore_kit.toolkit.conformance import assert_annotations_preserved
 from apcore_kit.toolkit.output.registry_writer import RegistryWriter
@@ -80,12 +80,24 @@ def test_registered_annotation_controls_real_execution() -> None:
     with patch("apcore_kit.toolkit.output.registry_writer.resolve_target", return_value=handler):
         assert_annotations_preserved(RegistryWriter(), module, registry)
 
-    denied = Executor(registry=registry, approval_handler=AlwaysDenyHandler())
+    authorizer = StaticAllowlistAuthorizer([(None, module.module_id)])
+    audit = InMemoryAuditSink()
+    denied = Executor(
+        registry,
+        authorizer=authorizer,
+        audit_sink=audit,
+        approval_handler=InMemoryApprovalHandler(default_decision="rejected"),
+    )
     with pytest.raises(ModuleError) as caught:
         asyncio.run(denied.call_async(module.module_id, {}))
     assert caught.value.code == "APPROVAL_DENIED"
     assert calls == 0
 
-    approved = Executor(registry=registry, approval_handler=AutoApproveHandler())
+    approved = Executor(
+        registry,
+        authorizer=authorizer,
+        audit_sink=audit,
+        approval_handler=InMemoryApprovalHandler(default_decision="approved"),
+    )
     assert asyncio.run(approved.call_async(module.module_id, {})) == {"ok": True}
     assert calls == 1

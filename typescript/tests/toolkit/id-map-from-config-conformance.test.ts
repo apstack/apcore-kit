@@ -1,0 +1,148 @@
+/** Run configured and explicit ID-map overrides through Kit filesystem discovery. */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import yaml from 'js-yaml';
+
+import { fileURLToPath } from 'node:url';
+import { Config } from 'apcore-kit/config';
+import { createDiscoveryRegistry } from 'apcore-kit/toolkit';
+
+interface IdMapCase {
+  readonly id: string;
+  readonly input: {
+    readonly declare_override: boolean;
+    readonly explicit_argument: boolean;
+    readonly config_map_entries?: ReadonlyArray<{ file: string; id: string }>;
+    readonly env?: Readonly<Record<string, string>>;
+  };
+  readonly expected: { readonly module_ids: readonly string[] };
+}
+
+const fixture: {
+  test_cases: readonly IdMapCase[];
+  driver_contract: Record<string, string>;
+} = JSON.parse(
+  fs.readFileSync(
+    path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '..',
+      '..',
+      '..',
+      'conformance',
+      'toolkit',
+      'fixtures',
+      'id_map_from_config.json',
+    ),
+    'utf-8',
+  ),
+);
+
+function tree(
+  declareOverride: boolean,
+  configMapEntries?: ReadonlyArray<{ file: string; id: string }>,
+): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apcore-id-map-'));
+  const leaf = path.join(root, 'ext', 'executor', 'orig');
+  fs.mkdirSync(leaf, { recursive: true });
+  // A shape `isModuleClass` accepts: an OBJECT export carrying the two
+  // schemas, a description and an execute. A bare class is scanned but not
+  // loadable, so the registry would discover the ID and register nothing.
+  fs.writeFileSync(
+    path.join(leaf, 'mod.ts'),
+    [
+      'export default {',
+      "  inputSchema: { type: 'object' },",
+      "  outputSchema: { type: 'object' },",
+      "  description: 'Discoverable probe module.',",
+      '  execute: () => ({ ok: true }),',
+      '};',
+      '',
+    ].join('\n'),
+    'utf-8',
+  );
+  // `config_map_entries`: replaces map.yaml's mappings, with this SDK's module
+  // extension in place of `.py`.
+  const mapEntries =
+    configMapEntries?.map((e) => ({ file: e.file.replace(/\.py$/, '.ts'), id: e.id })) ??
+    [{ file: 'executor/orig/mod.ts', id: 'executor.renamed.mod' }];
+  fs.writeFileSync(path.join(root, 'map.yaml'), yaml.dump({ mappings: mapEntries }), 'utf-8');
+  fs.writeFileSync(
+    path.join(root, 'explicit.yaml'),
+    yaml.dump({ mappings: [{ file: 'executor/orig/mod.ts', id: 'executor.explicit.mod' }] }),
+    'utf-8',
+  );
+  const doc: Record<string, unknown> = {
+    version: '1.0',
+    project: { name: 'id-map-probe' },
+    extensions: { root: './ext' },
+  };
+  if (declareOverride) doc['id_map'] = { overrides: './map.yaml' };
+  fs.writeFileSync(path.join(root, 'apcore.yaml'), yaml.dump(doc), 'utf-8');
+  return root;
+}
+
+const ENV_KEY = 'APCORE_ID__MAP_OVERRIDES';
+
+let cwd: string;
+let savedEnv: string | undefined;
+beforeEach(() => {
+  cwd = process.cwd();
+  savedEnv = process.env[ENV_KEY];
+  // `env`: unset in every case that does not list it.
+  delete process.env[ENV_KEY];
+});
+afterEach(() => {
+  process.chdir(cwd);
+  if (savedEnv === undefined) delete process.env[ENV_KEY];
+  else process.env[ENV_KEY] = savedEnv;
+});
+
+describe('id_map_from_config.json', () => {
+  for (const testCase of fixture.test_cases) {
+    it(testCase.id, async () => {
+      const root = tree(testCase.input.declare_override, testCase.input.config_map_entries);
+      process.chdir(root);
+      for (const [name, value] of Object.entries(testCase.input.env ?? {})) {
+        process.env[name] = value;
+      }
+      const config = Config.load(path.join(root, 'apcore.yaml'));
+      const registry = await createDiscoveryRegistry(undefined, {
+        config,
+        idMapPath: testCase.input.explicit_argument
+          ? path.join(root, 'explicit.yaml')
+          : undefined,
+      });
+      expect([...registry.moduleIds].sort()).toEqual([...testCase.expected.module_ids]);
+    });
+  }
+
+  it('honours every driver_contract rule', () => {
+    expect(Object.keys(fixture.driver_contract).sort()).toEqual([
+      'config_map',
+      'config_map_entries',
+      'env',
+      'explicit_map',
+      'real_discovery',
+      'relative_paths',
+      'tree',
+    ]);
+  });
+
+  it('loads relative extension and ID-map paths from the same project root', async () => {
+    const root = tree(true);
+    try {
+      const elsewhere = fs.mkdtempSync(path.join(root, 'other-'));
+      process.chdir(elsewhere);
+      const config = Config.load(path.join(root, 'apcore.yaml'));
+      const registry = await createDiscoveryRegistry(undefined, { config });
+      expect([...registry.moduleIds]).toEqual(['executor.renamed.mod']);
+    } finally {
+      process.chdir(cwd);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

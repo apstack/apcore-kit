@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { ApprovalPendingError } from "apcore-js";
 
 export interface PendingApprovalReply {
   readonly approvalId: string;
@@ -7,6 +8,7 @@ export interface PendingApprovalReply {
 
 export interface ApprovalReplyCapture {
   readonly moduleId: string;
+  readonly provider?: object;
   candidate?: PendingApprovalReply;
   confirmed: boolean;
 }
@@ -42,11 +44,16 @@ function matchingInvocation(
 }
 
 export function canIssueApprovalReply(
-  moduleId: string, callerId: string | null, contextData: object | undefined, requireForeground: boolean,
+  moduleId: string, callerId: string | null, contextData: object | undefined,
 ): boolean {
   if (contextData && backgroundContexts.has(contextData)) return false;
-  if (!requireForeground && invocations.getStore() === undefined) return true;
   return matchingInvocation(moduleId, callerId, contextData) !== undefined;
+}
+
+export function hasGovernedApprovalInvocation(moduleId: string, callerId: string | null, provider: object): boolean {
+  const invocation = invocations.getStore();
+  return invocation?.active === true && callerId === null && invocation.reply.moduleId === moduleId &&
+    invocation.reply.provider === provider && !backgroundContexts.has(invocation.contextData);
 }
 
 /** Enter the private handoff scope only for an active foreground Core invocation. */
@@ -69,6 +76,11 @@ export function recordPendingApproval(
   if (invocation) invocation.reply.candidate = approval;
 }
 
-export function confirmPendingApproval(reply: ApprovalReplyCapture | undefined): void {
-  if (reply?.candidate) reply.confirmed = true;
+export function confirmPendingApproval(reply: ApprovalReplyCapture | undefined, error: unknown): void {
+  if (!reply?.candidate || !(error instanceof ApprovalPendingError) || error.moduleId !== reply.moduleId) return;
+  const result = error.result as { approvalId?: unknown; auditId?: unknown } | null;
+  if (result?.auditId === reply.candidate.approvalId &&
+      (result.approvalId == null || result.approvalId === reply.candidate.resumeToken)) {
+    reply.confirmed = true;
+  }
 }

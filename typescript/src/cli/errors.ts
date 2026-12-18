@@ -42,6 +42,13 @@ export class ModuleExecutionError extends Error {
   }
 }
 
+export class StreamOutputError extends ModuleExecutionError {
+  constructor() {
+    super("Streaming output failed");
+    this.name = "StreamOutputError";
+  }
+}
+
 /** Thrown when approval is denied by the user. */
 export class ApprovalDeniedError extends Error {
   readonly code = "APPROVAL_DENIED";
@@ -186,6 +193,7 @@ export function exitCodeForError(error: unknown): ExitCode {
     const code = (error as unknown as Record<string, unknown>).code as string | undefined;
     const codeMap: Record<string, ExitCode> = {
       MODULE_NOT_FOUND: EXIT_CODES.MODULE_NOT_FOUND,
+      EXECUTION_CANCELLED: EXIT_CODES.KEYBOARD_INTERRUPT,
       MODULE_LOAD_ERROR: EXIT_CODES.MODULE_LOAD_ERROR,
       MODULE_DISABLED: EXIT_CODES.MODULE_DISABLED,
       DEPENDENCY_NOT_FOUND: EXIT_CODES.DEPENDENCY_NOT_FOUND,

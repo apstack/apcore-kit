@@ -17,13 +17,20 @@ import pytest
 
 
 def run_script(script: str) -> subprocess.CompletedProcess[str]:
+    import apcore
+
+    pythonpath = os.pathsep.join((
+        str(PYTHON_ROOT / "src"),
+        str(PYTHON_ROOT),
+        str(Path(apcore.__file__).resolve().parent.parent),
+    ))
     return subprocess.run(
         [sys.executable, "-c", textwrap.dedent(script)],
         capture_output=True,
         text=True,
         timeout=15,
         check=False,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join((str(PYTHON_ROOT / "src"), str(PYTHON_ROOT)))},
+        env={**os.environ, "PYTHONPATH": pythonpath},
     )
 
 
@@ -123,7 +130,7 @@ def test_convenience_serve_guards_constructor_callbacks_and_preparation(transpor
         async def run(): print('runtime')
         def build(self, **kwargs): print('preparation'); return run
         def construct(self, *args, **kwargs):
-            print('constructor'); self._registry = object(); self._output_format = None
+            print('constructor'); self._registry = object(); self._output_format = None; self._registry_governance = False; self._load_host_config = True
         with patch.object(APCoreMCP, '__init__', construct), patch.object(APCoreMCP, '_build_serve_coro', build):
             serve(object(), transport={transport!r},
                   on_startup=lambda: print('startup'), on_shutdown=lambda: print('shutdown'))
@@ -143,9 +150,9 @@ def test_cli_discovery_is_guarded(tmp_path: Path) -> None:
         from apcore_kit.mcp.__main__ import main
         class Registry:
             def __init__(self, **kwargs): print('registry constructor')
-            def discover(self): print('discovery'); return 1
+            def list(self): print('discovery'); return ['module']
         sys.argv = ['apcore-mcp', '--extensions-dir', {str(tmp_path)!r}]
-        with (patch('apcore.discovery.Registry', Registry),
+        with (patch('apcore_kit.toolkit.create_discovery_registry', lambda roots: Registry()),
               patch('apcore_kit.mcp.__main__.serve', lambda *a, **k: print('serve'))):
             main()
         print('restored')
@@ -261,14 +268,15 @@ def test_configuration_bootstrap_diagnostics_are_guarded() -> None:
     completed = run_script("""
         from unittest.mock import patch
         from apcore_kit.mcp import serve, APCoreMCP
-        import apcore
-        original_load = apcore.Config.load
+        from apcore_kit.config import Config
+        original_load = Config.load
         def noisy_load(*args, **kwargs):
             print('config diagnostic')
             return original_load(*args, **kwargs)
         async def run(): pass
-        def construct(self, *args, **kwargs): self._registry = object(); self._output_format = None
-        with patch.object(apcore.Config, 'load', noisy_load), patch.object(APCoreMCP, '__init__', construct):
+        def construct(self, *args, **kwargs):
+            self._registry = object(); self._output_format = None; self._registry_governance = False; self._load_host_config = True
+        with patch.object(Config, 'load', noisy_load), patch.object(APCoreMCP, '__init__', construct):
             with patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run):
                 serve(object())
         print('restored')
@@ -371,17 +379,18 @@ def test_config_bus_transport_override_selects_output_policy(configured: str) ->
     requested = "streamable-http" if configured == "stdio" else "stdio"
     completed = run_script(f"""
         from unittest.mock import patch
-        import apcore
+        import apcore_kit.config as kit_config
         from apcore_kit.mcp import serve, APCoreMCP
         class Config:
             def get(self, key): return {configured!r} if key == 'mcp.transport' else None
         async def run(): print('selected runtime')
         def construct(self, *args, **kwargs):
             print('selected constructor'); self._registry = object(); self._output_format = None
+            self._registry_governance = False; self._load_host_config = True
         def build(self, **kwargs):
             assert kwargs['transport'] == {configured!r}
             return run
-        with (patch.object(apcore.Config, 'load', lambda: Config()),
+        with (patch.object(kit_config.Config, 'load', lambda: Config()),
               patch.object(APCoreMCP, '__init__', construct), patch.object(APCoreMCP, '_build_serve_coro', build)):
             serve(object(), transport={requested!r})
         print('restored')
@@ -535,7 +544,8 @@ def test_http_serve_coexists_with_other_thread_stdio_owner(transport: str) -> No
         thread = threading.Thread(target=own_stdio); thread.start()
         assert entered.wait(5)
         async def run(): print('http runtime')
-        def construct(self, *args, **kwargs): self._registry = object(); self._output_format = None
+        def construct(self, *args, **kwargs):
+            self._registry = object(); self._output_format = None; self._registry_governance = False; self._load_host_config = True
         try:
             with (patch.object(APCoreMCP, '__init__', construct),
                   patch.object(APCoreMCP, '_build_serve_coro', lambda *a, **k: run)):
@@ -555,7 +565,7 @@ def test_threaded_server_finalizes_core_background_tasks_before_stdout_restore(s
     completed = run_script(f"""
         import asyncio, threading
         from unittest.mock import patch
-        from apcore.async_task import AsyncTaskManager
+        from apcore_kit.runtime import AsyncTaskManager
         from apcore_kit.mcp import MCPServer
         started = threading.Event()
         retained = []
@@ -635,24 +645,24 @@ def test_configuration_diagnostics_remain_guarded_after_other_owner_exits() -> N
     completed = run_script("""
         import threading
         from unittest.mock import patch
-        import apcore
+        from apcore_kit.config import Config
         from apcore_kit.mcp._stdio import configured_output, stdio_output
         entered = threading.Event(); release = threading.Event(); exited = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
                 entered.set(); assert release.wait(5)
             exited.set()
-        class Config:
+        class FakeConfig:
             def get(self, key): return 'streamable-http' if key == 'mcp.transport' else None
         def load():
             print('config-before-owner-exit')
             release.set(); assert exited.wait(5)
             print('config-after-owner-exit')
-            return Config()
+            return FakeConfig()
         thread = threading.Thread(target=own_stdio); thread.start()
         assert entered.wait(5)
         try:
-            with patch.object(apcore.Config, 'load', load):
+            with patch.object(Config, 'load', load):
                 with configured_output('streamable-http'):
                     print('http-normal-output')
         finally:
@@ -669,18 +679,18 @@ def test_config_bus_stdio_override_still_conflicts_with_other_owner() -> None:
     completed = run_script("""
         import threading
         from unittest.mock import patch
-        import apcore
+        from apcore_kit.config import Config
         from apcore_kit.mcp._stdio import configured_output, stdio_output
         entered = threading.Event(); release = threading.Event()
         def own_stdio():
             with stdio_output(transport=True):
                 entered.set(); assert release.wait(5)
-        class Config:
+        class FakeConfig:
             def get(self, key): return 'stdio' if key == 'mcp.transport' else None
         thread = threading.Thread(target=own_stdio); thread.start()
         assert entered.wait(5)
         try:
-            with patch.object(apcore.Config, 'load', lambda: Config()):
+            with patch.object(Config, 'load', lambda: FakeConfig()):
                 try:
                     with configured_output('streamable-http'):
                         raise AssertionError('configured stdio bypassed the owner')
@@ -698,21 +708,20 @@ def test_config_bus_stdio_override_still_conflicts_with_other_owner() -> None:
 def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(transport: str) -> None:
     completed = run_script(f"""
         import asyncio, socket, threading, time, urllib.error, urllib.request
+        from apcore import Executor, InMemoryAuditSink, Registry
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
         from mcp import ClientSession
         from mcp.client.sse import sse_client
         from mcp.client.streamable_http import streamable_http_client
         from apcore_kit.mcp import MCPServer
         from apcore_kit.mcp._stdio import stdio_output
-        from tests.mcp.conftest import ModuleDescriptor
-        from tests.mcp.test_serve_params import StubRegistry
 
         started = threading.Event(); release = threading.Event()
-        class Executor:
-            def __init__(self):
-                self.registry = StubRegistry([ModuleDescriptor(
-                    module_id='live_output', description='Exercise live output policy',
-                    input_schema={{'type': 'object'}}, output_schema={{'type': 'object'}})])
-            async def call_async(self, module_id, inputs, context=None, **kwargs):
+        class LiveOutput:
+            description = 'Exercise live output policy'
+            input_schema = {{'type': 'object'}}
+            output_schema = {{'type': 'object'}}
+            async def execute(self, inputs, context):
                 print('live-handler-before-lease', flush=True)
                 started.set()
                 assert await asyncio.to_thread(release.wait, 5)
@@ -722,7 +731,23 @@ def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1', 0))
             port = reservation.getsockname()[1]
-        server = MCPServer(Executor(), transport={transport!r}, port=port, async_tasks=False)
+        registry = Registry()
+        registry.register('live_output', LiveOutput())
+        from apcore import Identity
+        from apcore_kit.mcp import RegistryGovernance
+
+        class LocalAuthenticator:
+            def authenticate(self, headers):
+                if headers.get('authorization') == 'Bearer fixture':
+                    return Identity('fixture', 'user')
+                return None
+
+        acl = ACL([ACLRule(callers=['@external'], targets=['live_output'], effect='allow')], default_effect='deny')
+        server = MCPServer(
+            registry, transport={transport!r}, port=port, async_tasks=False,
+            governance=RegistryGovernance(ACLAuthorizer(acl), InMemoryAuditSink()),
+            authenticator=LocalAuthenticator(),
+        )
         server.start()
         try:
             deadline = time.monotonic() + 5
@@ -736,9 +761,15 @@ def test_live_http_runtime_keeps_host_stdout_and_allows_independent_stdio_owner(
                     time.sleep(.02)
 
             async def exercise():
-                client = (sse_client(server.address + '/sse', timeout=3, sse_read_timeout=5)
-                          if {transport!r} == 'sse' else
-                          streamable_http_client(server.address + '/mcp/'))
+                import httpx
+                headers = {{'Authorization': 'Bearer fixture'}}
+                async with httpx.AsyncClient(headers=headers) as http:
+                    client = (sse_client(server.address + '/sse', headers=headers, timeout=3, sse_read_timeout=5)
+                              if {transport!r} == 'sse' else
+                              streamable_http_client(server.address + '/mcp/', http_client=http))
+                    await use_client(client)
+
+            async def use_client(client):
                 async with client as streams:
                     async with ClientSession(streams[0], streams[1]) as session:
                         await session.initialize()

@@ -2198,16 +2198,16 @@ fn gated_calls() -> GatedCalls {
             let name = input["name"].as_str().unwrap().to_string();
             let token = context.cancel_token.as_ref().expect("execution token");
             self.entered.send(name.clone()).unwrap();
-            loop {
-                if token.is_cancelled() {
+            tokio::select! {
+                biased;
+                () = token.cancelled() => {
                     self.cancelled.send(name).unwrap();
-                    return Err(token.check().unwrap_err().into());
+                    Err(token.check().unwrap_err().into())
                 }
-                if let Ok(permit) = self.release.try_acquire() {
-                    permit.forget();
-                    return Ok(input);
+                permit = self.release.acquire() => {
+                    permit.unwrap().forget();
+                    Ok(input)
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             }
         }
     }

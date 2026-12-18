@@ -55,8 +55,8 @@ impl ConfigResolver {
         // ACL governance (FE-14, v0.12.0). `acl.root` is an apcore-owned key,
         // so its environment variable is `APCORE_ACL_ROOT` rather than an
         // `APCORE_CLI_*` name, and the default matches apcore's own
-        // `Config::get_default("acl.root")`. A missing root attaches nothing;
-        // there is deliberately NO `acl.enabled: false` switch, because a key
+        // `Config::get_default("acl.root")`. A configured missing root fails
+        // closed at load time; there is deliberately NO `acl.enabled: false` switch, because a key
         // whose only effect is to silently disable access control is a
         // foot-gun that reads as configuration (spec §5).
         //

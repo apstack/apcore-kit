@@ -64,8 +64,10 @@ It prints `Hello from APCore Kit`. The Kit re-exports Core, so no direct
 | Embedded CLI | `apcore-kit/cli` |
 
 Use the explicit browser entry in browser and Worker bundles. Keep the server
-and CLI adapters, and Node-only Core entries such as `apcore-kit/core/full` and
-`apcore-kit/core/discovery`, on the server. See
+and CLI adapters on the server. Core's former Node-only passthroughs
+(`apcore-kit/core/full`, `/config`, `/discovery`, `/sys-modules`, `/events`,
+`/compiler`, `/observability`) are retired; import `Config`, discovery,
+system modules, and events from their `apcore-kit/*` layers instead. See
 [Packages and imports](https://apcore-kit.apstack.org/reference/packages/) for all subpaths.
 
 The CLI's keyring-based device login requires a separate `npm install keytar`.

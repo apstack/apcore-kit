@@ -17,6 +17,18 @@ describe("ErrorMapper", () => {
   const mapper = new ErrorMapper();
 
   describe("toJsonRpcError", () => {
+    it("preserves only canonical audit recovery data for a post-dispatch failure", () => {
+      const data = {
+        audit_id: "audit-1", attempt_id: "att-1", trace_id: "trace-1", idempotency_key: null,
+        execution_state: "unknown", executed: null, audit_status: "post_commit_failed",
+        module_outcome: "cancelled", module_error_code: "EXECUTION_CANCELLED", retryable: false,
+      };
+      const error = new ModuleError("AUDIT_POST_COMMIT_FAILED", "internal message", {
+        ...data, approval_token: "private-value",
+      });
+      expect(mapper.toJsonRpcError(error).data).toEqual({ ...data, error_code: error.code });
+      expect(mapper.format(error).data).toEqual({ ...data, error_code: error.code });
+    });
     it("maps MODULE_NOT_FOUND to -32601", () => {
       const err = createApcoreError("MODULE_NOT_FOUND", "Module foo not found");
       const result = mapper.toJsonRpcError(err);

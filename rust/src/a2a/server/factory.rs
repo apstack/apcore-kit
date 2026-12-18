@@ -18,6 +18,7 @@ use super::push::{PushNotificationPolicy, PushNotifications};
 use crate::a2a::adapters::agent_card::{AgentCapabilities, AgentCard, AgentCardBuilder};
 use crate::a2a::adapters::errors::register_a2a_error_formatter;
 use crate::a2a::adapters::skill_mapper::SkillMapper;
+use crate::a2a::apcore_a2a::APCoreA2AError;
 use crate::a2a::auth::middleware::AuthMiddlewareLayer;
 use crate::a2a::auth::protocol::Authenticator;
 use crate::a2a::server::executor::ApCoreAgentExecutor;
@@ -123,7 +124,6 @@ impl Default for A2AServerFactory {
 
 impl A2AServerFactory {
     pub fn new() -> Self {
-        register_a2a_namespace();
         register_a2a_error_formatter();
 
         let skill_mapper = SkillMapper::new();
@@ -134,7 +134,21 @@ impl A2AServerFactory {
         }
     }
 
-    pub fn create(&self, registry: &Registry, opts: CreateOptions) -> (Router, AgentCard) {
+    pub fn create(
+        &self,
+        registry: &Registry,
+        opts: CreateOptions,
+    ) -> Result<(Router, AgentCard), APCoreA2AError> {
+        if !opts.executor.remote_entry_matches(registry) {
+            return Err(APCoreA2AError::Config(
+                "A2A factory requires a live Authorized or HostManaged remote BoundEntry for its registry".to_owned(),
+            ));
+        }
+        if opts.auth.is_none() {
+            return Err(APCoreA2AError::Config(
+                "A2A factory requires an Authenticator".to_owned(),
+            ));
+        }
         let CreateOptions {
             executor,
             task_store,
@@ -256,6 +270,7 @@ impl A2AServerFactory {
                     .build()
                     .expect("build legacy webhook HTTP client")
             });
+        let requires_partition = executor.requires_trusted_partition();
         let state = AppState {
             executor,
             task_store,
@@ -328,10 +343,13 @@ impl A2AServerFactory {
                 "/.well-known/agent.json".to_string(),
                 "/health".to_string(),
             ];
-            router = router.layer(AuthMiddlewareLayer::new(authenticator, exempt));
+            router = router.layer(
+                AuthMiddlewareLayer::new(authenticator, exempt)
+                    .require_trusted_partition(requires_partition),
+            );
         }
 
-        (router, agent_card)
+        Ok((router, agent_card))
     }
 }
 
@@ -379,11 +397,12 @@ async fn serve_extended_card(
     })
 }
 
-/// Register the `apcore-a2a` config namespace. Idempotent, and shared with the
-/// CLI, which reads `apcore-a2a.openapi` before any factory exists.
-pub(crate) fn register_a2a_namespace() {
-    use apcore::config::{Config, EnvStyle, NamespaceRegistration};
-    let _ = Config::register_namespace(NamespaceRegistration {
+/// Register the `apcore-a2a` namespace on the Config instance used by the CLI.
+#[cfg(all(feature = "a2a-host", feature = "openapi"))]
+pub(crate) fn a2a_config() -> Result<crate::config::Config, apcore::ModuleError> {
+    use crate::config::{Config, EnvStyle, NamespaceRegistration};
+    let mut config = Config::new();
+    config.register_namespace_full(NamespaceRegistration {
         name: "apcore-a2a".to_string(),
         env_prefix: Some("APCORE_A2A".to_string()),
         defaults: Some(json!({
@@ -413,5 +432,6 @@ pub(crate) fn register_a2a_namespace() {
         env_style: EnvStyle::default(),
         max_depth: 16,
         env_map: None,
-    });
+    })?;
+    Ok(config)
 }

@@ -203,11 +203,8 @@ pub trait Executor: Send + Sync {
         None
     }
 
-    /// Return the Core executor and strategy in use for a governed projection.
-    fn discovery_executor(
-        &self,
-        _want_trace: bool,
-    ) -> Option<(&apcore::Executor, &apcore::ExecutionStrategy)> {
+    /// Return the Core executor for governed discovery.
+    fn discovery_executor(&self) -> Option<&apcore::Executor> {
         None
     }
 
@@ -389,7 +386,8 @@ pub fn shared_to_output_formatter(shared: SharedOutputFormatter) -> OutputFormat
 }
 
 /// Built-in output formats supported by the router.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp-host", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
     /// Standard JSON serialization (default).
@@ -503,45 +501,13 @@ pub struct ContentItem {
 
 pub(crate) struct CoreDiscovery<'a> {
     executor: &'a apcore::Executor,
-    unary_strategy: &'a apcore::ExecutionStrategy,
-    has_async_bridge: bool,
     context: apcore::Context<Value>,
 }
 
 impl CoreDiscovery<'_> {
     pub(crate) fn descriptor(&self, module_id: &str) -> Option<apcore::registry::ModuleDescriptor> {
-        let default_strategy = self.executor.strategy();
-        let project = |strategy| {
-            self.executor.get_callable_descriptor_for_strategy(
-                module_id,
-                None,
-                Some(&self.context),
-                strategy,
-            )
-        };
-        if std::ptr::eq(default_strategy, self.unary_strategy) {
-            return project(default_strategy);
-        }
-
-        let registry = self.executor.registry();
-        let module = registry.get(module_id).ok()??;
-        // Core native streams and the async-task bridge both use the default
-        // pipeline. Only the unary call can take the traced override.
-        let descriptor = if module.as_streaming().is_some() {
-            project(default_strategy)
-        } else if self.has_async_bridge {
-            project(default_strategy)
-                .filter(AsyncTaskBridge::is_async_module_descriptor)
-                .or_else(|| {
-                    project(self.unary_strategy).filter(|descriptor| {
-                        !AsyncTaskBridge::is_async_module_descriptor(descriptor)
-                    })
-                })
-        } else {
-            project(self.unary_strategy)
-        }?;
-        let current = registry.get(module_id).ok()??;
-        Arc::ptr_eq(&module, &current).then_some(descriptor)
+        self.executor
+            .get_callable_descriptor(module_id, None, Some(&self.context))
     }
 
     pub(crate) fn documentation(&self, module_id: &str) -> Option<String> {
@@ -648,18 +614,13 @@ impl Drop for CancelGuard {
 
 impl ExecutionRouter {
     pub(crate) fn core_discovery(&self) -> Option<CoreDiscovery<'_>> {
-        let (executor, strategy) = self.executor.as_ref()?.discovery_executor(self.trace)?;
+        let executor = self.executor.as_ref()?.discovery_executor()?;
         let context = AUTH_IDENTITY
             .try_with(Clone::clone)
             .ok()
             .flatten()
             .map_or_else(apcore::Context::anonymous, apcore::Context::new);
-        Some(CoreDiscovery {
-            executor,
-            unary_strategy: strategy,
-            has_async_bridge: self.async_bridge.is_some(),
-            context,
-        })
+        Some(CoreDiscovery { executor, context })
     }
 
     /// Create a stub router for testing.
@@ -768,8 +729,8 @@ impl ExecutionRouter {
             }
 
             match format {
-                OutputFormat::Csv => Ok(crate::toolkit::format_csv(&rows, false)),
-                OutputFormat::Jsonl => Ok(crate::toolkit::format_jsonl(&rows)),
+                OutputFormat::Csv => Ok(crate::tabular::format_csv(&rows, false)),
+                OutputFormat::Jsonl => Ok(crate::tabular::format_jsonl(&rows)),
                 OutputFormat::Json => Ok(serde_json::to_string(value)?),
             }
         })
@@ -846,6 +807,28 @@ impl ExecutionRouter {
         self.approval_bridge
             .as_ref()
             .is_some_and(|bridge| bridge.supports_scoped_approval())
+    }
+
+    fn accepts_approval_resume_token(&self, tool_name: &str, token: &str) -> bool {
+        if !crate::mcp::server::approval_bridge::has_tool_response_context()
+            || ApprovalBridge::is_meta_tool(tool_name)
+            || AsyncTaskBridge::is_reserved_id(tool_name)
+            || token.trim().is_empty()
+        {
+            return false;
+        }
+        let governed = self
+            .executor
+            .as_ref()
+            .and_then(|executor| executor.discovery_executor())
+            .and_then(apcore::Executor::governed_config);
+        if let Some(config) = governed {
+            // Core checks the opaque credential against its final invocation
+            // binding and consumes it atomically through the host handler.
+            return config.approval_handler.is_some();
+        }
+        self.supports_scoped_approval()
+            && crate::mcp::adapters::approval::resume_audit_id(token).is_some()
     }
 
     /// Cooperatively cancel an in-flight tool call. [B-002]
@@ -982,7 +965,7 @@ impl ExecutionRouter {
         if AsyncTaskBridge::is_reserved_id(name) {
             return None;
         }
-        let (executor, _) = self.executor.as_ref()?.discovery_executor(self.trace)?;
+        let executor = self.executor.as_ref()?.discovery_executor()?;
         let registry = executor.registry();
         // This is internal execution metadata. A caller may know and invoke an
         // unlisted ID, in which case Core still makes the actual ACL decision.
@@ -1009,8 +992,8 @@ impl ExecutionRouter {
                 let current = self
                     .executor
                     .as_ref()
-                    .and_then(|executor| executor.discovery_executor(self.trace))
-                    .and_then(|(executor, _)| executor.registry().get(name).ok().flatten());
+                    .and_then(|executor| executor.discovery_executor())
+                    .and_then(|executor| executor.registry().get(name).ok().flatten());
                 binding
                     .registration
                     .as_ref()
@@ -1281,14 +1264,7 @@ impl ExecutionRouter {
         let credential = match extra.and_then(|extra| extra.get("approvalId")) {
             None => None,
             Some(value) => match value.as_str() {
-                Some(token)
-                    if crate::mcp::adapters::approval::resume_audit_id(token).is_some()
-                        && self.supports_scoped_approval()
-                        && crate::mcp::server::approval_bridge::has_tool_response_context()
-                        && !AsyncTaskBridge::is_reserved_id(tool_name) =>
-                {
-                    Some(token)
-                }
+                Some(token) if self.accepts_approval_resume_token(tool_name, token) => Some(token),
                 _ => {
                     return Self::stream_error(
                         "Approval resumption is unavailable for this call".into(),
@@ -1345,8 +1321,17 @@ impl ExecutionRouter {
         // `_interaction_guard` keeps callbacks available for the
         // whole dispatch below. Binding it to a bare `_` would drop it here and
         // deregister the callback before the approval gate ever runs.
-        let (context_value, _context_data, apcore_ctx, _interaction_guard) =
+        let (context_value, _context_data, mut apcore_ctx, _interaction_guard) =
             Self::build_context_with_trace(&call_extra, trace_parent.clone(), Some(cancel_token));
+        if let Some(key) = extra
+            .and_then(|meta| {
+                meta.pointer("/_meta/apcore/idempotency_key")
+                    .or_else(|| meta.pointer("/apcore/idempotency_key"))
+            })
+            .and_then(Value::as_str)
+        {
+            apcore_ctx = apcore_ctx.with_idempotency_key(key);
+        }
 
         // Short-circuit the `__apcore_approval_check` meta-tool via the
         // ApprovalBridge, when configured. Symmetric with the AsyncTaskBridge
@@ -1391,13 +1376,16 @@ impl ExecutionRouter {
                 .and_then(|v| v.get("sessionId"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            // [A-D-FA-7] Same three-tier resolution the context builder uses.
-            // Reading only `call_extra.identity` here left the bridge blind to
-            // the ambient identity, so any transport path that binds
-            // AUTH_IDENTITY without populating `extra` submitted tasks
-            // anonymously — where Python reads `auth_identity_var` and
-            // TypeScript `getCurrentIdentity()` inside their handlers.
-            let resolved_identity = Self::resolve_identity(&call_extra);
+            // A background task outlives the request's cancellation and
+            // interaction guards. Carry only the request metadata it needs.
+            let mut task_context = apcore::Context::builder()
+                .identity(apcore_ctx.identity.clone())
+                .trace_parent(trace_parent.clone())
+                .build();
+            task_context.trace_id.clone_from(&apcore_ctx.trace_id);
+            if let Some(key) = apcore_ctx.idempotency_key() {
+                task_context = task_context.with_idempotency_key(key);
+            }
             // [A-D-220] Pass send_notification through so the bridge can
             // store it in its progress_senders map and fan out
             // `notifications/progress` via emit_progress(). Cloning the
@@ -1405,10 +1393,10 @@ impl ExecutionRouter {
             // non-bridge code paths below.
             let bridge_sender = call_extra.send_notification.as_ref().map(Arc::clone);
             if let Some(result) = bridge
-                .handle_meta_tool(
+                .handle_meta_tool_with_context(
                     tool_name,
                     arguments,
-                    resolved_identity.clone(),
+                    task_context.clone(),
                     progress_token_val.clone(),
                     bridge_sender.clone(),
                     session_key.as_deref(),
@@ -1429,10 +1417,10 @@ impl ExecutionRouter {
                     );
                 }
                 let res = bridge
-                    .submit(
+                    .submit_with_context(
                         tool_name,
                         arguments.clone(),
-                        resolved_identity,
+                        task_context,
                         progress_token_val,
                         bridge_sender,
                         session_key.as_deref(),
@@ -2393,7 +2381,7 @@ impl ExecutionRouter {
         let mut accumulated = Value::Object(serde_json::Map::new());
         let mut chunk_index: usize = 0;
 
-        loop {
+        let stream_error = loop {
             match stream.next().await {
                 Some(Ok(chunk)) => {
                     // Per-chunk redaction MUST happen before the chunk is
@@ -2423,7 +2411,7 @@ impl ExecutionRouter {
                                 // The sink can wait for queue capacity while the
                                 // Core stream is suspended between chunks.
                                 _ = token.cancelled() => {
-                                    return Self::stream_error(
+                                    break Some(
                                         "Streaming execution cancelled (EXECUTION_CANCELLED).".into(),
                                     );
                                 }
@@ -2447,22 +2435,29 @@ impl ExecutionRouter {
                     log_error(format_args!(
                         "handle_call stream error for {tool_name}: {error}"
                     ));
-                    let text = Self::build_error_text(&error);
-                    return Self::stream_error(text);
+                    break Some(Self::build_error_text(&error));
                 }
-                None => break,
+                None => break None,
             }
-        }
+        };
+        drop(stream);
 
         if let Some(completion) = completion {
             let completion = completion.await;
-            if let Some(code) = Self::stream_completion_error(&completion) {
+            let code = Self::stream_completion_error(&completion);
+            super::audit_response::observe_completion(&completion, code);
+            if let Some(text) = stream_error {
+                return Self::stream_error(text);
+            }
+            if let Some(code) = code {
                 return Self::stream_error(format!("Streaming completion failed ({code})."));
             }
             let Some(output) = completion.output else {
                 return Self::stream_error("Streaming completion produced no output.".to_string());
             };
             accumulated = output;
+        } else if let Some(text) = stream_error {
+            return Self::stream_error(text);
         }
         if !self.current_call_output(tool_name) {
             return Self::changed_registration();
@@ -2481,6 +2476,9 @@ impl ExecutionRouter {
     }
 
     fn stream_completion_error(completion: &apcore::StreamCompletion) -> Option<&str> {
+        if completion.audit_status == Some(apcore::AuditStatus::PostCommitFailed) {
+            return Some("AUDIT_POST_COMMIT_FAILED");
+        }
         let step_failed = |step| {
             matches!(
                 step,
@@ -2490,13 +2488,18 @@ impl ExecutionRouter {
                     }
             )
         };
+        let after_failed = step_failed(completion.middleware_after)
+            && !matches!(
+                completion.middleware_after,
+                StreamStepOutcome::Failed {
+                    disposition: apcore::StreamFailureDisposition::Ignored
+                }
+            );
         match completion.reason {
             StreamEndReason::Completed if step_failed(completion.output_validation) => {
                 Some("SCHEMA_VALIDATION_ERROR")
             }
-            StreamEndReason::Completed if step_failed(completion.middleware_after) => {
-                Some("MODULE_EXECUTE_ERROR")
-            }
+            StreamEndReason::Completed if after_failed => Some("MODULE_EXECUTE_ERROR"),
             StreamEndReason::Completed => None,
             StreamEndReason::Cancelled | StreamEndReason::ConsumerClosed => {
                 Some("EXECUTION_CANCELLED")

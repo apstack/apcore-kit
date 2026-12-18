@@ -6,39 +6,44 @@
 //! `tasks/cancel`) and a `global_deadline` derived from `execution_timeout`
 //! (bounds both the single-shot and streaming paths).
 
-use std::any::TypeId;
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use apcore::acl::ACL;
-use apcore::builtin_steps::BuiltinPostValidationPolicy;
-use apcore::cancel::CancelToken;
+use apcore::audit::AuditDiagnosticCapture;
+use apcore::cancel::{CancelReason, CancelToken};
+use apcore::capability::{AccessHint, CapabilityQuery};
 use apcore::context::{Context, Identity};
 use apcore::errors::{ErrorCode, ModuleError};
 use apcore::executor::{validate_against_schema, Executor as ApcoreExecutor};
-use apcore::{
-    BuiltinACLCheck, BuiltinApprovalGate, BuiltinCallChainGuard, BuiltinContextCreation,
-    BuiltinExecute, BuiltinInputValidation, BuiltinMiddlewareAfter, BuiltinMiddlewareBefore,
-    BuiltinModuleLookup, BuiltinOutputValidation, BuiltinReturnResult, ExecutionStrategy,
-    PipelineTrace,
-};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
+use tracing::{info_span, Instrument, Span};
 
 use crate::a2a::adapters::parts::PartConverter;
 use crate::a2a::artifacts::{link_fields, ArtifactLinkPolicy};
 use crate::a2a::types::Artifact;
 
-/// apcore's sentinel for an unauthenticated caller. Mirrors
-/// `apcore::sys_modules::DEFAULT_EXTERNAL_CALLER`, which is crate-private there.
+/// The protocol sentinel for an unauthenticated caller.
 const EXTERNAL_CALLER: &str = "@external";
+
+fn invocation_span(module_id: &str, ctx: &Context<Value>, operation: &'static str) -> Span {
+    info_span!(
+        target: "apcore_kit::a2a::invocation",
+        "a2a.invoke",
+        module_id,
+        trace_id = %ctx.trace_id,
+        operation,
+    )
+}
 
 /// Executes A2A tasks by delegating to an apcore [`ApcoreExecutor`].
 pub struct ApCoreAgentExecutor {
     executor: Arc<ApcoreExecutor>,
+    bound_entry: Option<Arc<apcore::entry::BoundEntry>>,
     part_converter: PartConverter,
     execution_timeout_secs: u64,
     /// Whether a governance refusal forwards apcore's own reason instead of the
@@ -47,80 +52,46 @@ pub struct ApCoreAgentExecutor {
     artifact_links: Option<ArtifactLinkPolicy>,
 }
 
-fn governed_unary_steps() -> [(TypeId, &'static str); 7] {
-    [
-        (TypeId::of::<BuiltinContextCreation>(), "context_creation"),
-        (TypeId::of::<BuiltinModuleLookup>(), "module_lookup"),
-        (TypeId::of::<BuiltinACLCheck>(), "acl_check"),
-        (TypeId::of::<BuiltinApprovalGate>(), "approval_gate"),
-        (TypeId::of::<BuiltinExecute>(), "execute"),
-        (TypeId::of::<BuiltinOutputValidation>(), "output_validation"),
-        (TypeId::of::<BuiltinReturnResult>(), "return_result"),
-    ]
-}
-
-fn trusted_output_strategy(strategy: &ExecutionStrategy) -> bool {
-    // Custom steps have mutable pipeline state and can replace the selected
-    // module or output. A strategy may include other Core steps around the
-    // required governance and output steps.
-    let optional = [
-        TypeId::of::<BuiltinCallChainGuard>(),
-        TypeId::of::<BuiltinMiddlewareBefore>(),
-        TypeId::of::<BuiltinInputValidation>(),
-        TypeId::of::<BuiltinPostValidationPolicy>(),
-        TypeId::of::<BuiltinMiddlewareAfter>(),
-    ];
-    let mut required = governed_unary_steps().into_iter().peekable();
-    for step in strategy.steps() {
-        let step_type = step.as_ref().type_id();
-        if required
-            .peek()
-            .is_some_and(|(expected, _)| *expected == step_type)
-        {
-            required.next();
-        } else if !optional.contains(&step_type) {
-            return false;
-        }
-    }
-    required.peek().is_none()
-}
-
-fn validated_output(trace: &PipelineTrace) -> bool {
-    let Some(attempt_start) = trace
-        .steps
-        .iter()
-        .rposition(|step| step.name == "context_creation")
-    else {
-        return false;
-    };
-    let mut completed = trace.steps[attempt_start..]
-        .iter()
-        .filter(|step| {
-            !step.skipped
-                && step.skip_reason.is_none()
-                && step.result.action == "continue"
-                && step.result.explanation.is_none()
-        })
-        .map(|step| step.name.as_str());
-    trace.success
-        && governed_unary_steps()
-            .into_iter()
-            .all(|(_, required)| completed.any(|step| step == required))
-}
-
 impl ApCoreAgentExecutor {
     pub fn new(
         executor: Arc<ApcoreExecutor>,
         part_converter: PartConverter,
         execution_timeout_secs: u64,
     ) -> Self {
+        executor.enable_nested_calls();
         Self {
             executor,
+            bound_entry: None,
             part_converter,
             execution_timeout_secs,
             disclose_refusal_reason: false,
             artifact_links: None,
         }
+    }
+
+    /// Route invocations through a Core [`apcore::entry::BoundEntry`].
+    ///
+    /// The entry enforces its immutable scope and its closed state on every
+    /// request, so closing the entry later stops new A2A requests.
+    #[must_use]
+    pub fn with_bound_entry(mut self, entry: Arc<apcore::entry::BoundEntry>) -> Self {
+        self.executor = Arc::clone(entry.executor());
+        self.executor.enable_nested_calls();
+        self.bound_entry = Some(entry);
+        self
+    }
+
+    pub(crate) fn remote_entry_matches(&self, registry: &apcore::Registry) -> bool {
+        self.bound_entry.as_ref().is_some_and(|entry| {
+            crate::internal::remote_entry::supports_network_entry(entry)
+                && std::ptr::eq(entry.registry().as_ref(), registry)
+        })
+    }
+
+    pub(crate) fn requires_trusted_partition(&self) -> bool {
+        self.bound_entry
+            .as_ref()
+            .is_some_and(|entry| entry.scope().multi_tenant)
     }
 
     /// Forward apcore's own reason for a governance refusal (srs FR-ERR-011).
@@ -154,14 +125,54 @@ impl ApCoreAgentExecutor {
         Duration::from_secs(self.execution_timeout_secs)
     }
 
-    /// The apcore ACL backing this executor, if one is configured. Lets the
-    /// Agent Card advertise only the skills a caller is allowed to invoke.
-    pub fn acl(&self) -> Option<Arc<ACL>> {
-        self.executor.acl.clone()
+    /// List the skills this executor exposes for a card.
+    ///
+    /// Uses Core's visibility contract for both governed and compatibility
+    /// assembly, so the card follows the same Authorizer or built-in gate that
+    /// protects the call path.
+    pub(crate) fn card_skills(
+        &self,
+        identity: Option<&Identity>,
+        public_card: bool,
+    ) -> HashSet<String> {
+        let context = self.acl_context(identity.cloned());
+        let mut query = CapabilityQuery {
+            limit: 100,
+            ..Default::default()
+        };
+        let mut visible = HashSet::new();
+        loop {
+            let page = if let Some(entry) = &self.bound_entry {
+                match entry.discover(Some(&context), query.clone()) {
+                    Ok(page) => page,
+                    Err(_) => return HashSet::new(),
+                }
+            } else {
+                let Ok(page) = self.executor.list_callable(Some(&context), query.clone()) else {
+                    return HashSet::new();
+                };
+                page
+            };
+            visible.extend(page.items.into_iter().filter_map(|skill| {
+                (!public_card || skill.access_hint == AccessHint::Allowed)
+                    .then_some(skill.module_id)
+            }));
+            let Some(cursor) = page.next_cursor else {
+                return visible;
+            };
+            query.cursor = Some(cursor);
+        }
     }
 
     /// Check current scoped access using the Core pipeline's silent discovery gate.
     pub(crate) fn scoped_skill_visible(&self, skill_id: &str, identity: &Identity) -> bool {
+        if self
+            .bound_entry
+            .as_ref()
+            .is_some_and(|entry| entry.is_closed())
+        {
+            return false;
+        }
         let ctx = self.acl_context(Some(identity.clone()));
         self.executor
             .get_callable_definition(skill_id, None, Some(&ctx))
@@ -216,6 +227,19 @@ impl ApCoreAgentExecutor {
             .build()
     }
 
+    pub(crate) fn audited_context(
+        &self,
+        identity: Option<Identity>,
+        cancel_token: CancelToken,
+        idempotency_key: Option<String>,
+    ) -> (Context<Value>, AuditDiagnosticCapture) {
+        let mut context = self.build_context(identity, cancel_token);
+        if let Some(key) = idempotency_key {
+            context = context.with_idempotency_key(key);
+        }
+        context.with_audit_diagnostic_capture()
+    }
+
     /// Build the base `Context` an out-of-pipeline ACL decision (the Agent Card
     /// filter) must be evaluated against.
     ///
@@ -257,11 +281,8 @@ impl ApCoreAgentExecutor {
 
     /// Single-shot execution (`message/send`). Returns the raw apcore output.
     ///
-    /// In addition to the cooperative `global_deadline` carried on the context,
-    /// a hard host-side timeout (`execution_timeout_secs`) bounds the call so a
-    /// non-cooperative module cannot block indefinitely. On elapse a
-    /// `ModuleTimeout` error is returned (surfaced as a failed "Execution timed
-    /// out" status, matching Python/TS).
+    /// Core enforces the deadline carried on the context and may settle the
+    /// audit after it expires. Await that settlement before returning.
     //
     // `clippy::result_large_err` (184 bytes) fires on apcore's `ModuleError`,
     // not on anything this crate declares — the type is byte-identical in
@@ -281,27 +302,15 @@ impl ApCoreAgentExecutor {
         identity: Option<Identity>,
         cancel_token: CancelToken,
     ) -> Result<Value, ModuleError> {
-        let ctx = self.build_context(identity, cancel_token.clone());
-        let fut = self.executor.call(module_id, inputs, Some(&ctx), None);
-        self.bounded_call(&cancel_token, fut).await
-    }
-
-    #[allow(clippy::result_large_err)] // preserves the Core error from the call
-    async fn bounded_call<T>(
-        &self,
-        cancel_token: &CancelToken,
-        call: impl Future<Output = Result<T, ModuleError>>,
-    ) -> Result<T, ModuleError> {
-        match tokio::time::timeout(self.execution_timeout(), call).await {
-            Ok(result) => result,
-            Err(_) => {
-                cancel_token.cancel();
-                Err(ModuleError::new(
-                    ErrorCode::ModuleTimeout,
-                    "Execution timed out",
-                ))
-            }
-        }
+        let ctx = self.build_context(identity, cancel_token);
+        let fut: std::pin::Pin<Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>> =
+            if let Some(entry) = &self.bound_entry {
+                Box::pin(entry.call(module_id, inputs, Some(&ctx), None))
+            } else {
+                Box::pin(self.executor.call(module_id, inputs, Some(&ctx), None))
+            };
+        fut.instrument(invocation_span(module_id, &ctx, "call"))
+            .await
     }
 
     #[allow(clippy::result_large_err)]
@@ -309,40 +318,40 @@ impl ApCoreAgentExecutor {
         &self,
         module_id: &str,
         inputs: Value,
-        identity: Option<Identity>,
-        cancel_token: CancelToken,
+        context: &Context<Value>,
+        cancel_token: &CancelToken,
         task_id: &str,
     ) -> Result<Artifact, ModuleError> {
-        let declaration = match (&self.artifact_links, identity.as_ref()) {
-            (Some(policy), Some(identity))
-                if !identity.id().is_empty()
-                    && trusted_output_strategy(self.executor.strategy()) =>
-            {
-                self.executor
+        let declaration = self
+            .artifact_links
+            .as_ref()
+            .zip(context.identity.as_ref())
+            .and_then(|(policy, caller)| {
+                if caller.id().is_empty() {
+                    return None;
+                }
+                let declaration = self
+                    .executor
                     .registry()
-                    .capture_output_declaration(module_id)
-                    .and_then(|declaration| {
-                        let fields = link_fields(declaration.schema());
-                        (!fields.is_empty()).then_some((policy, identity, declaration, fields))
-                    })
-            }
-            _ => None,
-        };
-        let Some((policy, caller, declaration, fields)) = declaration else {
-            let output = self.call(module_id, inputs, identity, cancel_token).await?;
-            return Ok(self.part_converter.output_to_parts(&output, task_id));
-        };
-
+                    .capture_output_declaration(module_id)?;
+                let fields = link_fields(declaration.schema());
+                (!fields.is_empty()).then_some((policy, caller, declaration, fields))
+            });
         let deadline = tokio::time::Instant::now() + self.execution_timeout();
-        let ctx = self.build_context(Some(caller.clone()), cancel_token.clone());
-        let call = self
-            .executor
-            .call_with_trace(module_id, inputs, Some(&ctx), None, None);
-        let (output, trace) = self.bounded_call(&cancel_token, call).await?;
+        let call: std::pin::Pin<Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>> =
+            if let Some(entry) = &self.bound_entry {
+                Box::pin(entry.call(module_id, inputs, Some(context), None))
+            } else {
+                Box::pin(self.executor.call(module_id, inputs, Some(context), None))
+            };
+        let output = call
+            .instrument(invocation_span(module_id, context, "call"))
+            .await?;
         let mut artifact = self.part_converter.output_to_parts(&output, task_id);
-        if let Some(data) = output.as_object() {
-            if validated_output(&trace)
-                && !declaration.is_streaming()
+        if let (Some((policy, caller, declaration, fields)), Some(data)) =
+            (declaration, output.as_object())
+        {
+            if !declaration.is_streaming()
                 && validate_against_schema(&output, declaration.schema(), "Output").is_ok()
                 && declaration.is_current()
             {
@@ -374,43 +383,72 @@ impl ApCoreAgentExecutor {
         identity: Option<Identity>,
         cancel_token: CancelToken,
     ) -> ReceiverStream<Result<Value, ModuleError>> {
-        let executor = self.executor.clone();
         let ctx = self.build_context(identity, cancel_token.clone());
+        self.stream_channel_with_context(module_id, inputs, ctx, cancel_token)
+            .0
+    }
+
+    pub(crate) fn stream_channel_with_context(
+        &self,
+        module_id: String,
+        inputs: Value,
+        ctx: Context<Value>,
+        cancel_token: CancelToken,
+    ) -> (
+        ReceiverStream<Result<Value, ModuleError>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let executor = self.executor.clone();
+        let bound_entry = self.bound_entry.clone();
         let (tx, rx) = mpsc::channel::<Result<Value, ModuleError>>(17);
         let timeout_slot = tx.clone().try_reserve_owned().ok();
         let timeout = self.execution_timeout();
+        let span = invocation_span(&module_id, &ctx, "stream");
 
-        tokio::spawn(async move {
-            // A hard host-side timeout bounds the *entire* stream lifetime, in
-            // addition to the cooperative `global_deadline`. (Limitation: this is
-            // a total budget for the whole stream, not a per-chunk idle timeout;
-            // a per-chunk timeout would require re-arming on each chunk.)
-            let drive = async {
-                let mut stream = executor.stream(&module_id, inputs, Some(&ctx), None);
-                while let Some(item) = stream.next().await {
-                    let is_err = item.is_err();
-                    if tx.send(item).await.is_err() || is_err {
-                        // Receiver dropped, or the stream errored (apcore ends the
-                        // stream after an error). Stop forwarding.
-                        break;
-                    }
-                }
-            };
-            tokio::select! {
-                biased;
-                _ = tx.closed() => cancel_token.cancel(),
-                result = tokio::time::timeout(timeout, drive) => {
-                    if result.is_err() {
-                        cancel_token.cancel();
-                        if let Some(slot) = timeout_slot {
-                            slot.send(Err(ModuleError::new(ErrorCode::ModuleTimeout, "Execution timed out")));
+        let driver = tokio::spawn(
+            async move {
+                let (mut chunks, completion) = if let Some(entry) = bound_entry.as_ref() {
+                    entry.stream_with_completion(&module_id, inputs, Some(&ctx), None)
+                } else {
+                    executor.stream_with_completion(&module_id, inputs, Some(&ctx), None)
+                };
+                let drive = async {
+                    while let Some(item) = chunks.next().await {
+                        let is_err = item.is_err();
+                        if tx.send(item).await.is_err() || is_err {
+                            break;
                         }
+                    }
+                };
+                let timed_out = tokio::select! {
+                    biased;
+                    _ = tx.closed() => {
+                        cancel_token.cancel();
+                        false
+                    },
+                    _ = cancel_token.cancelled() => false,
+                    result = tokio::time::timeout(timeout, drive) => result.is_err(),
+                };
+                if timed_out {
+                    cancel_token.cancel_with_reason(CancelReason::Timeout);
+                }
+                chunks.close();
+                // Closing can start a Core outcome write. Await its settlement
+                // before the handler persists terminal status or recovery.
+                let _ = completion.await;
+                if timed_out {
+                    if let Some(slot) = timeout_slot {
+                        slot.send(Err(ModuleError::new(
+                            ErrorCode::ModuleTimeout,
+                            "Execution timed out",
+                        )));
                     }
                 }
             }
-        });
+            .instrument(span),
+        );
 
-        ReceiverStream::new(rx)
+        (ReceiverStream::new(rx), driver)
     }
 }
 
@@ -419,13 +457,12 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    use apcore::config::Config;
     use apcore::registry::registry::Registry;
 
     use crate::a2a::adapters::schema::SchemaConverter;
 
     fn agent_executor() -> ApCoreAgentExecutor {
-        let executor = ApcoreExecutor::new(Arc::new(Registry::new()), Config::default());
+        let executor = ApcoreExecutor::new_default(Arc::new(Registry::new()));
         ApCoreAgentExecutor::new(
             Arc::new(executor),
             PartConverter::new(SchemaConverter::new()),
@@ -461,21 +498,14 @@ mod tests {
 
     #[test]
     fn acl_context_child_reaches_external_while_keeping_the_real_identity() {
-        // What `BuiltinContextCreation` hands to `BuiltinACLCheck`, reproduced
-        // for the Agent Card filter. Threading the principal into `caller_id`
-        // would be inert — `child()` overwrites it from `call_chain.last()`,
-        // which is empty at top level — so an authenticated request is checked
-        // as `@external` on BOTH surfaces. That is what keeps a
-        // `callers: ["@external"] … deny` rule covering authenticated traffic.
+        // Agent Card ACL checks use the explicit external caller and a separate
+        // principal. The prospective child must carry both into the check.
         let base = agent_executor().acl_context(Some(principal()));
         assert_eq!(base.caller_id.as_deref(), Some(EXTERNAL_CALLER));
         assert_eq!(base.identity.as_ref().map(Identity::id), Some("u1"));
 
         let ctx = base.child("test.echo");
-        assert!(
-            ctx.caller_id.is_none(),
-            "child() re-derives caller_id from an empty call_chain"
-        );
+        assert_eq!(ctx.caller_id.as_deref(), Some(EXTERNAL_CALLER));
         assert_eq!(
             ctx.identity.as_ref().map(Identity::id),
             Some("u1"),
@@ -499,35 +529,5 @@ mod tests {
             ctx.identity.is_none(),
             "identity must stay null, not be synthesized"
         );
-    }
-
-    #[test]
-    fn artifact_trace_checks_the_final_attempts_governance_steps() {
-        let steps: Vec<_> = governed_unary_steps()
-            .into_iter()
-            .map(|(_, name)| apcore::StepTrace {
-                name: name.to_owned(),
-                duration_ms: 0.0,
-                result: apcore::StepResult::default(),
-                skipped: false,
-                decision_point: false,
-                skip_reason: None,
-            })
-            .collect();
-        let mut trace = PipelineTrace::new("example.download".to_owned(), "standard".to_owned());
-        trace.success = true;
-        trace.steps.clone_from(&steps);
-        assert!(validated_output(&trace));
-
-        trace.steps.extend(steps);
-        let final_acl = trace
-            .steps
-            .iter_mut()
-            .rev()
-            .find(|step| step.name == "acl_check")
-            .unwrap();
-        final_acl.skipped = true;
-        final_acl.skip_reason = Some("no_match".to_owned());
-        assert!(!validated_output(&trace));
     }
 }

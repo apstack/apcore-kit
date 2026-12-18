@@ -53,8 +53,9 @@ describe("conformance: buildAclFromConfig success cases", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const acl = result as any;
       // Access rule count — TS ACL exposes a `rules()` getter returning ACLRule[].
-      const rules: unknown[] =
-        typeof acl.rules === "function"
+      const rules: unknown[] = Array.isArray(acl.rules)
+        ? acl.rules
+        : typeof acl.rules === "function"
           ? acl.rules()
           : (acl._rules as unknown[] | undefined) ?? [];
       expect(rules).toHaveLength(c.expected_acl.rule_count);

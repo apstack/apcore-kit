@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 /// Default extensions root when `APCORE_EXTENSIONS_ROOT` is absent.
+#[cfg(any(feature = "cli-host", test))]
 const DEFAULT_EXTENSIONS_ROOT: &str = "./extensions";
 
 /// Entry point for the sandboxed subprocess.
@@ -18,6 +19,7 @@ const DEFAULT_EXTENSIONS_ROOT: &str = "./extensions";
 /// result to stdout.
 ///
 /// Exit codes mirror the main CLI conventions (0, 1, 44, 45, …).
+#[cfg(feature = "cli-host")]
 pub async fn run_sandbox_subprocess() -> Result<(), anyhow::Error> {
     use tokio::io::AsyncReadExt;
 
@@ -43,20 +45,25 @@ pub async fn run_sandbox_subprocess() -> Result<(), anyhow::Error> {
     // registry — otherwise the parent sees a generic MODULE_NOT_FOUND
     // (exit 44) and the real cause (permission denied on extensions root,
     // YAML scan error, etc.) gets buried earlier in the stderr stream.
-    registry.discover(&discoverer).await.map_err(|e| {
-        anyhow::anyhow!(
-            "sandbox runner: discovery failed for extensions root '{}': {}",
-            extensions_root,
-            e
-        )
-    })?;
+    discoverer
+        .register_into(&registry, &[extensions_root.clone()])
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "sandbox runner: discovery failed for extensions root '{}': {}",
+                extensions_root,
+                e
+            )
+        })?;
     // Publish discovered executables so binding-style modules can resolve
     // their subprocess entry points when invoked via executor.call.
     crate::cli::cli::set_executables(discoverer.executables_snapshot());
 
     // Build executor from the now-populated registry.
-    let config = apcore::Config::default();
-    let executor = apcore::Executor::new(std::sync::Arc::new(registry), config);
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(std::sync::Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_disabled = true;
+    let executor = apcore::Executor::in_memory_governed(registry, governance);
     let result = executor.call(&module_id, input_data, None, None).await?;
 
     // Write JSON result to stdout.

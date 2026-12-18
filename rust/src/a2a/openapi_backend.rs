@@ -203,7 +203,7 @@ pub fn resolve_spec_location(spec: &str, project_root: Option<&str>) -> Option<S
 /// TypeScript and Rust config routes resolve a relative `spec` against the CWD,
 /// contradicting FR-OAS-004 rule 3.
 fn config_project_root() -> Option<String> {
-    match apcore::config::Config::discover() {
+    match crate::config::Config::discover() {
         Ok(config) => Some(config.project_root().to_string_lossy().into_owned()),
         Err(error) => {
             tracing::debug!(%error, "could not read Config::project_root; falling back to CWD");

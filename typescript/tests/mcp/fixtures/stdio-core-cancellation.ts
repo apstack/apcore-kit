@@ -1,12 +1,9 @@
-import { CancelToken, Registry, type Context } from "apcore-js";
+import { Registry, type Context } from "apcore-js";
 import { serve } from "../../../src/mcp/index.js";
+import { governedStdioExecutor } from "./stdio-governed-executor.js";
 
-const requireDrain = process.env.APCORE_TEST_EXECUTION_DRAIN === "1";
-if (requireDrain && typeof (new CancelToken() as CancelToken & { drain?: unknown }).drain !== "function") {
-  throw new Error("APCORE_TEST_EXECUTION_DRAIN requires the patched core CancelToken.drain capability");
-}
 const registry = new Registry();
-registry.register("wait_for_abort", {
+await registry.register("wait_for_abort", {
   description: "Wait cooperatively for real core context cancellation",
   inputSchema: { type: "object" }, outputSchema: { type: "object" },
   async execute(_inputs: Record<string, unknown>, context: Context) {
@@ -17,13 +14,13 @@ registry.register("wait_for_abort", {
         else context.signal.addEventListener("abort", () => { resolve(); }, { once: true });
       });
     } finally {
-      if (requireDrain) await new Promise((resolve) => setTimeout(resolve, 40));
+      await new Promise((resolve) => setTimeout(resolve, 40));
       console.log("cooperative handler aborted");
     }
     return {};
   },
-} as never);
-await serve(registry as never, {
+});
+await serve(governedStdioExecutor(registry, "wait_for_abort"), {
   transport: "stdio", async: false,
   onShutdown: () => { console.log("transport cancellation finished"); },
 });

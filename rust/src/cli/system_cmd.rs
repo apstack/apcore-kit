@@ -589,7 +589,7 @@ pub fn dispatch_config(matches: &clap::ArgMatches, executor: &apcore::Executor) 
             // directly (read-only, no approval, no executor round-trip). Matches
             // apcore-cli-python `Config().get(key)`. Does NOT route through
             // executor.call("system.config.get").
-            let display = apcore::Config::default()
+            let display = crate::config::Config::new()
                 .get(key)
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| "null".to_string());

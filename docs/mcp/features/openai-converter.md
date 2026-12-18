@@ -282,7 +282,7 @@ separately.
   - missing `input_schema` → `Value::Object(Map::new())`
 
 ### Returns
-- On success: `ScannedModule` with `id: module_id.to_string()`, plus `description`, `metadata`, `annotations`, `input_schema`, `output_schema` extracted from `entry`
+- On success: `ScannedModule` with `module_id: module_id.to_string()`, plus `description`, `metadata`, `annotations`, `input_schema`, `output_schema` extracted from `entry`
 - On failure: not applicable (no error path)
 
 ### Properties

@@ -3,7 +3,7 @@
  */
 
 import type { ModuleDescriptor } from "./cli.js";
-import { lookupBindingDisplay } from "./main.js";
+import { lookupBindingDisplay } from "./binding-display.js";
 
 /**
  * Extract resolved display overlay from a ModuleDescriptor's metadata.

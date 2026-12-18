@@ -38,6 +38,8 @@ from apcore_kit.a2a.server.factory import (
     _ObservedVersionedTaskStore,
     _TerminalAwareRequestHandler,
 )
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import InMemoryAuditSink
 
 
 @pytest.fixture
@@ -58,14 +60,21 @@ def mock_executor(mock_registry):
     # answers `check`/`check_access`, so `card_visibility.executor_acl` would
     # take it for a real ACL and (correctly) fail closed on its unreadable
     # verdict, emptying every card in this file.
-    executor.acl = None
-    executor._acl = None
+    from types import SimpleNamespace
+
+    executor.list_callable.side_effect = lambda context, limit=100, cursor=None: SimpleNamespace(
+        items=[
+            SimpleNamespace(module_id=module_id, access_hint="allowed")
+            for module_id in executor.registry.list()
+        ],
+        next_cursor=None,
+    )
     return executor
 
 
 def test_create_returns_starlette_and_agent_card(mock_registry, mock_executor):
     factory = A2AServerFactory()
-    app, card = factory.create(
+    app, card = factory._create(
         mock_registry,
         mock_executor,
         name="Test Agent",
@@ -80,7 +89,7 @@ def test_create_returns_starlette_and_agent_card(mock_registry, mock_executor):
 
 def test_required_extension_is_advertised_and_checked_before_execution(mock_registry, mock_executor):
     uri = "https://example.test/a2a/extensions/required"
-    app, card = A2AServerFactory().create(
+    app, card = A2AServerFactory()._create(
         mock_registry,
         mock_executor,
         name="Extension Test",
@@ -108,7 +117,7 @@ def test_required_extension_is_advertised_and_checked_before_execution(mock_regi
 
 async def test_surface_client_can_send_a_message_to_an_agent_that_requires_an_extension(mock_registry, mock_executor):
     uri = "https://example.test/a2a/extensions/required"
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         mock_registry,
         mock_executor,
         name="Extension Test",
@@ -136,7 +145,7 @@ async def test_surface_client_can_send_a_message_to_an_agent_that_requires_an_ex
 
 def test_app_has_well_known_route(mock_registry, mock_executor):
     factory = A2AServerFactory()
-    app, _ = factory.create(
+    app, _ = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -152,7 +161,7 @@ def test_app_has_well_known_route(mock_registry, mock_executor):
 
 def test_app_has_health_route(mock_registry, mock_executor):
     factory = A2AServerFactory()
-    app, _ = factory.create(
+    app, _ = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -167,7 +176,7 @@ def test_app_has_health_route(mock_registry, mock_executor):
 
 def test_app_has_jsonrpc_route(mock_registry, mock_executor):
     factory = A2AServerFactory()
-    app, _ = factory.create(
+    app, _ = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -213,8 +222,8 @@ async def test_stream_timeout_is_queryable_through_the_actual_a2a_routes():
 
     registry = Registry()
     registry.register("test.stall", Stall())
-    app, _ = A2AServerFactory().create(
-        registry, Executor(registry), name="agent", description="d", version="1",
+    app, _ = A2AServerFactory()._create(
+        registry, Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()), name="agent", description="d", version="1",
         url="http://test", execution_timeout=0.1,
     )
     request = {
@@ -288,9 +297,9 @@ async def test_get_task_reports_the_terminal_before_a_slow_sse_reader_drains(ver
     if versioned_store:
         cluster = pytest.importorskip("a2a.server.cluster.task_store")
         store = cluster.LegacyTaskStoreAdapter(A2ATaskStore())
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
-        Executor(registry),
+        Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()),
         name="agent",
         description="description",
         version="1",
@@ -639,7 +648,7 @@ async def test_sdk_cancel_cannot_rewrite_a_completed_terminal_waiting_on_its_que
 
 def test_agent_card_has_skills(mock_registry, mock_executor, simple_descriptor):
     factory = A2AServerFactory()
-    _, card = factory.create(
+    _, card = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -657,7 +666,7 @@ def test_auth_security_schemes_raises_on_failure(mock_registry, mock_executor):
     auth.security_schemes.side_effect = ValueError("bad key")
     factory = A2AServerFactory()
     with pytest.raises(ValueError, match="bad key"):
-        factory.create(
+        factory._create(
             mock_registry,
             mock_executor,
             name="Agent",
@@ -671,7 +680,7 @@ def test_auth_security_schemes_raises_on_failure(mock_registry, mock_executor):
 def test_push_notifications_enabled(mock_registry, mock_executor):
     """push_notifications=True enables InMemoryPushNotificationConfigStore."""
     factory = A2AServerFactory()
-    app, card = factory.create(
+    app, card = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -686,7 +695,7 @@ def test_push_notifications_enabled(mock_registry, mock_executor):
 def test_register_module_invalidates_cache(mock_registry, mock_executor):
     """register_module() invalidates the cached card."""
     factory = A2AServerFactory()
-    factory.create(
+    factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -702,7 +711,7 @@ def test_register_module_invalidates_cache(mock_registry, mock_executor):
 def test_metrics_route_when_enabled(mock_registry, mock_executor):
     """metrics=True → /metrics returns 200."""
     factory = A2AServerFactory()
-    app, _ = factory.create(
+    app, _ = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -719,7 +728,7 @@ def test_metrics_route_when_enabled(mock_registry, mock_executor):
 def test_no_metrics_route_when_disabled(mock_registry, mock_executor):
     """metrics=False (default) → /metrics returns 404."""
     factory = A2AServerFactory()
-    app, _ = factory.create(
+    app, _ = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",
@@ -736,7 +745,7 @@ def test_no_metrics_route_when_disabled(mock_registry, mock_executor):
 def test_create_returns_starlette_when_metrics_enabled(mock_registry, mock_executor):
     """T1: metrics=True → returned app is still a Starlette instance (not a raw ASGI wrapper)."""
     factory = A2AServerFactory()
-    app, _ = factory.create(
+    app, _ = factory._create(
         mock_registry,
         mock_executor,
         name="Agent",

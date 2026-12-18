@@ -1,7 +1,7 @@
 import http from "node:http";
+import { BoundEntry, compileBoundEntry, Executor, ModuleError, type AuditSink, type Authorizer, type Registry as CoreRegistry } from "apcore-js";
 import type { Express } from "express";
-import { Config } from "apcore-js/config";
-import { A2AServerFactory } from "./server/factory.js";
+import { A2AServerFactory, createLocalA2AServer } from "./server/factory.js";
 import type { Registry } from "./adapters/agent-card.js";
 import type { Authenticator } from "./auth/types.js";
 import type { PushNotificationStore, TaskStore } from "@a2a-js/sdk/server";
@@ -18,11 +18,9 @@ const DEFAULT_EXECUTION_TIMEOUT = 300; // seconds (matches the registered namesp
  * `APCORE_A2A_EXECUTION_TIMEOUT` env var (honored even without a config file) >
  * the registered namespace default. Mirrors the Python binding.
  */
-function resolveExecutionTimeout(explicit?: number): number {
+function resolveExecutionTimeout(config: import("../config/index.js").Config, explicit?: number): number {
   if (explicit !== undefined) return explicit;
-  const fromConfig = Config.load(undefined, { validate: false }).get(
-    `${A2A_NAMESPACE}.execution_timeout`,
-  );
+  const fromConfig = config.get(`${A2A_NAMESPACE}.execution_timeout`);
   if (fromConfig !== undefined && fromConfig !== null) return Number(fromConfig);
   const env = process.env.APCORE_A2A_EXECUTION_TIMEOUT;
   if (env !== undefined) return parseInt(env, 10);
@@ -41,6 +39,8 @@ export interface AsyncServeOptions {
   version?: string;
   url?: string;
   auth?: Authenticator;
+  /** Explicit Core providers when assembling the server from a registry. */
+  governance?: { authorizer: Authorizer; auditSink: AuditSink };
   /** Resolve hosted references in authenticated, finalized unary results. */
   artifactLinks?: ArtifactLinkPolicy;
   taskStore?: TaskStore;
@@ -125,21 +125,36 @@ export function resolveRegistryAndExecutor(
  */
 async function ensureExecutor(
   resolved: { registry: RegistryWithConfig; executor: ExecutorLike },
+  governance: AsyncServeOptions["governance"],
+  local: boolean,
 ): Promise<{ registry: RegistryWithConfig; executor: ExecutorLike }> {
   if (typeof resolved.executor.callAsync === "function") {
+    if (governance !== undefined) throw new TypeError("Configure governance on the supplied A2A executor");
     return resolved;
   }
-  // The "executor" is actually the registry (no callAsync) — create a real Executor
-  try {
-    const { Executor } = await import("apcore-js");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const executor = Executor.fromRegistry(resolved.registry as any) as unknown as ExecutorLike;
-    return { registry: resolved.registry, executor };
-  } catch {
-    throw new TypeError(
-      "Registry has no callAsync method and apcore-js Executor could not be created. " +
-        "Pass an Executor instance instead of a bare Registry.",
-    );
+  const executor = new Executor({
+    registry: resolved.registry as unknown as CoreRegistry,
+    authorizer: governance?.authorizer ?? null,
+    auditSink: governance?.auditSink ?? null,
+    localZeroConfig: local && !governance?.authorizer,
+    auditDisabled: local && !governance?.auditSink,
+  });
+  return { registry: resolved.registry, executor: executor as unknown as ExecutorLike };
+}
+
+function assertNoRetiredConfigKeys(config: import("../config/index.js").Config): void {
+  for (const [retiredKey, replacement] of [
+    ["mcp.pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
+    ["mcp.middleware", "typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers"],
+    ["pipeline", "Core fixed 11-step governed pipeline with AdmissionGuard / ResourceFactory / OutcomeObserver"],
+    ["middleware", "typed extensions: admissionGuards (CircuitBreakerGuard), OuterRetryDriver, resourceFactories, outcomeObservers"],
+  ] as const) {
+    if (config.getConfigured(retiredKey) !== undefined) {
+      throw new ModuleError(
+        "CONFIG_INVALID",
+        `Retired configuration key '${retiredKey}' is not supported in APCore Kit 0.3. Use ${replacement} instead.`,
+      );
+    }
   }
 }
 
@@ -147,9 +162,41 @@ export async function asyncServe(
   registryOrExecutor: unknown,
   opts: AsyncServeOptions = {},
 ): Promise<Express> {
-  const { registry, executor } = await ensureExecutor(
-    resolveRegistryAndExecutor(registryOrExecutor),
-  );
+  return buildApp(registryOrExecutor, opts, "embedded");
+}
+
+async function buildApp(
+  registryOrExecutor: unknown,
+  opts: AsyncServeOptions,
+  mode: "embedded" | "standalone-local" | "standalone-remote",
+): Promise<Express> {
+  const local = mode === "standalone-local" && opts.auth === undefined;
+  assertMethods("auth", opts.auth, ["authenticate", "securitySchemes"]);
+  let bound: BoundEntry | undefined;
+  let executor: ExecutorLike | undefined;
+  let registry: RegistryWithConfig;
+  if (registryOrExecutor instanceof BoundEntry) {
+    if (opts.governance !== undefined) throw new TypeError("Configure governance on the supplied A2A BoundEntry");
+    bound = registryOrExecutor;
+    registry = bound.registry as RegistryWithConfig;
+  } else {
+    const resolved = resolveRegistryAndExecutor(registryOrExecutor);
+    registry = resolved.registry;
+    if (local) {
+      ({ executor } = await ensureExecutor(resolved, opts.governance, true));
+    } else {
+      if (typeof resolved.executor.callAsync === "function" || opts.governance === undefined) {
+        throw new TypeError("A2A serving requires a remote-governance-ready BoundEntry or a registry with explicit governance");
+      }
+      if (opts.auth === undefined) throw new TypeError("Remote A2A requires authenticated requests");
+      bound = compileBoundEntry(
+        registry as unknown as CoreRegistry,
+        { entryId: A2A_NAMESPACE, remote: true, mode: "authorized", audit: "required" },
+        Executor as never,
+        { ...opts.governance, identitySource: opts.auth },
+      );
+    }
+  }
 
   // Validate registry has at least one module
   const modules = registry.list();
@@ -169,12 +216,11 @@ export async function asyncServe(
     (projectConfig.description as string) ??
     `apcore agent with ${modules.length} skills`;
 
-  assertMethods("auth", opts.auth, ["authenticate", "securitySchemes"]);
   assertMethods("taskStore", opts.taskStore, ["save", "load"]);
   assertMethods("pushNotificationStore", opts.pushNotificationStore, ["save", "load", "delete"]);
 
   const factory = new A2AServerFactory();
-  const { app } = factory.create(registry, executor, {
+  const options = {
     name: resolvedName,
     description: resolvedDescription,
     version: resolvedVersion,
@@ -188,11 +234,15 @@ export async function asyncServe(
     pushNotifications: opts.pushNotifications,
     explorer: opts.explorer,
     explorerPrefix: opts.explorerPrefix,
-    executionTimeout: resolveExecutionTimeout(opts.executionTimeout),
+    executionTimeout: opts.executionTimeout ?? DEFAULT_EXECUTION_TIMEOUT,
     metrics: opts.metrics,
     sysModules: opts.sysModules,
     discloseRefusalReason: opts.discloseRefusalReason,
-  });
+    observeExecutions: mode !== "embedded" || opts.metrics === true || opts.sysModules === true,
+  };
+  const { app } = bound
+    ? await factory.create(registry, bound, options)
+    : await createLocalA2AServer(factory, registry, executor!, options);
 
   return app;
 }
@@ -201,11 +251,23 @@ export function serve(
   registryOrExecutor: unknown,
   opts: ServeOptions = {},
 ): void {
-  const host = opts.host ?? "0.0.0.0";
+  const host = opts.host ?? "127.0.0.1";
   const port = opts.port ?? 8000;
   const resolvedUrl = opts.url ?? `http://${host}:${port}`;
+  const local = host === "127.0.0.1" || host === "::1" || host === "localhost";
 
-  asyncServe(registryOrExecutor, { ...opts, url: resolvedUrl })
+  void (async () => {
+    const { Config } = await import("../config/index.js");
+    const { registerA2aNamespace } = await import("./config.js");
+    registerA2aNamespace();
+    const config = Config.load(undefined, { validate: false });
+    assertNoRetiredConfigKeys(config);
+    return buildApp(registryOrExecutor, {
+      ...opts,
+      url: resolvedUrl,
+      executionTimeout: resolveExecutionTimeout(config, opts.executionTimeout),
+    }, local ? "standalone-local" : "standalone-remote");
+  })()
     .then((app) => {
       const server = http.createServer(app);
 

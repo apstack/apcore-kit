@@ -329,7 +329,7 @@ class TestConfigCommand:
         fake_config_cls = MagicMock()
         fake_config_cls.return_value.get.return_value = "42"
         monkeypatch.setattr(
-            "apcore.config.Config",
+            "apcore_kit.config.Config",
             fake_config_cls,
             raising=False,
         )
@@ -345,7 +345,7 @@ class TestConfigCommand:
         """Exception during Config().get propagates to exit 1."""
         bad_config = MagicMock()
         bad_config.return_value.get.side_effect = RuntimeError("nope")
-        monkeypatch.setattr("apcore.config.Config", bad_config, raising=False)
+        monkeypatch.setattr("apcore_kit.config.Config", bad_config, raising=False)
 
         ex = _make_executor()
         cli = _build_apcli_with(register_config_command, ex)

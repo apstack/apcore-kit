@@ -4,7 +4,7 @@
  * Registers the "mcp" namespace so users can configure apcore-mcp via
  * YAML (under the `mcp:` key) or env vars prefixed with APCORE_MCP_.
  */
-import { Config } from "apcore-js/config";
+import { Config } from "../config/index.js";
 
 export const MCP_NAMESPACE = "mcp";
 export const MCP_ENV_PREFIX = "APCORE_MCP";

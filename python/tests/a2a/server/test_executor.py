@@ -11,7 +11,9 @@ from a2a.server.context import ServerCallContext
 from a2a.server.events.event_queue import EventQueueLegacy as EventQueue
 from a2a.server.events.in_memory_queue_manager import InMemoryQueueManager
 from a2a.types import Message, Part, Role, Task, TaskArtifactUpdateEvent, TaskState, TaskStatusUpdateEvent
+from apcore import ApprovalPendingError, ApprovalResult
 from apcore.errors import ErrorCodes, ModuleError
+from google.protobuf.json_format import MessageToDict
 
 from apcore_kit.a2a.adapters.errors import ErrorMapper
 from apcore_kit.a2a.adapters.parts import PartConverter
@@ -736,15 +738,44 @@ async def test_execute_approval_refusals_are_rejected_not_failed(apcore_executor
     assert "7f3c1e" not in text
 
 
-async def test_execute_approval_pending_stays_a_resumable_pause(apcore_executor, mock_executor):
-    """The one approval code that must NOT move (srs FR-EXE-002).
+@pytest.mark.parametrize("reference", ["corr-public", "resume-credential", None])
+async def test_execute_approval_pending_projects_only_public_reference(apcore_executor, mock_executor, reference):
+    error = ApprovalPendingError(
+        ApprovalResult(status="pending", approval_id="resume-credential", audit_id=reference),
+        module_id="private-module-name",
+    )
+    mock_executor.call_async = AsyncMock(side_effect=error)
+    queue = await _make_queue()
+    await apcore_executor.execute(_make_context(skill_id="image.resize", text="{}"), queue)
 
-    It carries the ``approval_id`` the caller resumes with, and ``rejected`` is
-    terminal — re-coding it would end the conversation.
-    """
-    err = ModuleError(code=ErrorCodes.APPROVAL_PENDING, message="Approval required: approval_id=7f3c1e")
-    text = await _terminal_status(apcore_executor, mock_executor, err, TaskState.TASK_STATE_INPUT_REQUIRED)
-    assert "approval_id=7f3c1e" in text, "the message must reach the caller verbatim"
+    events = await _drain_queue(queue)
+    updates = [event for event in events if isinstance(event, TaskStatusUpdateEvent)]
+    assert [event.status.state for event in updates] == [TaskState.TASK_STATE_INPUT_REQUIRED]
+    event = updates[0]
+    assert event.status.message.parts[0].text == "Approval required"
+    assert MessageToDict(event.metadata) == (
+        {"apcore": {"approval_correlation_id": "corr-public"}} if reference == "corr-public" else {}
+    )
+    assert "resume-credential" not in str(events)
+    assert "private-module-name" not in str(events)
+
+
+async def test_execute_approval_pending_hides_generic_error_detail(apcore_executor, mock_executor):
+    error = ModuleError(
+        code=ErrorCodes.APPROVAL_PENDING,
+        message="Approval required: approval_id=resume-credential",
+        details={"approval_correlation_id": "unverified-reference"},
+    )
+    mock_executor.call_async = AsyncMock(side_effect=error)
+    queue = await _make_queue()
+    await apcore_executor.execute(_make_context(skill_id="image.resize", text="{}"), queue)
+
+    events = await _drain_queue(queue)
+    updates = [event for event in events if isinstance(event, TaskStatusUpdateEvent)]
+    assert [event.status.state for event in updates] == [TaskState.TASK_STATE_INPUT_REQUIRED]
+    event = updates[0]
+    assert event.status.message.parts[0].text == "Approval required"
+    assert not event.metadata
 
 
 @pytest.mark.parametrize(

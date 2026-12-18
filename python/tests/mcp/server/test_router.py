@@ -1308,6 +1308,10 @@ class TestCancellation:
         release_submit.set()
         await asyncio.wait_for(task, timeout=2.0)
 
+        # A background task outlives the request; it must not inherit the
+        # request's cancellation token.
+        assert captured["context_cancel_token"] is None
+
 
 class TestADER1HandleCallNeverRaises:
     """[A-D-ER-1] handle_call converts every exception into an error tuple.

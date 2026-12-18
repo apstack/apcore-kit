@@ -14,7 +14,9 @@ from unittest.mock import MagicMock
 
 import click
 import pytest
-from apcore import ACL, Executor, Registry, module
+from apcore import Executor, InMemoryAuditSink, Registry
+from apcore.decorator import module
+from apcore_kit.config import ACL, ACLAuthorizer
 from click.testing import CliRunner
 
 from apcore_kit.cli.acl_cmd import register_acl_command
@@ -395,7 +397,7 @@ rules:
 
     def test_sync_and_async_columns_are_not_collapsed(self, tmp_path):
         """T-ACL-18: an async-only handler must render sync=no, async=yes."""
-        from apcore import ACL as _ACL
+        from apcore_kit.config import ACL as _ACL
 
         class _AsyncOnly:
             async def evaluate(self, value, context):  # pragma: no cover - never invoked
@@ -478,10 +480,9 @@ class TestAclStatus:
         assert result.exit_code == 47
         assert "Unprotected control surface." in result.output
 
-    def test_attached_acl_flips_acl_configured(self, tmp_path):
+    def test_authorizer_configured_at_assembly_is_reported(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry())
-        executor.set_acl(acl)
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status", "--format", "json"])
         assert result.exit_code == 0
         payload = json.loads(result.output)
@@ -491,8 +492,7 @@ class TestAclStatus:
 
     def test_table_renders_nine_observations(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry())
-        executor.set_acl(acl)
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status"])
         assert result.exit_code == 0
         for label in (
@@ -511,8 +511,7 @@ class TestAclStatus:
 
     def test_strict_exits_0_when_protected(self, tmp_path):
         acl, source = _acl_from(tmp_path, _THREE_RULES)
-        executor = Executor(_control_registry())
-        executor.set_acl(acl)
+        executor = Executor(_control_registry(), authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
         result = CliRunner().invoke(_build_cli(executor, acl, source), ["acl", "status", "--strict"])
         assert result.exit_code == 0
 
@@ -550,9 +549,8 @@ def denied_executor(tmp_path):
     registry = Registry()
     fm = _db_wipe.apcore_module
     registry.register(fm.module_id, fm)
-    executor = Executor(registry)
     acl, _source = _acl_from(tmp_path, _DENY_ALL)
-    executor.set_acl(acl)
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
     return registry, executor
 
 
@@ -615,10 +613,9 @@ class TestIdentityFlagsReachDispatch:
         registry = Registry()
         fm = _db_wipe.apcore_module
         registry.register(fm.module_id, fm)
-        executor = Executor(registry)
         path = tmp_path / "acl.yaml"
         path.write_text(_ROLE_GATED, encoding="utf-8")
-        return create_cli(registry=registry, executor=executor, acl=str(path), apcli=True)
+        return create_cli(registry=registry, acl=str(path), apcli=True)
 
     def test_role_flag_satisfies_the_condition(self, role_gated_cli):
         result = CliRunner().invoke(
@@ -691,7 +688,7 @@ class TestSandboxPathIsAclGated:
         registry.register(fm.module_id, fm)
         path = tmp_path / "acl.yaml"
         path.write_text(body, encoding="utf-8")
-        return create_cli(registry=registry, executor=Executor(registry), acl=str(path), apcli=True)
+        return create_cli(registry=registry, acl=str(path), apcli=True)
 
     @staticmethod
     def _spy_spawn(monkeypatch):
@@ -789,16 +786,16 @@ class TestSandboxPathIsAclGated:
         assert result.exit_code == 0, result.output
         assert calls == ["sbx.run"]
 
-    def test_no_acl_leaves_the_sandbox_exactly_as_before(self, tmp_path, monkeypatch):
-        """Enforcement-only-when-configured (§4.2) still holds for this path."""
+    def test_injected_executor_cannot_use_the_cli_sandbox(self, monkeypatch):
         calls = self._stub_sandboxed_run(monkeypatch)
         registry = Registry()
         fm = _sbx_run.apcore_module
         registry.register(fm.module_id, fm)
         cli = create_cli(registry=registry, executor=Executor(registry), apcli=True)
         result = CliRunner().invoke(cli, ["apcli", "exec", "sbx.run", "--sandbox", "--yes"])
-        assert result.exit_code == 0, result.output
-        assert calls == ["sbx.run"]
+        assert result.exit_code == 2, result.output
+        assert "CLI-owned governed Executor" in result.output
+        assert calls == []
 
     def test_sandbox_execute_gates_direct_api_callers(self, tmp_path):
         """The guard lives in `Sandbox.execute`, so a downstream embedder
@@ -864,7 +861,7 @@ class TestDelegatedGateAlwaysSuppliesContext:
         registry.register(fm.module_id, fm)
         path = tmp_path / "acl.yaml"
         path.write_text(body, encoding="utf-8")
-        return create_cli(registry=registry, executor=Executor(registry), acl=str(path), apcli=True)
+        return create_cli(registry=registry, acl=str(path), apcli=True)
 
     def test_conditional_deny_fires_on_the_sandboxed_path(self, tmp_path, monkeypatch):
         """The case this requirement exists for.

@@ -33,6 +33,7 @@ from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX, MCPArtifactStore
 from apcore_kit.mcp.auth.middleware import _REQUEST_IDENTITY_KEY, auth_identity_var
 from apcore_kit.mcp.multi_round import MultiRound, MultiRoundComplete
+from apcore_kit.mcp.server._audit import request_idempotency_key
 from apcore_kit.mcp.server._request_context import bind_request_context, request_context
 from apcore_kit.mcp.server.approval_bridge import ApprovalBridge, _approval_response_log, _protect_sdk_approval_logs
 from apcore_kit.mcp.server.async_task_bridge import RESERVED_PREFIX, AsyncTaskBridge
@@ -245,8 +246,13 @@ def _build_call_result(
     output_schema: dict[str, Any] | None,
     *,
     approval: dict[str, str] | None = None,
+    audit_metadata: dict[str, Any] | None = None,
 ) -> mcp_types.CallToolResult:
     """Project only the router's already-redacted JSON text as structured data."""
+    apcore_metadata = dict(audit_metadata or {})
+    if is_error and approval:
+        apcore_metadata["approval"] = approval
+    metadata = {"apcore": apcore_metadata} if apcore_metadata else None
     structured: dict[str, Any] | None = None
     if not is_error and _supports_structured_output():
         try:
@@ -281,8 +287,8 @@ def _build_call_result(
                         )
                     ],
                     isError=True,
+                    _meta=metadata,
                 )
-    metadata = {"apcore": {"approval": approval}} if is_error and approval else None
     return mcp_types.CallToolResult(content=[*content], structuredContent=structured, isError=is_error, _meta=metadata)
 
 
@@ -837,7 +843,10 @@ class MCPServerFactory:
                     raw_tp = meta_in.get("traceparent")
                     if isinstance(raw_tp, str):
                         trace_parent = TraceContext.extract({"traceparent": raw_tp})
-                submit_ctx = Context.create(data={}, identity=identity, trace_parent=trace_parent)
+                submit_ctx = Context.create(
+                    data={}, identity=identity, trace_parent=trace_parent,
+                    idempotency_key=request_idempotency_key(meta_in),
+                )
                 try:
                     # [TM-4] Forward the active transport session id so the
                     # bridge can record this task under that session. The
@@ -900,7 +909,10 @@ class MCPServerFactory:
             if output_schema is not None and "_mcp_live_output_schema" in extra:
                 schema = extra["_mcp_live_output_schema"]
                 output_schema = schema if isinstance(schema, dict) and schema.get("type") == "object" else None
-            result = _build_call_result(text_contents, is_error, output_schema, approval=pending_approval)
+            result = _build_call_result(
+                text_contents, is_error, output_schema, approval=pending_approval,
+                audit_metadata=extra.get("_mcp_audit_metadata"),
+            )
             if regular_tool and not background_tool:
                 self._attach_artifact_links(result, output_schema, identity)
             return result

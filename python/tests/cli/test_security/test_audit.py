@@ -151,3 +151,61 @@ class TestAuditLogger:
         positional = call_args[0]
         duration_ms = positional[4] if len(positional) >= 5 else call_args[1].get("duration_ms", 0)
         assert duration_ms == 125
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_existing_parent_directory_permissions_are_not_tightened(tmp_path):
+    log_dir = tmp_path / "shared"
+    log_dir.mkdir()
+    log_dir.chmod(0o755)
+    AuditLogger(path=log_dir / "audit.jsonl")
+    assert (log_dir.stat().st_mode & 0o777) == 0o755
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_created_parent_directory_is_owner_only(tmp_path):
+    log_dir = tmp_path / "created" / "nested"
+    AuditLogger(path=log_dir / "audit.jsonl")
+    assert (log_dir.stat().st_mode & 0o777) == 0o700
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_new_audit_file_is_owner_only_at_open(tmp_path):
+    log_path = tmp_path / "audit.jsonl"
+    logger = AuditLogger(path=log_path)
+    modes_at_open = []
+    original_open = open
+
+    def inspect_open(path, *args, **kwargs):
+        file = original_open(path, *args, **kwargs)
+        if path == log_path:
+            modes_at_open.append(os.fstat(file.fileno()).st_mode & 0o777)
+        return file
+
+    with patch("builtins.open", side_effect=inspect_open):
+        logger.log_execution("test.mod", {}, "success", 0, 0)
+
+    assert len(modes_at_open) == 1
+    assert modes_at_open[0] & 0o077 == 0
+    assert json.loads(log_path.read_text())["module_id"] == "test.mod"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_existing_audit_file_is_owner_only_before_serializing_record(tmp_path):
+    log_path = tmp_path / "audit.jsonl"
+    log_path.touch()
+    log_path.chmod(0o644)
+    logger = AuditLogger(path=log_path)
+    modes_at_serialization = []
+    serialize = json.dumps
+
+    def inspect_dumps(entry, **kwargs):
+        if "module_id" in entry:
+            modes_at_serialization.append(log_path.stat().st_mode & 0o777)
+        return serialize(entry, **kwargs)
+
+    with patch("apcore_kit.cli.security.audit.json.dumps", side_effect=inspect_dumps):
+        logger.log_execution("test.mod", {}, "success", 0, 0)
+
+    assert modes_at_serialization == [0o600]
+    assert json.loads(log_path.read_text())["module_id"] == "test.mod"

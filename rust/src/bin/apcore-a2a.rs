@@ -13,6 +13,13 @@ use std::process::ExitCode;
 /// exits 1 for any `Err` — which is how `apcore-a2a --bogus` came to exit 2
 /// (clap) while `apcore-a2a` with no backend source exited 1 (this crate).
 fn main() -> ExitCode {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("apcore_kit::a2a::invocation=info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+        .with_writer(std::io::stderr)
+        .try_init();
     match apcore_kit::a2a::cli::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

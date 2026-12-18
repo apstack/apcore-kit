@@ -747,8 +747,21 @@ mod tests {
         const CHILD: &str = "APCORE_HTTP_OUTPUT_TEST";
         if let Ok(transport) = std::env::var(CHILD) {
             let registry = Arc::new(apcore::registry::registry::Registry::new());
+            let mut governance = apcore::GovernedConfig::default();
+            governance.authorizer = Some(Arc::new(apcore::DenyAllAuthorizer::default()));
+            governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
             let mcp = crate::mcp::APCoreMCP::builder()
                 .backend(registry)
+                .governance(governance)
+                .authenticator(crate::mcp::JWTAuthenticator::new(
+                    "temporary-http-stdout-test-key",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ))
                 .transport(&transport)
                 // Exercise actual transport setup without requiring a listener.
                 .host("invalid-host")

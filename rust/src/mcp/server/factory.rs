@@ -9,7 +9,7 @@ use std::sync::Arc;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
 
-use crate::toolkit::schema_utils::artifact_fields;
+use crate::schema_projection::artifact_fields;
 use apcore::module::ModuleAnnotations;
 use apcore::registry::{ModuleDescriptor, Registry};
 use apcore::{ArtifactRef, SchemaValidator};
@@ -868,6 +868,7 @@ impl MCPServerFactory {
             Some(desc) => desc.to_string(),
             // [A-D-MD-3] None from the helper means the render failed;
             // fall back to the plain describe() text.
+            #[cfg(feature = "toolkit")]
             None if self.rich_description => {
                 crate::mcp::markdown::render_module_markdown(descriptor, true)
                     .unwrap_or(base_description)
@@ -978,11 +979,13 @@ impl MCPServerFactory {
                         .and_then(|id| router.session_registry().get(id))
                         .is_some_and(|session| session.supports_structured_results());
                 let extra_ref = extra.as_ref();
-                let (((content_items, is_error, trace_id), schema), pending) =
-                    crate::mcp::server::approval_bridge::capture_pending_approval(
+                let (call, audit) = super::audit_response::capture(
+                    super::approval_bridge::capture_pending_approval(
                         router.handle_call_with_output_schema(&name, &arguments, extra_ref),
-                    )
-                    .await;
+                    ),
+                )
+                .await;
+                let (((content_items, is_error, trace_id), schema), pending) = call;
 
                 // Extract any pipeline trace item for `_meta.trace`.
                 let mut meta_trace: Option<Value> = None;
@@ -1004,13 +1007,17 @@ impl MCPServerFactory {
                 if let Some(t) = meta_trace {
                     meta_obj.insert("trace".to_string(), t);
                 }
+                let mut apcore_meta = serde_json::Map::new();
                 if let Some(approval) =
                     pending.filter(|_| is_error && router.supports_scoped_approval())
                 {
-                    meta_obj.insert(
-                        "apcore".to_string(),
-                        serde_json::json!({"approval": approval}),
-                    );
+                    apcore_meta.insert("approval".into(), approval);
+                }
+                if let Some(audit) = audit {
+                    audit.write(&mut apcore_meta);
+                }
+                if !apcore_meta.is_empty() {
+                    meta_obj.insert("apcore".into(), Value::Object(apcore_meta));
                 }
                 if let Some(tid) = trace_id.as_deref() {
                     // Synthesize a W3C traceparent from the context trace_id.

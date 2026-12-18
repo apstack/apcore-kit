@@ -98,12 +98,16 @@ class TestAsyncServeValidation:
 
 
 class TestAsyncServeApp:
-    async def test_yields_starlette_app(self) -> None:
-        """Start the application with its SDK session manager."""
-        registry = _make_registry()
+    async def test_yields_authenticated_asgi_app(self, network_mcp_options) -> None:
+        """Start the authenticated application with its SDK session manager."""
+        from apcore import Registry
+        from apcore_kit.mcp.auth.middleware import AuthMiddleware
+        from httpx import ASGITransport, AsyncClient
 
-        async with async_serve(registry, name="test-mcp") as app:
-            assert isinstance(app, Starlette)
+        async with async_serve(Registry(), name="test-mcp", **network_mcp_options) as app:
+            assert isinstance(app, AuthMiddleware)
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+                assert (await client.get("/mcp/")).status_code == 401
 
     async def test_is_async_context_manager(self) -> None:
         """async_serve is an async context manager."""

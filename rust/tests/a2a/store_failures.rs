@@ -164,6 +164,12 @@ struct Harness {
     push_down: Arc<AtomicBool>,
 }
 
+fn governed_entry(registry: Arc<Registry>) -> Arc<apcore::entry::BoundEntry> {
+    let governance = crate::fixture_a2a_config(&registry).governance.unwrap();
+    let executor = apcore::Executor::in_memory_governed(registry.clone(), governance);
+    crate::fixture_remote_entry(registry, executor)
+}
+
 fn harness() -> Harness {
     let registry = Arc::new(Registry::new());
     registry
@@ -177,15 +183,15 @@ fn harness() -> Harness {
     let task_writes_down = Arc::new(AtomicBool::new(false));
     let push_down = Arc::new(AtomicBool::new(false));
 
-    let executor = Arc::new(apcore::executor::Executor::new(
-        registry.clone(),
-        apcore::config::Config::default(),
-    ));
-    let agent_executor = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
-        executor,
-        apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
-        300,
-    ));
+    let entry = governed_entry(registry.clone());
+    let agent_executor = Arc::new(
+        apcore_kit::a2a::ApCoreAgentExecutor::new(
+            Arc::clone(entry.executor()),
+            apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
+            300,
+        )
+        .with_bound_entry(entry),
+    );
     let opts = apcore_kit::a2a::CreateOptions::new(
         agent_executor,
         "flaky-agent",
@@ -201,9 +207,12 @@ fn harness() -> Harness {
     .with_push_config_store(Arc::new(FlakyPushStore {
         inner: InMemoryPushConfigStore::new(),
         down: push_down.clone(),
-    }));
+    }))
+    .with_auth(Arc::new(crate::A2AFixtureAuthenticator));
 
-    let (router, _card) = apcore_kit::a2a::A2AServerFactory::new().create(&registry, opts);
+    let (router, _card) = apcore_kit::a2a::A2AServerFactory::new()
+        .create(&registry, opts)
+        .unwrap();
     Harness {
         router,
         tasks_down,
@@ -274,15 +283,15 @@ async fn stream_does_not_publish_unconfirmed_terminal_state_or_wait_forever_on_s
         registry
             .register_module("test.echo", Box::new(EchoModule))
             .unwrap();
-        let executor = Arc::new(apcore::Executor::new(
-            registry.clone(),
-            apcore::Config::default(),
-        ));
-        let agent = Arc::new(apcore_kit::a2a::ApCoreAgentExecutor::new(
-            executor,
-            apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
-            1,
-        ));
+        let entry = governed_entry(registry.clone());
+        let agent = Arc::new(
+            apcore_kit::a2a::ApCoreAgentExecutor::new(
+                Arc::clone(entry.executor()),
+                apcore_kit::a2a::PartConverter::new(apcore_kit::a2a::SchemaConverter::new()),
+                1,
+            )
+            .with_bound_entry(entry),
+        );
         let options = apcore_kit::a2a::CreateOptions::new(
             agent,
             "fixture",
@@ -293,8 +302,11 @@ async fn stream_does_not_publish_unconfirmed_terminal_state_or_wait_forever_on_s
         .with_task_store(Arc::new(StreamFaultStore {
             inner: InMemoryTaskStore::new(),
             fault,
-        }));
-        let (app, _) = apcore_kit::a2a::A2AServerFactory::new().create(&registry, options);
+        }))
+        .with_auth(Arc::new(crate::A2AFixtureAuthenticator));
+        let (app, _) = apcore_kit::a2a::A2AServerFactory::new()
+            .create(&registry, options)
+            .unwrap();
         let request = Request::post("/")
             .header("content-type", "application/json")
             .body(Body::from(json!({

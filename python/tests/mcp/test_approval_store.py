@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from apcore.approval import ApprovalBinding
+from apcore.approval_scope import ApprovalScope as BindingScope, canonicalize_authority_scope
 
 from apcore_kit.mcp import approval_store
-from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, InMemoryApprovalStore, ScopedApprovalStore
+from apcore_kit.mcp.approval_store import (
+    ApprovalScope,
+    ApprovalStore,
+    GovernedApprovalStore,
+    InMemoryApprovalStore,
+)
+
+_BINDING_SCOPE = BindingScope("mcp", "test-partition", canonicalize_authority_scope(), "test-policy")
 
 # ---------------------------------------------------------------------------
 # Protocol check
@@ -18,42 +28,82 @@ from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, InMemory
 def test_in_memory_store_implements_protocol() -> None:
     store = InMemoryApprovalStore()
     assert isinstance(store, ApprovalStore)
-    assert isinstance(store, ScopedApprovalStore)
+    assert isinstance(store, GovernedApprovalStore)
 
 
 @pytest.mark.asyncio
 async def test_scoped_approval_has_one_successful_consumer() -> None:
     store = InMemoryApprovalStore()
-    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", "archive-example")
+    binding = ApprovalBinding("catalog", "notebook.archive", "1.0.0", "default", 1, None, "reviewer", "a" * 64, scope=_BINDING_SCOPE)
+    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", binding.canonical_args_digest, binding)
     await store.save_scoped_pending("archive-review", {"note": 1}, scope, "test-verifier")
 
-    pending = await store.consume_scoped("archive-review", scope, "test-verifier")
+    pending = await store.get_scoped_result("archive-review", scope.principal)
     assert pending is not None and pending["status"] == "pending"
+    assert not await store.verify_governed("archive-review", binding, "test-verifier")
     assert await store.resolve("archive-review", approved=True)
-    decisions = await asyncio.gather(
-        store.consume_scoped("archive-review", scope, "test-verifier"),
-        store.consume_scoped("archive-review", scope, "test-verifier"),
+    consumers = await asyncio.gather(
+        store.consume_governed("archive-review", binding, "test-verifier"),
+        store.consume_governed("archive-review", binding, "test-verifier"),
     )
+    assert sum(consumers) == 1
 
-    approved = [decision for decision in decisions if decision is not None]
-    assert len(approved) == 1 and approved[0]["status"] == "approved"
-    assert "verifier" not in approved[0]
-    assert "arguments" not in approved[0]
-    assert (await store.get_scoped_result("archive-review", scope.principal))["status"] == "approved"
-
+    approved = await store.get_scoped_result("archive-review", scope.principal)
+    assert approved is not None and approved["status"] == "approved"
+    assert "verifier" not in approved
+    assert "arguments" not in approved
 
 @pytest.mark.asyncio
 async def test_scoped_approval_checks_deadline_on_read_and_use(monkeypatch) -> None:
     now = 100.0
     monkeypatch.setattr(approval_store, "time", SimpleNamespace(monotonic=lambda: now))
     store = InMemoryApprovalStore(pending_ttl=10.0, resolved_ttl=20.0)
-    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", "archive-example")
+    binding = ApprovalBinding("catalog", "notebook.archive", "1.0.0", "default", 1, None, "reviewer", "a" * 64, scope=_BINDING_SCOPE)
+    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", binding.canonical_args_digest, binding)
     await store.save_scoped_pending("archive-review", {"note": 1}, scope, "test-verifier")
     assert await store.resolve("archive-review", approved=True)
 
     now = 110.0
     assert await store.get_scoped_result("archive-review", scope.principal) is None
-    assert await store.consume_scoped("archive-review", scope, "test-verifier") is None
+    assert not await store.consume_governed("archive-review", binding, "test-verifier")
+
+
+@pytest.mark.asyncio
+async def test_governed_verify_does_not_consume_and_consume_compares_generation() -> None:
+    store = InMemoryApprovalStore()
+    binding = ApprovalBinding("catalog", "notebook.archive", "1.0.0", "default", 1, None, "reviewer", "a" * 64, scope=_BINDING_SCOPE)
+    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", binding.canonical_args_digest, binding)
+    await store.save_scoped_pending("archive-review", {"note": 1}, scope, "test-verifier")
+    assert await store.resolve("archive-review", approved=True)
+
+    changed = replace(binding, registration_generation=2)
+    assert not await store.verify_governed("archive-review", changed, "test-verifier")
+    assert not await store.consume_governed("archive-review", changed, "test-verifier")
+    assert await store.verify_governed("archive-review", binding, "test-verifier")
+    assert await store.verify_governed("archive-review", binding, "test-verifier")
+    consumers = await asyncio.gather(
+        store.consume_governed("archive-review", binding, "test-verifier"),
+        store.consume_governed("archive-review", binding, "test-verifier"),
+    )
+    assert sum(consumers) == 1
+    assert not await store.verify_governed("archive-review", binding, "test-verifier")
+
+
+@pytest.mark.asyncio
+async def test_revocation_after_governed_verification_blocks_consumption() -> None:
+    store = InMemoryApprovalStore()
+    binding = ApprovalBinding("catalog", "notebook.archive", "1.0.0", "default", 1, None, "reviewer", "a" * 64, scope=_BINDING_SCOPE)
+    scope = ApprovalScope(("user", "reviewer"), None, "notebook.archive", binding.canonical_args_digest, binding)
+    await store.save_audited_pending("archive-review", {}, scope, "test-verifier", "draft-attempt")
+    assert await store.resolve("archive-review", approved=True)
+    assert not await store.consume_governed("archive-review", binding, "test-verifier")
+    assert not (await store.confirm_approval_audit("archive-review", "other-attempt", "audit", None)).confirmed
+    assert (await store.confirm_approval_audit("archive-review", "draft-attempt", "audit", None)).confirmed
+    assert store.bump_revocation_epoch("other") == 1
+    assert await store.verify_governed("archive-review", binding, "test-verifier")
+    assert store.bump_revocation_epoch("test-partition") == 1
+    assert not await store.consume_governed("archive-review", binding, "test-verifier")
+    assert not await store.verify_governed("archive-review", binding, "test-verifier")
 
 
 # ---------------------------------------------------------------------------
@@ -300,3 +350,66 @@ async def test_stop_cancels_sweep_task() -> None:
     store.start()
     store.stop()
     assert store._sweep_task is None
+
+
+# ---------------------------------------------------------------------------
+# Governed store-backed approval (verify / consume)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_store_backed_handler_verifies_and_consumes_a_governed_grant_once() -> None:
+    from apcore import Context
+    from apcore.approval import ApprovalBinding, ApprovalRequest
+    from apcore.module import ModuleAnnotations
+
+    from apcore_kit.mcp import StorageBackedApprovalHandler
+
+    store = InMemoryApprovalStore()
+    handler = StorageBackedApprovalHandler(store)
+    digest = "a" * 64
+    binding = ApprovalBinding(
+        registry_namespace="flowvane",
+        resolved_module_id="flowvane.test",
+        module_version="1.0.0",
+        version_slot="default",
+        registration_generation=1,
+        caller_id=None,
+        identity_projection=None,
+        canonical_args_digest=digest,
+        scope=_BINDING_SCOPE,
+    )
+    request = ApprovalRequest(
+        module_id="flowvane.test",
+        arguments={"k": "v"},
+        context=Context.create(data={}),
+        annotations=ModuleAnnotations(requires_approval=True),
+        module_version="1.0.0",
+        canonical_args_digest=digest,
+        binding=binding,
+    )
+
+    pending = await handler.request_approval(request)
+    assert pending.status == "pending"
+    assert pending.audit_id is not None and pending.approval_id is not None
+    credential = pending.approval_id
+    public_id = pending.audit_id
+
+    assert await store.resolve(public_id, approved=True)
+    verification = await handler.verify_approval(credential, binding, 0)
+    assert verification.valid is True
+
+    consumed = await handler.consume_approval(credential, binding, 0)
+    assert consumed.consumed is True
+    replay = await handler.consume_approval(credential, binding, 0)
+    assert replay.consumed is False
+
+
+@pytest.mark.asyncio
+async def test_max_records_rejects_when_only_resolved_records_remain() -> None:
+    store = InMemoryApprovalStore(max_records=1)
+    await store.save_pending("first", "mod", {})
+    assert await store.resolve("first", approved=True) is True
+    with pytest.raises(RuntimeError, match="capacity"):
+        await store.save_pending("second", "mod", {})
+    assert await store.get_result("second") is None

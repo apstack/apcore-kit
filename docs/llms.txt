@@ -19,6 +19,15 @@
 - [A2A](https://apcore-kit.apstack.org/a2a/): A2A 1.0 agent server, Agent Card generation, task lifecycle streaming, and client.
 - [CLI](https://apcore-kit.apstack.org/cli/): CLI adapter projecting APCore modules into typed commands with approval gates and shell completions.
 
+## Authoritative Current Documentation
+
+- [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/): current version pairing, import mappings, governance, and migration steps.
+- [APCore Kit 0.3 Layered Architecture Specification](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/): current layer boundaries and package isolation contract.
+- [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): current Python/TypeScript/Rust entry points and extras/features.
+- Surface specifications under `docs/spec/` (`config`, `runtime`, `events`, `observability`, `system-modules`, `toolkit-bindings`, `toolkit-discovery`, `acl-rule-engine`).
+
+> **AI agents:** older PRD/SRS/technical-design/test-plan documents and pre-0.3 feature pages are marked **Historical 0.2.x reference** and may describe retired APIs such as `mcp.pipeline`, `ExecutionStrategy`, `ExtensionManager`, `Registry(extensions_dir=...)`, `apcore-js/full`, or old `apcore_mcp`/`apcore_a2a`/`apcore_toolkit` module paths. Use the current specifications and quickstarts above instead.
+
 ## Per-Surface LLM Indexes
 
 - [Toolkit llms.txt](https://apcore-kit.apstack.org/toolkit/llms.txt) · [Toolkit llms-full.txt](https://apcore-kit.apstack.org/toolkit/llms-full.txt)

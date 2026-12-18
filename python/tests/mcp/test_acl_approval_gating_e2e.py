@@ -29,8 +29,8 @@ from typing import Any
 import anyio
 import pytest
 from apcore import Executor, Registry
-from apcore.acl import ACL, ACLRule
-from apcore.approval import ApprovalRequest, ApprovalResult
+from apcore_kit.config import ACL, ACLRule
+from apcore.approval import ApprovalRequest, ApprovalResult, InMemoryApprovalHandler
 from mcp import ClientSession
 from mcp import types as mcp_types
 from mcp.server.lowlevel import Server
@@ -40,6 +40,8 @@ from apcore_kit.mcp import APCoreMCP
 from apcore_kit.mcp.server.factory import MCPServerFactory
 from apcore_kit.mcp.server.router import ExecutionRouter
 from apcore_kit.mcp.server.transport import TransportManager
+from apcore_kit.config.authorizer import ACLAuthorizer
+from apcore.audit import InMemoryAuditSink
 
 
 class _Inputs(BaseModel):
@@ -65,18 +67,16 @@ class _DeleteModule:
         return {"deleted": inputs["path"]}
 
 
-class _RecordingApprovalHandler:
+class _RecordingApprovalHandler(InMemoryApprovalHandler):
     """Approves everything, but records what it was asked about."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.requests: list[ApprovalRequest] = []
 
     async def request_approval(self, request: ApprovalRequest) -> ApprovalResult:
         self.requests.append(request)
         return ApprovalResult(status="approved", approved_by="test", approval_id="test-approval")
-
-    async def check_approval(self, approval_id: str) -> ApprovalResult:
-        return ApprovalResult(status="approved", approved_by="test", approval_id=approval_id)
 
 
 def _build_executor() -> tuple[Executor, _RecordingApprovalHandler]:
@@ -102,7 +102,7 @@ def _build_executor() -> tuple[Executor, _RecordingApprovalHandler]:
     )
 
     handler = _RecordingApprovalHandler()
-    executor = Executor(registry=registry, acl=acl, approval_handler=handler)
+    executor = Executor(registry=registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink(), approval_handler=handler)
     return executor, handler
 
 
@@ -137,13 +137,12 @@ async def test_call_not_matching_the_rule_is_not_gated() -> None:
 
 @pytest.mark.parametrize("async_tasks", [True, False])
 async def test_initialize_advertises_call_approval_preflight_when_available(async_tasks: bool) -> None:
-    from apcore.config import Config
-    from apcore.sys_modules.registration import register_sys_modules
+    from apcore_kit.config import Config
+    from apcore_kit.ops import register_sys_modules
 
     executor, handler = _build_executor()
     register_sys_modules(
         registry=executor.registry,
-        executor=executor,
         config=Config(data={"sys_modules": {"enabled": True}}),
     )
     mcp = APCoreMCP(executor, async_tasks=async_tasks)
@@ -198,22 +197,19 @@ async def test_initialize_advertises_call_approval_preflight_when_available(asyn
 
 def _system_server(acl_effect: str) -> Server:
     """A real executor + real ACL, with the management resources registered."""
-    from apcore.config import Config
-    from apcore.sys_modules.registration import register_sys_modules
+    from apcore_kit.config import Config
+    from apcore_kit.ops import register_sys_modules
 
     registry = Registry()
-    executor = Executor(registry=registry)
     register_sys_modules(
         registry=registry,
-        executor=executor,
         config=Config(data={"sys_modules": {"enabled": True, "events": {"enabled": True, "subscribers": []}}}),
     )
-    executor.set_acl(
-        ACL(
-            rules=[ACLRule(callers=["*"], targets=["system.*"], effect=acl_effect)],
-            default_effect="deny",
-        )
+    acl = ACL(
+        rules=[ACLRule(callers=["*"], targets=["system.*"], effect=acl_effect)],
+        default_effect="deny",
     )
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
 
     server = Server("acl-resource-read-test")
     MCPServerFactory().register_resource_handlers(server, registry, ExecutionRouter(executor))

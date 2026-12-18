@@ -1,0 +1,164 @@
+{
+  "profile": "config",
+  "description": "A pipeline section from the loaded Kit Config reaches the configuration compiler. Governed compilation rejects edits to protected execution steps.",
+  "test_cases": [
+    {
+      "id": "no_pipeline_section_runs_the_default_pipeline",
+      "description": "A configuration with no `pipeline` section runs §5.6's eleven steps in order. The half that keeps requirement 6 additive for every project that configures nothing.",
+      "input": {
+        "config": {
+          "version": "1.0",
+          "project": {
+            "name": "pipeline-wiring"
+          }
+        }
+      },
+      "expected": {
+        "steps": [
+          "context_creation",
+          "call_chain_guard",
+          "module_lookup",
+          "acl_check",
+          "approval_gate",
+          "middleware_before",
+          "input_validation",
+          "execute",
+          "output_validation",
+          "middleware_after",
+          "return_result"
+        ]
+      }
+    },
+    {
+      "id": "an_empty_pipeline_section_runs_the_default_pipeline",
+      "description": "An empty section means the same as no section. Stated separately because implementations short-circuit it on a different branch from the absent case.",
+      "input": {
+        "config": {
+          "version": "1.0",
+          "project": {
+            "name": "pipeline-wiring"
+          },
+          "pipeline": {}
+        }
+      },
+      "expected": {
+        "steps": [
+          "context_creation",
+          "call_chain_guard",
+          "module_lookup",
+          "acl_check",
+          "approval_gate",
+          "middleware_before",
+          "input_validation",
+          "execute",
+          "output_validation",
+          "middleware_after",
+          "return_result"
+        ]
+      }
+    },
+    {
+      "id": "rejects_removal_of_output_validation",
+      "description": "Output validation is protected in governed assembly.",
+      "input": {
+        "config": {
+          "version": "1.0",
+          "project": {
+            "name": "pipeline-wiring"
+          },
+          "pipeline": {
+            "remove": [
+              "output_validation"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "error_code": "PIPELINE_CONFIGURATION_ERROR",
+        "step": "output_validation"
+      }
+    },
+    {
+      "id": "rejects_removal_of_authorization",
+      "description": "Authorization is protected in governed assembly.",
+      "input": {
+        "config": {
+          "version": "1.0",
+          "project": {
+            "name": "pipeline-wiring"
+          },
+          "pipeline": {
+            "remove": [
+              "acl_check"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "error_code": "PIPELINE_CONFIGURATION_ERROR",
+        "step": "acl_check"
+      }
+    },
+    {
+      "id": "rejects_ignoring_input_validation_errors",
+      "description": "Governed compilation rejects configuration that weakens input validation.",
+      "input": {
+        "config": {
+          "version": "1.0",
+          "project": {
+            "name": "pipeline-wiring"
+          },
+          "pipeline": {
+            "configure": {
+              "input_validation": {
+                "ignore_errors": true
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "error_code": "PIPELINE_CONFIGURATION_ERROR",
+        "step": "input_validation"
+      }
+    },
+    {
+      "id": "steps_inserts_a_declared_step",
+      "description": "A registered probe declared in pipeline.steps is inserted after its declared anchor in the compiled strategy.",
+      "input": {
+        "register_step_type": "conformance_probe",
+        "config": {
+          "version": "1.0",
+          "project": {
+            "name": "pipeline-wiring"
+          },
+          "pipeline": {
+            "steps": [
+              {
+                "name": "conformance_probe",
+                "type": "conformance_probe",
+                "after": "execute"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "steps": [
+          "context_creation",
+          "call_chain_guard",
+          "module_lookup",
+          "acl_check",
+          "approval_gate",
+          "middleware_before",
+          "input_validation",
+          "execute",
+          "conformance_probe",
+          "output_validation",
+          "middleware_after",
+          "return_result"
+        ]
+      }
+    }
+  ]
+}

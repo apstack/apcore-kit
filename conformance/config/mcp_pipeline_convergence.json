@@ -1,0 +1,108 @@
+{
+  "$schema": "https://apcore.dev/schemas/conformance-fixture.schema.json",
+  "id": "mcp_pipeline_convergence",
+  "version": "0.3.0",
+  "spec_ref": "docs/spec/0.3-layer-architecture.md#42-config",
+  "description": "Normative cross-SDK convergence rules for the public typed mcp.pipeline configuration compiler.",
+  "cases": [
+    {
+      "id": "valid_standard_strategy_compiles",
+      "input": {
+        "pipeline_config": { "strategy": "standard" },
+        "governed": true,
+        "prebuilt_executor_present": false
+      },
+      "expected": {
+        "ok": true,
+        "strategy_name": "standard",
+        "warnings_count": 0
+      }
+    },
+    {
+      "id": "prebuilt_executor_takes_precedence_with_warning",
+      "input": {
+        "pipeline_config": { "strategy": "standard" },
+        "governed": true,
+        "prebuilt_executor_present": true
+      },
+      "expected": {
+        "ok": true,
+        "prebuilt_precedence": true,
+        "warnings_count": 1
+      }
+    },
+    {
+      "id": "invalid_strategy_fails_fast_even_with_prebuilt_executor",
+      "input": {
+        "pipeline_config": { "strategy": "nonexistent_strategy_xyz" },
+        "governed": true,
+        "prebuilt_executor_present": true
+      },
+      "expected": {
+        "ok": false,
+        "error_code": "STRATEGY_NOT_FOUND"
+      }
+    },
+    {
+      "id": "governed_mode_rejects_removing_acl_check",
+      "input": {
+        "pipeline_config": { "strategy": "standard", "remove": ["acl_check"] },
+        "governed": true,
+        "prebuilt_executor_present": false
+      },
+      "expected": {
+        "ok": false,
+        "error_code": "PIPELINE_CONFIGURATION_ERROR"
+      }
+    },
+    {
+      "id": "governed_mode_rejects_removing_approval_gate",
+      "input": {
+        "pipeline_config": { "strategy": "standard", "remove": ["approval_gate"] },
+        "governed": true,
+        "prebuilt_executor_present": false
+      },
+      "expected": {
+        "ok": false,
+        "error_code": "PIPELINE_CONFIGURATION_ERROR"
+      }
+    },
+    {
+      "id": "governed_mode_rejects_removing_input_validation",
+      "input": {
+        "pipeline_config": { "strategy": "standard", "remove": ["input_validation"] },
+        "governed": true,
+        "prebuilt_executor_present": false
+      },
+      "expected": {
+        "ok": false,
+        "error_code": "PIPELINE_CONFIGURATION_ERROR"
+      }
+    },
+    {
+      "id": "governed_mode_rejects_minimal_strategy_missing_security_gates",
+      "input": {
+        "pipeline_config": { "strategy": "minimal" },
+        "governed": true,
+        "prebuilt_executor_present": false
+      },
+      "expected": {
+        "ok": false,
+        "error_code": "PIPELINE_CONFIGURATION_ERROR"
+      }
+    },
+    {
+      "id": "legacy_local_mode_allows_minimal_strategy",
+      "input": {
+        "pipeline_config": { "strategy": "minimal" },
+        "governed": false,
+        "prebuilt_executor_present": false
+      },
+      "expected": {
+        "ok": true,
+        "strategy_name": "minimal",
+        "warnings_count": 0
+      }
+    }
+  ]
+}

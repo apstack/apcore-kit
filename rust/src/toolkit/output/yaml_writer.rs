@@ -1,7 +1,7 @@
 // YAML binding file generator.
 //
 // Writes ScannedModule instances as .binding.yaml files compatible with
-// apcore::BindingLoader.
+// Toolkit BindingLoader.
 
 use std::fs;
 use std::io::Write;

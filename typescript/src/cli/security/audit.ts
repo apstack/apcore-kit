@@ -8,6 +8,8 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AuditSink } from "apcore-js";
+import { governedAuditLog } from "../../internal/governed-audit.js";
 import { warn as logWarn } from "../logger.js";
 
 // ---------------------------------------------------------------------------
@@ -113,13 +115,16 @@ export class AuditLogger {
     this.ensureDirectory();
   }
 
+  governedSink(): AuditSink {
+    const { dir, name } = path.parse(this.logPath);
+    return governedAuditLog(path.join(dir, `${name}.governed.jsonl`));
+  }
+
   private ensureDirectory(): void {
     const dir = path.dirname(this.logPath);
     try {
-      fs.mkdirSync(dir, { recursive: true });
-      // Restrict to owner-only on Unix so audit log is not enumerable by
-      // other local UIDs on shared systems (mirrors Rust's 0o700 hardening).
-      try { fs.chmodSync(dir, 0o700); } catch { /* best-effort */ }
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      fs.mkdirSync(dir, { mode: 0o700 });
     } catch {
       // Silently ignore — we'll handle write errors in logExecution
     }
@@ -162,9 +167,13 @@ export class AuditLogger {
 
   private append(entry: AuditEntry | AclAuditRecord): void {
     try {
-      fs.appendFileSync(this.logPath, JSON.stringify(entry) + "\n");
-      // Restrict to owner read/write (mirrors Rust's 0o600 hardening).
-      try { fs.chmodSync(this.logPath, 0o600); } catch { /* best-effort */ }
+      const file = fs.openSync(this.logPath, "a", 0o600);
+      try {
+        if (process.platform !== "win32") fs.fchmodSync(file, 0o600);
+        fs.appendFileSync(file, JSON.stringify(entry) + "\n");
+      } finally {
+        fs.closeSync(file);
+      }
     } catch (err) {
       if (!this.writeFailureWarned) {
         this.writeFailureWarned = true;

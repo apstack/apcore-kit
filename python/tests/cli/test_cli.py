@@ -1459,7 +1459,8 @@ def test_sandbox_rejects_options_that_require_in_process_execution(args, extra, 
     result = CliRunner().invoke(cli, [*args, "--sandbox", *extra])
 
     assert result.exit_code == 2, result.output
-    assert "--sandbox cannot be combined with" in result.stderr
+    expected_error = "No such option '--strategy'" if extra[0] == "--strategy" else "--sandbox cannot be combined with"
+    assert expected_error in result.stderr
     executor.call.assert_not_called()
     executor.call_with_trace.assert_not_called()
     executor.stream.assert_not_called()

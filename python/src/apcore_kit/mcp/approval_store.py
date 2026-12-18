@@ -17,17 +17,15 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from apcore.approval import ApprovalBinding
+from apcore.approval_scope import AuditGateConfirmResult
+
 logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
 class ApprovalStore(Protocol):
-    """Pluggable storage for Phase B approval state.
-
-    The bridge writes a pending record on first request and reads it on
-    each poll. External systems (Slack bot, web UI, etc.) call ``resolve()``
-    out-of-band to approve or reject.
-    """
+    """Storage for ordinary approval records and out-of-band resolution."""
 
     async def save_pending(self, approval_id: str, module_id: str, arguments: dict) -> None:
         """Persist a new pending approval record."""
@@ -61,11 +59,12 @@ class ApprovalScope:
     caller_id: str | None
     module_id: str
     arguments_digest: str
+    binding: ApprovalBinding
 
 
 @runtime_checkable
-class ScopedApprovalStore(ApprovalStore, Protocol):
-    """Persistence for owner-scoped polling and one-shot resumption."""
+class GovernedApprovalStore(Protocol):
+    """Persist bound grants for owner-scoped polling, read-only verify and atomic use."""
 
     async def save_scoped_pending(
         self, approval_id: str, arguments: dict[str, Any], scope: ApprovalScope, verifier: str
@@ -77,8 +76,16 @@ class ScopedApprovalStore(ApprovalStore, Protocol):
         """Return a live record's status to its caller."""
         ...
 
-    async def consume_scoped(self, approval_id: str, scope: ApprovalScope, verifier: str) -> dict[str, Any] | None:
-        """Match scope and credential before returning status. Atomically consume approved grants."""
+    async def resolve(self, approval_id: str, *, approved: bool, reason: str | None = None) -> bool:
+        """Resolve a pending grant through an out-of-band approval channel."""
+        ...
+
+    async def verify_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        """Read whether a live approved grant matches the binding, verifier and current epoch."""
+        ...
+
+    async def consume_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        """Atomically compare and consume a live approved grant against the current epoch."""
         ...
 
 
@@ -115,8 +122,18 @@ class InMemoryApprovalStore:
 
         self._lock = threading.RLock()
         self._records: dict[str, dict[str, Any]] = {}
+        self._revocation_epochs: dict[str, int] = {}
         self._events: dict[str, asyncio.Event] = {}
         self._sweep_task: asyncio.Task | None = None
+
+    def bump_revocation_epoch(self, partition_id: str) -> int:
+        """Advance the epoch for a trusted partition in this store."""
+        with self._lock:
+            epoch = self._revocation_epochs.get(partition_id, 0) + 1
+            if epoch > (1 << 53) - 1:
+                raise OverflowError("Approval revocation epoch exhausted")
+            self._revocation_epochs[partition_id] = epoch
+            return epoch
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -145,6 +162,28 @@ class InMemoryApprovalStore:
     ) -> None:
         self._save_pending(approval_id, scope.module_id, deepcopy(arguments), scope=scope, verifier=verifier)
 
+    async def save_audited_pending(
+        self, approval_id: str, arguments: dict[str, Any], scope: ApprovalScope, verifier: str, attempt_id: str,
+    ) -> None:
+        self._save_pending(
+            approval_id, scope.module_id, deepcopy(arguments), scope=scope, verifier=verifier,
+            audit_attempt_id=attempt_id,
+        )
+
+    async def confirm_approval_audit(
+        self, approval_id: str, attempt_id: str, audit_id: str, receipt: str | None,
+    ) -> AuditGateConfirmResult:
+        with self._lock:
+            record = self._live_scoped_record(approval_id)
+            if record is None or record["audit_attempt_id"] != attempt_id:
+                return AuditGateConfirmResult(confirmed=False, gate_state="failed")
+            confirmation = (audit_id, receipt)
+            existing = record["audit_confirmation"]
+            if existing is not None and existing != confirmation:
+                return AuditGateConfirmResult(confirmed=False, gate_state="failed")
+            record["audit_confirmation"] = confirmation
+            return AuditGateConfirmResult(confirmed=True, gate_state="confirmed")
+
     def _save_pending(
         self,
         approval_id: str,
@@ -153,10 +192,15 @@ class InMemoryApprovalStore:
         *,
         scope: ApprovalScope | None = None,
         verifier: str | None = None,
+        audit_attempt_id: str | None = None,
     ) -> None:
         with self._lock:
             if len(self._records) >= self._max_records:
+                self._sweep()
+            if len(self._records) >= self._max_records:
                 self._evict_oldest_pending()
+            if len(self._records) >= self._max_records:
+                raise RuntimeError("Approval store capacity reached")
 
             self._records[approval_id] = {
                 "status": "pending",
@@ -167,6 +211,8 @@ class InMemoryApprovalStore:
                 "resolved_at": None,
                 "scope": scope,
                 "verifier": verifier,
+                "audit_attempt_id": audit_attempt_id,
+                "audit_confirmation": None,
             }
             self._events[approval_id] = asyncio.Event()
             self._schedule_cleanup(approval_id, self._pending_ttl)
@@ -182,17 +228,35 @@ class InMemoryApprovalStore:
                 return None
             return self._project(record)
 
-    async def consume_scoped(self, approval_id: str, scope: ApprovalScope, verifier: str) -> dict[str, Any] | None:
+    async def verify_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
         with self._lock:
-            record = self._live_scoped_record(approval_id)
-            if record is None or record["scope"] != scope:
-                return None
-            expected = record["verifier"]
-            if expected is None or not hmac.compare_digest(expected, verifier):
-                return None
-            if record["status"] == "approved":
-                record["verifier"] = None
-            return self._project(record)
+            return self._matching_governed_grant(approval_id, binding, verifier) is not None
+
+    async def consume_governed(self, approval_id: str, binding: ApprovalBinding, verifier: str) -> bool:
+        with self._lock:
+            record = self._matching_governed_grant(approval_id, binding, verifier)
+            if record is None:
+                return False
+            record["verifier"] = None
+            return True
+
+    def _matching_governed_grant(
+        self, approval_id: str, binding: ApprovalBinding, verifier: str,
+    ) -> dict[str, Any] | None:
+        scope = binding.scope if binding is not None else None
+        if scope is None or scope.revocation_epoch != self._revocation_epochs.get(scope.partition_id, 0):
+            return None
+        record = self._live_scoped_record(approval_id)
+        if (
+            record is None
+            or record["status"] != "approved"
+            or (record["audit_attempt_id"] is not None and record["audit_confirmation"] is None)
+            or record["scope"].binding != binding
+            or record["verifier"] is None
+            or not hmac.compare_digest(record["verifier"], verifier)
+        ):
+            return None
+        return record
 
     def _live_scoped_record(self, approval_id: str) -> dict[str, Any] | None:
         record = self._records.get(approval_id)

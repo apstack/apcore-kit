@@ -2502,8 +2502,12 @@ async fn handle_call_inherits_traceparent_trace_id() {
 
 fn make_apcore_executor() -> Arc<apcore::executor::Executor> {
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
-    Arc::new(apcore::executor::Executor::new(registry, config))
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    Arc::new(apcore::executor::Executor::in_memory_governed(
+        registry, governance,
+    ))
 }
 
 /// Build an executor with a single async-hinted module pre-registered.
@@ -2534,7 +2538,6 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
     }
 
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
 
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -2560,7 +2563,12 @@ fn make_apcore_executor_with_async(module_id: &str) -> Arc<apcore::executor::Exe
         .register(module_id, Box::new(AsyncDummyModule), descriptor)
         .expect("register async module");
 
-    Arc::new(apcore::executor::Executor::new(registry, config))
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    Arc::new(apcore::executor::Executor::in_memory_governed(
+        registry, governance,
+    ))
 }
 
 /// Build an executor whose single async-hinted module echoes the context
@@ -2592,7 +2600,6 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
     }
 
     let registry = Arc::new(apcore::registry::registry::Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
 
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -2616,7 +2623,12 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
     registry
         .register(module_id, Box::new(IdentityEchoModule), descriptor)
         .expect("register async module");
-    Arc::new(apcore::executor::Executor::new(registry, config))
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    Arc::new(apcore::executor::Executor::in_memory_governed(
+        registry, governance,
+    ))
 }
 
 /// [A-D-FA-7] The async-bridge branch of `handle_call` resolved identity
@@ -2627,7 +2639,7 @@ fn make_apcore_executor_echoing_identity(module_id: &str) -> Arc<apcore::executo
 /// inside the handler and keep the identity.
 #[tokio::test]
 async fn async_bridge_submit_uses_the_ambient_identity() {
-    use apcore::TaskStatus;
+    use crate::task_management::TaskStatus;
 
     let bridge = Arc::new(AsyncTaskBridge::new(make_apcore_executor_echoing_identity(
         "echo.module",
@@ -2725,38 +2737,27 @@ async fn approval_check_meta_tool_routes_via_approval_bridge() {
     // [H-1] When an ApprovalBridge is installed, the router must
     // short-circuit `__apcore_approval_check` to the bridge instead of
     // dispatching to the executor.
+    use crate::mcp::approval_store::{ApprovalScope, ApprovalStore, InMemoryApprovalStore};
     use crate::mcp::server::approval_bridge::ApprovalBridge;
-    use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
-    use apcore::errors::ModuleError;
+    use apcore::approval::ApprovalRequest;
 
-    #[derive(Debug)]
-    struct StubHandler;
-    #[async_trait]
-    impl ApprovalHandler for StubHandler {
-        async fn request_approval(
-            &self,
-            _request: &ApprovalRequest,
-        ) -> Result<ApprovalResult, ModuleError> {
-            let mut r = ApprovalResult::default();
-            r.status = "approved".to_string();
-            Ok(r)
-        }
-        async fn check_approval(&self, _approval_id: &str) -> Result<ApprovalResult, ModuleError> {
-            let mut r = ApprovalResult::default();
-            r.status = "approved".to_string();
-            Ok(r)
-        }
-    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let store = Arc::new(InMemoryApprovalStore::new());
+    let mut req = ApprovalRequest::default();
+    req.module_id = "demo.tool".to_string();
+    req.arguments = json!({});
+    let scope = ApprovalScope::from(&req);
+    store
+        .save_scoped_pending(&id, &[0u8; 32], &scope)
+        .await
+        .expect("save pending");
+    store.resolve(&id, true, None).await.expect("approve");
 
-    let bridge = Arc::new(ApprovalBridge::new(Arc::new(StubHandler)));
+    let bridge = Arc::new(ApprovalBridge::from_store(store));
     let router =
         ExecutionRouter::new(Box::new(MockExecutor), false, None).with_approval_bridge(bridge);
     let (content, is_error, _trace_id) = router
-        .handle_call(
-            "__apcore_approval_check",
-            &json!({"approval_id": "abc-123"}),
-            None,
-        )
+        .handle_call("__apcore_approval_check", &json!({"approval_id": id}), None)
         .await;
     assert!(!is_error);
     let text = match &content[0].data {
@@ -2770,7 +2771,7 @@ async fn approval_check_meta_tool_routes_via_approval_bridge() {
     );
     assert_eq!(
         parsed.get("approval_id").and_then(|v| v.as_str()),
-        Some("abc-123")
+        Some(id.as_str())
     );
 }
 

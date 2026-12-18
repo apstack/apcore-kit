@@ -11,13 +11,13 @@ Add the library to your Cargo project:
 cargo add apcore-kit
 ```
 
-The base crate includes the Toolkit and re-exports Core. Enable an adapter
+The base crate re-exports Core. Enable a Kit
 feature when you need it, for example `cargo add apcore-kit --features mcp`.
 To install a standalone command instead, use `cargo install`. If you do not
 already have an `extensions/` directory, create an empty one to try the CLI:
 
 ```sh
-cargo install apcore-kit --locked --features cli --bin apcore-cli
+cargo install apcore-kit --locked --features cli-host --bin apcore-cli
 mkdir extensions
 apcore-cli --help
 ```
@@ -78,14 +78,13 @@ directly.
 | Component | Import | Feature / binary |
 | --- | --- | --- |
 | Core | `apcore_kit::core` | Base install |
-| Toolkit | `apcore_kit::toolkit` | Base install |
-| MCP | `apcore_kit::mcp` | `mcp` / `apcore-mcp` |
-| A2A | `apcore_kit::a2a` | `a2a` / `apcore-a2a` |
+| Toolkit | `apcore_kit::toolkit` | `toolkit` |
+| MCP | `apcore_kit::mcp` | `mcp` for in-memory serving, `mcp-host` for the `apcore-mcp` binary |
+| A2A | `apcore_kit::a2a` | `a2a` for transport, `a2a-host` for the `apcore-a2a` binary |
 | CLI | `apcore_kit::cli` | `cli` / `apcore-cli` |
 
-Use `openapi` with `a2a` for the optional A2A OpenAPI backend. The `all`
-feature enables the three adapters, OpenAPI, and the Prometheus listener.
-`core-*` features are separate; see
+Use `mcp-openai` for OpenAI tool conversion and `openapi` with `a2a` for the A2A
+OpenAPI backend. The `all` feature enables the shipped Kit features. See
 [Packages and imports](https://apcore-kit.apstack.org/reference/packages/#rust-features).
 
 The standalone `apcore-mcp` binary serves OpenAPI backends through

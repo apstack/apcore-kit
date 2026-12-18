@@ -16,9 +16,18 @@ depends on the extras, features, or subpaths you select.
 | TypeScript | `apcore-kit` | npm | Node.js 20.10+ | `apcore-js` |
 | Rust | `apcore-kit` | crates.io | Rust 1.88+ (edition 2021) | `apcore` |
 
-All three packages accept Core `0.34.1` or any later `0.34.x` release. Each language
+All three packages target the paired **APCore 0.35 / APCore Kit 0.3** generation: stable releases accept Core `>=0.35.0,<0.36`. Each language
 package is versioned independently of Core and of the other two languages; see the
 [migration guide](../migration/unified-sdk.md) and the per-language changelogs.
+
+!!! info "0.3.0 Packaging & Install Isolation"
+    The tables below reflect **`apcore-kit 0.3.0`** (`apcore>=0.35.0,<0.36`). In **`apcore-kit 0.3.0`** (paired with **`apcore 0.35.0`**, `>=0.35.0,<0.36`), packaging enforces strict layer isolation:
+
+    - **Passthrough retirement**: Python's 60+ non-Core forwarding stubs, `core-*` passthrough extras/features (`core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-observability`, `core-sys-modules`, `core-full`), and Rust's `notify-types = "=2.1.0"` pin are retired.
+    - **Slim base & native Kit layers**: Python base `dependencies` shrink to `apcore` only and Rust `default = []` gates `serde_yaml_ng`, `syn`, `ureq`, and `walkdir` behind `config`/`toolkit` features. Native optional layers (`config`, `runtime`, `ops`, `toolkit`, `packs` [Python/TS; Rust deferred], `app`, `mcp`, `a2a`, `cli`, `all`) replace passthroughs, and `mcp` / `a2a` expose transport-only entry points that serve an in-memory `Registry` without forcing `config`, discovery, or `ops`.
+    - **TypeScript Option B npm install isolation**: In `0.2.1`, `@modelcontextprotocol/sdk`, `@modelcontextprotocol/node`, `@modelcontextprotocol/server`, `@a2a-js/sdk`, `express`, `commander`, `jsonwebtoken`, `mcp-embedded-ui`, `ajv`, and `js-yaml` were hard `dependencies` in `typescript/package.json` before `0.3.0` (subpath exports filter imports, not `npm install` downloads). Kit `0.3.0` locks **Option B** — a single `apcore-kit` package with optional `peerDependencies` (`peerDependenciesMeta.*.optional = true`), preserving all non-retired Kit subpaths (including Node-only `apcore-kit/packs`; retiring legacy `./core/{full,config,discovery,sys-modules,events,compiler,observability}` passthroughs) and all three `bin` commands, with single-copy `apcore-js` identity protection, zero undeclared hoisted imports, and deterministic missing-peer diagnostics verified across `npm`, `pnpm`, and `yarn`.
+
+    See the [0.3 Layered Architecture Specification](../spec/0.3-layer-architecture.md) and the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
 
 APCore Kit depends on Core, so installing it installs a compatible Core. Declare Core in
 your own project only when your code imports it directly. Use overlapping ranges and
@@ -30,12 +39,12 @@ resolve separate Core copies. Your lockfile records the exact version you build 
 | Component | Python | TypeScript | Rust |
 | --- | --- | --- | --- |
 | Core (re-export) | `apcore_kit.core` | `apcore-kit/core` | `apcore_kit::core` |
-| Core submodule | `apcore_kit.core.registry` | `apcore-kit/core/discovery` | `apcore_kit::core::registry` |
+| Core submodule | `apcore_kit.core.registry` | `apcore-kit/core/context-keys` | `apcore_kit::core::registry` |
 | Toolkit | `apcore_kit.toolkit` | `apcore-kit` or `apcore-kit/toolkit` | `apcore_kit::toolkit` |
 | Toolkit (browser/worker) | — | `apcore-kit/toolkit/browser` | — |
 | MCP | `apcore_kit.mcp` | `apcore-kit/mcp` | `apcore_kit::mcp` |
 | A2A | `apcore_kit.a2a` | `apcore-kit/a2a` | `apcore_kit::a2a` |
-| CLI | `apcore_kit.cli` | `apcore-kit/cli` | `apcore_kit::cli` |
+| CLI | `apcore_kit.cli` | `apcore-kit/cli`, `apcore-kit/cli/embedded` | `apcore_kit::cli` |
 
 The TypeScript package root re-exports the Toolkit, so `import { OpenAPIScanner } from
 "apcore-kit"` works without the subpath. Server and command-line entry points are
@@ -54,7 +63,7 @@ depends on the Kit.
 | Language | Example |
 | --- | --- |
 | Python | `from apcore_kit.core import APCore, Registry`<br>`from apcore_kit.core.registry import Registry` |
-| TypeScript | `import { APCore } from "apcore-kit/core"`<br>`import { Config } from "apcore-kit/core/config"` |
+| TypeScript | `import { APCore } from "apcore-kit/core"`<br>`import { Config } from "apcore-kit/config"` |
 | Rust | `use apcore_kit::core::{APCore, Registry};` |
 
 Three limits are deliberate:
@@ -64,14 +73,15 @@ Three limits are deliberate:
   paths but export the original Core objects. The tree is generated from the locked
   Core by `scripts/gen-core-forwarders.py`; private paths such as `apcore._sync_bridge`
   are not mirrored.
-- **TypeScript mirrors Core's export map.** `apcore-kit/core` is the portable entry;
-  `apcore-kit/core/full`, `/config`, `/discovery`, `/sys-modules`, `/events`, and
-  `/compiler` keep Core's `node`-only condition, so a browser bundle fails at build time
-  rather than at runtime. `/core/observability` and `/core/context-keys` stay portable.
+- **TypeScript keeps only the portable mirrors.** `apcore-kit/core` and
+  `apcore-kit/core/context-keys` re-export `apcore-js`. The Node-only passthroughs
+  (`./core/full`, `./core/config`, `./core/discovery`, `./core/sys-modules`,
+  `./core/events`, `./core/compiler`, `./core/observability`) are retired in 0.3.0;
+  import their replacements from `apcore-kit/config`, `apcore-kit/runtime`,
+  `apcore-kit/ops`, and `apcore-kit/toolkit`.
 - **Rust re-exports the crate** as `apcore_kit::core`, so `apcore_kit::core::…` is
-  literally `apcore::…`. Cargo resolves features per crate: enable the `core-*` features
-  below to switch on Core capabilities, because a crate that does not depend on `apcore`
-  cannot enable them itself.
+  literally `apcore::…`. `core-macros` remains as the one Core feature forwarder;
+  enable it when you use the `#[module]` macro through the Kit alias.
 
 !!! warning "Rust's `#[module]` macro still defaults to `::apcore`"
     The upstream attribute macro expands to `::apcore::…`. In a crate without a direct
@@ -91,11 +101,6 @@ capability you use.
 
 | Extra | Adds |
 | --- | --- |
-| `core-config` | Core configuration (`apcore[config]`) |
-| `core-discovery` | Core discovery (`apcore[discovery]`) |
-| `core-events` | Core event subscribers (`apcore[events]`) |
-| `core-observability` | Core OpenTelemetry exporters (`apcore[observability]`) |
-| `core-full` | Every Core extra (`apcore[all]`) |
 | `mcp` | MCP server (`mcp`), schema validation, embedded UI, Starlette/uvicorn, PyJWT |
 | `a2a` | A2A server and client (`a2a-sdk[http-server]`), Starlette/uvicorn, httpx, PyJWT |
 | `cli` | CLI runtime (Click, Rich), schema validation, keyring, cryptography, httpx |
@@ -108,37 +113,32 @@ capability you use.
 ```bash
 pip install apcore-kit                     # Core + Toolkit
 pip install 'apcore-kit[mcp]'              # + MCP
-pip install 'apcore-kit[core-discovery]'   # + Core discovery
 pip install 'apcore-kit[mcp,a2a,cli]'      # + all adapters
 pip install 'apcore-kit[all]'              # everything
 ```
 
-In Python, the MCP, A2A, and CLI extras declare `apcore[config,discovery]` because they use
-Core's configuration and discovery features.
+In Python, configuration and discovery live in the Kit's `config` and `toolkit` layers;
+the MCP, A2A, and CLI extras compose those layers rather than Core's retired extras.
 
 ## Rust features
 
-The base crate contains the Toolkit and re-exports Core. Features enable adapters,
-binaries, optional Toolkit services, and Core capabilities.
+The base crate re-exports Core. Cargo features enable the Kit layers and their binaries.
 
 | Feature | Enables |
 | --- | --- |
-| `core-config` | Core configuration (`apcore/config`) |
-| `core-discovery` | Core discovery (`apcore/discovery`) |
-| `core-events` | Core events (`apcore/events`) |
-| `core-events-file` | Core's file event subscriber (`apcore/events-file`) |
 | `core-macros` | Core's `#[module]` attribute macro (`apcore/macros`) |
-| `core-observability` | Core OpenTelemetry support (`apcore/observability`) |
-| `core-sys-modules` | Core system modules (`apcore/sys-modules`) |
-| `core-full` | Core's `full` profile (`apcore/full`); enable `core-macros` separately |
-| `mcp` | MCP adapter and the `apcore-mcp` binary |
-| `a2a` | A2A adapter, client, and the `apcore-a2a` binary |
-| `cli` | CLI adapter and the `apcore-cli` binary |
+| `mcp` | MCP transport for in-memory registries and executors |
+| `mcp-host` | Configuration discovery, OpenAPI proxy, observability, and the `apcore-mcp` binary |
+| `mcp-openai` | `OpenAIConverter` and `to_openai_tools` using Toolkit strict schemas |
+| `a2a` | A2A transport and client for in-memory registries and executors |
+| `a2a-host` | A2A host assembly, filesystem discovery, and the `apcore-a2a` binary |
+| `cli` | CLI adapter for in-memory registries and executors |
+| `cli-host` | Standalone `apcore-cli` binary with configuration and discovery |
 | `openapi` | OpenAPI proxy backend for MCP and A2A (implies `http-proxy`) |
 | `http-proxy` | `HTTPProxyRegistryWriter` and proxy plumbing |
 | `device-auth` | Toolkit device authorization client |
 | `prometheus-server` | Standalone Prometheus HTTP listener |
-| `all` | `mcp`, `a2a`, `cli`, `openapi`, `prometheus-server` |
+| `all` | All shipped Kit capabilities including `mcp-host`, `mcp-openai`, and `a2a-host` |
 
 The base crate leaves `http-proxy`, `device-auth`, and `prometheus-server` off. Enable
 them explicitly when porting code from the pre-unification Toolkit crates.
@@ -147,7 +147,7 @@ them explicitly when porting code from the pre-unification Toolkit crates.
 cargo add apcore-kit --features mcp
 cargo add apcore-kit --features mcp,a2a,cli,openapi
 cargo add apcore-kit --features core-macros
-cargo install apcore-kit --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 ```
 
 ## Command-line entry points
@@ -158,9 +158,9 @@ install or a binary target in your build.
 
 | Command | Purpose | Python | TypeScript | Rust |
 | --- | --- | --- | --- | --- |
-| `apcore-mcp` | MCP server | package script | package `bin` | `--features mcp --bin apcore-mcp` |
-| `apcore-a2a` | A2A agent server | package script | package `bin` | `--features a2a --bin apcore-a2a` |
-| `apcore-cli` | Module CLI | package script | package `bin` | `--features cli --bin apcore-cli` |
+| `apcore-mcp` | MCP server | package script | package `bin` | `--features mcp-host --bin apcore-mcp` |
+| `apcore-a2a` | A2A agent server | package script | package `bin` | `--features a2a-host,openapi --bin apcore-a2a` |
+| `apcore-cli` | Module CLI | package script | package `bin` | `--features cli-host --bin apcore-cli` |
 
 ```sh
 # Python — installed with the matching extra
@@ -171,7 +171,7 @@ apcore-mcp --help
 npm exec -- apcore-mcp --help
 
 # Rust — install all three binaries
-cargo install apcore-kit --locked --features mcp,a2a,cli --bins
+cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 ```
 
 !!! note "Rust `apcore-mcp` serves OpenAPI backends"
@@ -202,7 +202,7 @@ Run these from the repository root; each SDK directory owns its manifest and loc
 | --- | --- | --- |
 | Python | `uv sync --project python --locked --all-extras` then `uv run --project python --no-sync python -m pytest python/tests` | `uv build --project python --out-dir dist` |
 | TypeScript | `pnpm --dir typescript install --frozen-lockfile`, `pnpm --dir typescript build`, `pnpm --dir typescript test` | `pnpm --dir typescript pack` |
-| Rust | `cargo test --manifest-path rust/Cargo.toml --locked --all-features` | `scripts/stage-rust-release.py` then `cargo package` |
+| Rust | `cargo test --manifest-path rust/Cargo.toml --locked --all-features` | `staged_rust=$(mktemp -d)` then `python3 scripts/stage-rust-release.py "$staged_rust"` and `cargo +1.88.0 package --manifest-path "$staged_rust/Cargo.toml" --locked --all-features` |
 
 The Rust crate stages shared fixtures and the A2A Explorer page before packaging; see
 [Rust README](https://github.com/apstack/apcore-kit/blob/main/rust/README.md) and

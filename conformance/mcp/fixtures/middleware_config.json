@@ -1,24 +1,37 @@
 {
-  "description": "Cross-language conformance for Config Bus `mcp.middleware` loading. Each case supplies a raw JSON array that a bridge would receive from `Config.get(\"mcp.middleware\")`; the bridge's middleware_builder must produce the documented middleware names and accept the documented config.",
+  "description": "Cross-language conformance for the retired Config Bus `mcp.middleware` value at the low-level `build_middleware_from_config` boundary (APCore Kit 0.3.0 §3.2). Each case supplies a raw JSON value received from `Config.get(\"mcp.middleware\")` after a namespace default has been resolved: an empty array or null yields no middleware instances, while any non-empty entry is rejected with `CONFIG_INVALID` naming the retired `mcp.middleware` key. App and MCP *startup* separately reject any declared `pipeline`, `middleware`, `mcp.pipeline`, or `mcp.middleware` key — including a declared empty array or null — via the declared-only accessor (see the SDK startup tests).",
   "contract_version": "1.0",
   "test_cases": [
     {
-      "id": "empty_list_builds_no_middleware",
-      "description": "An empty list yields zero middleware instances.",
+      "id": "empty_list_is_accepted",
+      "description": "An empty list is accepted and yields zero middleware instances.",
       "input_entries": [],
+      "input": [],
       "expected_middleware_names": []
     },
     {
-      "id": "retry_with_defaults",
-      "description": "A bare `retry` entry builds a RetryMiddleware with default config.",
+      "id": "null_is_accepted",
+      "description": "A null value is accepted and yields zero middleware instances.",
+      "input_entries": null,
+      "input": null,
+      "expected_middleware_names": []
+    },
+    {
+      "id": "bare_retry_is_rejected",
+      "description": "A bare `retry` entry is retired and MUST fail closed with `CONFIG_INVALID` naming `mcp.middleware`; it builds no middleware.",
       "input_entries": [
         { "type": "retry" }
       ],
-      "expected_middleware_names": ["retry"]
+      "input": [
+        { "type": "retry" }
+      ],
+      "expected_middleware_names": [],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
-      "id": "retry_with_custom_config",
-      "description": "`retry` with custom keys is accepted and forwarded to RetryConfig.",
+      "id": "retry_with_custom_config_is_rejected",
+      "description": "`retry` with custom delay keys is still a retired entry and MUST fail closed with `CONFIG_INVALID`; it builds no middleware.",
       "input_entries": [
         {
           "type": "retry",
@@ -29,19 +42,36 @@
           "jitter": true
         }
       ],
-      "expected_middleware_names": ["retry"]
+      "input": [
+        {
+          "type": "retry",
+          "max_retries": 5,
+          "strategy": "exponential",
+          "base_delay_ms": 100,
+          "max_delay_ms": 5000,
+          "jitter": true
+        }
+      ],
+      "expected_middleware_names": [],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
-      "id": "logging_with_defaults",
-      "description": "A bare `logging` entry builds a LoggingMiddleware with log_inputs/outputs/errors all true.",
+      "id": "logging_entry_is_rejected",
+      "description": "A `logging` entry is retired and MUST fail closed with `CONFIG_INVALID` naming `mcp.middleware`; it builds no middleware.",
       "input_entries": [
         { "type": "logging" }
       ],
-      "expected_middleware_names": ["logging"]
+      "input": [
+        { "type": "logging" }
+      ],
+      "expected_middleware_names": [],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
-      "id": "error_history_with_both_limits",
-      "description": "`error_history` accepts max_entries_per_module and max_total_entries shorthand keys.",
+      "id": "error_history_entry_is_rejected",
+      "description": "An `error_history` entry is retired and MUST fail closed with `CONFIG_INVALID` naming `mcp.middleware`; use Core's `ErrorHistoryObserver` as a Step 11 `OutcomeObserver` instead.",
       "input_entries": [
         {
           "type": "error_history",
@@ -49,11 +79,20 @@
           "max_total_entries": 500
         }
       ],
-      "expected_middleware_names": ["error_history"]
+      "input": [
+        {
+          "type": "error_history",
+          "max_entries_per_module": 25,
+          "max_total_entries": 500
+        }
+      ],
+      "expected_middleware_names": [],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
-      "id": "multiple_entries_preserve_order",
-      "description": "Ordering of the input list is preserved in the output list.",
+      "id": "multiple_entries_are_rejected",
+      "description": "Any non-empty list of retired entries MUST fail closed with `CONFIG_INVALID`; order preservation is retired with the middleware chain itself.",
       "input_entries": [
         { "type": "retry" },
         { "type": "logging" },
@@ -62,44 +101,65 @@
           "max_entries_per_module": 50
         }
       ],
-      "expected_middleware_names": ["retry", "logging", "error_history"]
+      "input": [
+        { "type": "retry" },
+        { "type": "logging" },
+        {
+          "type": "error_history",
+          "max_entries_per_module": 50
+        }
+      ],
+      "expected_middleware_names": [],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     }
   ],
   "error_cases": [
     {
       "id": "unknown_type_is_rejected",
-      "description": "Unknown `type` value raises a config error.",
+      "description": "An unknown `type` value is a retired `mcp.middleware` declaration and MUST fail closed with `CONFIG_INVALID`.",
       "input_entries": [{ "type": "bogus" }],
-      "expected_error_substring": "unknown type"
+      "input": [{ "type": "bogus" }],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
       "id": "missing_type_is_rejected",
-      "description": "Entry without a `type` key raises a config error.",
+      "description": "An entry without a `type` key is a retired `mcp.middleware` declaration and MUST fail closed with `CONFIG_INVALID`.",
       "input_entries": [{ "max_retries": 3 }],
-      "expected_error_substring": "missing required 'type'"
+      "input": [{ "max_retries": 3 }],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
       "id": "non_object_entry_is_rejected",
-      "description": "A non-object entry (e.g. a string) raises a config error.",
+      "description": "A non-object entry (for example a string) is a retired `mcp.middleware` declaration and MUST fail closed with `CONFIG_INVALID`.",
       "input_entries": ["retry"],
-      "expected_error_substring": "must be an object"
+      "input": ["retry"],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     },
     {
       "id": "error_history_rejects_unknown_keys",
-      "description": "Keys other than max_entries_per_module / max_total_entries are rejected.",
+      "description": "An `error_history` entry with unknown keys is still a retired `mcp.middleware` declaration and MUST fail closed with `CONFIG_INVALID`.",
       "input_entries": [
         {
           "type": "error_history",
           "bogus_key": true
         }
       ],
-      "expected_error_substring": "unexpected keys"
+      "input": [
+        {
+          "type": "error_history",
+          "bogus_key": true
+        }
+      ],
+      "expected_error_code": "CONFIG_INVALID",
+      "expected_error_substring": "mcp.middleware"
     }
   ],
   "notes": {
-    "known_divergences": [
-      "apcore-rust's ErrorHistory has a lossy shorthand: with only max_entries_per_module set, max_total_entries defaults to max_entries_per_module * 100. Python and TypeScript derive their own defaults (50 and 1000). Conformance cases only assert middleware names, not internal limit values.",
-      "apcore-rust's RetryMiddleware and ErrorHistoryMiddleware report different debug names than Python/TypeScript; all three SDKs agree on the public `name()` string which is asserted here."
-    ]
+    "contract": "APCore Kit 0.3.0 retires declarative `mcp.middleware` chains. At this builder boundary an empty or null resolved value yields no middleware; every non-empty value fails closed with CONFIG_INVALID naming `mcp.middleware`. No middleware instance is built in 0.3. Startup paths additionally fail closed for any declared retired key, including declared empty array or null, per spec §4.2.3.",
+    "driver_compatibility": "Each test case mirrors the payload under both `input_entries` (Python and Rust drivers) and `input` (TypeScript driver). `expected_middleware_names` remains present for the Rust driver's deserialized struct but is always empty under the retirement contract; `expected_error_substring` records the shared `mcp.middleware` token."
   }
 }

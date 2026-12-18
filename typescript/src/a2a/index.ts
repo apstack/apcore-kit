@@ -20,8 +20,6 @@ export {
 } from "./client/index.js";
 
 // Events
-export { A2AEventSubscriber, createA2AEventSubscriber } from "./event-subscriber.js";
-export type { A2AEventSubscriberOptions } from "./event-subscriber.js";
 
 // Auth
 export type { Authenticator, ClaimMapping, DelegatedClaims, JWTAuthenticatorOptions } from "./auth/index.js";

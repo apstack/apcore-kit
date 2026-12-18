@@ -1,93 +1,42 @@
 /**
- * Cross-language conformance: middleware Config Bus loading.
+ * Conformance driver for `middleware_config.json` under APCore Kit 0.3 §3.2.
  *
- * Drives the TypeScript builder from the shared fixture at
- * `apcore-mcp/conformance/fixtures/middleware_config.json`. The Python and
- * Rust bridges run the same fixture through their own builders; all three
- * implementations must agree on the resulting middleware names and on which
- * inputs are rejected.
+ * Legacy declarative `mcp.middleware` chains are retired: empty input returns `[]`,
+ * and any non-empty middleware config entry fails closed with `CONFIG_INVALID`.
  */
 
-import { describe, it, expect } from "vitest";
-import { loadFixture, skipMessage } from "./conformance-fixtures.js";
-import { buildMiddlewareFromConfig } from "../../src/mcp/middleware-builder.js";
+import { describe, expect, it } from "vitest";
+import { buildMiddlewareFromConfig, type MiddlewareConfigEntry } from "../../src/mcp/middleware-builder.js";
+import { loadFixture } from "./conformance-fixtures.js";
 
-// ---------------------------------------------------------------------------
-// Fixture loader
-// ---------------------------------------------------------------------------
+interface MiddlewareCase {
+  readonly id: string;
+  readonly input: unknown;
+}
 
 interface Fixture {
-  test_cases: Array<{
-    id: string;
-    description: string;
-    input_entries: unknown;
-    expected_middleware_names: string[];
-  }>;
-  error_cases: Array<{
-    id: string;
-    description: string;
-    input_entries: unknown;
-    expected_error_substring: string;
-  }>;
+  readonly test_cases: readonly MiddlewareCase[];
 }
 
 const FIXTURE = loadFixture<Fixture>("middleware_config.json");
 
-// ---------------------------------------------------------------------------
-// Class-name → conformance-label mapping
-// ---------------------------------------------------------------------------
-
-const CLASS_TO_LABEL: Record<string, string> = {
-  // In apcore-js 0.19.0, RetryMiddleware is a deprecated alias for RetryHintMiddleware.
-  // Accept both names so the conformance label mapping tolerates either version.
-  RetryMiddleware: "retry",
-  RetryHintMiddleware: "retry",
-  LoggingMiddleware: "logging",
-  ErrorHistoryMiddleware: "error_history",
-};
-
-function labels(instances: unknown[]): string[] {
-  return instances.map((mw) => {
-    const cls = (mw as { constructor: { name: string } }).constructor.name;
-    const label = CLASS_TO_LABEL[cls];
-    if (!label) {
-      throw new Error(`Unexpected middleware class '${cls}'`);
-    }
-    return label;
+describe("conformance: middleware_config.json (Kit 0.3 retirement)", () => {
+  it("loads middleware_config.json fixture", () => {
+    expect(FIXTURE).toBeDefined();
+    expect(FIXTURE!.test_cases.length).toBeGreaterThan(0);
   });
-}
 
-// ---------------------------------------------------------------------------
-// Test suites (parameterised over fixture cases)
-// ---------------------------------------------------------------------------
-
-describe("conformance: buildMiddlewareFromConfig success cases", () => {
-  if (!FIXTURE) {
-    it.skip(skipMessage("middleware_config.json"), () => {});
-    return;
-  }
-  for (const c of FIXTURE.test_cases) {
-    it(c.id, async () => {
-      const result = await buildMiddlewareFromConfig(
-        c.input_entries as Parameters<typeof buildMiddlewareFromConfig>[0],
-      );
-      expect(labels(result)).toEqual(c.expected_middleware_names);
-    });
-  }
-});
-
-describe("conformance: buildMiddlewareFromConfig error cases", () => {
-  if (!FIXTURE) {
-    it.skip(skipMessage("middleware_config.json"), () => {});
-    return;
-  }
-  for (const c of FIXTURE.error_cases) {
-    it(c.id, async () => {
-      await expect(
-        buildMiddlewareFromConfig(
-          c.input_entries as Parameters<typeof buildMiddlewareFromConfig>[0],
-        ),
-      ).rejects.toThrow(c.expected_error_substring);
+  for (const tc of FIXTURE?.test_cases ?? []) {
+    it(tc.id, async () => {
+      const entries = tc.input as MiddlewareConfigEntry[] | null | undefined;
+      if (!entries || (Array.isArray(entries) && entries.length === 0)) {
+        await expect(buildMiddlewareFromConfig(entries ?? undefined)).resolves.toEqual([]);
+      } else {
+        await expect(buildMiddlewareFromConfig(entries)).rejects.toMatchObject({
+          code: "CONFIG_INVALID",
+          message: expect.stringContaining("mcp.middleware"),
+        });
+      }
     });
   }
 });

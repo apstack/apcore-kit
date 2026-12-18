@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Context, ErrorCodes, ModuleError, StandardValidationError } from "apcore-js";
+import { ApprovalPendingError, Context, ErrorCodes, ModuleError, StandardValidationError } from "apcore-js";
 import { AgentCard, Message, Part, Role, TaskState } from "@a2a-js/sdk";
 import { TaskNotCancelableError } from "@a2a-js/sdk/errors";
 import { DefaultRequestHandler, InMemoryTaskStore, ServerCallContext } from "@a2a-js/sdk/server";
@@ -532,14 +532,21 @@ describe("failed-task error classification", () => {
     expect(text).not.toContain("7f3c1e");
   });
 
-  it("keeps APPROVAL_PENDING a resumable pause", async () => {
-    // The one approval code that must NOT move (srs FR-EXE-002): it carries the
-    // approvalId the caller resumes with, and `rejected` is terminal.
-    const text = await terminalText(
-      new ModuleError(ErrorCodes.APPROVAL_PENDING, "Approval required: approvalId=7f3c1e"),
-      TaskState.TASK_STATE_INPUT_REQUIRED,
+  it("publishes the pending approval correlation reference without the credential", async () => {
+    const error = new ApprovalPendingError({ approvalId: "private-resume-credential" }, "test");
+    error.details["approval_correlation_id"] = "approval-42";
+    const executor = { callAsync: vi.fn().mockRejectedValue(error) };
+    const agent = new ApCoreAgentExecutor({ executor, partConverter });
+    const bus = makeEventBus();
+    await agent.execute(makeContext({ skillId: "test" }) as never, bus);
+    const pending = (bus.events as AgentExecutionEvent[]).find(
+      (event) => event.kind === "statusUpdate" && event.data.status.state === TaskState.TASK_STATE_INPUT_REQUIRED,
     );
-    expect(text).toContain("approvalId=7f3c1e");
+    expect(pending?.data).toMatchObject({
+      metadata: { apcore: { approval_correlation_id: "approval-42" } },
+    });
+    expect(statusText(pending?.data as never)).toBe("Approval required");
+    expect(JSON.stringify(bus.events)).not.toContain("private-resume-credential");
   });
 
   it.each([

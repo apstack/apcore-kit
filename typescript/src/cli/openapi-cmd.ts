@@ -19,7 +19,7 @@ import * as fs from "node:fs";
 import { exitWith } from "./exit.js";
 import * as path from "node:path";
 import { Command, Option } from "commander";
-import yaml from "js-yaml";
+import { loadYamlParser } from "../internal/optional-yaml.js";
 import {
   OpenAPIScanner,
   InvalidSpecError,
@@ -295,7 +295,7 @@ function registerScanSubcommand(group: Command): void {
         process.stdout.write(
           fmt === "json"
             ? JSON.stringify(payload, null, 2) + "\n"
-            : yaml.dump(payload, { lineWidth: -1 }),
+            : loadYamlParser("apcore-kit/cli").dump(payload, { lineWidth: -1 }),
         );
         return;
       }

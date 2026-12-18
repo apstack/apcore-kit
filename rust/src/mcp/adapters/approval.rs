@@ -1,23 +1,28 @@
 //! ElicitationApprovalHandler — uses MCP elicitation to request user approval
 //! for destructive or sensitive tool executions.
 //!
-//! Also contains `StorageBackedApprovalHandler` — Phase B async approval handler
+//! Also contains `GovernedStorageBackedApprovalHandler`, the Phase B approval handler
 //! backed by a pluggable `ApprovalStore`.
 
 use std::fmt;
 use std::sync::Arc;
 
-use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
+use apcore::approval::{
+    ApprovalBinding, ApprovalConsumeResult, ApprovalHandler, ApprovalRequest, ApprovalResult,
+    ApprovalVerification,
+};
 use apcore::errors::ModuleError;
-use apcore::{Context, ElicitationResult, ErrorCode};
+use apcore::{
+    ApprovalAuditCoordinator, ApprovalAuditGateState, AuditGateConfirmResult, Context,
+    ElicitationResult, ErrorCode,
+};
 use async_trait::async_trait;
 use futures::FutureExt;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::mcp::approval_store::{
-    ApprovalPrincipal, ApprovalRecord, ApprovalScope, ApprovalStatus, ApprovalStore,
-    ApprovalVerifier,
+    ApprovalPrincipal, ApprovalRecord, ApprovalStore, ApprovalVerifier,
 };
 use crate::mcp::helpers::{ElicitAction, ElicitCallback, ElicitResult, MCP_ELICIT_CALL_ID_KEY};
 use crate::mcp::server::elicit_registry::{self, SharedElicitCallback};
@@ -141,9 +146,8 @@ fn approval_schema() -> serde_json::Value {
     })
 }
 
-#[async_trait]
-impl ApprovalHandler for ElicitationApprovalHandler {
-    async fn request_approval(
+impl ElicitationApprovalHandler {
+    pub async fn request_approval(
         &self,
         request: &ApprovalRequest,
     ) -> Result<ApprovalResult, ModuleError> {
@@ -209,9 +213,43 @@ impl ApprovalHandler for ElicitationApprovalHandler {
             ElicitAction::Unknown(raw) => Ok(rejected(&format!("User action: {raw}"))),
         }
     }
+}
 
-    async fn check_approval(&self, _approval_id: &str) -> Result<ApprovalResult, ModuleError> {
-        Ok(rejected("Phase B not supported via MCP elicitation"))
+#[async_trait]
+impl ApprovalHandler for ElicitationApprovalHandler {
+    async fn request_approval(
+        &self,
+        request: &ApprovalRequest,
+    ) -> Result<ApprovalResult, ModuleError> {
+        ElicitationApprovalHandler::request_approval(self, request).await
+    }
+
+    async fn verify_approval(
+        &self,
+        _credential: &str,
+        _binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalVerification, ModuleError> {
+        Ok(ApprovalVerification {
+            valid: false,
+            status: "mismatch".into(),
+            reason: None,
+            approval_correlation_id: None,
+        })
+    }
+
+    async fn consume_approval(
+        &self,
+        _credential: &str,
+        _binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalConsumeResult, ModuleError> {
+        Ok(ApprovalConsumeResult {
+            consumed: false,
+            status: "mismatch".into(),
+            reason: None,
+            approval_correlation_id: None,
+        })
     }
 }
 
@@ -223,59 +261,7 @@ pub(crate) const BACKGROUND_APPROVAL_CONTEXT_KEY: &str = "mcp.background_task";
 pub type ApprovalNotifyCallback =
     Arc<dyn Fn(String, String, serde_json::Value) + Send + Sync + 'static>;
 
-/// Phase B approval handler backed by a pluggable [`ApprovalStore`].
-///
-/// The public `audit_id` identifies the record for human resolution and status.
-/// Only the pending result given to the caller carries the resume credential
-/// in `approval_id`. Scoped resumption verifies and consumes it through the store.
-pub struct StorageBackedApprovalHandler {
-    store: Arc<dyn ApprovalStore>,
-    notify_callback: Option<ApprovalNotifyCallback>,
-    require_foreground: bool,
-}
-
-impl StorageBackedApprovalHandler {
-    /// Create a new handler backed by the given store.
-    pub fn new(store: Arc<dyn ApprovalStore>) -> Self {
-        Self {
-            store,
-            notify_callback: None,
-            require_foreground: false,
-        }
-    }
-
-    /// Only the server-owned handler depends on MCP's private reply channel.
-    pub(crate) fn for_tool_responses(mut self) -> Self {
-        self.require_foreground = true;
-        self
-    }
-
-    fn allows_foreground_scope(&self, request: &ApprovalRequest) -> bool {
-        !self.require_foreground
-            || crate::mcp::server::approval_bridge::is_foreground_approval(request)
-    }
-
-    /// Attach an optional notification callback.
-    ///
-    /// The callback receives `(audit_id, module_id, arguments)` and can
-    /// be used to send an out-of-band notification (e.g. Slack, email).
-    pub fn with_notify<F>(mut self, callback: F) -> Self
-    where
-        F: Fn(String, String, serde_json::Value) + Send + Sync + 'static,
-    {
-        self.notify_callback = Some(Arc::new(callback));
-        self
-    }
-
-    /// Read a public approval record scoped to the current authenticated principal.
-    pub async fn check_scoped_approval(
-        &self,
-        audit_id: &str,
-        identity: Option<&apcore::Identity>,
-    ) -> ApprovalResult {
-        scoped_approval_status(self.store.as_ref(), audit_id, identity).await
-    }
-}
+type ApprovalCredentialDelivery = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 
 pub(crate) async fn scoped_approval_status(
     store: &dyn ApprovalStore,
@@ -306,14 +292,6 @@ pub(crate) fn is_public_approval_id(audit_id: &str) -> bool {
                 && id.get_variant() == uuid::Variant::RFC4122
                 && id.hyphenated().to_string() == audit_id
         })
-}
-
-impl fmt::Debug for StorageBackedApprovalHandler {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StorageBackedApprovalHandler")
-            .field("has_notify", &self.notify_callback.is_some())
-            .finish()
-    }
 }
 
 pub(crate) fn resume_audit_id(credential: &str) -> Option<&str> {
@@ -349,16 +327,98 @@ fn is_background_call(request: &ApprovalRequest) -> bool {
     })
 }
 
+/// A Phase B approval handler which verifies and consumes credentials using
+/// the exact invocation binding prepared by the governed Executor.
+pub struct GovernedStorageBackedApprovalHandler {
+    store: Arc<dyn ApprovalStore>,
+    notify_callback: Option<ApprovalNotifyCallback>,
+    credential_delivery: Option<ApprovalCredentialDelivery>,
+    require_foreground: bool,
+}
+
+impl GovernedStorageBackedApprovalHandler {
+    /// Create a governed handler backed by `store`.
+    pub fn new(store: Arc<dyn ApprovalStore>) -> Self {
+        Self {
+            store,
+            notify_callback: None,
+            credential_delivery: None,
+            require_foreground: false,
+        }
+    }
+
+    /// Deliver each persisted resume credential to a trusted host channel.
+    ///
+    /// The callback receives the public audit ID and the confidential credential.
+    /// Keep this callback separate from status, logging, and audit callbacks.
+    pub fn with_credential_delivery<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(&str, &str) + Send + Sync + 'static,
+    {
+        self.credential_delivery = Some(Arc::new(callback));
+        self
+    }
+
+    /// Return resume credentials only to foreground MCP tool requests.
+    #[must_use]
+    pub fn for_tool_responses(mut self) -> Self {
+        self.require_foreground = true;
+        self
+    }
+
+    /// Attach an optional notification callback.
+    ///
+    /// The callback receives `(audit_id, module_id, arguments)` and can drive
+    /// an out-of-band review channel (Slack, email, an admin console).
+    pub fn with_notify<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(String, String, serde_json::Value) + Send + Sync + 'static,
+    {
+        self.notify_callback = Some(Arc::new(callback));
+        self
+    }
+}
+
+impl fmt::Debug for GovernedStorageBackedApprovalHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GovernedStorageBackedApprovalHandler")
+            .field("has_notify", &self.notify_callback.is_some())
+            .field(
+                "has_credential_delivery",
+                &self.credential_delivery.is_some(),
+            )
+            .finish()
+    }
+}
+
 #[async_trait]
-impl ApprovalHandler for StorageBackedApprovalHandler {
-    fn supports_final_scope(&self) -> bool {
-        self.store.supports_scoped_approval()
+impl ApprovalAuditCoordinator for GovernedStorageBackedApprovalHandler {
+    async fn confirm_approval_audit(
+        &self,
+        correlation_id: &str,
+        attempt_id: &str,
+        audit_id: &str,
+        receipt: Option<&str>,
+    ) -> Result<AuditGateConfirmResult, ModuleError> {
+        let confirmed = self
+            .store
+            .confirm_governed_audit(correlation_id, attempt_id, audit_id, receipt)
+            .await
+            .unwrap_or(false);
+        Ok(AuditGateConfirmResult {
+            confirmed,
+            gate_state: if confirmed {
+                ApprovalAuditGateState::Confirmed
+            } else {
+                ApprovalAuditGateState::Failed
+            },
+            reason: None,
+        })
     }
+}
 
-    fn supports_authority_scope(&self) -> bool {
-        self.store.supports_authority_scope()
-    }
-
+#[async_trait]
+impl ApprovalHandler for GovernedStorageBackedApprovalHandler {
     async fn request_approval(
         &self,
         request: &ApprovalRequest,
@@ -366,29 +426,54 @@ impl ApprovalHandler for StorageBackedApprovalHandler {
         if is_background_call(request) {
             return Ok(rejected("Background tasks do not support Phase B approval"));
         }
-        if !self.allows_foreground_scope(request) {
+        if self.require_foreground
+            && !crate::mcp::server::approval_bridge::is_foreground_approval(request)
+        {
             return Ok(rejected("Phase B approval requires a direct MCP tool call"));
+        }
+        let Some(binding) = &request.binding else {
+            return Ok(rejected(
+                "An exact invocation binding is required for governed approval",
+            ));
+        };
+        if !self.store.supports_governed_approval() {
+            return Ok(rejected("Governed approval storage is required"));
         }
         let audit_id = Uuid::new_v4().to_string();
         let credential = format!("{audit_id}.{}", Uuid::new_v4().simple());
         let verifier = credential_verifier(&credential);
-        let scope = ApprovalScope::from(request);
-        let saved = match request.authority_key() {
-            Some(authority_key) => {
-                self.store
-                    .save_authority_pending(&audit_id, &verifier, &scope, &authority_key)
-                    .await
-            }
-            None => {
-                self.store
-                    .save_scoped_pending(&audit_id, &verifier, &scope)
-                    .await
-            }
+        let principal = request
+            .context
+            .as_ref()
+            .and_then(|context| context.identity.as_ref())
+            .map(ApprovalPrincipal::from);
+        let audit_attempt_id = if request.audit_required {
+            let Some(attempt_id) = request.attempt_id.as_deref() else {
+                return Ok(rejected("Approval audit requires an attempt identifier"));
+            };
+            Some(attempt_id)
+        } else {
+            None
         };
-        if saved.is_err() {
+        if self
+            .store
+            .save_governed_with_audit(
+                &audit_id,
+                &verifier,
+                binding,
+                principal.as_ref(),
+                request.authority_key().as_deref(),
+                audit_attempt_id,
+            )
+            .await
+            .is_err()
+        {
             return Ok(store_error());
         }
 
+        if let Some(deliver) = &self.credential_delivery {
+            deliver(&audit_id, &credential);
+        }
         if let Some(cb) = &self.notify_callback {
             cb(
                 audit_id.clone(),
@@ -409,62 +494,54 @@ impl ApprovalHandler for StorageBackedApprovalHandler {
         Ok(result)
     }
 
-    async fn check_approval(&self, audit_id: &str) -> Result<ApprovalResult, ModuleError> {
-        if resume_audit_id(audit_id).is_some() {
-            return Ok(rejected("Approval record not found"));
-        }
-        Ok(match self.store.get_legacy_result(audit_id).await {
-            Ok(Some(record)) => {
-                let public_id = Uuid::parse_str(audit_id).is_ok().then_some(audit_id);
-                let mut result = stored_result(&record, public_id);
-                if record.status == ApprovalStatus::Rejected {
-                    result.reason = record.reason;
-                }
-                result
-            }
-            Ok(None) => rejected("Approval record not found"),
-            Err(_) => store_error(),
+    async fn verify_approval(
+        &self,
+        credential: &str,
+        binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalVerification, ModuleError> {
+        let audit_id = resume_audit_id(credential);
+        let valid = match audit_id {
+            Some(id) => self
+                .store
+                .verify_governed(id, &credential_verifier(credential), binding)
+                .await
+                .unwrap_or(false),
+            None => false,
+        };
+        Ok(ApprovalVerification {
+            valid,
+            status: if valid { "approved" } else { "mismatch" }.into(),
+            reason: None,
+            approval_correlation_id: audit_id.filter(|_| valid).map(str::to_owned),
         })
     }
 
-    async fn check_approval_for_call(
+    async fn consume_approval(
         &self,
         credential: &str,
-        request: &ApprovalRequest,
-    ) -> Result<ApprovalResult, ModuleError> {
-        if is_background_call(request) {
-            return Ok(rejected("Background tasks do not support Phase B approval"));
-        }
-        if !self.allows_foreground_scope(request) {
-            return Ok(rejected("Phase B approval requires a direct MCP tool call"));
-        }
-        let Some(audit_id) = resume_audit_id(credential) else {
-            return Ok(rejected("Approval credential unavailable for this call"));
+        binding: &ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<ApprovalConsumeResult, ModuleError> {
+        let audit_id = resume_audit_id(credential);
+        let consumed = match audit_id {
+            Some(id) => self
+                .store
+                .consume_governed(id, &credential_verifier(credential), binding)
+                .await
+                .map_err(|_| {
+                    ModuleError::new(
+                        ErrorCode::ApprovalDenied,
+                        "Approval store could not confirm consumption",
+                    )
+                })?,
+            None => false,
         };
-        let verifier = credential_verifier(credential);
-        let scope = ApprovalScope::from(request);
-        let record = match request.authority_key() {
-            Some(authority_key) => {
-                self.store
-                    .consume_authority_scoped(audit_id, &verifier, &scope, &authority_key)
-                    .await
-            }
-            None => self.store.consume_scoped(audit_id, &verifier, &scope).await,
-        };
-        Ok(match record {
-            Ok(Some(record)) => {
-                let pending = record.status == ApprovalStatus::Pending;
-                let mut result = stored_result(&record, Some(audit_id));
-                if pending {
-                    crate::mcp::server::approval_bridge::record_pending_approval(
-                        request, audit_id, credential,
-                    );
-                    result.approval_id = Some(credential.to_owned());
-                }
-                result
-            }
-            Ok(None) => rejected("Approval credential unavailable for this call"),
-            Err(_) => store_error(),
+        Ok(ApprovalConsumeResult {
+            consumed,
+            status: if consumed { "consumed" } else { "mismatch" }.into(),
+            reason: None,
+            approval_correlation_id: audit_id.filter(|_| consumed).map(str::to_owned),
         })
     }
 }

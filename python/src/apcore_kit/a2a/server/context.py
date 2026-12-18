@@ -20,6 +20,7 @@ task id stood in the way.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from a2a.auth.user import UnauthenticatedUser, User
@@ -33,6 +34,13 @@ from apcore_kit.a2a.auth.middleware import auth_identity_var
 TASK_OWNER_KEY = "apcoreOwner"
 TASK_SKILL_KEY = "apcoreSkill"
 _OWNER_PREFIX = "apcore:"
+_RPC_AUDIT_KEY = "apcore.rpc_audit"
+
+
+@dataclass
+class _RpcAudit:
+    recovery: dict[str, Any] | None = None
+
 
 def scoped_owner(identity: Any) -> str | None:
     if not isinstance(identity, Identity):
@@ -91,6 +99,13 @@ class AuthIdentityServerCallContextBuilder(DefaultServerCallContextBuilder):
     deployment gets scoping only between authenticated callers, with every
     unauthenticated caller sharing one bucket.
     """
+
+    def build(self, request: Request) -> ServerCallContext:
+        context = super().build(request)
+        audit = request.scope.get(_RPC_AUDIT_KEY)
+        if isinstance(audit, _RpcAudit):
+            context.state[_RPC_AUDIT_KEY] = audit
+        return context
 
     def build_user(self, request: Request) -> User:
         identity = auth_identity_var.get()

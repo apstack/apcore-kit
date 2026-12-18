@@ -1,0 +1,68 @@
+{
+  "profile": "observability",
+  "description": "Kit structured logging preserves correlation data and redacts captured fields and values.",
+  "test_cases": [
+    {
+      "id": "redaction_field_pattern_match",
+      "description": "A field named 'user_password' matches the glob pattern '*password*' and its value is replaced with the configured replacement string.",
+      "input": {
+        "redaction_config": {
+          "field_patterns": [
+            "*password*"
+          ],
+          "value_patterns": [],
+          "replacement": "***REDACTED***"
+        },
+        "log_entry": {
+          "module_id": "executor.auth.login",
+          "caller_id": "api.gateway",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "inputs": {
+            "username": "alice",
+            "user_password": "hunter2"
+          }
+        }
+      },
+      "expected": {
+        "logged_inputs": {
+          "username": "alice",
+          "user_password": "***REDACTED***"
+        },
+        "trace_id_present": true,
+        "caller_id_present": true,
+        "module_id_present": true
+      }
+    },
+    {
+      "id": "redaction_value_pattern_match",
+      "description": "A field value 'Bearer abc123xyz' matches the regex '^Bearer .*' and is replaced with the configured replacement string.",
+      "input": {
+        "redaction_config": {
+          "field_patterns": [],
+          "value_patterns": [
+            "^Bearer .*"
+          ],
+          "replacement": "***REDACTED***"
+        },
+        "log_entry": {
+          "module_id": "executor.http.request",
+          "caller_id": "api.gateway",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "inputs": {
+            "url": "https://api.example.com/data",
+            "authorization": "Bearer abc123xyz"
+          }
+        }
+      },
+      "expected": {
+        "logged_inputs": {
+          "url": "https://api.example.com/data",
+          "authorization": "***REDACTED***"
+        },
+        "trace_id_present": true,
+        "caller_id_present": true,
+        "module_id_present": true
+      }
+    }
+  ]
+}

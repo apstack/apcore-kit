@@ -4,11 +4,8 @@
 //!
 //!     cargo run --example mcp-server
 //!
-//! Enable JWT authentication by setting APCORE_JWT_SECRET:
-//!
-//!     APCORE_JWT_SECRET=my-secret cargo run --example mcp-server
-//!
-//! Then open http://127.0.0.1:8000/explorer in your browser.
+//! Set `APCORE_JWT_SECRET`, `APCORE_MCP_ACL_FILE`, and `APCORE_MCP_AUDIT_FILE`
+//! before running the example. Send a signed JWT to access `/mcp` or `/explorer`.
 //!
 //! Test with curl:
 //!
@@ -21,15 +18,15 @@
 //!   - math.calc     — basic arithmetic (add, sub, mul, div)
 //!   - greeting      — personalized greeting in different styles
 
+#[path = "../governance.rs"]
+mod governance;
 mod modules;
 
 use std::sync::Arc;
 
-use apcore::config::Config;
-use apcore::executor::Executor;
 use apcore::module::{Module, ModuleAnnotations};
 use apcore::registry::registry::{ModuleDescriptor, Registry};
-use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, JWTAuthenticator, ServeOptions};
+use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tracing (respects RUST_LOG env var)
@@ -128,13 +125,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         registry.list(None, None, None).len()
     );
 
-    // 2. Create executor from registry.
-    let executor = Arc::new(Executor::new(registry, Config::default()));
-
-    // 3. Build JWT authenticator if APCORE_JWT_SECRET is set.
-    let jwt_secret = std::env::var("APCORE_JWT_SECRET").ok();
-    let mut builder = APCoreMCP::builder()
-        .backend(executor)
+    let mcp = governance::configure(APCoreMCP::builder())?
+        .backend(Arc::new(registry))
         .name("apcore-mcp-examples")
         .transport("streamable-http")
         .host("127.0.0.1")
@@ -144,34 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .validate_inputs(true)
         .explorer_title("APCore MCP Examples Explorer")
         .explorer_project_name("apcore-mcp")
-        .explorer_project_url("https://github.com/apstack/apcore-mcp-rust");
-
-    if let Some(ref secret) = jwt_secret {
-        let authenticator = JWTAuthenticator::new(secret, None, None, None, None, None, None);
-        builder = builder.authenticator(authenticator).require_auth(true);
-        tracing::info!("JWT authentication:  enabled (HS256)");
-
-        // Generate a sample token for testing.
-        let header = jsonwebtoken::Header::default();
-        let claims = serde_json::json!({
-            "sub": "demo-user",
-            "type": "user",
-            "roles": ["admin"],
-            "exp": chrono::Utc::now().timestamp() + 3600
-        });
-        let token = jsonwebtoken::encode(
-            &header,
-            &claims,
-            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
-        )
-        .expect("failed to encode sample JWT");
-        tracing::info!("Sample token:        {token}");
-    } else {
-        builder = builder.require_auth(false);
-        tracing::info!("JWT authentication:  disabled (set APCORE_JWT_SECRET to enable)");
-    }
-
-    let mcp = builder.build()?;
+        .explorer_project_url("https://github.com/apstack/apcore-mcp-rust")
+        .build()?;
 
     tracing::info!("Registered tools: {:?}", mcp.tools());
     tracing::info!("Explorer UI:      http://127.0.0.1:8000/explorer");

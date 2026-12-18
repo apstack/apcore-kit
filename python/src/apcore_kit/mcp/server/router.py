@@ -23,6 +23,7 @@ from mcp.server.session import ServerSession
 from apcore_kit.mcp.adapters.approval import _capture_pending_error
 from apcore_kit.mcp.adapters.errors import ErrorMapper
 from apcore_kit.mcp.helpers import MCP_ELICIT_KEY, MCP_PROGRESS_KEY, _bind_core_elicitation, _bind_core_progress
+from apcore_kit.mcp.server._audit import project_audit_metadata, request_idempotency_key
 
 logger = logging.getLogger(__name__)
 
@@ -116,8 +117,10 @@ class ExecutionRouter:
         async_bridge: Any | None = None,
         descriptor_lookup: Callable[[str], Any] | None = None,
     ) -> None:
+        from apcore_kit._internal.surface_executor import BoundEntryExecutor
+
         self._executor = executor
-        self._core_backend = isinstance(executor, (Executor, APCore))
+        self._core_backend = isinstance(executor, (Executor, APCore, BoundEntryExecutor))
         self._trace_executor = executor.executor if isinstance(executor, APCore) else executor
         self._error_mapper = ErrorMapper()
         self._validate_inputs = validate_inputs
@@ -488,21 +491,27 @@ class ExecutionRouter:
                     # both, silently breaking trace continuity and per-session
                     # cancellation for these callers.
                     trace_parent: TraceParent | None = None
+                    meta_in = None
                     if extra is not None:
                         meta_in = extra.get("_meta")
                         if isinstance(meta_in, dict):
                             raw_tp = meta_in.get("traceparent")
                             if isinstance(raw_tp, str):
                                 trace_parent = TraceContext.extract({"traceparent": raw_tp})
-                    # [A-D-210] Pass the already-registered cancel token as a
-                    # first-class Context.create() parameter (apcore 0.22.0
-                    # D-24) so the bridged submit observes cooperative
-                    # cancellation without the post-hoc-assignment anti-pattern.
+                    # A background task outlives the MCP request. Carry its
+                    # identity, trace context and idempotency key, but not the
+                    # request's cancellation token, which would cancel the task
+                    # when the submitting call ends or is cancelled. The task
+                    # manager derives its own attempt token for cooperative
+                    # manager.cancel().
                     submit_ctx = Context.create(
                         data={},
                         identity=self._resolve_identity(extra),
                         trace_parent=trace_parent,
-                        cancel_token=cancel_token,
+                        cancel_token=None,
+                        idempotency_key=request_idempotency_key(
+                            meta_in if isinstance(meta_in, dict) else None
+                        ),
                     )
                     # Forward the active transport session id so the bridge
                     # can record this task under that session for mass-cancel
@@ -604,12 +613,14 @@ class ExecutionRouter:
         # strict validation (all-zero/all-f → regen with WARN), so we do not
         # duplicate validation here.
         trace_parent: TraceParent | None = None
+        idempotency_key: str | None = None
         if extra is not None:
             meta = extra.get("_meta")
             if isinstance(meta, dict):
                 raw_tp = meta.get("traceparent")
                 if isinstance(raw_tp, str):
                     trace_parent = TraceContext.extract({"traceparent": raw_tp})
+                idempotency_key = request_idempotency_key(meta)
 
         # Pass the cancel token as a first-class Context.create() parameter
         # (apcore 0.22.0 D-24) so the executor can check it — replaces the
@@ -619,6 +630,7 @@ class ExecutionRouter:
             identity=identity,
             trace_parent=trace_parent,
             cancel_token=cancel_token,
+            idempotency_key=idempotency_key,
         )
 
         context = _bind_core_progress(context)
@@ -694,6 +706,11 @@ class ExecutionRouter:
         approval_token = extra.get("_mcp_approval_token") if extra is not None else None
         if approval_token is not None:
             arguments = {**arguments, "_approval_token": approval_token}
+
+        if self._core_backend and extra is not None:
+            capture_diagnostic = getattr(context, "with_audit_diagnostic_capture", None)
+            if callable(capture_diagnostic):
+                context = capture_diagnostic()
 
         has_progress = progress_token is not None and send_notification is not None
         if callable(self._open_completed_stream):
@@ -856,6 +873,15 @@ class ExecutionRouter:
             return text.replace(credential, "[redacted]")
         return text
 
+    @staticmethod
+    def _project_audit_diagnostic(
+        context: Context | None, wire_response: dict[str, Any] | None, error: Exception | None = None
+    ) -> None:
+        error_code = error.code if isinstance(error, ModuleError) else None
+        if error is not None and error_code is None:
+            error_code = "MODULE_EXECUTE_ERROR"
+        project_audit_metadata(wire_response, getattr(context, "audit_diagnostic", None), error_code)
+
     async def _handle_call_async(
         self,
         tool_name: str,
@@ -899,8 +925,10 @@ class ExecutionRouter:
             if trace_dict is not None:
                 content.append({"type": "text", "text": json.dumps(trace_dict, default=str)})
             trace_id = context.trace_id if context is not None else None
+            self._project_audit_diagnostic(context, wire_response)
             return (content, False, trace_id)
         except Exception as error:
+            self._project_audit_diagnostic(context, wire_response, error)
             if not isinstance(error, ApprovalPendingError) and "_approval_token" not in arguments:
                 logger.error("handle_call error for %s: %s", tool_name, error)
             error_content = [{"type": "text", "text": self._invocation_error_text(error, arguments)}]
@@ -941,8 +969,10 @@ class ExecutionRouter:
             formatted = self._format_result(self._maybe_redact(tool_name, result, output_schema))
             content: list[dict[str, Any]] = [{"type": "text", "text": formatted}]
             self._attach_traceparent(content, context)
+            self._project_audit_diagnostic(context, wire_response)
             return content, False, context.trace_id
         except Exception as error:
+            self._project_audit_diagnostic(context, wire_response, error)
             failure = [{"type": "text", "text": self._invocation_error_text(error, arguments)}]
             self._attach_traceparent(failure, context)
             return failure, True, context.trace_id
@@ -952,12 +982,18 @@ class ExecutionRouter:
         output = completion.output
         if completion.reason != "completed" or not isinstance(output, dict):
             raise ModuleError(completion.error_code or "MODULE_EXECUTE_ERROR", "Stream did not complete")
-        for outcome, code in (
-            (completion.output_validation, "SCHEMA_VALIDATION_ERROR"),
-            (completion.middleware_after, "MODULE_EXECUTE_ERROR"),
+        validation = completion.output_validation
+        if validation.status != "passed" and not (
+            validation.status == "skipped" and validation.reason in _POLICY_SKIPS
         ):
-            if outcome.status != "passed" and not (outcome.status == "skipped" and outcome.reason in _POLICY_SKIPS):
-                raise ModuleError(code, "Stream post-processing failed")
+            raise ModuleError("SCHEMA_VALIDATION_ERROR", "Stream post-processing failed")
+        after = completion.middleware_after
+        if not (
+            after.status == "passed"
+            or (after.status == "skipped" and after.reason in _POLICY_SKIPS)
+            or (after.status == "failed" and after.disposition == "ignored")
+        ):
+            raise ModuleError("MODULE_EXECUTE_ERROR", "Stream post-processing failed")
         return output
 
     async def _send_chunk(

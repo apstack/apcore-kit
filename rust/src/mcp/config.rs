@@ -3,7 +3,7 @@
 //! Provides [`MCP_NAMESPACE`], [`MCP_ENV_PREFIX`], and [`register_mcp_namespace`]
 //! for registering MCP-specific configuration with the apcore Config Bus.
 
-use apcore::config::{Config, NamespaceRegistration};
+use crate::config::Config;
 
 /// Config Bus namespace name for apcore-mcp.
 pub const MCP_NAMESPACE: &str = "mcp";
@@ -15,45 +15,32 @@ pub const MCP_ENV_PREFIX: &str = "APCORE_MCP";
 ///
 /// Safe to call multiple times — ignores duplicate registration.
 pub fn register_mcp_namespace() {
-    let _ = Config::register_namespace(NamespaceRegistration {
-        name: MCP_NAMESPACE.to_string(),
-        env_prefix: Some(MCP_ENV_PREFIX.to_string()),
-        defaults: Some(mcp_defaults()),
-        schema: None,
-        env_style: apcore::config::EnvStyle::Auto,
-        max_depth: 4,
-        env_map: None,
-    });
+    // The `mcp` namespace keys are declared by `mcp_defaults()` and read
+    // through `Config::get("mcp.*")`; registration is a no-op kept for API
+    // compatibility with the convenience entry points.
+    let _ = mcp_defaults();
 }
 
-/// Attempt to read the `mcp.pipeline` configuration from the Config Bus.
+/// Attempt to read the declared `mcp.pipeline` configuration from the Config Bus.
 ///
-/// Returns `Some(Value)` if a "pipeline" key exists in the MCP namespace
-/// configuration, `None` otherwise. This is used by F-040 (YAML Pipeline
-/// Config) to load pipeline strategy from configuration files.
+/// Returns the host-declared value verbatim (including `null` or an empty
+/// array, which are still declarations), or `None` when the host did not
+/// declare the key. Retired-key rejection uses
+/// [`crate::config::reject_retired_config_keys`].
 pub fn get_pipeline_config() -> Option<serde_json::Value> {
-    // Discover the config (from file or defaults), then read the MCP namespace.
-    // Called once during build(), so the file-system discovery cost is acceptable.
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("pipeline")
-        .cloned()
-        .filter(|v| !v.is_null())
+    config.get_declared("mcp.pipeline").cloned()
 }
 
-/// Attempt to read the `mcp.middleware` configuration from the Config Bus.
+/// Attempt to read the declared `mcp.middleware` configuration from the Config Bus.
 ///
-/// Returns `Some(Value)` (expected to be a JSON array) if a "middleware" key
-/// exists in the MCP namespace configuration, `None` otherwise. Consumed by
-/// `middleware_builder::build_middleware_from_config` during `build()`.
+/// Returns the host-declared value verbatim (including `null` or an empty
+/// array), or `None` when the host did not declare the key. The retired-key
+/// check rejects every declared occurrence before
+/// `middleware_builder::build_middleware_from_config` runs.
 pub fn get_middleware_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("middleware")
-        .cloned()
-        .filter(|v| !v.is_null() && v.as_array().is_some_and(|a| !a.is_empty()))
+    config.get_declared("mcp.middleware").cloned()
 }
 
 /// Attempt to read the `mcp.acl` configuration from the Config Bus.
@@ -73,11 +60,7 @@ pub fn get_middleware_config() -> Option<serde_json::Value> {
 /// bridge logs when the control surface is registered but unprotected.
 pub fn get_acl_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("acl")
-        .cloned()
-        .filter(|v| !v.is_null())
+    config.get("mcp.acl").cloned().filter(|v| !v.is_null())
 }
 
 /// Read the `mcp.openapi` Config Bus section, or `None` when absent.
@@ -89,29 +72,10 @@ pub fn get_acl_config() -> Option<serde_json::Value> {
 #[must_use]
 pub fn get_openapi_config() -> Option<serde_json::Value> {
     let config = Config::discover().ok()?;
-    config
-        .namespace(MCP_NAMESPACE)
-        .get("openapi")
-        .cloned()
-        .filter(|v| !v.is_null())
+    config.get("mcp.openapi").cloned().filter(|v| !v.is_null())
 }
 
-/// Scalar Config Bus values consumed by the convenience [`crate::mcp::serve`] /
-/// [`crate::mcp::async_serve`] functions. Mirrors the 9 scalar keys declared in
-/// [`mcp_defaults`] and the corresponding TypeScript `ConfigBusDefaults` so
-/// callers setting `APCORE_MCP_PORT=9000` actually see the change. [D9-003]
-#[derive(Debug, Default, Clone)]
-pub struct McpScalarConfig {
-    pub transport: Option<String>,
-    pub host: Option<String>,
-    pub port: Option<u16>,
-    pub name: Option<String>,
-    pub log_level: Option<String>,
-    pub validate_inputs: Option<bool>,
-    pub explorer: Option<bool>,
-    pub explorer_prefix: Option<String>,
-    pub require_auth: Option<bool>,
-}
+pub use super::apcore_mcp::{mcp_defaults, McpScalarConfig};
 
 /// Read the 9 scalar `mcp.*` keys from the Config Bus.
 ///
@@ -122,8 +86,7 @@ pub struct McpScalarConfig {
 pub fn get_scalar_config() -> McpScalarConfig {
     fn read(config: &Config, key: &str) -> Option<serde_json::Value> {
         config
-            .namespace(MCP_NAMESPACE)
-            .get(key)
+            .get(&format!("mcp.{key}"))
             .cloned()
             .filter(|v| !v.is_null())
     }
@@ -164,45 +127,6 @@ pub fn get_scalar_config() -> McpScalarConfig {
             })
         }),
     }
-}
-
-/// Returns the default configuration values for the MCP namespace.
-///
-/// Mirrors `apcore_mcp.MCP_DEFAULTS` in the Python SDK and
-/// `MCP_DEFAULTS` in the TypeScript SDK so all three language
-/// bindings expose the same top-level defaults surface.
-pub fn mcp_defaults() -> serde_json::Value {
-    serde_json::json!({
-        "transport": "stdio",
-        "host": "127.0.0.1",
-        "port": 8000,
-        "name": "apcore-mcp",
-        "log_level": null,
-        "validate_inputs": false,
-        "explorer": false,
-        "explorer_prefix": "/explorer",
-        "require_auth": true,
-        // [A-013] No `output_format` key. Python's MCP_DEFAULTS (config.py:14)
-        // and TypeScript's (config.ts:12) do not publish one, so honouring
-        // `mcp.output_format` / `APCORE_MCP_OUTPUT_FORMAT` here made the same
-        // Config Bus file produce CSV from the Rust bridge and JSON from the
-        // other two. The option remains available programmatically
-        // (`APCoreMCPBuilder::output_format`, `ServeConfig::output_format`) and
-        // via the CLI's `--output-format`, as it is in all three SDKs.
-        // Declarative middleware list. Each entry is { type: string, ...kwargs }.
-        // See `middleware_builder::build_middleware_from_config` for supported types.
-        "middleware": [],
-        // Declarative ACL — { default_effect: "deny"|"allow", rules: [ACLRule...] }.
-        // `null` or missing means "no ACL" (allow all). See `acl_builder::build_acl_from_config`.
-        "acl": null,
-        // OpenAPI backend — { spec, base_url, prefix, include, exclude,
-        // include_deprecated, timeout, headers, acknowledge_unapproved_writes }.
-        // `spec` is the FIRST path-typed key in this namespace and is
-        // explicitly NOT covered by apcore 0.30.0's `Config::path_typed_keys()`
-        // — see `openapi_backend::resolve_spec_location`, which owns its own
-        // empty/URL/relative-path rules instead.
-        "openapi": null
-    })
 }
 
 #[cfg(test)]

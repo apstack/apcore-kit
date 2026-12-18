@@ -10,9 +10,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Registry } from "apcore-js";
+import type { ServeOptions } from "../../src/mcp/index.js";
 
 // ── Sentinel for process.exit ──────────────────────────────────────────────
 
@@ -74,11 +76,7 @@ describe("CLI (cli.ts)", () => {
     process.exit = originalExit;
     process.removeListener("unhandledRejection", suppressUnhandled);
     vi.restoreAllMocks();
-    try {
-      rmdirSync(tmpDir);
-    } catch {
-      // ignore cleanup errors
-    }
+    rmSync(tmpDir, { recursive: true, force: true });
   });
 
   /**
@@ -100,21 +98,30 @@ describe("CLI (cli.ts)", () => {
     process.argv = ["node", "cli.js", ...args];
 
     if (useRealApcoreJs) {
-      // --from-openapi needs a functional Registry for the Toolkit writer.
-      vi.doMock("apcore-js/full", async () => vi.importActual("apcore-js/full"));
+      vi.doMock("../../src/toolkit/index.js", async () =>
+        vi.importActual("../../src/toolkit/index.js"),
+      );
+    } else {
+      vi.doMock("../../src/toolkit/index.js", () => ({
+        createDiscoveryRegistry: vi.fn(async () => {
+          if (!apcoreAvailable) {
+            throw new Error("Cannot find module 'apcore-js'");
+          }
+          return { list: () => Array.from({ length: discoverCount }, () => ({})) };
+        }),
+      }));
+    }
+    if (useRealApcoreJs) {
+      vi.doMock("apcore-js", async () => vi.importActual("apcore-js"));
     } else if (apcoreAvailable) {
-      vi.doMock("apcore-js/full", async (importOriginal) => ({
-        ...await importOriginal<typeof import("apcore-js/full")>(),
-        Registry: vi.fn(function () { return {
-          discover: vi.fn().mockResolvedValue(discoverCount),
-        }; }),
+      vi.doMock("apcore-js", async (importOriginal) => ({
+        ...await importOriginal<typeof import("apcore-js")>(),
+        Registry: vi.fn(function () { return {}; }),
       }));
     } else {
-      vi.doMock("apcore-js/full", () => {
-        throw new Error("Cannot find module 'apcore-js/full'");
-      });
+      vi.doMock("apcore-js", () => ({}));
     }
-    vi.doMock("apcore-js/config", () => ({
+    vi.doMock("../../src/config/index.js", () => ({
       Config: configOpenapi === undefined ? undefined : {
         load: () => ({
           get: (key: string) => (key === "mcp.openapi" ? configOpenapi : undefined),
@@ -262,7 +269,7 @@ describe("CLI (cli.ts)", () => {
       useRealApcoreJs: true,
     });
 
-    expect(exitCode).toBe(-1);
+    expect(exitCode, errorMessages.join("\n")).toBe(-1);
     expect(mockServe).toHaveBeenCalled();
     const registryArg = mockServe.mock.calls[0]?.[0] as { list: () => string[] } | undefined;
     expect(registryArg).toBeDefined();
@@ -289,6 +296,58 @@ describe("CLI (cli.ts)", () => {
     expect(
       errorMessages.some((m) => m.includes("--transport must be one of")),
     ).toBe(true);
+  });
+
+  it.each(["streamable-http", "sse"])("requires governed credentials before launching %s", async (transport) => {
+    vi.stubEnv("APCORE_JWT_SECRET", "");
+    try {
+      const { exitCode, mockServe } = await runMain(["--extensions-dir", tmpDir, "--transport", transport]);
+      expect(exitCode).toBe(2);
+      expect(errorMessages.join("\n")).toMatch(/requires JWT authentication/);
+      expect(mockServe).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("uses a Kit ACL and persists governed HTTP audit records", async () => {
+    const acl = join(tmpDir, "policy.yaml");
+    const audit = join(tmpDir, "audit.jsonl");
+    writeFileSync(acl, "default_effect: deny\nrules:\n  - callers: ['@external']\n    targets: [demo.allowed]\n    effect: allow\n");
+    const { exitCode, mockServe } = await runMain([
+      "--extensions-dir", tmpDir, "--transport", "streamable-http",
+      "--jwt-secret", "test-verification-key-for-mcp-server",
+      "--acl-file", acl, "--audit-file", audit,
+    ], { useRealApcoreJs: true });
+
+    expect(exitCode, errorMessages.join("\n")).toBe(-1);
+    const [registry, options] = mockServe.mock.calls[0] as [Registry, ServeOptions];
+    expect(options.requireAuth).toBe(true);
+    expect(options.governance).toBeDefined();
+    const { Executor } = await import("apcore-js");
+    const callback = vi.fn(async () => ({}));
+    const module = {
+      description: "Endpoint",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+      execute: callback,
+    };
+    await registry.register("demo.allowed", module, "1.0.0");
+    await registry.register("demo.denied", module, "1.0.0");
+    const executor = new Executor({ registry, governed: true, ...options.governance });
+    await expect(executor.call("demo.allowed", {})).resolves.toEqual({});
+    await expect(executor.call("demo.denied", {})).rejects.toMatchObject({ code: "ACL_DENIED" });
+    expect(callback).toHaveBeenCalledTimes(1);
+    const records = readFileSync(audit, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(records).toMatchObject([
+      { moduleId: "demo.allowed", phase: "intent" },
+      { moduleId: "demo.allowed", phase: "outcome" },
+      { moduleId: "demo.denied", phase: "outcome", executionState: "not_executed" },
+    ]);
+    rmSync(audit);
+    mkdirSync(audit);
+    await expect(executor.call("demo.allowed", {})).rejects.toMatchObject({ code: "AUDIT_RESERVATION_FAILED" });
+    expect(callback).toHaveBeenCalledTimes(1);
   });
 
   it("fails for out-of-range --port", async () => {

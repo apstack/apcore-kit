@@ -114,7 +114,7 @@ class TestApcoreWireCodeFallback:
 
     def test_real_apcore_acl_rule_error_maps_to_47(self) -> None:
         """The mapping keys off the wire code the real apcore error carries."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         assert exit_code_for_error(ACLRuleError("bad rule")) == 47
 

@@ -1,0 +1,45 @@
+{
+  "profile": "config",
+  "description": "Kit 0.3 rejects legacy declarative pipeline strategies during app assembly.",
+  "driver_contract": {
+    "input": "Pass input.yaml to app startup. For an input.strategy case, use the strategy object as the pipeline section. Preserve the archived case IDs for traceability.",
+    "assertion": "App assembly must fail with expected.error_code and identify the retired pipeline key."
+  },
+  "test_cases": [
+    {
+      "id": "missing_step_in_configure_raises_configuration_error",
+      "input": {"yaml": {"pipeline": {"configure": {"input_validation": {"ignore_errors": true}, "nonexistent_step": {"timeout_ms": 500}}}}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    },
+    {
+      "id": "unmet_requires_raises_pipeline_dependency_error",
+      "input": {"strategy": {"name": "custom", "steps": [{"name": "context_creation", "provides": ["context.identity"]}, {"name": "execute", "requires": ["validated_inputs"]}]}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    },
+    {
+      "id": "satisfied_requires_constructs_successfully",
+      "input": {"strategy": {"name": "custom", "steps": [{"name": "context_creation", "provides": ["context.identity"]}, {"name": "validate_input", "requires": ["context.identity"], "provides": ["validated_inputs"]}, {"name": "execute", "requires": ["validated_inputs"]}]}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    },
+    {
+      "id": "unknown_configure_field_raises_configuration_error",
+      "input": {"yaml": {"pipeline": {"configure": {"input_validation": {"ignore_error": true}}}}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    },
+    {
+      "id": "configure_must_not_rewrite_a_step_capability_contract",
+      "input": {"yaml": {"pipeline": {"configure": {"input_validation": {"requires": ["context"], "provides": ["validated_inputs"]}}}}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    },
+    {
+      "id": "all_four_configurable_fields_are_accepted",
+      "input": {"yaml": {"pipeline": {"configure": {"input_validation": {"match_modules": ["executor.*"], "ignore_errors": true, "pure": false, "timeout_ms": 5000}}}}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    },
+    {
+      "id": "unknown_key_on_a_steps_entry_raises_configuration_error",
+      "input": {"yaml": {"pipeline": {"steps": [{"name": "custom_probe", "type": "noop", "after": "execute", "tiemout_ms": 5000}]}}},
+      "expected": {"error_code": "CONFIG_INVALID"}
+    }
+  ]
+}

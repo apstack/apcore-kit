@@ -4,6 +4,9 @@ description: "Software Requirements Specification (IEEE 830) for apcore-a2a: fun
 
 # Software Requirements Specification: apcore-a2a
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                                    |
 |-------------|--------------------------------------------------------------------------|
 | Title       | apcore-a2a: Automatic A2A Protocol Adapter for apcore Module Registry    |
@@ -912,7 +915,7 @@ Only `true` flags are emitted, matching how the apcore MCP binding maps the same
 
 **Acceptance Criteria:**
 1. `ApprovalPendingError` SHALL cause the task to transition to `input_required` state.
-2. The task's `status.message` SHALL describe what input is needed (e.g., "Approval required for module <module_id>").
+2. The task’s status message SHALL describe that approval is required. When Core supplies a public correlation identifier, project it as `metadata.apcore.approval_correlation_id`. The host SHALL deliver redeemable resume credentials through a separate authenticated channel.
 3. The `input_required` state SHALL NOT be represented as a JSON-RPC error.
 4. A follow-up `message/send` or `message/stream` with the same `contextId` and `taskId` SHALL resume the task from `input_required` to `working`.
 
@@ -926,7 +929,7 @@ Only `true` flags are emitted, matching how the apcore MCP binding maps the same
 | **Priority** | P1 |
 | **PRD Trace** | FR-006, FR-013 |
 
-**Description:** When authentication is configured, the system SHALL extract identity information from the authenticated request and populate the apcore Identity context variable before invoking the Executor.
+**Description:** On remotely exposed dispatch routes, the system SHALL verify the caller and populate the Core Identity context before invoking the bound entry.
 
 **Rationale:** The Executor's ACL system uses the Identity context to enforce access control. Without identity bridging, authenticated A2A requests would be treated as anonymous.
 
@@ -934,7 +937,7 @@ Only `true` flags are emitted, matching how the apcore MCP binding maps the same
 1. JWT claims (`sub`, `email`, `name`, `roles`, custom claims) SHALL be extracted from validated tokens.
 2. Extracted identity SHALL be set as apcore's Identity context variable via `ContextVar` bridge.
 3. Modules SHALL be able to access the authenticated identity via standard apcore `context.identity` API.
-4. When authentication is not configured, Identity context SHALL remain unset (anonymous access).
+4. Reject a remote request without verified identity. Anonymous discovery routes do not dispatch capabilities. In-process local execution may leave Identity unset.
 
 ---
 
@@ -2687,7 +2690,7 @@ on the other end.
 
 **Preconditions:**
 1. Remote A2A agent is running and accessible at a known URL.
-2. `apcore_a2a.client` package is installed.
+2. `apcore_kit.a2a.client` package is installed.
 
 **Main Flow:**
 1. Maya creates client: `client = A2AClient("https://remote-agent.example.com")`.

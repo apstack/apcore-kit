@@ -6,39 +6,13 @@ import json
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
+from apcore import Executor, Registry
 from click.testing import CliRunner
 
-from apcore_kit.cli.strategy import _PRESET_STEPS, _render_pipeline_table, register_pipeline_command
+from apcore_kit.cli.strategy import _render_pipeline_table, register_pipeline_command
 
 
-def _make_step(name: str, pure: bool = False, removable: bool = True, timeout_ms: int | None = None) -> MagicMock:
-    """Create a mock pipeline step."""
-    step = MagicMock()
-    step.name = name
-    step.pure = pure
-    step.removable = removable
-    step.timeout_ms = timeout_ms
-    return step
-
-
-def _make_strategy_obj(steps: list[MagicMock]) -> MagicMock:
-    """Create a mock strategy object with a steps list."""
-    obj = MagicMock()
-    obj.steps = steps
-    return obj
-
-
-def _make_strategy_info(name: str, steps: list[str]) -> MagicMock:
-    """Create a mock StrategyInfo dataclass."""
-    info = MagicMock()
-    info.name = name
-    info.step_count = len(steps)
-    info.step_names = steps
-    return info
-
-
-def _build_cli_with_executor(executor: MagicMock) -> MagicMock:
-    """Build a minimal Click group with the pipeline command registered."""
+def _build_cli_with_executor(executor):
     import click
 
     @click.group()
@@ -49,154 +23,32 @@ def _build_cli_with_executor(executor: MagicMock) -> MagicMock:
     return cli
 
 
-class TestPresetStrategies:
-    """All 5 preset strategies must exist in _PRESET_STEPS."""
-
-    def test_all_five_presets_exist(self) -> None:
-        assert set(_PRESET_STEPS.keys()) == {"standard", "internal", "testing", "performance", "minimal"}
-
-    def test_standard_preset_has_expected_steps(self) -> None:
-        assert "execute" in _PRESET_STEPS["standard"]
-        assert "context_creation" in _PRESET_STEPS["standard"]
-        assert "return_result" in _PRESET_STEPS["standard"]
-
-    def test_minimal_preset_has_four_steps(self) -> None:
-        assert len(_PRESET_STEPS["minimal"]) == 4
-
-    def test_all_presets_non_empty(self) -> None:
-        for name, steps in _PRESET_STEPS.items():
-            assert steps, f"Preset '{name}' must have at least one step"
+def test_describe_pipeline_uses_the_assembled_executor() -> None:
+    executor = Executor(Registry())
+    cli = _build_cli_with_executor(executor)
+    result = CliRunner().invoke(cli, ["describe-pipeline", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    info = executor.describe_pipeline()
+    data = json.loads(result.output)
+    assert data["strategy"] == info.name == "governed"
+    assert data["step_count"] == info.step_count
+    assert [step["name"] for step in data["steps"]] == list(info.step_names)
+    assert [step["index"] for step in data["steps"]] == list(range(1, info.step_count + 1))
+    assert all(not step["removable"] for step in data["steps"])
 
 
-class TestStrategyInfoPath:
-    """executor.describe_pipeline() returns StrategyInfo — verify table output."""
-
-    def _make_executor_with_strategy_info(
-        self, strategy: str = "standard", with_step_objects: bool = False
-    ) -> MagicMock:
-        executor = MagicMock()
-        step_names = _PRESET_STEPS[strategy]
-        strategy_info = _make_strategy_info(strategy, step_names)
-        executor.describe_pipeline.return_value = strategy_info
-
-        if with_step_objects:
-            steps = [_make_step(n) for n in step_names]
-            strategy_obj = _make_strategy_obj(steps)
-            # Expose via _resolve_strategy_name
-            del executor._strategy  # remove auto-created attr
-            executor._resolve_strategy_name.return_value = strategy_obj
-        else:
-            # No _strategy or _resolve_strategy_name — falls back to step_names list
-            del executor._strategy
-            del executor._resolve_strategy_name
-
-        return executor
-
-    def test_strategy_info_renders_table(self) -> None:
-        executor = self._make_executor_with_strategy_info()
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        # CliRunner stdout is not a TTY; --format json is the default output mode.
-        # Verify that the JSON output contains the expected strategy name.
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "standard", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "standard"
-        assert data["step_count"] == len(_PRESET_STEPS["standard"])
-
-    def test_strategy_info_json_format(self) -> None:
-        executor = self._make_executor_with_strategy_info()
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "standard", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "standard"
-        assert data["step_count"] == len(_PRESET_STEPS["standard"])
-        assert len(data["steps"]) == data["step_count"]
-        # Each step must have an index and a name
-        for step in data["steps"]:
-            assert "index" in step
-            assert "name" in step
-
-    def test_strategy_info_with_step_objects(self) -> None:
-        executor = self._make_executor_with_strategy_info(with_step_objects=True)
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "standard", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "standard"
+def test_describe_pipeline_rejects_retired_strategy_flag() -> None:
+    cli = _build_cli_with_executor(Executor(Registry()))
+    result = CliRunner().invoke(cli, ["describe-pipeline", "--strategy", "standard"])
+    assert result.exit_code == 2
+    assert "No such option '--strategy'" in result.output
 
 
-class TestLegacyResolvePath:
-    """executor has _resolve_strategy_name but no describe_pipeline."""
-
-    def _make_legacy_executor(self, strategy: str = "standard") -> MagicMock:
-        executor = MagicMock(spec=[])  # no attributes by default
-        step_names = _PRESET_STEPS[strategy]
-        steps = [_make_step(n) for n in step_names]
-        strategy_obj = _make_strategy_obj(steps)
-
-        # Manually add _resolve_strategy_name; it always returns the same strategy_obj
-        # regardless of the strategy argument (enough for testing the code path).
-        executor._resolve_strategy_name = MagicMock(return_value=strategy_obj)
-        return executor
-
-    def test_legacy_path_renders_table(self) -> None:
-        executor = self._make_legacy_executor(strategy="standard")
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        # CliRunner stdout is not a TTY — output will be JSON regardless of --format table.
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "standard", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "standard"
-        assert data["step_count"] == len(_PRESET_STEPS["standard"])
-
-    def test_legacy_path_json_format(self) -> None:
-        executor = self._make_legacy_executor(strategy="internal")
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "internal", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "internal"
-        assert data["step_count"] == len(_PRESET_STEPS["internal"])
-
-
-class TestPresetFallbackPath:
-    """executor has neither describe_pipeline nor _resolve_strategy_name."""
-
-    def _make_bare_executor(self) -> MagicMock:
-        return MagicMock(spec=[])  # no relevant attrs
-
-    def test_preset_fallback_renders_steps(self) -> None:
-        executor = self._make_bare_executor()
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        # CliRunner stdout is not a TTY — use JSON format to inspect output reliably.
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "minimal", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "minimal"
-        step_names = [s["name"] for s in data["steps"]]
-        for step in _PRESET_STEPS["minimal"]:
-            assert step in step_names
-
-    def test_preset_fallback_json_format(self) -> None:
-        executor = self._make_bare_executor()
-        cli = _build_cli_with_executor(executor)
-        runner = CliRunner()
-        result = runner.invoke(cli, ["describe-pipeline", "--strategy", "performance", "--format", "json"])
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["strategy"] == "performance"
-        assert data["step_count"] == len(_PRESET_STEPS["performance"])
-        # Preset fallback only has index + name (no pure/removable/timeout)
-        for step in data["steps"]:
-            assert "index" in step
-            assert "name" in step
+def test_describe_pipeline_requires_the_public_description() -> None:
+    cli = _build_cli_with_executor(MagicMock(spec=[]))
+    result = CliRunner().invoke(cli, ["describe-pipeline"])
+    assert result.exit_code == 1
+    assert "The supplied executor does not describe its pipeline" in result.output
 
 
 class TestRenderPipelineTableHelper:

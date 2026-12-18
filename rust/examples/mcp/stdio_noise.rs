@@ -4,18 +4,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use apcore::config::Config;
 use apcore::context::Context;
 use apcore::errors::{ErrorCode, ModuleError};
-use apcore::events::{ApCoreEvent, EventSubscriber, StdoutSubscriber};
 use apcore::executor::Executor;
 use apcore::module::Module;
 use apcore::registry::registry::{ModuleDescriptor, Registry};
+use apcore::ApprovalBinding;
 use apcore_kit::mcp::approval_store::{
-    ApprovalPrincipal, ApprovalRecord, ApprovalScope, ApprovalStore, ApprovalVerifier,
-    InMemoryApprovalStore, StoreResult,
+    ApprovalPrincipal, ApprovalRecord, ApprovalStore, ApprovalVerifier, InMemoryApprovalStore,
+    StoreResult,
 };
 use apcore_kit::mcp::{APCoreMCP, ServeOptions};
+use apcore_kit::runtime::{ApCoreEvent, EventEmitter, EventSubscriber};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -24,6 +24,19 @@ struct NoisyModule {
     wait: bool,
     cooperative: bool,
     started: Arc<tokio::sync::Notify>,
+    events: EventEmitter,
+}
+
+#[derive(Debug)]
+struct NoisySubscriber;
+
+#[async_trait]
+impl EventSubscriber for NoisySubscriber {
+    async fn on_event(&self, event: &ApCoreEvent) -> Result<(), String> {
+        let line = serde_json::to_string(event).map_err(|error| error.to_string())?;
+        println!("{line}");
+        Ok(())
+    }
 }
 
 struct CancellationCleanup;
@@ -42,6 +55,10 @@ impl ApprovalStore for NoisyApprovalStore {
         self.0.supports_scoped_approval()
     }
 
+    fn supports_governed_approval(&self) -> bool {
+        self.0.supports_governed_approval()
+    }
+
     async fn save_pending(&self, id: &str, module: &str, arguments: &Value) -> StoreResult<()> {
         self.0.save_pending(id, module, arguments).await
     }
@@ -54,13 +71,17 @@ impl ApprovalStore for NoisyApprovalStore {
         self.0.resolve(id, approved, reason).await
     }
 
-    async fn save_scoped_pending(
+    async fn save_governed_pending(
         &self,
         id: &str,
         verifier: &ApprovalVerifier,
-        scope: &ApprovalScope,
+        binding: &ApprovalBinding,
+        principal: Option<&ApprovalPrincipal>,
+        authority_key: Option<&str>,
     ) -> StoreResult<()> {
-        self.0.save_scoped_pending(id, verifier, scope).await
+        self.0
+            .save_governed_pending(id, verifier, binding, principal, authority_key)
+            .await
     }
 
     async fn get_scoped_result(
@@ -71,13 +92,22 @@ impl ApprovalStore for NoisyApprovalStore {
         self.0.get_scoped_result(id, principal).await
     }
 
-    async fn consume_scoped(
+    async fn verify_governed(
         &self,
         id: &str,
         verifier: &ApprovalVerifier,
-        scope: &ApprovalScope,
-    ) -> StoreResult<Option<ApprovalRecord>> {
-        self.0.consume_scoped(id, verifier, scope).await
+        binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        self.0.verify_governed(id, verifier, binding).await
+    }
+
+    async fn consume_governed(
+        &self,
+        id: &str,
+        verifier: &ApprovalVerifier,
+        binding: &ApprovalBinding,
+    ) -> StoreResult<bool> {
+        self.0.consume_governed(id, verifier, binding).await
     }
 
     fn start_sweep(&self) -> Option<tokio::task::JoinHandle<()>> {
@@ -131,9 +161,15 @@ impl Module for NoisyModule {
         }
         println!("stdio-business-print");
         tracing::warn!("stdio-runtime-tracing");
-        StdoutSubscriber::new()
-            .on_event(&ApCoreEvent::new("stdio-subscriber", json!({})))
-            .await?;
+        self.events
+            .emit_async(ApCoreEvent {
+                event_type: "stdio-subscriber".to_owned(),
+                module_id: context.call_chain.last().cloned(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                severity: "info".to_owned(),
+                data: json!({}),
+            })
+            .await;
         // A separate task does not inherit task-local ownership, but its stdout
         // must still be redirected by the process-wide descriptor boundary.
         tokio::spawn(async {
@@ -158,6 +194,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt().with_ansi(false).init();
     let registry = Registry::new();
     let started = Arc::new(tokio::sync::Notify::new());
+    let events = EventEmitter::new();
+    events.subscribe(Arc::new(NoisySubscriber));
     let mode = std::env::var("APCORE_STDIO_FIXTURE_MODE").unwrap_or_default();
     for (module_id, fail, wait, cooperative) in [
         ("stdio_noise", false, false, false),
@@ -170,6 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             wait,
             cooperative,
             started: started.clone(),
+            events: events.clone(),
         };
         let descriptor = ModuleDescriptor {
             module_id: module_id.into(),
@@ -194,11 +233,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         registry.register(module_id, Box::new(module), descriptor)?;
     }
-    let mut config = Config::default();
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    let executor = Arc::new(Executor::in_memory_governed(registry, governance));
     if mode == "timeout" {
-        config.set("executor.default_timeout", json!(20));
+        executor.update_setting("executor.default_timeout", &json!(20))?;
     }
-    let executor = Arc::new(Executor::new(Arc::new(registry), Arc::new(config)));
     let mut builder = APCoreMCP::builder().backend(executor).transport("stdio");
     if mode == "sweep" {
         builder = builder.approval_store(Arc::new(NoisyApprovalStore::default()));

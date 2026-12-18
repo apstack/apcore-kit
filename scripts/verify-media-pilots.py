@@ -15,8 +15,11 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import httpx
-from apcore import ACL, ACLRule, APCore, Identity
+from apcore import APCore, APCoreOptions, Identity
+from apcore.audit import InMemoryAuditSink
+from apcore_kit._internal.surface_executor import compile_authenticated_entry
 from apcore_kit.a2a import A2AServerFactory, ArtifactLinkPolicy, HostedArtifact
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 from apcore_kit.mcp import APCoreMCP, MCPArtifactStore
 from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX
 from mcp.client.session import ClientSession
@@ -182,22 +185,19 @@ async def main(*, canonical: bool, mismatch: bool) -> None:
             url, artifact.name, artifact.mime_type, len(artifact.content), expires_at
         )
 
-    core = APCore()
-    core.executor.set_acl(
-        ACL(
-            [
-                ACLRule(
-                    callers=["@external"],
-                    targets=[MODULE_ID],
-                    effect="allow",
-                    conditions={"scopes": ["render"]},
-                ),
-                # Advertise the capability publicly. The store still requires the bound authority.
-                ACLRule(callers=["@external"], targets=[MODULE_ID], effect="allow"),
-            ],
-            default_effect="deny",
-        )
-    )
+    rules = [
+        ACLRule(
+            callers=["@external"],
+            targets=[MODULE_ID],
+            effect="allow",
+            conditions={"scopes": ["render"]},
+        ),
+        # Advertise the capability publicly. The store still requires the bound authority.
+        ACLRule(callers=["@external"], targets=[MODULE_ID], effect="allow"),
+    ]
+    authorizer = ACLAuthorizer(ACL(rules, default_effect="deny"))
+    audit = InMemoryAuditSink()
+    core = APCore(options=APCoreOptions(authorizer=authorizer, audit_sink=audit))
 
     if reference is not None:
         declared = (
@@ -226,10 +226,13 @@ async def main(*, canonical: bool, mismatch: bool) -> None:
 
         expected = {"artifact": artifact_id}
 
+    entry = compile_authenticated_entry(
+        core.registry, authorizer=authorizer, audit_sink=audit, authenticator=auth
+    )
     try:
         async with asyncio.timeout(15):
             mcp = APCoreMCP(
-                core.executor,
+                entry,
                 authenticator=auth,
                 artifact_store=store,
                 async_tasks=False,
@@ -242,7 +245,7 @@ async def main(*, canonical: bool, mismatch: bool) -> None:
             )
             a2a, _ = A2AServerFactory().create(
                 core.registry,
-                core.executor,
+                entry,
                 name="Media fixture",
                 description="Local fixture",
                 version="1",
@@ -266,6 +269,7 @@ async def main(*, canonical: bool, mismatch: bool) -> None:
                 assert await a2a_parts(client, "foreign") == [data]
             assert resolved == [(artifact_id, OWNER), (artifact_id, FOREIGN)]
     finally:
+        await entry.close()
         await core.shutdown()
     if mismatch:
         print(

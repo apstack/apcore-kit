@@ -2,7 +2,7 @@
 use super::*;
 use crate::mcp::conformance_fixtures;
 use apcore::registry::ModuleDescriptor;
-use apcore::{Config, Module, ModuleAnnotations};
+use apcore::{Module, ModuleAnnotations};
 use serde_json::json;
 
 #[derive(Debug)]
@@ -56,14 +56,17 @@ async fn mcp_input_contract() {
             expected["type"] = json!("object");
             assert_eq!(tool.input_schema, expected, "{}", case["id"]);
             let validator = jsonschema::validator_for(&tool.input_schema).unwrap();
-            let executor = Arc::new(Executor::new(
+            let mut governance = apcore::GovernedConfig::default();
+            governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+            governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+            let executor = Arc::new(Executor::in_memory_governed(
                 Arc::clone(&registry),
-                Arc::new(Config::default()),
+                governance,
             ));
             let router = ExecutionRouter::new(
                 Box::new(ApcoreExecutorAdapter {
+                    bound_entry: None,
                     inner: Arc::clone(&executor),
-                    strategy: None,
                 }),
                 validate_inputs,
                 None,
@@ -163,10 +166,19 @@ async fn mcp_root_schema_contract() {
             schema: schema.clone(),
         };
         let descriptor = descriptor_for(&module);
-        registry
-            .register("demo.echo", Box::new(module), descriptor.clone())
-            .unwrap();
+        let registered = registry.register("demo.echo", Box::new(module), descriptor.clone());
         let factory = MCPServerFactory::new();
+        if case["registry_rejects"] == true {
+            assert_eq!(case["accepted"], false);
+            assert_eq!(registered.unwrap_err().wire_code(), "GENERAL_INVALID_INPUT");
+            assert!(registry.get_definition("demo.echo").unwrap().is_none());
+            assert!(factory
+                .build_tools(&registry, None, None)
+                .unwrap()
+                .is_empty());
+            continue;
+        }
+        registered.unwrap();
         let result = factory.build_tool(&descriptor, "Echo inputs", None);
         if case["accepted"].as_bool().unwrap() {
             let tool = result.unwrap();
@@ -178,7 +190,10 @@ async fn mcp_root_schema_contract() {
             assert!(jsonschema::validator_for(&tool.input_schema)
                 .unwrap()
                 .is_valid(&json!({})));
-            let executor = Executor::new(Arc::clone(&registry), Arc::new(Config::default()));
+            let mut governance = apcore::GovernedConfig::default();
+            governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+            governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+            let executor = Executor::in_memory_governed(Arc::clone(&registry), governance);
             assert!(
                 executor
                     .validate("demo.echo", &json!({}), None)

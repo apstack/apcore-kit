@@ -10,8 +10,8 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { Registry } from "apcore-js";
-import { APCoreMCP, toOpenaiTools, serve } from "../../../src/mcp/index.js";
+import { Executor, Registry } from "apcore-js";
+import { APCoreMCP, asyncServe, toOpenaiTools, serve } from "../../../src/mcp/index.js";
 import type { RegistryOrExecutor } from "../../../src/mcp/types.js";
 
 describe("apcore-js Registry variance", () => {
@@ -31,5 +31,16 @@ describe("apcore-js Registry variance", () => {
     const boundServe: (r: Registry) => Promise<void> = (r) =>
       serve(r, { transport: "stdio" });
     expect(typeof boundServe).toBe("function");
+  });
+
+  it("accepts a native Core executor in the public MCP entry points", () => {
+    const executor = new Executor({ registry: new Registry() });
+    const asBackend: RegistryOrExecutor = executor;
+    const serveStdio = () => serve(executor, { transport: "stdio" });
+    const serveHttp = () => asyncServe(executor);
+
+    expect(asBackend).toBe(executor);
+    expect(new APCoreMCP(executor)).toBeDefined();
+    expect([serveStdio, serveHttp]).toEqual([expect.any(Function), expect.any(Function)]);
   });
 });

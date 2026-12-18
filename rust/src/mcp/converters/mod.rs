@@ -1,11 +1,13 @@
 //! Converters sub-module — convert apcore registries to external tool formats.
 
 pub mod anthropic;
+#[cfg(feature = "mcp-openai")]
 pub mod openai;
 
 // ---- Re-exports -------------------------------------------------------------
 pub use anthropic::AnthropicConverter;
-pub use openai::{ConverterError, OpenAIConverter};
+#[cfg(feature = "mcp-openai")]
+pub use openai::{json_entry_to_scanned_module, ConverterError, OpenAIConverter};
 
 use serde_json::Value;
 

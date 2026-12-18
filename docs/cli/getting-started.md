@@ -10,9 +10,9 @@ example entry point differ.
 
 | Language | Install | Example modules |
 | --- | --- | --- |
-| Python | `pip install 'apcore-kit[cli]'` | `python/examples/cli/extensions` |
+| Python | `pip install 'apcore-kit[cli,config,toolkit]'` | `python/examples/cli/extensions` |
 | TypeScript | `npm install apcore-kit`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
-| Rust | `cargo install apcore-kit --locked --features cli --bin apcore-cli` | `rust/examples/cli/extensions` |
+| Rust | `cargo install apcore-kit --locked --features cli-host --bin apcore-cli` | `rust/examples/cli/extensions` |
 
 See [Packages and imports](../reference/packages.md) for every entry point.
 
@@ -29,7 +29,7 @@ example modules from this repository
 ## Install
 
 ```bash
-pip install 'apcore-kit[cli]'
+pip install 'apcore-kit[cli,config,toolkit]'
 ```
 
 Verify the installation:

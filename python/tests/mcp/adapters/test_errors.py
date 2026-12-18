@@ -624,7 +624,7 @@ class TestD10003CircuitBreakerOpenAiGuidanceFallback:
     def test_to_mcp_error_circuit_breaker_open_missing_ai_guidance_falls_back_to_canonical_hint(
         self, mapper: ErrorMapper
     ) -> None:
-        from apcore.errors import CircuitBreakerOpenError
+        from apcore_kit.runtime import CircuitBreakerOpenError
 
         err = CircuitBreakerOpenError(module_id="m")
         err.ai_guidance = None  # simulate absent per-module hint
@@ -637,7 +637,7 @@ class TestD10003CircuitBreakerOpenAiGuidanceFallback:
 
     def test_to_mcp_error_circuit_breaker_open_preserves_per_module_hint(self, mapper: ErrorMapper) -> None:
         """When apcore sets ``ai_guidance``, the per-module value wins."""
-        from apcore.errors import CircuitBreakerOpenError
+        from apcore_kit.runtime import CircuitBreakerOpenError
 
         err = CircuitBreakerOpenError(module_id="m")
         # CircuitBreakerOpenError populates ai_guidance by default
@@ -752,7 +752,7 @@ class TestPyW2TaskLimitExceededFastPath:
         """A real TaskLimitExceededError must NOT reach _handle_apcore_error."""
         from unittest.mock import patch
 
-        from apcore.errors import TaskLimitExceededError
+        from apcore_kit.runtime.errors import TaskLimitExceededError
 
         err = TaskLimitExceededError(max_tasks=10)
 
@@ -766,7 +766,7 @@ class TestPyW2TaskLimitExceededFastPath:
 
     def test_task_limit_exceeded_correct_fields(self, mapper: ErrorMapper) -> None:
         """TaskLimitExceededError result contains isError, errorType, retryable."""
-        from apcore.errors import TaskLimitExceededError
+        from apcore_kit.runtime.errors import TaskLimitExceededError
 
         err = TaskLimitExceededError(max_tasks=10)
         result = mapper.to_mcp_error(err)

@@ -24,7 +24,7 @@ description: "Software Requirements Specification (SRS-APCORE-PACKS-001 v1.0) fo
 
 ### 1.1 Overall Description and Module Placement
 
-This specification defines three coordinated additions to `apcore-kit` that cover asset hot-updates, hybrid local/remote capability routing, and AI coding agent skill synchronization for local-first microkernel applications:
+This specification defines three coordinated additions to `apcore-kit` that cover asset hot-updates, hybrid local/remote capability routing, and AI coding agent skill synchronization for local-first APCore-based applications:
 
 | Subsystem | Module Location | Opt-in Isolation | Core Problem Solved |
 | --- | --- | --- | --- |

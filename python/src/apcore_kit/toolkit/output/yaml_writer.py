@@ -16,8 +16,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from apcore_kit.toolkit.output.errors import WriteError
 from apcore_kit.toolkit.output.types import Verifier, WriteResult
 from apcore_kit.toolkit.output.verifiers import YAMLVerifier, run_verifier_chain
@@ -130,6 +128,8 @@ class YAMLWriter:
                 "# Do not edit manually unless you intend"
                 " to customize schemas.\n\n"
             )
+            import yaml
+
             yaml_content = yaml.safe_dump(binding_data, default_flow_style=False, sort_keys=False)
 
             # Atomic write: write to a tmp file in the same directory, fsync,

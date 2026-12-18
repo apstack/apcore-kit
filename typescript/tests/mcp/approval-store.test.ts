@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { InMemoryApprovalStore } from "../../src/mcp/approval-store.js";
+import { canonicalizeAuthorityScope, createApprovalScope } from "apcore-js/core";
 
 describe("InMemoryApprovalStore", () => {
   let store: InMemoryApprovalStore;
@@ -158,11 +159,26 @@ describe("InMemoryApprovalStore", () => {
 });
 
 describe("scoped approval storage", () => {
+  const binding = {
+    registryNamespace: "test-registry",
+    resolvedModuleId: "test.confirm",
+    moduleVersion: "1.0.0",
+    versionSlot: "1.0.0",
+    registrationGeneration: 3,
+    callerId: null,
+    identityProjection: "identity-projection",
+    canonicalArgsDigest: "a".repeat(64),
+    scope: createApprovalScope({
+      entryId: "mcp", partitionId: "test-partition",
+      authorityScope: canonicalizeAuthorityScope({}), approvalRequirementDigest: "test-policy",
+    }),
+  };
   const scope = {
     principal: { type: "user", id: "operator" },
-    callerId: null,
-    moduleId: "test.confirm",
-    argumentsDigest: "a".repeat(64),
+    callerId: binding.callerId,
+    moduleId: binding.resolvedModuleId,
+    argumentsDigest: binding.canonicalArgsDigest,
+    binding,
   };
   const verifier = "b".repeat(64);
   const id = "00000000-0000-4000-8000-000000000000";
@@ -172,14 +188,14 @@ describe("scoped approval storage", () => {
     await store.saveScopedPending(id, verifier, scope);
     expect(await store.getScopedResult(id, { type: "user", id: "another" })).toBeNull();
     expect(await store.getScopedResult(id, scope.principal)).toMatchObject({ status: "pending" });
-    expect(await store.consumeScoped(id, verifier, scope)).toMatchObject({ status: "pending" });
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
     await store.resolve(id, { approved: true });
-    expect(await store.consumeScoped(id, verifier, { ...scope, argumentsDigest: "c".repeat(64) })).toBeNull();
+    expect(await store.consumeGoverned(id, verifier, { ...binding, canonicalArgsDigest: "c".repeat(64) })).toBe(false);
     const results = await Promise.all([
-      store.consumeScoped(id, verifier, scope),
-      store.consumeScoped(id, verifier, scope),
+      store.consumeGoverned(id, verifier, binding),
+      store.consumeGoverned(id, verifier, binding),
     ]);
-    expect(results).toEqual([expect.objectContaining({ status: "approved" }), null]);
+    expect(results).toEqual([true, false]);
     expect(await store.getScopedResult(id, scope.principal)).toMatchObject({ status: "approved" });
     expect(Object.keys((await store.getResult(id)) ?? {})).not.toContain("verifier");
   });
@@ -191,10 +207,53 @@ describe("scoped approval storage", () => {
       await store.saveScopedPending(id, verifier, scope);
       await store.resolve(id, { approved: true });
       vi.setSystemTime(Date.now() + 26);
-      expect(await store.consumeScoped(id, verifier, scope)).toBeNull();
+      expect(await store.consumeGoverned(id, verifier, binding)).toBe(false);
       expect(await store.getScopedResult(id, scope.principal)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("verifies the full governed binding without consuming it", async () => {
+    const store = new InMemoryApprovalStore();
+    await store.saveScopedPending(id, verifier, scope);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
+    await store.resolve(id, { approved: true });
+    for (const altered of [
+      { ...binding, registryNamespace: "other-registry" },
+      { ...binding, resolvedModuleId: "test.other" },
+      { ...binding, moduleVersion: "2.0.0" },
+      { ...binding, versionSlot: "other" },
+      { ...binding, registrationGeneration: 4 },
+      { ...binding, callerId: "nested" },
+      { ...binding, identityProjection: "different-authority" },
+      { ...binding, canonicalArgsDigest: "c".repeat(64) },
+      { ...binding, digestEncodingVersion: "future" },
+    ]) {
+      expect(await store.verifyGoverned(id, verifier, altered)).toBe(false);
+      expect(await store.consumeGoverned(id, verifier, altered)).toBe(false);
+    }
+    expect(await store.verifyGoverned(id, "c".repeat(64), binding)).toBe(false);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(true);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(true);
+    expect(await Promise.all([
+      store.consumeGoverned(id, verifier, binding),
+      store.consumeGoverned(id, verifier, binding),
+    ])).toEqual([true, false]);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
+  });
+
+  it("rejects consumption after the verified partition is revoked", async () => {
+    const store = new InMemoryApprovalStore();
+    await store.saveScopedPending(id, verifier, scope, "draft-attempt");
+    await store.resolve(id, { approved: true });
+    expect(await store.consumeGoverned(id, verifier, binding)).toBe(false);
+    expect((await store.confirmApprovalAudit(id, "other-attempt", "audit")).confirmed).toBe(false);
+    expect((await store.confirmApprovalAudit(id, "draft-attempt", "audit")).confirmed).toBe(true);
+    expect(store.bumpRevocationEpoch("other")).toBe(1);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(true);
+    expect(store.bumpRevocationEpoch("test-partition")).toBe(1);
+    expect(await store.consumeGoverned(id, verifier, binding)).toBe(false);
+    expect(await store.verifyGoverned(id, verifier, binding)).toBe(false);
   });
 });

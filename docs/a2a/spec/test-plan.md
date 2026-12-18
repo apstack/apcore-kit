@@ -4,6 +4,9 @@ description: "Test Plan (IEEE 829) for apcore-a2a: test strategy, environment, a
 
 # Test Plan: apcore-a2a
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                                 |
 |-------------|-----------------------------------------------------------------------|
 | Title       | apcore-a2a: Test Plan and Test Cases                                  |
@@ -1256,12 +1259,12 @@ schema = {
 | **SRS Trace** | FR-ERR-009, FR-EXE-002 |
 
 **Test Steps:**
-1. Raise `ApprovalPendingError` carrying an `approval_id` from the executed module.
-2. Assert the task reaches `TASK_STATE_INPUT_REQUIRED`, not `TASK_STATE_REJECTED`.
-3. Assert the status message carries the `approval_id` verbatim.
-4. Assert the mapper does not produce -32040 / -32041 / -32042 for it.
+1. Use a Core approval handler that returns a pending decision and a public correlation identifier.
+2. Assert the task reaches `TASK_STATE_INPUT_REQUIRED`.
+3. Assert the status projection carries `metadata.apcore.approval_correlation_id`. Assert public messages and metadata exclude the redeemable resume credential.
+4. Deliver the resume credential through the host's authenticated approval channel. Submit it on the same task and assert Core resumes through the normal governance path.
 
-**Expected Result:** A resumable pause, unchanged. `rejected` is terminal; re-coding this would end the conversation.
+**Expected Result:** The public correlation identifier identifies the pending approval. The host's authenticated channel delivers the credential separately.
 
 ---
 

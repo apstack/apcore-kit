@@ -1,3 +1,4 @@
+import { remoteTestEntry } from "../../fixtures/remote-entry.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,9 +8,11 @@ import { inputRequired } from "@modelcontextprotocol/server";
 import { Client as LegacyClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport as LegacyTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ACL, Executor, Identity, Registry } from "apcore-js";
+import { Executor, Identity, InMemoryAuditSink, Registry } from "apcore-js";
+import { ACL, ACLAuthorizer } from "apcore-kit/config";
 import { expect, it, vi } from "vitest";
 import { APCoreMCP, type MultiRoundHandler, type MultiRoundOptions } from "../../../src/mcp/index.js";
+import { stdioCoreEnv, stdioNodeArgs } from "../fixtures/stdio-node-args.js";
 
 const question = inputRequired.elicit({
   message: "Enter a word",
@@ -28,9 +31,9 @@ async function fixture(multiRound: MultiRoundOptions | undefined, run: (base: UR
     outputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
     execute,
   }, "1.0.0");
-  const executor = new Executor({ registry, acl: new ACL([
+  const executor = remoteTestEntry(registry, { auditSink: new InMemoryAuditSink(), authorizer: new ACLAuthorizer(new ACL([
     { effect: "allow", callers: ["@external"], targets: ["example.echo"], conditions: { roles: ["reader"] } },
-  ], "deny") });
+  ], "deny")) });
   const app = await new APCoreMCP(executor, {
     multiRound,
     async: false,
@@ -223,7 +226,7 @@ it.each(["2026-07-28", "2025-11-25"])("serves multi-round through an actual %s s
   client.setRequestHandler("elicitation/create", respond);
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath,
-      args: ["--import", "tsx", "tests/mcp/fixtures/stdio-multi-round.ts"], stderr: "ignore" }));
+      args: stdioNodeArgs("tests/mcp/fixtures/stdio-multi-round.ts"), env: stdioCoreEnv(), stderr: "ignore" }));
     expect((await client.callTool({ name: "example.echo", arguments: { text: "original" } })).structuredContent)
       .toEqual({ text: "stdio answer" });
     expect(respond).toHaveBeenCalledOnce();

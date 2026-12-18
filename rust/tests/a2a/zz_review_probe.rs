@@ -1,11 +1,12 @@
 //! TEMPORARY review probe — delete after use.
+use crate::build_fixture_a2a_app as build_app;
 use std::sync::Arc;
 
 use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
+use apcore_kit::a2a::BackendSource;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::Request;
@@ -37,12 +38,10 @@ async fn build() -> axum::Router {
     registry
         .register_module("test.slow", Box::new(SlowModule))
         .expect("register");
-    let (router, _card) = build_app(
-        BackendSource::Registry(Arc::new(registry)),
-        APCoreA2AConfig::default(),
-    )
-    .await
-    .expect("build app");
+    let config = crate::fixture_a2a_config(&registry);
+    let (router, _card) = build_app(BackendSource::Registry(Arc::new(registry)), config)
+        .await
+        .expect("build app");
     router
 }
 

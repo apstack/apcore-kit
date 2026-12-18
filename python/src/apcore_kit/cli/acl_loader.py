@@ -25,7 +25,7 @@ from apcore_kit.cli.exit import exit_with
 from apcore_kit.cli.security.audit import get_audit_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from apcore.acl import ACL, AuditEntry
+    from apcore_kit.config import ACL, AuditEntry
     from apcore.context import Context, Identity
 
     from apcore_kit.cli.config import ConfigResolver
@@ -60,30 +60,25 @@ EXIT_ACL_DENIED = 77
 DEFAULT_IDENTITY_ID = "@cli"
 
 
-def resolve_acl_root(config: ConfigResolver, cli_flag: str | None = None) -> str | None:
-    """Resolve the ACL root through the FE-07 4-tier precedence chain.
+def resolve_acl_root(
+    config: ConfigResolver,
+    cli_flag: str | None = None,
+    *,
+    discover: bool = False,
+) -> str | None:
+    """Resolve the ACL root through the explicit 3-tier chain plus opt-in discovery.
 
     | Tier | Source                                   |
     |------|------------------------------------------|
     | 1    | ``create_cli(acl=…)`` / ``--acl PATH``   |
     | 2    | ``APCORE_ACL_ROOT``                      |
     | 3    | ``acl.root`` in ``apcore.yaml``          |
-    | 4    | ``./acl`` (only when it exists)          |
+    | 4    | ``./acl`` (ONLY when ``discover=True``)  |
 
-    Tiers 1-3 are returned verbatim — an explicitly configured root that does
-    not exist is still the answer to "which root did the operator name", and
-    :func:`load_cli_acl` turns it into "no enforcement" without an error. Tier
-    4 is the implicit default, so it is returned only when the path exists;
-    otherwise the answer is ``None`` and nothing is attached.
-
-    Args:
-        config: The FE-07 resolver.
-        cli_flag: Value of ``--acl``, or the ``acl=`` argument to
-            ``create_cli()`` when it is a path.
-
-    Returns:
-        The resolved ACL root path, or ``None`` when tier 4 was reached and
-        the default path does not exist. Never raises.
+    Explicitly configured roots (Tiers 1–3) and explicit discovery (``discover=True``)
+    are returned verbatim so :func:`load_cli_acl` fails closed if the target policy
+    does not exist. When discovery is not enabled and Tiers 1–3 are unset, any
+    ambient ``./acl`` directory on disk is ignored (returns ``None``).
     """
     if cli_flag:
         return cli_flag
@@ -96,9 +91,11 @@ def resolve_acl_root(config: ConfigResolver, cli_flag: str | None = None) -> str
     if isinstance(file_value, str) and file_value:
         return file_value
 
-    default_root = config.DEFAULTS.get("acl.root")
-    if isinstance(default_root, str) and default_root and os.path.exists(default_root):
-        return default_root
+    if discover:
+        default_root = config.DEFAULTS.get("acl.root")
+        if isinstance(default_root, str) and default_root:
+            return default_root
+        return "./acl"
     return None
 
 
@@ -208,39 +205,20 @@ def make_acl_audit_logger(*, include_denied: bool = True) -> Callable[[AuditEntr
     return _log
 
 
-def load_cli_acl(root: str, *, audit_enabled: bool = True, include_denied: bool = True) -> ACL | None:
-    """Load an :class:`~apcore.ACL` from *root*, or ``None`` for no enforcement.
-
-    ``ACL.load`` takes ``audit_logger`` directly (apcore 0.31.0, D-66), so the
-    §4.8 callback is attached in the same call that parses the file — no
-    rebuild, and :meth:`~apcore.ACL.reload` stays available on the returned
-    object. (An earlier revision rebuilt the ACL via
-    ``ACL(src.rules, src.default_effect, audit_logger=…)`` to attach the
-    callback after the fact, which lost ``reload()`` in the process; that
-    workaround is gone now that apcore accepts the callback at load time.)
-
-    Args:
-        root: Resolved ACL root (file or directory).
-        audit_enabled: ``acl.audit.enabled`` (§5).
-        include_denied: ``acl.audit.include_denied`` (§5). Ignored when
-            *audit_enabled* is false, since no callback is installed at all.
-
-    Returns:
-        The loaded ACL, or ``None`` when the path (or the conventional file
-        inside a directory root) is absent.
+def load_cli_acl(root: str, *, audit_enabled: bool = True, include_denied: bool = True) -> ACL:
+    """Load an :class:`~apcore.ACL` from an explicitly resolved *root* (fail-closed).
 
     Raises:
-        ConfigNotFoundError: The path vanished between resolution and load.
-        ACLRuleError: The file is structurally invalid (bad ``default_effect``,
-            unknown rule key, malformed pattern array, non-mapping
-            ``conditions``). Both map to exit ``47``.
+        ConfigNotFoundError: *root* does not exist, or is a directory missing
+            ``global_acl.yaml``. Maps to exit ``47``.
+        ACLRuleError: The file is structurally invalid. Maps to exit ``47``.
     """
-    from apcore.acl import ACL as _ACL
+    from apcore_kit.config import ACL as _ACL
+    from apcore_kit.config.errors import ConfigNotFoundError
 
     acl_file = acl_file_for_root(root)
     if acl_file is None:
-        logger.debug("No ACL at '%s' — enforcement stays off.", root)
-        return None
+        raise ConfigNotFoundError(root)
     audit_logger = make_acl_audit_logger(include_denied=include_denied) if audit_enabled else None
     acl = _ACL.load(acl_file, audit_logger=audit_logger)
     logger.info("ACL loaded from %s (%d rules).", acl_file, len(acl.rules))
@@ -357,12 +335,13 @@ def build_context(
         return None
 
     from apcore import Context as _Context
-    from apcore.context import GovernanceProjection
 
     context = _Context.create(identity=identity)
     if depth is not None:
         context.call_chain = [f"@synthetic.{index}" for index in range(depth)]
     if arguments is not None:
+        from apcore_kit.config.governance_projection import GovernanceProjection
+
         context.governance_projection = GovernanceProjection.of(arguments)
     return context
 
@@ -422,12 +401,12 @@ def delegated_context(
     it as a side effect.
     """
     from apcore import Context as _Context
-    from apcore.context import GovernanceProjection
+    from apcore_kit.config.governance_projection import GovernanceProjection
 
     resolved = _Context.create(identity=getattr(context, "identity", None))
     if context is not None:
         resolved.call_chain = list(getattr(context, "call_chain", None) or [])
-    resolved.governance_projection = GovernanceProjection.of(arguments if isinstance(arguments, dict) else {})
+    resolved.governance_projection = GovernanceProjection.of(arguments)
     return resolved
 
 

@@ -18,20 +18,28 @@
 // owns the type rather than making a different one downstream.
 #![allow(clippy::result_large_err)]
 
+#[cfg(feature = "cli-host")]
 pub mod acl_cmd;
+#[cfg(feature = "cli-host")]
 pub mod acl_loader;
 pub mod approval;
 pub mod builtin_group;
 #[allow(clippy::module_inception)] // Preserve the CLI adapter's public cli module.
 pub mod cli;
+#[cfg(feature = "cli-host")]
 pub mod config;
 pub mod discovery;
 pub mod display_helpers;
 pub mod exit;
 pub mod exposure;
+#[cfg(feature = "cli-host")]
 pub mod fs_discoverer;
+pub mod identity;
+#[cfg(feature = "cli-host")]
 pub mod init_cmd;
+#[cfg(feature = "cli-host")]
 pub mod openapi_cmd;
+#[cfg(feature = "cli-host")]
 pub mod openapi_source;
 pub mod output;
 pub mod ref_resolver;
@@ -39,6 +47,7 @@ pub mod schema_parser;
 pub mod security;
 pub mod shell;
 pub mod strategy;
+#[cfg(feature = "cli-host")]
 pub mod system_cmd;
 pub mod system_usage;
 pub mod validate;
@@ -92,12 +101,13 @@ pub const EXIT_SIGINT: i32 = 130;
 /// by ID even when the apcli group is configured with a minimal surface.
 pub const APCLI_ALWAYS_REGISTERED: &[&str] = &["exec"];
 
-/// Central dispatcher for the 15 canonical apcli subcommands. Walks a fixed
-/// registration table and honors [`ApcliGroup::resolve_visibility`] for
-/// include/exclude modes. Under `"all"` or `"none"` all 15 subcommands are
+/// Central dispatcher for the apcli subcommands available in the current build.
+/// Walks a fixed registration table and honors [`ApcliGroup::resolve_visibility`] for
+/// include/exclude modes. Under `"all"` or `"none"` all available subcommands are
 /// registered (spec §4.9 registration rules table); under `"include"` only
 /// listed subcommands + [`APCLI_ALWAYS_REGISTERED`]; under `"exclude"` all
-/// except listed + [`APCLI_ALWAYS_REGISTERED`].
+/// except listed + [`APCLI_ALWAYS_REGISTERED`]. The complete standalone
+/// command set requires the `cli-host` feature.
 ///
 /// * `apcli_group` — the `apcli` clap [`Command`](clap::Command) to receive
 ///   subcommands.
@@ -125,12 +135,19 @@ pub fn register_apcli_subcommands(
         ("describe", Box::new(discovery::register_describe_command)),
         ("exec", Box::new(discovery::register_exec_command)),
         ("validate", Box::new(validate::register_validate_command)),
+        #[cfg(feature = "cli-host")]
         ("init", Box::new(init_cmd::register_init_command)),
+        #[cfg(feature = "cli-host")]
         ("health", Box::new(system_cmd::register_health_command)),
+        #[cfg(feature = "cli-host")]
         ("usage", Box::new(system_cmd::register_usage_command)),
+        #[cfg(feature = "cli-host")]
         ("enable", Box::new(system_cmd::register_enable_command)),
+        #[cfg(feature = "cli-host")]
         ("disable", Box::new(system_cmd::register_disable_command)),
+        #[cfg(feature = "cli-host")]
         ("reload", Box::new(system_cmd::register_reload_command)),
+        #[cfg(feature = "cli-host")]
         ("config", Box::new(system_cmd::register_config_command)),
         ("completion", Box::new(shell::register_completion_command)),
         (
@@ -141,10 +158,13 @@ pub fn register_apcli_subcommands(
         // registration time, so it is a plain builder row like the rest. It is
         // NOT in `APCLI_ALWAYS_REGISTERED` — under `mode: include` it
         // registers only when explicitly listed (spec §4.10).
+        #[cfg(feature = "cli-host")]
         ("acl", Box::new(acl_cmd::register_acl_command)),
         // FE-15a: `openapi` needs neither registry nor executor — it reads a
         // document and writes files (spec §4.7).
+        #[cfg(feature = "cli-host")]
         ("openapi", Box::new(openapi_cmd::register_openapi_command)),
+        #[cfg(feature = "cli-host")]
         (
             "login",
             Box::new(security::device_login::register_login_command),
@@ -239,19 +259,25 @@ pub fn register_apcli_subcommands(
 // once the API exists.
 
 // ACL governance (FE-14)
+#[cfg(feature = "cli-host")]
 pub use acl_cmd::{
-    acl_command, check_exit_code, cli_identity, delegated_gate_context, identity_context,
-    register_acl_command, set_cli_identity, status_exit_code, validate_exit_code, CliIdentity,
-    DEFAULT_IDENTITY_ID, DEFAULT_IDENTITY_TYPE,
+    acl_command, check_exit_code, register_acl_command, status_exit_code, validate_exit_code,
 };
+#[cfg(feature = "cli-host")]
 pub use acl_loader::{
     acl_audit_enabled, acl_audit_include_denied, acl_audit_record, install_acl_audit_logger,
     load_cli_acl, load_cli_acl_with_audit, resolve_acl_file, resolve_acl_root, AclAuditRecord,
     ACL_AUDIT_ENABLED_ENV, ACL_AUDIT_FIELDS, ACL_AUDIT_INCLUDE_DENIED_ENV, ACL_ROOT_ENV,
 };
+pub use identity::{
+    cli_identity, delegated_gate_context, identity_context, set_cli_identity, CliIdentity,
+    DEFAULT_IDENTITY_ID, DEFAULT_IDENTITY_TYPE,
+};
 
 // OpenAPI import (FE-15a)
+#[cfg(feature = "cli-host")]
 pub use openapi_cmd::{openapi_command, register_openapi_command};
+#[cfg(feature = "cli-host")]
 pub use openapi_source::{
     detect_effective_proxy_hazards, detect_proxy_hazards, load_openapi_source,
     EffectiveProxyHazard, EffectiveProxyHazardKind, Hazard, OpenApiInputLocation,
@@ -272,13 +298,14 @@ pub use builtin_group::{
 };
 
 // Core dispatcher (FE-01)
+#[cfg(feature = "cli-host")]
+pub use cli::dispatch_module;
 pub use cli::{
     build_module_command, build_module_command_with_limit, collect_input,
-    collect_input_from_reader, dispatch_module, dispatch_module_with_options,
-    dispatch_module_with_result, get_docs_url, is_all_options_help, is_system_modules_available,
-    set_all_options_help, set_audit_logger, set_docs_url, set_executables,
-    set_system_modules_available, validate_module_id, CliError, DispatchFailure, DispatchOptions,
-    ErrorStream,
+    collect_input_from_reader, dispatch_module_with_options, dispatch_module_with_result,
+    get_docs_url, is_all_options_help, is_system_modules_available, set_all_options_help,
+    set_audit_logger, set_docs_url, set_executables, set_system_modules_available,
+    validate_module_id, CliError, DispatchFailure, DispatchOptions, ErrorStream,
 };
 pub use exit::{exit_with, get_exit_handler, set_exit_handler, ExitHandler};
 
@@ -288,6 +315,7 @@ pub use exit::{exit_with, get_exit_handler, set_exit_handler, ExitHandler};
 pub use builtin_group::{APCLI_SUBCOMMAND_NAMES, RESERVED_GROUP_NAMES};
 
 // Config resolution (FE-07)
+#[cfg(feature = "cli-host")]
 pub use config::ConfigResolver;
 
 // Discovery + Registry providers (FE-03 / FE-09)
@@ -315,9 +343,11 @@ pub use display_helpers::{get_cli_display_fields, get_display};
 pub use exposure::ExposureFilter;
 
 // Filesystem discoverer (FE-03)
+#[cfg(feature = "cli-host")]
 pub use fs_discoverer::FsDiscoverer;
 
 // Init command (FE-10)
+#[cfg(feature = "cli-host")]
 pub use init_cmd::{handle_init, init_command, register_init_command};
 
 // Output formatting (FE-08)
@@ -335,9 +365,11 @@ pub use schema_parser::{
 
 // Security primitives (SEC-01..04)
 pub use security::{
-    AuditLogError, AuditLogger, AuthProvider, AuthenticationError, ConfigDecryptionError,
-    ConfigEncryptor, ModuleExecutionError, ModuleNotFoundError, Sandbox, SchemaValidationError,
+    AuditLogError, AuditLogger, ModuleExecutionError, ModuleNotFoundError, Sandbox,
+    SchemaValidationError,
 };
+#[cfg(feature = "cli-host")]
+pub use security::{AuthProvider, AuthenticationError, ConfigDecryptionError, ConfigEncryptor};
 
 // Shell integration (FE-06): completion + man page builders.
 // build_program_man_page is the user-facing full-program man entry point;
@@ -355,6 +387,7 @@ pub use shell::{
 
 // FE-11 system commands constant (used by downstream consumers to inspect
 // which command names are reserved by the system-management subset).
+#[cfg(feature = "cli-host")]
 pub use system_cmd::SYSTEM_COMMANDS;
 
 // Per-subcommand registrars (FE-13). Demoted from `pub(crate)` to `pub` so
@@ -364,13 +397,14 @@ pub use system_cmd::SYSTEM_COMMANDS;
 // these entries are the building blocks Python/TS expose as
 // `register_*_command` factories on the public API.
 pub use strategy::register_pipeline_command;
+#[cfg(feature = "cli-host")]
 pub use system_cmd::{
     register_config_command, register_disable_command, register_enable_command,
     register_health_command, register_reload_command, register_usage_command,
 };
 pub use validate::register_validate_command;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cli-host"))]
 mod tests {
     use super::*;
 

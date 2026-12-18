@@ -4,6 +4,9 @@ description: "Config Resolver (FE-07) implementing the 4-tier precedence hierarc
 
 # Feature Spec: Config Resolver
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-07
 **Status**: Ready for Implementation
 **Priority**: P0

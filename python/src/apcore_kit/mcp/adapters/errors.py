@@ -5,21 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from apcore.cancel import ExecutionCancelledError
-from apcore.errors import (
-    ApprovalPendingError,
-    ModuleError,
-    TaskLimitExceededError,
-)
-
-# apcore 0.20.0 introduced ``CircuitBreakerOpenError`` as the canonical
-# replacement for the legacy ``CircuitOpenError`` (sync alignment A-001).
-# Both classes inherit from ``ModuleError``; we do best-effort import so
-# pre-0.20 builds still work — the ``isinstance`` branch below is skipped
-# when the symbol is absent.
-try:  # pragma: no cover - import shim
-    from apcore.errors import CircuitBreakerOpenError  # type: ignore[attr-defined]
-except ImportError:  # pragma: no cover
-    CircuitBreakerOpenError = None  # type: ignore[assignment,misc]
+from apcore.errors import ApprovalPendingError, ModuleError
+from apcore_kit.runtime.errors import TaskLimitExceededError
 
 from apcore_kit.mcp.adapters.approval import _is_public_approval_id
 from apcore_kit.mcp.constants import ERROR_CODES
@@ -90,14 +77,6 @@ class ErrorMapper:
         # error propagation stays stable even if `.code` drift occurs upstream.
         if isinstance(error, TaskLimitExceededError):
             return self._task_limit_response(error)
-        # apcore 0.20.0: surface circuit-breaker rejections with a
-        # retryable=true envelope and an AI-facing recovery hint so the
-        # orchestrator backs off until the recovery window elapses. The
-        # error class already populates ``ai_guidance`` with the per-module
-        # recovery message; ``_attach_ai_guidance`` mirrors it onto the
-        # MCP envelope under the canonical ``aiGuidance`` key.
-        if CircuitBreakerOpenError is not None and isinstance(error, CircuitBreakerOpenError):
-            return self._circuit_breaker_response(error)
         # Check if it's an apcore ModuleError by isinstance (fast path for
         # known hierarchy) or structural duck-typing (fallback for compatibility).
         if isinstance(error, ModuleError) or (
@@ -215,12 +194,7 @@ class ErrorMapper:
                 "details": None,
             }
 
-        # [A-D-EM-3] Code-based dispatch for the two classes that also have an
-        # isinstance fast path above. A duck-typed or wire-reconstructed
-        # ModuleError carrying these codes never reaches the isinstance branch
-        # (and CircuitBreakerOpenError is absent entirely on apcore < 0.20), so
-        # without these rows it would fall through to the plain passthrough and
-        # lose ``retryable`` / ``aiGuidance``. Mirrors errors.ts:253 / :268.
+        # Match wire codes so typed and reconstructed errors use the same recovery mapping.
         if code == ERROR_CODES["TASK_LIMIT_EXCEEDED"]:
             return self._task_limit_response(error)
 

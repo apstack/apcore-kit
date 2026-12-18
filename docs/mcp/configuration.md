@@ -11,7 +11,7 @@ This page provides a detailed reference for all configuration options available 
 The CLI launches an MCP server from an extensions directory, an OpenAPI document, or both.
 
 !!! note "Versions in this reference"
-    `apcore-kit` `0.2.0` provides the MCP adapter with Core `>=0.34.1,<0.35` and the matching
+    `apcore-kit` `0.3.0` provides the MCP adapter with Core `0.35.0` and the matching
     Toolkit in each language. The `--from-openapi` flags and the `mcp.openapi` Config Bus
     section are part of that package; the `mcp.acl` pattern-array closure is described in
     the Config Bus table. Module IDs emitted by the OpenAPI scanner are already in apcore's
@@ -47,10 +47,11 @@ In Python and TypeScript, use an extensions directory, an OpenAPI document, or b
 | `--jwt-algorithm` | `HS256` | Signing algorithm to accept |
 | `--jwt-audience` | — | Expected `aud` claim |
 | `--jwt-issuer` | — | Expected `iss` claim |
-| `--jwt-require-auth` | `true` | Require authentication. **The permissive form differs per language** — Python: `--no-jwt-require-auth`; TypeScript: `--jwt-permissive`; Rust: `--jwt-require-auth false` (it takes a value). `--no-jwt-require-auth` is a Python-only spelling |
+| `--jwt-require-auth` | `true` | Require authentication on network transports |
 | `--exempt-paths` | `/health,/metrics` | Comma-separated paths exempt from auth. Passing this **replaces** the default set rather than adding to it. `/usage` is deliberately not exempt |
 | `--approval` | `off` | Approval mode: `elicit`, `auto-approve`, `always-deny`, `off` |
-| `--strategy` | executor default | Execution strategy: `standard`, `internal`, `testing`, `performance`, `minimal` |
+| `--acl-file` | — | ACL policy file required for the Python and TypeScript HTTP CLIs |
+| `--audit-file` | — | JSONL audit destination required for the Python and TypeScript HTTP CLIs |
 | `--output-format` | `json` | Built-in output format: `json`, `csv`, `jsonl` |
 | `--observability` | off | Enable metrics + usage middleware and expose `/metrics` plus a usage endpoint. Rust and TypeScript serve it at `/usage`; Python mounts it under the Explorer prefix as `{explorer_prefix}/api/usage` (default `/explorer/api/usage`) |
 | `--async` / `--no-async` | on | Enable the Async Task Bridge meta-tools *(TypeScript spelling; Python and Rust enable it unconditionally)* |
@@ -91,8 +92,7 @@ uppercase the key and prefix it with `APCORE_MCP_`.
 | `openapi` | `null` | OpenAPI backend — `{spec, base_url, prefix, include, exclude, include_deprecated, timeout, headers, acknowledge_unapproved_writes}`. `spec` is **path-typed**: a URL is used verbatim, a relative path resolves against `Config.project_root`, and a set-but-empty value is discarded — apcore's own §9.2.1 protections do not cover the `mcp` namespace. See see [OpenAPI Backend](features/openapi-backend.md#config-bus-mcpopenapi) |
 | `output_format` | — | **Not a Config Bus key in any SDK.** No language reads `mcp.output_format` / `APCORE_MCP_OUTPUT_FORMAT`; set the built-in format (`json`, `csv`, `jsonl`) programmatically (`output_format=` / `outputFormat` / `APCoreMCPBuilder::output_format`) or with the CLI's `--output-format` |
 
-The `mcp.pipeline` section is read separately to build a custom execution strategy; see the
-`strategy` parameter and the Technical Design's YAML pipeline configuration section.
+MCP serves capability calls through the fixed governed pipeline. A supplied executor owns its authorizer and pipeline configuration. Startup rejects a declared `mcp.pipeline`, `pipeline`, `middleware`, or `mcp.middleware` key with `CONFIG_INVALID`. Configure the execution and audit providers at assembly. See the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
 
 ## Programmatic API
 
@@ -315,13 +315,12 @@ The `async_serve` function returns an embeddable ASGI application (Starlette) fo
     ```typescript
     import { asyncServe } from "apcore-kit/mcp";
 
-    const { handler, close } = await asyncServe(registryOrExecutor, {
+    const { handler, close } = await asyncServe(registry, {
       name: "apcore-mcp",
       explorer: true,
       allowExecute: true,
-      authenticator: undefined,
-      approvalHandler: undefined,
-      outputFormatter: undefined,    // (result: object) => string, or undefined
+      authenticator: hostAuthenticator,
+      governance: { authorizer: hostAuthorizer, auditSink: hostAuditSink },
     });
     // Use `handler` with http.createServer(), call `close()` when done
     ```
@@ -430,7 +429,7 @@ By default, both `APCoreMCP` and the function-based `serve()` API leave tool out
 
 ## Authentication (JWT)
 
-For HTTP-based transports, you can secure your endpoints using JWT Bearer tokens.
+Network transports require verified request identity and a default-deny authorizer. The following examples use JWT bearer tokens and host-owned audit configuration.
 
 === "Python"
 
@@ -439,7 +438,7 @@ For HTTP-based transports, you can secure your endpoints using JWT Bearer tokens
     from apcore_kit.mcp.auth import JWTAuthenticator
 
     auth = JWTAuthenticator(key="your-secret-key")
-    mcp = APCoreMCP("./extensions", authenticator=auth)
+    mcp = APCoreMCP("./extensions", authenticator=auth, governance=host_governance)
     mcp.serve(transport="streamable-http")
     ```
 
@@ -451,7 +450,10 @@ For HTTP-based transports, you can secure your endpoints using JWT Bearer tokens
     const authenticator = new JWTAuthenticator({
       key: "your-secret-key",
     });
-    const mcp = new APCoreMCP("./extensions", { authenticator });
+    const mcp = new APCoreMCP("./extensions", {
+      authenticator,
+      governance: { authorizer: hostAuthorizer, auditSink: hostAuditSink },
+    });
     await mcp.serve({ transport: "streamable-http" });
     ```
 
@@ -466,7 +468,7 @@ You can gate destructive or sensitive tool calls behind user approval using the 
 | `elicit` | Prompts user via MCP elicitation (default for interactive clients) |
 | `auto-approve` | Approves all requests automatically |
 | `always-deny` | Denies all approval requests |
-| `off` | Disables approval checks entirely |
+| `off` | Configures no approval provider. Calls that require approval are denied |
 
 ### Phase A — inline elicitation
 

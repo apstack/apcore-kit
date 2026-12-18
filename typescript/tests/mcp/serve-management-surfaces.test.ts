@@ -26,6 +26,12 @@ vi.mock("../../src/mcp/server/transport.js", () => ({
     runStreamableHttp: vi.fn(),
     runSse: vi.fn(),
     setModuleCount: vi.fn(),
+    setRequireAuth: vi.fn(),
+    setExemptPaths: vi.fn(),
+    setMetricsCollector: vi.fn(),
+    setUsageCollector: vi.fn(),
+    setAuthenticator: vi.fn(),
+    setAsyncTaskBridge: vi.fn(),
   }; }),
 }));
 

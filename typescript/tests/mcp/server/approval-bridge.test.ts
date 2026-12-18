@@ -1,5 +1,4 @@
 import { describe, it, expect, vi } from "vitest";
-import { supportsScopedCore } from "../../../src/mcp/adapters/approval.js";
 import { ApprovalBridge, APPROVAL_META_TOOL_NAMES } from "../../../src/mcp/server/approval-bridge.js";
 
 const check = "__apcore_approval_check";
@@ -21,7 +20,7 @@ describe("ApprovalBridge", () => {
     expect(legacy).not.toHaveBeenCalled();
   });
 
-  it.skipIf(!supportsScopedCore())("lists only the public approval ID as input", () => {
+  it("lists only the public approval ID as input", () => {
     const bridge = new ApprovalBridge({ checkApprovalForPrincipal: async () => ({ status: "pending" }) });
     expect(bridge.buildMetaTools()).toMatchObject([{
       name: check,
@@ -29,7 +28,7 @@ describe("ApprovalBridge", () => {
     }]);
   });
 
-  it.skipIf(!supportsScopedCore()).each(["pending", "approved", "rejected"])(
+  it.each(["pending", "approved", "rejected"])(
     "returns only the authorized public %s status", async status => {
       const principal = { type: "service", id: "operator-client" };
       const poll = vi.fn().mockResolvedValue({ status, reason: "private operator note" });
@@ -49,7 +48,7 @@ describe("ApprovalBridge", () => {
     expect(content[0].text).toBe("A public approval_id is required");
   });
 
-  it.skipIf(!supportsScopedCore())("returns a generic store error", async () => {
+  it("returns a generic store error", async () => {
     const poll = vi.fn().mockRejectedValue(new Error("private store detail"));
     const bridge = new ApprovalBridge({ checkApprovalForPrincipal: poll });
     const [content, isError] = await bridge.handleMetaTool(check, { approval_id: id });

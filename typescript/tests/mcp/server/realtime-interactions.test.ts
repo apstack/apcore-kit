@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema, ElicitResultSchema, type ElicitRequest } from "@modelcontextprotocol/sdk/types.js";
-import { APCore, Context } from "apcore-js";
+import { AllowAllAuthorizer, APCore, Context, InMemoryAuditSink } from "apcore-js";
 import { describe, expect, it, vi } from "vitest";
 import { MCP_ELICIT_KEY, MCP_PROGRESS_KEY, elicit, reportProgress } from "../../../src/mcp/helpers.js";
 import { AsyncTaskBridge, type AsyncTaskManagerLike } from "../../../src/mcp/server/async-task-bridge.js";
@@ -51,7 +51,7 @@ describe("Core realtime interactions", () => {
     { description: "URL-only capability", capabilities: { elicitation: { url: {} } }, expectsPrompt: false },
     { description: "no capability", capabilities: {}, expectsPrompt: false },
   ])("sends progress and respects $description on a connected MCP client", async ({ capabilities, expectsPrompt }) => {
-    const core = new APCore();
+    const core = new APCore({ authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
     const name = "interaction.wire";
     await core.register(name, {
       description: "Ask a question after reporting progress",

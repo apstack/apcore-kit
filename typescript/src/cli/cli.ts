@@ -10,7 +10,7 @@
 import { Command } from "commander";
 import { canonicalFormatHelp } from "./canonical-help.js";
 import { exitWith } from "./exit.js";
-import { buildModuleCommand } from "./main.js";
+import { buildModuleCommand, type ModuleDispatchOptions } from "./program.js";
 import { getDisplay } from "./display-helpers.js";
 import { ExposureFilter } from "./exposure.js";
 import { warn } from "./logger.js";
@@ -124,9 +124,9 @@ export interface Executor {
   /** Validate inputs without executing. Returns a PreflightResult. */
   validate?(moduleId: string, input: Record<string, unknown>, context?: unknown): Promise<PreflightResult>;
   /** Execute with pipeline trace. Returns [result, PipelineTrace]. */
-  callWithTrace?(moduleId: string, input: Record<string, unknown>, options?: { strategy?: string }): Promise<[unknown, PipelineTrace]>;
+  callWithTrace?: LegacyCliTrace | import("apcore-js").Executor["callWithTrace"];
   /** Stream execution — async iterator of chunks. */
-  stream?(moduleId: string, input: Record<string, unknown>): AsyncIterable<unknown>;
+  stream?(moduleId: string, input: Record<string, unknown>, context?: unknown): AsyncIterable<unknown>;
   /** Optional Core API used by --strict-stream. */
   streamWithCompletion?(moduleId: string, input: Record<string, unknown>, context?: unknown): import("./strict-stream.js").StreamExecution;
   /**
@@ -137,18 +137,19 @@ export interface Executor {
   describePipeline?(): StrategyInfo;
   /** The current execution strategy object, exposing step metadata. */
   currentStrategy?: { readonly steps: readonly StrategyStep[] };
-  /**
-   * Attach an access-control provider (FE-14 §4.2). Aligned with apcore-js
-   * `Executor.setAcl` — updates both the executor field and the strategy's
-   * ACL step. Typed `unknown` because `cli.ts` carries no apcore-js import.
-   */
-  setAcl?(acl: unknown): void;
+  readonly isGoverned?: boolean;
   /**
    * Report what is actually gating this registry (apcore-js >= 0.29.0).
    * A pure read — it never enforces, warns, throws or mutates.
    */
   governanceState?(): GovernanceState;
 }
+
+export type LegacyCliTrace = (
+  moduleId: string,
+  input: Record<string, unknown>,
+  options?: { strategy?: string },
+) => Promise<[unknown, PipelineTrace]>;
 
 /** Result of a preflight validation check. */
 export interface PreflightCheck {
@@ -274,7 +275,12 @@ export class LazyModuleGroup {
   protected descriptorCache: Map<string, ModuleDescriptor> = new Map();
   protected aliasMapBuilt = false;
 
-  constructor(registry: Registry, executor: Executor, helpTextMaxLength = 1000) {
+  constructor(
+    registry: Registry,
+    executor: Executor,
+    helpTextMaxLength = 1000,
+    protected readonly resultOptions?: ModuleDispatchOptions,
+  ) {
     this.registry = registry;
     this.executor = executor;
     this.helpTextMaxLength = helpTextMaxLength;
@@ -342,7 +348,7 @@ export class LazyModuleGroup {
       return null;
     }
 
-    const cmd = buildModuleCommand(moduleDef, this.executor, this.helpTextMaxLength, cmdName);
+    const cmd = buildModuleCommand(moduleDef, this.executor, this.helpTextMaxLength, cmdName, undefined, this.resultOptions);
     this.commandCache.set(cmdName, cmd);
     return cmd;
   }
@@ -367,6 +373,7 @@ export class LazyGroup {
     executor: Executor,
     name: string,
     helpTextMaxLength = 1000,
+    private readonly resultOptions?: ModuleDispatchOptions,
   ) {
     this.members = members;
     this._executor = executor;
@@ -380,6 +387,8 @@ export class LazyGroup {
         this._executor,
         this._helpTextMaxLength,
         cmdName,
+        undefined,
+        this.resultOptions,
       );
       this._cmdCache.set(cmdName, cmd);
       this.command.addCommand(cmd);
@@ -404,6 +413,8 @@ export class LazyGroup {
       this._executor,
       this._helpTextMaxLength,
       cmdName,
+      undefined,
+      this.resultOptions,
     );
     this._cmdCache.set(cmdName, cmd);
     return cmd;
@@ -440,8 +451,9 @@ export class GroupedModuleGroup extends LazyModuleGroup {
     helpTextMaxLength = 1000,
     exposureFilter?: ExposureFilter,
     groupDepth?: number,
+    resultOptions?: ModuleDispatchOptions,
   ) {
-    super(registry, executor, helpTextMaxLength);
+    super(registry, executor, helpTextMaxLength, resultOptions);
     this.exposureFilter = exposureFilter ?? new ExposureFilter();
     this.groupDepth = GroupedModuleGroup.resolveGroupDepth(groupDepth);
   }
@@ -598,6 +610,7 @@ export class GroupedModuleGroup extends LazyModuleGroup {
         this.executor,
         cmdName,
         this.helpTextMaxLength,
+        this.resultOptions,
       );
       this.groupCache.set(cmdName, lazyGrp);
       return lazyGrp.command;
@@ -614,6 +627,8 @@ export class GroupedModuleGroup extends LazyModuleGroup {
         this.executor,
         this.helpTextMaxLength,
         cmdName,
+        undefined,
+        this.resultOptions,
       );
       this.commandCache.set(cmdName, cmd);
       return cmd;

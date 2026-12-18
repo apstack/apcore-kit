@@ -26,7 +26,44 @@ from apcore_kit.toolkit.auth import (
 )
 from apcore_kit.toolkit.binding_loader import BindingLoader, BindingLoadError
 from apcore_kit.toolkit.conformance import assert_annotations_preserved
+from apcore_kit.toolkit.discovery import (
+    DefaultDiscoverer,
+    DiscoveredModule,
+    FilesystemDiscoverer,
+    ModuleLoader,
+    create_discovery_registry,
+    load_id_map,
+    load_module_from_file,
+    scan_extensions,
+    scan_multi_root,
+)
 from apcore_kit.toolkit.display import DisplayResolver
+from apcore_kit.toolkit.errors import (
+    TOOLKIT_ERROR_CODES,
+    TOOLKIT_ERROR_RECOVERY_METADATA,
+    BindingCallableNotFoundError,
+    BindingFileInvalidError,
+    BindingInvalidTargetError,
+    BindingModuleNotFoundError,
+    BindingNotCallableError,
+    BindingSchemaInferenceFailedError,
+    BindingSchemaModeConflictError,
+    BindingStrictSchemaIncompatibleError,
+    register_toolkit_error_codes,
+)
+from apcore_kit.toolkit.skill_sync import SkillSync, SkillSyncError, SyncTarget
+from apcore_kit.toolkit.remote_routing import RemoteCallError, RemoteRouteError, RemoteRouteResult, route_remote
+from apcore_kit.toolkit.openai_strict import (
+    SUPPORTED_FORMATS,
+    UNSUPPORTED_KEYWORDS,
+    assert_openai_strict_compatible,
+    detect_openai_strict_incompatibilities,
+)
+from apcore_kit.toolkit.schema_loader import (
+    FileRefResolver,
+    SchemaLoader,
+    load_metadata_file,
+)
 from apcore_kit.toolkit.formatting import (
     format_csv,
     format_jsonl,
@@ -106,14 +143,48 @@ from apcore_kit.toolkit.serializers import annotations_to_dict, module_to_dict, 
 from apcore_kit.toolkit.types import ScannedModule, clone_module, create_scanned_module
 
 __all__ = [
+    "SkillSync",
+    "SkillSyncError",
+    "SyncTarget",
+    "RemoteCallError",
+    "RemoteRouteError",
+    "RemoteRouteResult",
+    "route_remote",
     "AIEnhancer",
     "AuthError",
     "AuthorizationDeniedError",
     "AuthorizationExpiredError",
     "AuthorizationProtocolError",
+    "BindingCallableNotFoundError",
+    "BindingFileInvalidError",
+    "BindingInvalidTargetError",
     "BindingLoadError",
     "BindingLoader",
+    "BindingModuleNotFoundError",
+    "BindingNotCallableError",
+    "BindingSchemaInferenceFailedError",
+    "BindingSchemaModeConflictError",
+    "BindingStrictSchemaIncompatibleError",
+    "FileRefResolver",
+    "FilesystemDiscoverer",
+    "DefaultDiscoverer",
+    "DiscoveredModule",
+    "ModuleLoader",
+    "create_discovery_registry",
+    "load_module_from_file",
+    "SUPPORTED_FORMATS",
+    "SchemaLoader",
+    "TOOLKIT_ERROR_CODES",
+    "TOOLKIT_ERROR_RECOVERY_METADATA",
+    "UNSUPPORTED_KEYWORDS",
     "assert_annotations_preserved",
+    "assert_openai_strict_compatible",
+    "detect_openai_strict_incompatibilities",
+    "load_id_map",
+    "load_metadata_file",
+    "register_toolkit_error_codes",
+    "scan_extensions",
+    "scan_multi_root",
     "Cell",
     "Column",
     "DisplayResolver",

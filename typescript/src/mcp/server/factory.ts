@@ -826,11 +826,11 @@ export class MCPServerFactory {
       if (Object.hasOwn(toolArgs, "_approval_token")) {
         throw new McpError(ErrorCode.InvalidParams, "Use request metadata for approval resumption");
       }
-      const apcoreMeta = reqMeta?.["apcore"] as { version?: string } | undefined;
-      if (apcoreMeta?.version) {
+      const apcoreMeta = reqMeta?.["apcore"] as { version?: string; idempotency_key?: string } | undefined;
+      if (apcoreMeta?.version || typeof apcoreMeta?.idempotency_key === "string") {
         handleCallExtra._meta = {
           ...(handleCallExtra._meta ?? {}),
-          apcore: { version: apcoreMeta.version },
+          apcore: { version: apcoreMeta.version, idempotency_key: apcoreMeta.idempotency_key },
         };
       }
 
@@ -880,10 +880,12 @@ export class MCPServerFactory {
       }
 
       const reply: ApprovalReplyCapture | undefined = approvalBridge
-        ? { moduleId, confirmed: false }
+        ? { moduleId, confirmed: false, provider: approvalBridge.replyProvider }
         : undefined;
       handleCallExtra.approvalReply = reply;
       let approval: PendingApprovalReply | undefined;
+      let audit: Parameters<NonNullable<HandleCallExtra["onAudit"]>>[0] | undefined;
+      handleCallExtra.onAudit = (metadata) => { audit = metadata; };
       let callResult: Awaited<ReturnType<ExecutionRouter["handleCall"]>>;
       try {
         callResult = await router.handleCall(moduleId, toolArgs, handleCallExtra);
@@ -900,12 +902,13 @@ export class MCPServerFactory {
         return {
           content: textContents,
           isError: true,
-          ...(approval ? { _meta: { apcore: { approval } } } : {}),
+          ...(approval || audit ? { _meta: { apcore: { ...audit, ...(approval ? { approval } : {}) } } } : {}),
         };
       }
 
       const result: CallToolResult & { _meta?: Record<string, unknown> } = {
         content: textContents,
+        ...(audit ? { _meta: { apcore: audit } } : {}),
       };
 
       // F-042 outbound: attach `_meta.traceparent` so downstream MCP callers

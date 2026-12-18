@@ -4,6 +4,9 @@ description: "Init Command (FE-10) scaffolding subcommand (apcli init module <id
 
 # Feature Spec: Init Command
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-10
 **Status**: Ready for Implementation
 **Priority**: P1
@@ -176,7 +179,7 @@ The paired inline schemas describe the no-argument scaffold and its `{status: "o
 
 `create_cli()` accepts an optional `commands_dir: str | None` parameter. When set:
 
-1. Import `ConventionScanner` from `apcore_toolkit.convention_scanner`.
+1. Import `ConventionScanner` from `apcore_kit.toolkit.convention_scanner`.
 2. Import `RegistryWriter` from `apcore_toolkit`.
 3. Call `scanner.scan(commands_dir)` to discover convention modules.
 4. If modules are found, write them to the registry via `RegistryWriter`.

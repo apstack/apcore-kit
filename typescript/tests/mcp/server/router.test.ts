@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { AllowAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry } from "apcore-js";
 import { CancelToken, ExecutionRouter } from "../../../src/mcp/server/router.js";
 import type { HandleCallExtra } from "../../../src/mcp/server/router.js";
 import type { Executor } from "../../../src/mcp/types.js";
@@ -480,6 +481,47 @@ describe("ExecutionRouter outputFormatter", () => {
       { a: 1 },
       expect.objectContaining({ cancelToken: expect.any(CancelToken) }),
       "2.1.0",
+    );
+  });
+
+  it("forwards traced native Core calls with the version hint after strategy options", async () => {
+    const registry = new Registry();
+    const execute = vi.fn(() => ({ ok: true }));
+    await registry.register("test.module", {
+      description: "Traced module",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+      execute,
+    }, "2.1.0");
+    const executor = new CoreExecutor({
+      registry, governed: true, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
+    });
+    const callWithTrace = vi.spyOn(executor, "callWithTrace");
+    const router = new ExecutionRouter(executor, { trace: true });
+    const [content, isError] = await router.handleCall("test.module", {}, {
+      _meta: { apcore: { version: "2.1.0" } },
+    });
+
+    expect(isError).toBe(false);
+    expect(JSON.parse(content[0]!.text)).toEqual({ ok: true });
+    expect(callWithTrace).toHaveBeenCalledExactlyOnceWith(
+      "test.module", {}, expect.objectContaining({ cancelToken: expect.any(CancelToken) }), undefined, "2.1.0",
+    );
+    expect(execute).toHaveBeenCalledOnce();
+
+    const [, mismatchedVersion] = await router.handleCall("test.module", {}, { versionHint: "9.0.0" });
+    expect(mismatchedVersion).toBe(true);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the version hint in the fourth argument for structural trace adapters", async () => {
+    const callWithTrace = vi.fn(async (): Promise<[Record<string, unknown>, unknown]> => [{ ok: true }, {}]);
+    const router = new ExecutionRouter({ ...createMockExecutor(), callWithTrace }, { trace: true });
+    const [, isError] = await router.handleCall("test.module", {}, { versionHint: "2.1.0" });
+
+    expect(isError).toBe(false);
+    expect(callWithTrace).toHaveBeenCalledExactlyOnceWith(
+      "test.module", {}, expect.objectContaining({ cancelToken: expect.any(CancelToken) }), "2.1.0",
     );
   });
 

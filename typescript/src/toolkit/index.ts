@@ -69,9 +69,64 @@ export {
   BindingLoader,
   BindingLoadError,
   BindingParser,
+  DEFAULT_BINDING_PATTERN,
+  matchesBindingPattern,
   parseBindingDocument,
 } from './binding-loader.js';
-export type { BindingLoadOptions } from './binding-loader.js';
+export type {
+  BindingConfigLike,
+  BindingLoadOptions,
+  LoadAndRegisterOptions,
+  RegisterBindingsOptions,
+} from './binding-loader.js';
+export {
+  TOOLKIT_ERROR_CODES,
+  TOOLKIT_ERROR_RECOVERY_METADATA,
+  registerToolkitErrorCodes,
+  BindingStrictSchemaIncompatibleError,
+  BindingFileInvalidError,
+  BindingInvalidTargetError,
+  BindingModuleNotFoundError,
+  BindingCallableNotFoundError,
+  BindingNotCallableError,
+  BindingSchemaModeConflictError,
+  BindingSchemaInferenceFailedError,
+  BindingSchemaMissingError,
+} from './errors.js';
+export type { ToolkitBindingErrorOptions } from './errors.js';
+export {
+  detectOpenAiStrictIncompatibilities,
+  detectOpenAIStrictIncompatibilities,
+  assertOpenAiStrictCompatible,
+  assertOpenAIStrictCompatible,
+} from './openai-strict.js';
+export type {
+  AssertOpenAiStrictOptions,
+  AssertOpenAIStrictOptions,
+} from './openai-strict.js';
+export {
+  FileRefResolver,
+  SchemaLoader,
+  SchemaStrategy,
+  contentHash,
+  isWithinDirectory,
+  moduleSchemaPath,
+} from './schema-loader.js';
+export type { SchemaConfigLike } from './schema-loader.js';
+export {
+  FilesystemDiscoverer,
+  createDiscoveryRegistry,
+  scanExtensions,
+  scanMultiRoot,
+} from './discovery.js';
+export type {
+  DiscoveredExtension,
+  DiscoveryRegistryOptions,
+  ExtensionRoot,
+  FilesystemDiscovererOptions,
+  ScanExtensionsOptions,
+} from './discovery.js';
+export { inferModuleSchemas } from './compiler.js';
 export { YAMLWriter } from './output/yaml-writer.js';
 export { TypeScriptWriter } from './output/typescript-writer.js';
 export { RegistryWriter } from './output/registry-writer.js';
@@ -250,3 +305,9 @@ export { createPrometheusServer } from './prometheus-server.js';
 export type { PrometheusServerOptions } from './prometheus-server.js';
 export { readDelegatedJwtAuthority, validateDelegatedClaims } from './auth/delegated-jwt.js';
 export type { DelegatedClaims, DelegatedJwtAuthority } from './auth/delegated-jwt.js';
+
+export { RemoteCallError, RemoteRouteError, routeRemote } from './remote-routing.js';
+export type { RemoteProvenance, RemoteRouteOptions, RemoteRouteResult } from './remote-routing.js';
+
+export { SkillSync, SkillSyncError } from './skill-sync.js';
+export type { SkillSyncOptions, SyncTarget } from './skill-sync.js';

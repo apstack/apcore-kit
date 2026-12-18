@@ -32,6 +32,7 @@ import type {
   Executor,
   OpenAIToolDef,
 } from "./types.js";
+import { createDiscoveryRegistry } from "../toolkit/index.js";
 import type { Authenticator } from "./auth/types.js";
 import type { MetricsExporter } from "./server/transport.js";
 import type { ObservabilityFlag } from "./server/observability.js";
@@ -54,6 +55,10 @@ import type {
 
 /** Options for the APCoreMCP constructor. */
 export interface APCoreMCPOptions {
+  /** Opt into the host Config Bus for an explicitly supplied backend. */
+  hostConfig?: boolean;
+  /** Authorization and audit providers used to assemble a registry backend. */
+  governance?: ServeOptions["governance"];
   /** MCP server name. Default: "apcore-mcp" */
   name?: string;
   /** MCP server version. Default: package version */
@@ -108,24 +113,20 @@ export interface APCoreMCPOptions {
    * `redactSensitive()` before formatting.
    */
   redactOutput?: boolean;
-  /** Execution strategy name passed to the Executor constructor (e.g. "standard", "internal"). */
-  strategy?: string;
   /**
    * When true, enable pipeline trace via callWithTrace(). Adds `_meta.trace`
    * to non-streaming tool responses. Default: false.
    */
   trace?: boolean;
   /**
-   * Optional list of apcore `Middleware` instances to install on the Executor
-   * via `executor.use()`. Appended to any middleware declared under Config
-   * Bus key `mcp.middleware`. Chain execution order is controlled by
-   * `Middleware.priority`, not insertion order.
+   * Optional list of Step 11 `OutcomeObserver` instances to install on the
+   * Executor via `executor.addOutcomeObserver()`. Declarative `mcp.middleware`
+   * config is retired and rejected at startup with CONFIG_INVALID.
    */
   middleware?: unknown[];
   /**
-   * Optional apcore `ACL` instance to install via `executor.setAcl()`.
-   * When omitted, the bridge falls back to any ACL declared under Config
-   * Bus key `mcp.acl`. Caller-supplied ACL takes precedence over Config Bus.
+   * Optional Kit ACL for a registry backend. Defaults to `mcp.acl` when set.
+   * Configure the authorizer on a governed executor before supplying it.
    */
   acl?: unknown;
 }
@@ -278,7 +279,6 @@ export class APCoreMCP {
       metricsCollector: this._options.metricsCollector,
       observability: this._options.observability,
       async: this._options.async,
-      strategy: this._options.strategy,
       redactOutput: this._options.redactOutput,
       outputFormat: this._options.outputFormat,
       trace: this._options.trace,
@@ -299,6 +299,8 @@ export class APCoreMCP {
       outputFormatter: this._options.outputFormatter,
       middleware: this._options.middleware,
       acl: this._options.acl,
+      governance: this._options.governance,
+      hostConfig: this._options.hostConfig ?? this._extensionsDir !== undefined,
     };
   }
 
@@ -313,19 +315,10 @@ export class APCoreMCP {
     }
 
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const apcore = await import("apcore-js/full") as any;
-      const RegistryClass = apcore.Registry ?? apcore.default?.Registry;
-      if (!RegistryClass) {
-        throw new Error("Cannot find Registry class in apcore-js");
-      }
-      const registry = new RegistryClass({ extensionsDir: this._extensionsDir });
-      if (typeof registry.discover === "function") {
-        await registry.discover();
-      }
-      this._registry = registry as Registry;
-      this._backend = registry as RegistryOrExecutor;
-      return registry;
+      const registry = await createDiscoveryRegistry([this._extensionsDir]);
+      this._registry = registry as unknown as Registry;
+      this._backend = registry as unknown as RegistryOrExecutor;
+      return registry as unknown as RegistryOrExecutor;
     } catch (err) {
       throw new Error(
         `Failed to create Registry from extensions dir "${this._extensionsDir}". ` +
@@ -340,6 +333,7 @@ export class APCoreMCP {
    * @param options - Transport and lifecycle options.
    */
   async serve(options: APCoreMCPServeOptions = {}): Promise<void> {
+    if ("strategy" in this._options) throw new Error("MCP uses the fixed governed pipeline");
     const launch = async (): Promise<void> => {
       const backend = await this._resolveBackend();
       await serve(backend, this._buildServeOptions(options));
@@ -362,6 +356,7 @@ export class APCoreMCP {
    * @returns Object with `handler` and `close()`.
    */
   async asyncServe(options: APCoreMCPAsyncServeOptions = {}): Promise<AsyncServeApp> {
+    if ("strategy" in this._options) throw new Error("MCP uses the fixed governed pipeline");
     const backend = await this._resolveBackend();
 
     const asyncOpts: AsyncServeOptions = {
@@ -374,7 +369,6 @@ export class APCoreMCP {
       metricsCollector: this._options.metricsCollector,
       observability: this._options.observability,
       async: this._options.async,
-      strategy: this._options.strategy,
       redactOutput: this._options.redactOutput,
       outputFormat: this._options.outputFormat,
       trace: this._options.trace,
@@ -396,6 +390,8 @@ export class APCoreMCP {
       outputFormatter: this._options.outputFormatter,
       middleware: this._options.middleware,
       acl: this._options.acl,
+      governance: this._options.governance,
+      hostConfig: this._options.hostConfig ?? this._extensionsDir !== undefined,
     };
 
     return asyncServe(backend, asyncOpts);

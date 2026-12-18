@@ -5,10 +5,12 @@
  * The protocol spec uses snake_case as canonical; this file maps to TypeScript idioms.
  */
 
+import type { BoundEntry, Executor as CoreExecutor } from "apcore-js";
+
 // ─── Type Aliases ────────────────────────────────────────────────────────────
 
 export type JsonSchema = Record<string, unknown>;
-export type RegistryOrExecutor = Registry | Executor;
+export type RegistryOrExecutor = Registry | Executor | BoundEntry;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -122,11 +124,21 @@ export interface Registry {
   get?(moduleId: string, versionHint?: string): unknown;
   /** @internal Opaque generation of a public Core registration. */
   publicGeneration?(moduleId: string): object | null;
+  /** @internal Slot-qualified snapshot used for producing-registration checks. */
+  resolveSlotSnapshot?(moduleId: string, versionSlot?: string | null): {
+    module: unknown;
+    descriptor: ModuleDescriptor | null;
+    handle: { moduleId: string; versionSlot: string; generation: number };
+  };
   has?(moduleId: string): boolean;
   on(event: string, callback: (...args: unknown[]) => void): void;
   discover?(): Promise<number>;
   exportSchema?(moduleId: string, strict?: boolean): Record<string, unknown> | null;
 }
+
+export type AdapterTraceCall = (
+  moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string,
+) => Promise<[Record<string, unknown>, unknown]>;
 
 export interface Executor {
   registry: Registry;
@@ -137,7 +149,12 @@ export interface Executor {
   stream?(moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string): AsyncIterable<Record<string, unknown>>;
   streamWithCompletion?(moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string): StreamExecution;
   validate?(toolName: string, args: Record<string, unknown>): unknown | Promise<unknown>;
-  callWithTrace?(moduleId: string, inputs: Record<string, unknown>, context?: unknown, versionHint?: string): Promise<[Record<string, unknown>, unknown]>;
+  callWithTrace?: AdapterTraceCall | CoreExecutor["callWithTrace"];
+}
+
+/** Extract the registry from a transport-independent backend. */
+export function resolveRegistry(backend: RegistryOrExecutor): Registry {
+  return "registry" in backend ? backend.registry as Registry : backend;
 }
 
 /** Structural subset of Core's optional completion API. */
@@ -158,6 +175,7 @@ export interface StreamCompletion {
 export interface StreamStepOutcome {
   readonly status: string;
   readonly reason?: string;
+  readonly disposition?: string;
 }
 
 // ─── Error Type ──────────────────────────────────────────────────────────────

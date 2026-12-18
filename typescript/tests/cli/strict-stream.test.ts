@@ -4,10 +4,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Executor, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
+import { InMemoryAuditSink, AllowAllAuthorizer, Executor, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
+import type { AuditFailurePolicy, AuditRecord, AuditSink } from "apcore-js";
 import { describe, expect, it, vi } from "vitest";
 import { buildModuleCommand, createCli } from "../../src/cli/main.js";
 import { AuditLogger, getAuditLogger, setAuditLogger } from "../../src/cli/security/audit.js";
+import { stdioNodeArgs } from "../mcp/fixtures/stdio-node-args.js";
 
 const moduleId = "test.completion";
 const hasCompletion = "streamWithCompletion" in Executor.prototype;
@@ -19,6 +21,8 @@ async function setup(
   failure: Failure = null,
   exitCodes?: Record<string, number>,
   inputSchema: Record<string, unknown> = { type: "object" },
+  auditSink?: AuditSink,
+  auditFailurePolicy: AuditFailurePolicy = "fail_closed",
 ) {
   let calls = 0;
   let streams = 0;
@@ -32,8 +36,10 @@ async function setup(
     execute: () => { calls++; return { result: "atomic" }; },
     async *stream() { streams++; yield { result: "chunk" }; },
   } as never);
-  const executor = Executor.fromRegistry(registry);
-  if (failure === "after") executor.useAfter(() => { throw new Error("private-after-cause"); });
+  const executor = auditSink
+    ? new Executor({ registry, governed: true, authorizer: new AllowAllAuthorizer(), auditSink, auditFailurePolicy })
+    : Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+  if (failure === "after") executor.addOutcomeObserver({ observe() { throw new Error("private-after-cause"); } });
   const exit = vi.fn();
   const previousLogger = getAuditLogger();
   const descriptor = registry.getDefinition(moduleId);
@@ -71,6 +77,41 @@ async function setup(
   };
 }
 
+describe.each(["generated", "generic"] as const)("governed audit via %s commands", (entry) => {
+  it.each([
+    ["fail_closed", "intent", false, "AUDIT_RESERVATION_FAILED"],
+    ["fail_closed", "outcome", true, "AUDIT_POST_COMMIT_FAILED"],
+    ["fail_open", "intent", true, null],
+    ["fail_open", "outcome", true, null],
+  ] as const)("projects %s audit loss at %s without changing the invocation result", async (policy, phase, executed, code) => {
+    for (const flags of [[], ["--trace"], ["--stream"], ["--strict-stream"]]) {
+      const records: AuditRecord[] = [];
+      const app = await setup(entry, null, undefined, { type: "object" }, {
+        record(record) { records.push(record); return { acknowledged: record.phase !== phase }; },
+      }, policy);
+      try {
+        await app.run(["--format", "json", ...flags]);
+        if (code) expect(app.exit).toHaveBeenCalledWith(1);
+        else expect(app.exit).not.toHaveBeenCalled();
+        const payload = JSON.parse(app.stderr());
+        const diagnostic = code ? payload.recovery : payload.audit_diagnostic;
+        const record = records.find((item) => item.phase === phase)!;
+        expect(diagnostic).toEqual({
+          ...(code ? { error_code: code } : {}),
+          audit_id: record.auditId, attempt_id: record.attemptId, trace_id: record.traceId,
+          idempotency_key: null, executed, execution_state: executed ? "executed" : "not_executed",
+          commit_state: "not_applicable",
+          audit_status: policy === "fail_open" ? "dropped_fail_open" : executed ? "post_commit_failed" : "reservation_failed",
+          module_outcome: executed ? "ok" : "unknown", module_error_code: null, retryable: false,
+        });
+        const streaming = flags[0] === "--stream" || flags[0] === "--strict-stream";
+        expect(app.counts()).toEqual({ calls: Number(executed && !streaming), streams: Number(executed && streaming) });
+        if (!code) expect(JSON.parse(app.stdout()).result).toBe(streaming ? "chunk" : "atomic");
+      } finally { app.close(); }
+    }
+  });
+});
+
 describe.each(["generated", "generic"] as const)("strict streaming via %s commands", (entry) => {
   it("selects the supported path before execution", async () => {
     const app = await setup(entry);
@@ -92,28 +133,39 @@ describe.each(["generated", "generic"] as const)("strict streaming via %s comman
     } finally { app.close(); }
   });
 
-  it.skipIf(!hasCompletion).each([["validation", 45], ["after", 1]] as const)(
-    "keeps emitted JSONL and fails the audit on a %s error", async (failure, exitCode) => {
-      const app = await setup(entry, failure);
+  it.skipIf(!hasCompletion)(
+    "keeps emitted JSONL and fails the audit on an output validation error", async () => {
+      const app = await setup(entry, "validation");
       try {
         await app.run(["--strict-stream"]);
         expect(app.stdout()).toBe('{"result":"chunk"}\n');
         expect(app.stdoutFlushed()).toBe(1);
         expect(app.stderr()).toContain("Streaming");
         expect(app.stderr()).not.toContain("private-after-cause");
-        expect(app.exit).toHaveBeenCalledWith(exitCode);
-        expect(app.audit()).toMatchObject([{ status: "error", exit_code: exitCode }]);
+        expect(app.exit).toHaveBeenCalledWith(45);
+        expect(app.audit()).toMatchObject([{ status: "error", exit_code: 45 }]);
         expect(app.counts()).toEqual({ calls: 0, streams: 1 });
       } finally { app.close(); }
     },
   );
 
-  it.skipIf(!hasCompletion)("does not apply a host's zero exit code to a strict failure", async () => {
-    const app = await setup(entry, "after", { MODULE_EXECUTE_ERROR: 0 });
+  it.skipIf(!hasCompletion)("preserves successful audited output when an after observer fails", async () => {
+    const app = await setup(entry, "after");
     try {
       await app.run(["--strict-stream"]);
-      expect(app.exit).toHaveBeenCalledWith(1);
-      expect(app.audit()).toMatchObject([{ status: "error", exit_code: 1 }]);
+      expect(app.stdout()).toBe('{"result":"chunk"}\n');
+      expect(app.stderr()).not.toContain("private-after-cause");
+      expect(app.exit).not.toHaveBeenCalled();
+      expect(app.audit()).toMatchObject([{ status: "success", exit_code: 0 }]);
+    } finally { app.close(); }
+  });
+
+  it.skipIf(!hasCompletion)("does not apply a host's zero exit code to a strict failure", async () => {
+    const app = await setup(entry, "validation", { SCHEMA_VALIDATION_ERROR: 0 });
+    try {
+      await app.run(["--strict-stream"]);
+      expect(app.exit).toHaveBeenCalledWith(45);
+      expect(app.audit()).toMatchObject([{ status: "error", exit_code: 45 }]);
     } finally { app.close(); }
   });
 
@@ -160,6 +212,71 @@ it("keeps the legacy stream completion and audit behavior", async () => {
   } finally { app.close(); }
 });
 
+it.skipIf(process.platform === "win32").each([false, true])(
+  "real SIGINT waits for Core audit settlement with acknowledgement %s",
+  async (acknowledged) => {
+    const cliEntry = new URL("../../src/cli/index.ts", import.meta.url).href;
+    const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
+    const fixture = `
+      import { setTimeout } from "node:timers/promises";
+      import { AllowAllAuthorizer, Executor, Registry } from "apcore-js";
+      const [entry, ack] = process.argv.slice(1);
+      const { buildModuleCommand } = await import(entry);
+      const moduleId = "test.interrupt";
+      const registry = new Registry();
+      await registry.register(moduleId, {
+        description: "Wait for cancellation",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object" },
+        async execute(_inputs, context) {
+          process.send("entered");
+          await setTimeout(30000, null, { signal: context.signal });
+          return {};
+        },
+      });
+      const executor = new Executor({
+        registry, governed: true, authorizer: new AllowAllAuthorizer(),
+        auditSink: {
+          async record(record) {
+            if (record.phase === "intent") return { acknowledged: true };
+            await setTimeout(15);
+            process.send("settled");
+            return { acknowledged: ack === "true" };
+          },
+        },
+      });
+      const cmd = buildModuleCommand(registry.getDefinition(moduleId), executor,
+        undefined, undefined, undefined, { exit: code => { process.exitCode = code; } });
+      await cmd.parseAsync(["--format", "json"], { from: "user" });
+      process.disconnect();
+    `;
+    const child = spawn(
+      process.execPath,
+      stdioNodeArgs("--input-type=module", "-e", fixture, cliEntry, String(acknowledged)),
+      { cwd: packageRoot, stdio: ["ignore", "pipe", "pipe", "ipc"], timeout: 5_000 },
+    );
+    let stderr = "";
+    let stdout = "";
+    const messages: unknown[] = [];
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    child.on("message", message => {
+      messages.push(message);
+      if (message === "entered") child.kill("SIGINT");
+    });
+    const [code, terminatingSignal] = await once(child, "close");
+    expect(terminatingSignal).toBeNull();
+    expect(code, stderr).toBe(130);
+    expect(messages).toEqual(["entered", "settled"]);
+    expect(stdout).toBe("");
+    expect(JSON.parse(stderr).recovery).toMatchObject({
+      error_code: acknowledged ? "EXECUTION_CANCELLED" : "AUDIT_POST_COMMIT_FAILED",
+      audit_status: acknowledged ? "recorded" : "post_commit_failed",
+      execution_state: "unknown", executed: null, module_outcome: "cancelled", retryable: false,
+    });
+  }, 10_000,
+);
+
 it.skipIf(!hasCompletion)("closes a strict stream and records one failed audit when its pipe closes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "apcore-cli-closed-pipe-"));
   const audit = join(directory, "audit.jsonl");
@@ -169,7 +286,7 @@ it.skipIf(!hasCompletion)("closes a strict stream and records one failed audit w
   try {
     const fixture = `
       import { writeFileSync } from "node:fs";
-      import { Executor, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
+      import { AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry, STREAMING_MARKER, createAnnotations } from "apcore-js";
       const [entry, audit, closed] = process.argv.slice(1);
       const { AuditLogger, buildModuleCommand, setAuditLogger } = await import(entry);
       const moduleId = "test.pipe";
@@ -187,11 +304,11 @@ it.skipIf(!hasCompletion)("closes a strict stream and records one failed audit w
         },
       });
       setAuditLogger(new AuditLogger(audit));
-      const cmd = buildModuleCommand(registry.getDefinition(moduleId), Executor.fromRegistry(registry),
+      const cmd = buildModuleCommand(registry.getDefinition(moduleId), Executor.fromRegistry(registry, { authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() }),
         undefined, undefined, undefined, { exit: code => { process.exitCode = code; } });
       await cmd.parseAsync(["--strict-stream"], { from: "user" });
     `;
-    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", fixture, cliEntry, audit, closed], {
+    const child = spawn(process.execPath, stdioNodeArgs("--input-type=module", "-e", fixture, cliEntry, audit, closed), {
       cwd: packageRoot,
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 5_000,

@@ -1,7 +1,7 @@
 {
   "name": "apcore-kit",
-  "version": "0.2.1",
-  "description": "APCore application toolkit: Core re-export plus Toolkit, MCP, A2A, and CLI for TypeScript and JavaScript",
+  "version": "0.3.0",
+  "description": "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI",
   "type": "module",
   "packageManager": "pnpm@10.30.1",
   "main": "./dist/toolkit/index.js",
@@ -9,63 +9,84 @@
   "exports": {
     ".": {
       "types": "./dist/toolkit/index.d.ts",
+      "node": "./dist/toolkit/index.node.js",
       "import": "./dist/toolkit/index.js"
     },
     "./core": {
       "types": "./dist/core/index.d.ts",
+      "node": "./dist/core/index.node.js",
       "import": "./dist/core/index.js"
-    },
-    "./core/full": {
-      "types": "./dist/core/full/index.d.ts",
-      "node": "./dist/core/full/index.js"
-    },
-    "./core/config": {
-      "types": "./dist/core/config/index.d.ts",
-      "node": "./dist/core/config/index.js"
-    },
-    "./core/discovery": {
-      "types": "./dist/core/discovery/index.d.ts",
-      "node": "./dist/core/discovery/index.js"
-    },
-    "./core/sys-modules": {
-      "types": "./dist/core/sys-modules/index.d.ts",
-      "node": "./dist/core/sys-modules/index.js"
-    },
-    "./core/events": {
-      "types": "./dist/core/events/index.d.ts",
-      "node": "./dist/core/events/index.js"
-    },
-    "./core/observability": {
-      "types": "./dist/core/observability/index.d.ts",
-      "import": "./dist/core/observability/index.js"
-    },
-    "./core/compiler": {
-      "types": "./dist/core/compiler/index.d.ts",
-      "node": "./dist/core/compiler/index.js"
     },
     "./core/context-keys": {
       "types": "./dist/core/context-keys/index.d.ts",
+      "node": "./dist/core/context-keys/index.node.js",
       "import": "./dist/core/context-keys/index.js"
+    },
+    "./core/perception": {
+      "types": "./dist/core/perception/index.d.ts",
+      "node": "./dist/core/perception/index.node.js",
+      "import": "./dist/core/perception/index.js"
+    },
+    "./config": {
+      "types": "./dist/config/index.d.ts",
+      "node": "./dist/config/index.node.js",
+      "import": "./dist/config/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/index.d.ts",
+      "node": "./dist/runtime/index.node.js",
+      "import": "./dist/runtime/index.js"
+    },
+    "./ops": {
+      "types": "./dist/ops/index.d.ts",
+      "node": "./dist/ops/index.node.js",
+      "import": "./dist/ops/index.js"
     },
     "./toolkit": {
       "types": "./dist/toolkit/index.d.ts",
+      "node": "./dist/toolkit/index.node.js",
       "import": "./dist/toolkit/index.js"
     },
     "./toolkit/browser": {
       "types": "./dist/toolkit/browser/index.d.ts",
+      "node": "./dist/toolkit/browser/index.node.js",
       "import": "./dist/toolkit/browser/index.js"
+    },
+    "./packs": {
+      "node": {
+        "types": "./dist/packs/index.d.ts",
+        "import": "./dist/packs/index.node.js"
+      }
+    },
+    "./app": {
+      "types": "./dist/app/index.d.ts",
+      "node": "./dist/app/index.node.js",
+      "import": "./dist/app/index.js"
     },
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
+      "node": "./dist/mcp/index.node.js",
       "import": "./dist/mcp/index.js"
+    },
+    "./mcp/openai": {
+      "types": "./dist/mcp/openai.d.ts",
+      "node": "./dist/mcp/openai.node.js",
+      "import": "./dist/mcp/openai.js"
     },
     "./a2a": {
       "types": "./dist/a2a/index.d.ts",
+      "node": "./dist/a2a/index.node.js",
       "import": "./dist/a2a/index.js"
     },
     "./cli": {
       "types": "./dist/cli/index.d.ts",
+      "node": "./dist/cli/index.node.js",
       "import": "./dist/cli/index.js"
+    },
+    "./cli/embedded": {
+      "types": "./dist/cli/embedded.d.ts",
+      "node": "./dist/cli/embedded.node.js",
+      "import": "./dist/cli/embedded.js"
     }
   },
   "bin": {
@@ -73,8 +94,15 @@
     "apcore-a2a": "dist/a2a/cli.js",
     "apcore-cli": "dist/cli/bin.js"
   },
-  "files": ["dist", "LICENSE", "README.md", "CHANGELOG.md"],
-  "engines": {"node": ">=20.10.0"},
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20.10.0"
+  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -84,7 +112,7 @@
   "homepage": "https://apcore-kit.apstack.org/",
   "bugs": "https://github.com/apstack/apcore-kit/issues",
   "scripts": {
-    "build": "tsc && node scripts/copy-explorer.mjs",
+    "build": "tsc && node scripts/copy-explorer.mjs && node scripts/build-node-entries.mjs",
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -94,36 +122,87 @@
     "lint": "eslint src tests",
     "prepack": "pnpm build"
   },
-  "dependencies": {
-    "@a2a-js/sdk": "1.3.0",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@modelcontextprotocol/server": "2.4.0",
-    "@sinclair/typebox": "^0.34.48",
-    "@types/express": "^5.0.0",
-    "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^22.0.0",
-    "ajv": "^8.17.1",
-    "apcore-js": "^0.34.1",
-    "commander": "^12.0.0",
-    "express": "^5.1.0",
+  "dependencies": {},
+  "peerDependencies": {
+    "apcore-js": ">=0.35.0 <0.36.0",
     "js-yaml": "^4.3.2",
-    "jsonwebtoken": "^9.0.3",
+    "ajv": "^8.17.1",
+    "typescript": "^5.5.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "mcp-embedded-ui": ">=0.5.2",
+    "@a2a-js/sdk": "1.3.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "commander": "^12.0.0",
     "string-width": "^7.2.0",
-    "uuid": "^13.0.2",
-    "wrap-ansi": "^9.0.2"
+    "wrap-ansi": "^9.0.2",
+    "keytar": "^7.9.0",
+    "@sinclair/typebox": "^0.34.48"
   },
-  "peerDependencies": {"keytar": "^7.9.0"},
-  "peerDependenciesMeta": {"keytar": {"optional": true}},
+  "peerDependenciesMeta": {
+    "apcore-js": {
+      "optional": false
+    },
+    "js-yaml": {
+      "optional": true
+    },
+    "ajv": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@modelcontextprotocol/node": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "mcp-embedded-ui": {
+      "optional": true
+    },
+    "@a2a-js/sdk": {
+      "optional": true
+    },
+    "express": {
+      "optional": true
+    },
+    "jsonwebtoken": {
+      "optional": true
+    },
+    "commander": {
+      "optional": true
+    },
+    "string-width": {
+      "optional": true
+    },
+    "wrap-ansi": {
+      "optional": true
+    },
+    "keytar": {
+      "optional": true
+    },
+    "@sinclair/typebox": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@modelcontextprotocol/client": "2.4.0",
+    "@types/express": "^5.0.0",
     "@types/js-yaml": "^4.0.9",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.0.0",
     "@types/supertest": "^7.2.0",
     "@vitest/coverage-v8": "^5.1.0",
     "apdev-js": "^0.2.7",
     "eslint": "^9.0.0",
+    "js-yaml": "^4.3.2",
     "keytar": "^7.9.0",
     "supertest": "^7.2.2",
     "tsx": "^4.23.12",

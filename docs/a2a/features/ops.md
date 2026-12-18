@@ -249,12 +249,13 @@ State change callbacks update counters:
 === "Rust"
 
     > No runtime `register_module` on the factory. Register modules on the `Registry`
-    > before serving, then pass it via `BackendSource::Registry(...)`:
+    > before serving, then pass it via `BackendSource::Registry(...)` with the host's
+    > [governance and authentication configuration](../../migration/core-0.35-kit-0.3.md):
 
     ```rust
     let registry = Registry::new();
     registry.register_module("greeting.hello", Box::new(Hello))?;
-    serve(BackendSource::Registry(Arc::new(registry)), APCoreA2AConfig::default()).await?;
+    serve(BackendSource::Registry(Arc::new(registry)), host_config).await?;
     ```
 
 ### `AgentCardBuilder.invalidate_cache()`

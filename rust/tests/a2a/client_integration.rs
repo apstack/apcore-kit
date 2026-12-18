@@ -4,13 +4,14 @@
 //! real reqwest HTTP path — JSON-RPC dispatch, SSE streaming, and Agent Card
 //! discovery — is exercised over a socket.
 
+use crate::build_fixture_a2a_app as build_app;
 use std::sync::Arc;
 
 use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_kit::a2a::{build_app, A2AClient, A2AClientError, APCoreA2AConfig, BackendSource};
+use apcore_kit::a2a::{A2AClient, A2AClientError, BackendSource};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -44,12 +45,11 @@ fn echo_registry() -> Arc<Registry> {
 
 /// Spawn the A2A server on an ephemeral port and return its base URL.
 async fn spawn_server() -> String {
-    let (router, _card) = build_app(
-        BackendSource::Registry(echo_registry()),
-        APCoreA2AConfig::default(),
-    )
-    .await
-    .expect("build app");
+    let registry = echo_registry();
+    let config = crate::fixture_a2a_config(&registry);
+    let (router, _card) = build_app(BackendSource::Registry(registry), config)
+        .await
+        .expect("build app");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

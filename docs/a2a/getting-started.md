@@ -21,7 +21,7 @@ To serve native modules, start with an existing APCore project and at least one 
     pip install 'apcore-kit[a2a]'
     ```
 
-    Requires Python 3.11+ and `apcore` 0.34.1.
+    Requires Python 3.11+ and `apcore` 0.35.0.
 
 === "TypeScript"
 
@@ -31,7 +31,7 @@ To serve native modules, start with an existing APCore project and at least one 
     pnpm add apcore-kit
     ```
 
-    Requires Node.js 20.10+ and `apcore-js` 0.34.1.
+    Requires Node.js 20.10+ and `apcore-js` 0.35.0.
 
 === "Rust"
 
@@ -47,7 +47,7 @@ To serve native modules, start with an existing APCore project and at least one 
     tokio = { version = "1", features = ["full"] }
     ```
 
-    Requires Rust 1.88+ (edition 2021) and `apcore` 0.34.1.
+    Requires Rust 1.88+ (edition 2021) and `apcore` 0.35.0.
 
 ---
 
@@ -72,7 +72,7 @@ Point `apcore-a2a` at an OpenAPI 3.0/3.1 document to expose its operations as A2
 === "Rust"
 
     ```bash
-    cargo install apcore-kit --locked --features a2a,openapi --bin apcore-a2a
+    cargo install apcore-kit --locked --features a2a-host,openapi --bin apcore-a2a
     apcore-a2a --from-openapi ./openapi.yaml --openapi-prefix my-api
     ```
 
@@ -81,11 +81,11 @@ Point `apcore-a2a` at an OpenAPI 3.0/3.1 document to expose its operations as A2
     of calling an operation, so the Toolkit never infers `requires_approval` — a
     `POST /charges` that moves money is annotated exactly like a `POST /echo`.
 
-    The public Agent Card subtracts only skills an anonymous caller may not
-    invoke and skills carrying an approval requirement. A scanned write operation is
-    neither, so **it is advertised on `/.well-known/agent-card.json`, which is served
-    without authentication**. apcore-a2a warns about this at startup; the warning is not
-    suppressed by merely attaching an ACL.
+    The public Agent Card is a discovery document and can be read without
+    authentication. A scanned write operation without an approval requirement
+    can appear there when the discovery policy allows it. Remote invocation
+    still requires a verified identity and a Core BoundEntry. Use a default-deny
+    policy and an explicit annotation for operations with side effects.
 
     The recommended shape sets a `prefix` and denies by default, which closes both the
     invocation gap and the discovery exposure:
@@ -124,12 +124,11 @@ document.
 === "Python"
 
     ```python
-    from apcore import Registry
     from apcore_kit.a2a import serve
+    from apcore_kit.toolkit import create_discovery_registry
 
-    # 1. Set up your registry
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    # 1. Discover modules from the extensions directory
+    registry = create_discovery_registry(["./extensions"])
 
     # 2. Launch the A2A server (blocks until shutdown)
     serve(registry, name="My Agent", port=8000)
@@ -138,11 +137,10 @@ document.
 === "TypeScript"
 
     ```typescript
-    import { Registry } from "apcore-js/full";
     import { serve } from "apcore-kit/a2a";
+    import { createDiscoveryRegistry } from "apcore-kit/toolkit";
 
-    const registry = new Registry({ extensionsDir: "./extensions" });
-    await registry.discover();
+    const registry = await createDiscoveryRegistry(["./extensions"]);
 
     serve(registry, {
       name: "My Agent",
@@ -152,25 +150,11 @@ document.
 
 === "Rust"
 
-    ```rust
-    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
-    use std::path::PathBuf;
-
-    #[tokio::main]
-    async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        // 1. Point the backend at your extensions directory
-        let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
-
-        // 2. Launch the A2A server (the port lives in the bind URL)
-        let config = APCoreA2AConfig {
-            name: "My Agent".into(),
-            url: "http://localhost:8000".into(),
-            ..Default::default()
-        };
-        serve(source, config).await?; // blocks until shutdown
-        Ok(())
-    }
-    ```
+    Rust network serving requires an `Authenticator` and a governed executor. See the
+    complete governed example in [Step 2](#step-2-define-a-module). For the
+    extension-directory backend, enable the `a2a-host` feature and use
+    `BackendSource::ExtensionsDir`; for an in-memory registry, use
+    `BackendSource::Registry`.
 
 Your agent is now running. Verify by visiting:
 
@@ -206,7 +190,7 @@ If you don't have existing modules, here's the fastest way to create one:
     from apcore import Registry, module
     from apcore_kit.a2a import serve
 
-    registry = Registry(extensions_dir="./extensions")
+    registry = Registry()
 
     @module(
         id="greeting.hello",
@@ -223,7 +207,7 @@ If you don't have existing modules, here's the fastest way to create one:
 === "TypeScript"
 
     Install the packages this example imports directly:
-    `npm install apcore-js@^0.34.1 @sinclair/typebox@^0.34`.
+    `npm install apcore-js@0.35.0 @sinclair/typebox@^0.34`.
 
     ```typescript
     import { Type } from "@sinclair/typebox";
@@ -246,12 +230,15 @@ If you don't have existing modules, here's the fastest way to create one:
 
 === "Rust"
 
-    Add `async-trait` and `serde_json` to your dependencies for this example.
+    Add `async-trait` and `serde_json` to your dependencies. Set `APCORE_JWT_SECRET`
+    to your loopback demo's HS256 secret and set `A2A_TOKEN` to a signed token
+    with `sub` and `exp` before invoking the Rust server.
 
     ```rust
     use apcore_kit::core::{context::Context, errors::ModuleError, module::Module};
+    use apcore_kit::core::{authorizer::StaticAllowlistAuthorizer, GovernedConfig, InMemoryAuditSink};
     use apcore_kit::core::registry::registry::Registry;
-    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource, HostAuthenticator, JWTAuthenticator};
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Arc;
@@ -284,9 +271,22 @@ If you don't have existing modules, here's the fastest way to create one:
         let registry = Registry::new();
         registry.register_module("greeting.hello", Box::new(Hello))?;
 
+        let secret = std::env::var("APCORE_JWT_SECRET")?;
+        let authenticator = JWTAuthenticator::new(secret)
+            .with_require_claims(vec!["sub".into(), "exp".into()]);
+        let mut governance = GovernedConfig::default();
+        governance.authorizer = Some(Arc::new(StaticAllowlistAuthorizer::new([
+            (None, "greeting.hello".into()),
+            (Some("@external".into()), "greeting.hello".into()),
+        ])));
+        governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
+
         let config = APCoreA2AConfig {
             name: "Greeter Agent".into(),
+            host: "127.0.0.1".into(),
             url: "http://localhost:8000".into(),
+            governance: Some(governance),
+            authenticator: Some(HostAuthenticator::new(Arc::new(authenticator))),
             ..Default::default()
         };
         serve(BackendSource::Registry(Arc::new(registry)), config).await?;
@@ -375,7 +375,10 @@ returned artifact.
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let client = A2AClient::new("http://localhost:8000");
+        let token = std::env::var("A2A_TOKEN")?;
+        let client = A2AClient::try_new(
+            "http://localhost:8000", Some(format!("Bearer {token}")), None, None,
+        )?;
 
         // Discover the agent
         let card = client.discover().await?;
@@ -471,7 +474,10 @@ from the same Greeter Agent and handle both flat and wrapped update events.
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let client = A2AClient::new("http://localhost:8000");
+        let token = std::env::var("A2A_TOKEN")?;
+        let client = A2AClient::try_new(
+            "http://localhost:8000", Some(format!("Bearer {token}")), None, None,
+        )?;
 
         let stream = client.stream_message(
             json!({
@@ -510,12 +516,11 @@ Protect your agent with JWT/Bearer authentication.
 
     ```python
     import os
-    from apcore import Registry
     from apcore_kit.a2a import serve
     from apcore_kit.a2a.auth import JWTAuthenticator
+    from apcore_kit.toolkit import create_discovery_registry
 
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
 
     auth = JWTAuthenticator(key=os.environ["APCORE_JWT_SECRET"])
 
@@ -560,14 +565,18 @@ Protect your agent with JWT/Bearer authentication.
 
     ```rust
     use apcore_kit::a2a::{async_serve_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
-    use std::path::PathBuf;
+    use apcore_kit::core::registry::registry::Registry;
     use std::sync::Arc;
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
+        let registry = Arc::new(Registry::new());
+        // ... register modules (see Step 2 for a complete governed example) ...
+        let source = BackendSource::Registry(registry);
         let config = APCoreA2AConfig {
             name: "Secure Agent".into(),
+            host: "127.0.0.1".into(),
+            port: 8000,
             url: "http://localhost:8000".into(),
             ..Default::default()
         };
@@ -640,12 +649,11 @@ Get the underlying app object and mount it into your existing web framework.
 
     ```python
     from fastapi import FastAPI
-    from apcore import Registry
     from apcore_kit.a2a import async_serve
+    from apcore_kit.toolkit import create_discovery_registry
 
     app = FastAPI()
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
 
     @app.on_event("startup")
     async def mount_a2a():
@@ -670,20 +678,27 @@ Get the underlying app object and mount it into your existing web framework.
 === "Rust (axum)"
 
     ```rust
-    use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{build_app_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
+    use apcore_kit::core::registry::registry::Registry;
     use axum::Router;
-    use std::path::PathBuf;
+    use std::sync::Arc;
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
+        let registry = Arc::new(Registry::new());
+        // ... register modules ...
+        let source = BackendSource::Registry(registry);
         let config = APCoreA2AConfig {
+            host: "127.0.0.1".into(),
+            port: 8000,
             url: "https://example.com/a2a".into(),
             ..Default::default()
         };
+        let auth = JWTAuthenticator::new(std::env::var("APCORE_JWT_SECRET")?);
 
-        // `build_app` returns the A2A router (and Agent Card) without serving.
-        let (a2a_router, _card) = build_app(source, config).await?;
+        // `build_app_with_auth` returns the A2A router (and Agent Card) without serving.
+        let (a2a_router, _card) =
+            build_app_with_auth(source, config, Some(Arc::new(auth))).await?;
 
         let outer = Router::new().nest("/a2a", a2a_router);
 
@@ -701,7 +716,7 @@ Get the underlying app object and mount it into your existing web framework.
 
 | Option | Python | TypeScript | Rust | Default | Description |
 |--------|--------|------------|------|---------|-------------|
-| Host | `host` | `host` | (in `url`) | `"0.0.0.0"` (CLI: `"127.0.0.1"`) | Bind address |
+| Host | `host` | `host` | `host` | `"127.0.0.1"` (Rust config default: `"0.0.0.0"`; CLI: `"127.0.0.1"`) | Bind address |
 | Port | `port` | `port` | (in `url`) | `8000` | Bind port |
 | Name | `name` | `name` | `name` | From registry or `"Apcore Agent"` | Agent display name |
 | Description | `description` | `description` | `description` | From registry | Agent description |

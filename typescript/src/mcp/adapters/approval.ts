@@ -6,11 +6,17 @@
  */
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createApprovalResult } from "apcore-js";
-import { canIssueApprovalReply, recordPendingApproval } from "../approval-reply.js";
-import { supportsScopedApprovalStore } from "../approval-store.js";
+import {
+  createApprovalResult,
+  type ApprovalBinding,
+  type ApprovalConsumeResult,
+  type ApprovalVerification,
+  type ApprovalHandler,
+} from "apcore-js";
+import type { ApprovalAuditCoordinator } from "apcore-js/core";
+import { canIssueApprovalReply, hasGovernedApprovalInvocation, recordPendingApproval } from "../approval-reply.js";
+import { supportsGovernedApprovalStore } from "../approval-store.js";
 import { MCP_ELICIT_KEY } from "../helpers.js";
-import { canonicalJsonValue } from "../canonical-json.js";
 import type { ApprovalPrincipal, ApprovalScope, ApprovalStore } from "../approval-store.js";
 
 export interface ApprovalRequest {
@@ -19,6 +25,9 @@ export interface ApprovalRequest {
   arguments: Record<string, unknown>;
   callerId?: string | null;
   authorityKey?: string;
+  binding?: ApprovalBinding;
+  attemptId?: string;
+  auditRequired?: boolean;
   context?: {
     data?: Record<string, unknown>;
     identity?: ApprovalIdentity | null;
@@ -58,14 +67,18 @@ const APPROVAL_SCHEMA: Record<string, unknown> = {
   required: ["approve"],
 };
 
-export class ElicitationApprovalHandler {
+export class ElicitationApprovalHandler implements ApprovalHandler {
   /**
    * Request approval via MCP elicitation.
    *
    * Extracts the elicit callback from request.context.data, builds
    * an approval message, and maps the elicit response to an ApprovalResult.
    */
-  async requestApproval(request: ApprovalRequest): Promise<ApprovalResult> {
+  async requestApproval(request: ApprovalRequest): Promise<ReturnType<typeof createApprovalResult>> {
+    return createApprovalResult(await this.elicit(request));
+  }
+
+  private async elicit(request: ApprovalRequest): Promise<ApprovalResult> {
     const data = request.context?.data ?? null;
     if (data === null) {
       return { status: "rejected", reason: "No context available for elicitation" };
@@ -106,23 +119,23 @@ export class ElicitationApprovalHandler {
 
     // action === "accept": honor an explicit approve=false from the form;
     // clients that render no field send none, so accept itself means approval.
+    // Only a literal boolean `true` counts as approval: truthy containers such
+    // as `[]` or `{}` must fail closed rather than approving by coercion.
     const content = result.content;
-    const approve =
-      content && typeof content.approve !== "undefined" ? Boolean(content.approve) : true;
-    if (!approve) {
-      return { status: "rejected", reason: "User declined approval" };
+    if (content && Object.hasOwn(content, "approve") && content.approve !== undefined) {
+      if (content.approve !== true) {
+        return { status: "rejected", reason: "User declined approval" };
+      }
     }
     return { status: "approved" };
   }
 
-  /**
-   * Check status of an existing approval.
-   *
-   * Phase B (async polling) is not supported via MCP elicitation since
-   * elicitation is stateless.
-   */
-  async checkApproval(_approvalId: string): Promise<ApprovalResult> {
-    return { status: "rejected", reason: "Phase B not supported via MCP elicitation" };
+  async verifyApproval(): Promise<ApprovalVerification> {
+    return { valid: false, status: "rejected", reason: "Elicitation does not issue resume credentials" };
+  }
+
+  async consumeApproval(): Promise<ApprovalConsumeResult> {
+    return { consumed: false, status: "rejected", reason: "Elicitation does not issue resume credentials" };
   }
 }
 
@@ -140,13 +153,6 @@ function approvalRecordId(credential: string): string | null {
 
 export function isApprovalResumeToken(value: unknown): value is string {
   return typeof value === "string" && approvalRecordId(value) !== null;
-}
-
-/** The scoped gate, credential isolation, and audit IDs shipped together. */
-export function supportsScopedCore(): boolean {
-  const auditId = "scoped-approval-capability";
-  const result = createApprovalResult({ status: "pending", ...{ auditId } });
-  return Reflect.get(result, "auditId") === auditId;
 }
 
 function sha256(value: string): string {
@@ -168,34 +174,22 @@ function businessArguments(request: ApprovalRequest): Record<string, unknown> {
   return args;
 }
 
-function argumentsScopeDigest(request: ApprovalRequest, args: Record<string, unknown>): string {
-  const digest: unknown = Reflect.get(request, "canonicalArgsDigest");
-  if (digest == null) {
-    try {
-      return sha256(JSON.stringify(canonicalJsonValue(args)));
-    } catch {
-      throw new Error("Approval arguments must be JSON");
-    }
-  }
-  const version: unknown = Reflect.get(request, "moduleVersion") ?? null;
-  if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)
-      || (version !== null && typeof version !== "string")) {
-    throw new Error("Invalid final approval scope");
-  }
-  // This prefix keeps final-scope records separate from legacy argument objects.
-  return sha256("apcore-final-scope-v1\0" + JSON.stringify([version, digest]));
-}
-
-function invocationScope(request: ApprovalRequest, args: Record<string, unknown>): ApprovalScope {
+function invocationScope(request: ApprovalRequest): ApprovalScope {
   const identity = request.context?.identity;
-  if ((identity?.authorityKey?.() ?? undefined) !== request.authorityKey) {
-    throw new Error("Invalid approval authority binding");
+  const binding = request.binding;
+  const callerId = request.callerId ?? request.context?.callerId ?? null;
+  const { moduleVersion, canonicalArgsDigest } = request as { moduleVersion?: unknown; canonicalArgsDigest?: unknown };
+  if (!binding || binding.resolvedModuleId !== request.moduleId || binding.callerId !== callerId ||
+      (binding.identityProjection ?? undefined) !== request.authorityKey ||
+      binding.moduleVersion !== moduleVersion || binding.canonicalArgsDigest !== canonicalArgsDigest) {
+    throw new Error("Invalid governed approval binding");
   }
   return {
     principal: approvalPrincipal(identity),
-    callerId: request.callerId ?? request.context?.callerId ?? null,
+    callerId,
     moduleId: request.moduleId,
-    argumentsDigest: argumentsScopeDigest(request, args),
+    argumentsDigest: binding.canonicalArgsDigest,
+    binding,
   };
 }
 
@@ -222,41 +216,40 @@ export class StorageBackedApprovalHandler {
   }
 
   assertScopedSupport(): void {
-    if (!supportsScopedCore()) throw new Error("Phase B requires Core with scoped approval support");
-    if (!supportsScopedApprovalStore(this.store)) throw new Error("Phase B requires a scoped approval store");
-  }
-
-  get supportsFinalScope(): boolean {
-    return supportsScopedCore() && supportsScopedApprovalStore(this.store);
+    if (!this.supportsGovernedScope) throw new Error("Phase B requires a governed approval store");
   }
 
   get supportsAuthorityScope(): boolean {
-    return this.supportsFinalScope && this.store.supportsAuthorityScope === true;
+    return this.supportsGovernedScope && this.store.supportsAuthorityScope === true;
+  }
+
+  get supportsGovernedScope(): boolean {
+    return supportsGovernedApprovalStore(this.store);
   }
 
   /** Bind the provider to the server's private foreground response path. */
   forMcpServer(): Pick<StorageBackedApprovalHandler,
-    "requestApproval" | "checkApproval" | "checkApprovalForPrincipal" | "checkApprovalForCall" |
-    "supportsFinalScope" | "supportsAuthorityScope"> {
+    "checkApprovalForPrincipal" | "supportsAuthorityScope"> & ApprovalHandler & ApprovalAuditCoordinator {
     const isForeground = (request: ApprovalRequest) => canIssueApprovalReply(
-      request.moduleId, request.callerId ?? request.context?.callerId ?? null, request.context?.data, true,
+      request.moduleId, request.callerId ?? request.context?.callerId ?? null, request.context?.data,
     );
     return {
-      supportsFinalScope: this.supportsFinalScope,
       supportsAuthorityScope: this.supportsAuthorityScope,
-      requestApproval: async request => isForeground(request)
-        ? this.requestApproval(request)
-        : rejected("Scoped approval requires a direct tool call"),
-      checkApproval: this.checkApproval.bind(this),
+      requestApproval: async request => createApprovalResult(isForeground(request) &&
+        hasGovernedApprovalInvocation(request.moduleId, request.callerId ?? null, this)
+        ? await this.requestApproval(request)
+        : rejected("Scoped approval requires a direct tool call")),
       checkApprovalForPrincipal: this.checkApprovalForPrincipal.bind(this),
-      checkApprovalForCall: async (credential, request) => isForeground(request)
-        ? this.checkApprovalForCall(credential, request)
-        : rejected("Scoped approval requires a direct tool call"),
+      verifyApproval: (credential, binding) => this.verifyApproval(credential, binding),
+      consumeApproval: (credential, binding) => this.consumeApproval(credential, binding),
+      confirmApprovalAudit: async (correlationId, attemptId, auditId, receipt) =>
+        await this.store.confirmApprovalAudit?.(correlationId, attemptId, auditId, receipt)
+          ?? { confirmed: false, gateState: "failed" },
     };
   }
 
-  async requestApproval(request: ApprovalRequest): Promise<ApprovalResult> {
-    if (!supportsScopedCore() || !supportsScopedApprovalStore(this.store)) {
+  private async requestApproval(request: ApprovalRequest): Promise<ApprovalResult> {
+    if (!supportsGovernedApprovalStore(this.store)) {
       return rejected("Scoped approval unavailable");
     }
     if (request.authorityKey !== undefined && !this.supportsAuthorityScope) {
@@ -268,13 +261,14 @@ export class StorageBackedApprovalHandler {
     let auditId: string;
     let credential: string;
     try {
-      scope = invocationScope(request, args);
-      if (!canIssueApprovalReply(scope.moduleId, scope.callerId, contextData, false)) {
-        return rejected("Scoped approval requires a direct tool call");
-      }
+      scope = invocationScope(request);
       auditId = randomUUID();
       credential = `${auditId}.${randomBytes(32).toString("hex")}`;
-      await this.store.saveScopedPending(auditId, sha256(credential), scope);
+      if (request.auditRequired && (!request.attemptId || !this.store.confirmApprovalAudit)) {
+        return rejected("Approval store lacks required audit gating");
+      }
+      await this.store.saveScopedPending(auditId, sha256(credential), scope,
+        request.auditRequired ? request.attemptId : undefined);
     } catch {
       console.warn("[apcore-mcp] Approval could not be recorded");
       return rejected("Approval could not be recorded");
@@ -291,14 +285,10 @@ export class StorageBackedApprovalHandler {
     return { status: "pending", approvalId: credential, auditId };
   }
 
-  async checkApproval(_approvalId: string): Promise<ApprovalResult> {
-    return rejected("Scoped approval verification is required");
-  }
-
   async checkApprovalForPrincipal(
     approvalId: string, principal: ApprovalPrincipal | null,
   ): Promise<ApprovalResult> {
-    if (!isPublicApprovalId(approvalId) || !supportsScopedCore() || !supportsScopedApprovalStore(this.store)) {
+    if (!isPublicApprovalId(approvalId) || !supportsGovernedApprovalStore(this.store)) {
       return rejected("Approval record not found");
     }
     if (principal?.authorityKey !== undefined && !this.supportsAuthorityScope) return rejected("Approval record not found");
@@ -310,29 +300,30 @@ export class StorageBackedApprovalHandler {
     }
   }
 
-  async checkApprovalForCall(credential: string, request: ApprovalRequest): Promise<ApprovalResult> {
-    const auditId = approvalRecordId(credential);
-    if (!auditId || !supportsScopedCore() || !supportsScopedApprovalStore(this.store)) {
-      return rejected("Approval credential unavailable for this call");
-    }
-    if (request.authorityKey !== undefined && !this.supportsAuthorityScope) {
-      return rejected("Approval credential unavailable for this call");
-    }
+  private async matchGoverned(credential: string, binding: ApprovalBinding, consume: boolean): Promise<string | null> {
+    const publicId = approvalRecordId(credential);
+    if (publicId === null || !supportsGovernedApprovalStore(this.store) ||
+        !hasGovernedApprovalInvocation(binding.resolvedModuleId, binding.callerId, this)) return null;
     try {
-      const scope = invocationScope(request, businessArguments(request));
-      const contextData = request.context?.data;
-      if (!canIssueApprovalReply(scope.moduleId, scope.callerId, contextData, false)) {
-        return rejected("Scoped approval requires a direct tool call");
-      }
-      const record = await this.store.consumeScoped(auditId, sha256(credential), scope);
-      if (!record) return rejected("Approval credential unavailable for this call");
-      if (record.status === "pending") {
-        recordPendingApproval(scope.moduleId, scope.callerId, contextData, { approvalId: auditId, resumeToken: credential });
-        return { status: "pending", approvalId: credential, auditId };
-      }
-      return { status: record.status, auditId };
+      const verifier = sha256(credential);
+      const matched = consume
+        ? await this.store.consumeGoverned(publicId, verifier, binding)
+        : await this.store.verifyGoverned(publicId, verifier, binding);
+      return matched ? publicId : null;
     } catch {
-      return rejected("Approval verification failed");
+      return null;
     }
+  }
+
+  private async verifyApproval(credential: string, binding: ApprovalBinding): Promise<ApprovalVerification> {
+    const publicId = await this.matchGoverned(credential, binding, false);
+    return publicId === null ? { valid: false, status: "rejected" }
+      : { valid: true, status: "approved", approvalCorrelationId: publicId };
+  }
+
+  private async consumeApproval(credential: string, binding: ApprovalBinding): Promise<ApprovalConsumeResult> {
+    const publicId = await this.matchGoverned(credential, binding, true);
+    return publicId === null ? { consumed: false, status: "rejected" }
+      : { consumed: true, status: "consumed", approvalCorrelationId: publicId };
   }
 }

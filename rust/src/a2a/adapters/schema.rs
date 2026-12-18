@@ -5,7 +5,7 @@
 //! resolver is depth-capped and non-throwing: circular / missing / non-pointer
 //! `$ref`s resolve to a partial schema or `{}` rather than erroring.
 
-use crate::toolkit::deep_resolve_refs;
+use crate::schema_projection::references::deep_resolve_refs;
 use serde_json::{json, Value};
 
 /// Converts apcore module input/output JSON Schema for A2A.

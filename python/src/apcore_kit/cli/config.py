@@ -6,8 +6,6 @@ import logging
 import os
 from typing import Any
 
-import yaml
-
 logger = logging.getLogger("apcore_kit.cli.config")
 
 # Module-level Config Bus namespace defaults for the apcore-cli namespace.
@@ -34,7 +32,7 @@ def register_config_namespace() -> bool:
     install error, not a silent no-op. The prior graceful-fallback path
     was removed in the 6.2 fix.
     """
-    from apcore.config import Config
+    from apcore_kit.config import Config
 
     Config.register_namespace(
         name="apcore-cli",
@@ -65,7 +63,6 @@ class ConfigResolver:
         "cli.help_text_max_length": 1000,
         # FE-11 (v0.6.0)
         "cli.approval_timeout": 60,
-        "cli.strategy": "standard",
         "cli.group_depth": 1,
         # ACL governance (FE-14). `acl.root` is an apcore-owned key, so its
         # env var follows the apcore convention (APCORE_ACL_ROOT) rather than
@@ -153,14 +150,16 @@ class ConfigResolver:
         """Load and flatten a YAML config file."""
         try:
             with open(self._config_path) as f:
-                config = yaml.safe_load(f)
+                try:
+                    import yaml
+                except ImportError as error:
+                    raise ImportError("Reading CLI configuration requires apcore-kit[config]") from error
+                try:
+                    config = yaml.safe_load(f)
+                except yaml.YAMLError:
+                    logger.warning("Configuration file '%s' is malformed, using defaults.", self._config_path)
+                    return None
         except FileNotFoundError:
-            return None
-        except yaml.YAMLError:
-            logger.warning(
-                "Configuration file '%s' is malformed, using defaults.",
-                self._config_path,
-            )
             return None
         except OSError as e:
             # Cross-SDK parity: TypeScript/Rust both treat every non-"missing"

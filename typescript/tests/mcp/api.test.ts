@@ -1,3 +1,5 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
+import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for the public API: toOpenaiTools() and serve()
  */
@@ -100,6 +102,19 @@ describe("toOpenaiTools()", () => {
     expect(tools[0].function.parameters["additionalProperties"]).toBe(false);
   });
 
+  it("preserves non-strict schema constraints in the OpenAI subpath", () => {
+    const descriptor = createDescriptor("test.note");
+    const registry = createMockRegistry({
+      "test.note": {
+        ...descriptor,
+        inputSchema: { type: "object", properties: { note: { type: "string", maxLength: 4 } } },
+      },
+    });
+
+    const [tool] = toOpenaiTools(registry, { strict: false });
+    expect(tool.function.parameters).toMatchObject({ properties: { note: { maxLength: 4 } } });
+  });
+
   it("supports prefix filtering", () => {
     const registry = createMockRegistry({
       "image.resize": createDescriptor("image.resize"),
@@ -166,14 +181,14 @@ describe("ErrorCodes", () => {
   });
 });
 
+function networkExecutor() {
+  return remoteTestEntry(new CoreRegistry(), { authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+}
+const authenticator = { authenticate: async () => null };
+
 describe("asyncServe()", () => {
   it("returns handler and close functions for an executor", async () => {
-    const registry = createMockRegistry({
-      "test.module": createDescriptor("test.module"),
-    });
-    const executor = createMockExecutor(registry);
-
-    const app = await asyncServe(executor, { name: "test-app" });
+    const app = await asyncServe(networkExecutor(), { name: "test-app", authenticator });
 
     expect(typeof app.handler).toBe("function");
     expect(typeof app.close).toBe("function");
@@ -199,12 +214,7 @@ describe("asyncServe()", () => {
   });
 
   it("handler responds to /health with 200", async () => {
-    const registry = createMockRegistry({
-      "test.module": createDescriptor("test.module"),
-    });
-    const executor = createMockExecutor(registry);
-
-    const app = await asyncServe(executor);
+    const app = await asyncServe(networkExecutor(), { authenticator });
 
     // Create mock req/res to test handler
     const { IncomingMessage, ServerResponse } = await import("node:http");

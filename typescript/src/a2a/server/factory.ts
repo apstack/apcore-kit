@@ -9,14 +9,9 @@ import {
 } from "@a2a-js/sdk/server";
 import { jsonRpcHandler, agentCardHandler, restHandler } from "@a2a-js/sdk/server/express";
 
-import { ErrorFormatterRegistry, ErrorHistoryMiddleware } from "apcore-js";
-import { Config } from "apcore-js/config";
-import { ErrorHistory } from "apcore-js/full";
-import { ObsLoggingMiddleware } from "apcore-js/observability";
-import { registerSysModules } from "apcore-js/sys-modules";
-
-import { registerA2aNamespace } from "../config.js";
-import type { ArtifactLinkPolicy } from "../artifact-links.js";
+import { BoundEntry, ErrorFormatterRegistry, Executor, ModuleError } from "apcore-js";
+import { ErrorHistory, ErrorHistoryObserver } from "apcore-js/perception";
+import { guardArtifactTrace, type ArtifactLinkPolicy } from "../artifact-links.js";
 
 import { SkillMapper } from "../adapters/skill-mapper.js";
 import { SchemaConverter } from "../adapters/schema.js";
@@ -30,22 +25,13 @@ import {
 import { getAuthIdentity } from "../auth/storage.js";
 import { PartConverter } from "../adapters/parts.js";
 import { ErrorMapper } from "../adapters/errors.js";
-import { ApCoreAgentExecutor } from "./executor.js";
+import { ApCoreAgentExecutor, type ApCoreAgentExecutorOptions } from "./executor.js";
 import { A2ATaskRequestHandler } from "./task-persistence.js";
+import { rewriteAuditError, withRpcAudit, type RpcAuditScope } from "./audit-rpc.js";
 import { createAuthMiddleware } from "../auth/middleware.js";
 import { anonymousContext, identityOf, identityUserBuilder } from "./context.js";
 import { createExplorerRouter } from "../explorer/handler.js";
 import type { Authenticator } from "../auth/types.js";
-
-// Register the apcore-a2a config namespace (stable in apcore-js >= 0.22.0).
-//
-// The registration itself lives in `../config.ts`, not here: the CLI reads
-// `apcore-a2a.openapi` before it has a Registry to serve, so it needs the
-// namespace registered without importing this module — and a SECOND
-// `Config.registerNamespace` call for the same name throws
-// `ConfigNamespaceDuplicateError`, which at module scope is a crash on import
-// rather than a warning.
-registerA2aNamespace();
 
 // Register error formatter for the a2a adapter (stable top-level export in apcore-js >= 0.22.0)
 try {
@@ -58,10 +44,13 @@ const ACTIVE_STATES = new Set(["submitted", "working", "input-required"]);
 
 /** Preserve standard JSON-RPC fields omitted by the SDK's response serializer. */
 function preserveJsonRpcFields(req: Request, res: Response, next: NextFunction): void {
+  const audit: RpcAuditScope = {};
   const requestId = req.body?.id;
   const method = req.body?.method;
   const send = res.json.bind(res);
   res.json = (body) => {
+    const recovered = rewriteAuditError(audit, body);
+    if (recovered) return send(recovered);
     // The SDK uses "id || null" when rejecting an unsupported version.
     if (body?.error?.code === -32009 && (typeof requestId === "string" || Number.isFinite(requestId))) {
       return send({ ...body, id: requestId });
@@ -72,15 +61,31 @@ function preserveJsonRpcFields(req: Request, res: Response, next: NextFunction):
     }
     return send(body);
   };
-  next();
+  // Once SSE headers are sent the SDK serializes transport errors with write().
+  const write = res.write;
+  const errorEvent = "event: error\ndata: ";
+  res.write = (...args: unknown[]): boolean => {
+    const chunk = args[0];
+    if (audit.failure && typeof chunk === "string" && chunk.startsWith(errorEvent)) {
+      try {
+        const body: unknown = JSON.parse(chunk.slice(errorEvent.length));
+        const recovered = rewriteAuditError(audit, body);
+        if (recovered) args[0] = `${errorEvent}${JSON.stringify(recovered)}\n\n`;
+      } catch {
+        // Leave frames owned by another middleware or an unsupported SDK format intact.
+      }
+    }
+    return Reflect.apply(write, res, args);
+  };
+  withRpcAudit(audit, next);
 }
 
 /**
  * In-process counters for the A2A `/metrics` endpoint. These count A2A
  * task-state transitions (submitted/working/completed/...) on the wire
  * protocol, a distinct concern from apcore's per-module observability metrics
- * (latency, error rates) collected via ObsLoggingMiddleware /
- * ErrorHistoryMiddleware. The two are intentionally separate.
+ * (latency, error rates) collected by Step 11 OutcomeObservers such as
+ * LoggingObserver / ErrorHistoryObserver. The two are intentionally separate.
  */
 class MetricsState {
   activeTasks = 0;
@@ -143,6 +148,8 @@ export interface A2AServerCreateOptions {
   explorerPrefix?: string;
   metrics?: boolean;
   sysModules?: boolean;
+  /** Attach optional Kit Ops observers. Embedded transport assembly may opt out. */
+  observeExecutions?: boolean;
   /**
    * Forward apcore's own reason for a governance refusal (ACL denial, approval
    * denial, approval timeout) instead of the fixed per-class string
@@ -203,6 +210,77 @@ function warnOnUnprotectedControlSurface(executor: unknown): void {
   }
 }
 
+/**
+ * Keep a BoundEntry on the dispatch path so closing it stops new requests.
+ * The proxy preserves Core Executor identity while routing dispatch through
+ * BoundEntry's open-checked methods.
+ */
+function guardBoundEntry(bound: BoundEntry): Executor {
+  const underlying = bound.executor;
+  if (!(underlying instanceof Executor) || !bound.remoteGovernanceReady) {
+    throw new TypeError("A2A serving requires a remote-governance-ready BoundEntry backed by Core");
+  }
+  const ensureOpen = (): void => {
+    if (bound.isClosed) {
+      throw new ModuleError(
+        'EXECUTION_CANCELLED',
+        `BoundEntry '${bound.scope.entryId}' is closed`,
+        {},
+        undefined,
+        undefined,
+        false,
+      );
+    }
+  };
+  const guardedCall = (
+    moduleId: string,
+    inputs?: Record<string, unknown> | null,
+    context?: unknown,
+    versionHint?: string | null,
+  ): Promise<Record<string, unknown>> => bound.call(moduleId, inputs, context, versionHint);
+  const guardedTrace = guardArtifactTrace(underlying, ensureOpen);
+  return new Proxy(underlying, {
+    get(target, prop) {
+      if (prop === 'callAsync' || prop === 'call') return guardedCall;
+      if (prop === 'callWithTrace') return guardedTrace;
+      if (prop === 'invoke') {
+        return (
+          moduleId: string,
+          inputs?: Record<string, unknown> | null,
+          context?: unknown,
+          versionHint?: string | null,
+        ) => bound.invoke(moduleId, inputs, context, versionHint);
+      }
+      if (prop === 'stream') {
+        const streamFn = Reflect.get(target, prop, target) as unknown;
+        if (typeof streamFn !== 'function') return streamFn;
+        return async function* (
+          moduleId: string,
+          inputs?: Record<string, unknown> | null,
+          context?: unknown,
+          versionHint?: string | null,
+        ) {
+          ensureOpen();
+          yield* streamFn.call(target, moduleId, inputs, context, versionHint);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+const assembleServer = Symbol();
+
+export function createLocalA2AServer(
+  factory: A2AServerFactory,
+  registry: Registry,
+  executor: ApCoreAgentExecutorOptions["executor"],
+  opts: A2AServerCreateOptions,
+): Promise<{ app: Express; agentCard: AgentCard }> {
+  return factory[assembleServer](registry, executor, opts, true);
+}
+
 export class A2AServerFactory {
   private schemaConverter = new SchemaConverter();
   private skillMapper = new SkillMapper(this.schemaConverter);
@@ -210,30 +288,46 @@ export class A2AServerFactory {
   private partConverter = new PartConverter(this.schemaConverter);
   private registry?: Registry;
 
-  create(
+  async create(
     registry: Registry,
-    executor: {
-      callAsync(
-        moduleId: string,
-        inputs?: Record<string, unknown> | null,
-        context?: unknown,
-      ): Promise<Record<string, unknown>>;
-    },
+    bound: BoundEntry,
     opts: A2AServerCreateOptions,
-  ): { app: Express; agentCard: AgentCard } {
+  ): Promise<{ app: Express; agentCard: AgentCard }> {
+    if (!(bound instanceof BoundEntry) || (bound.registry as unknown) !== registry) {
+      throw new TypeError("A2A serving requires a remote-governance-ready BoundEntry for the supplied registry");
+    }
+    const executor = guardBoundEntry(bound);
+    if (bound.scope.mode === "public") {
+      throw new TypeError("A2A network serving does not implement the required Public request limits and projection");
+    }
+    if (!opts.auth) {
+      throw new TypeError("Remote A2A requires authenticated requests");
+    }
+    return this[assembleServer](registry, executor, opts, false, bound.scope.multiTenant);
+  }
+
+  async [assembleServer](
+    registry: Registry,
+    executor: ApCoreAgentExecutorOptions["executor"],
+    opts: A2AServerCreateOptions,
+    local: boolean,
+    multiTenant = false,
+  ): Promise<{ app: Express; agentCard: AgentCard }> {
     this.registry = registry;
 
-    // Wire apcore system modules + observability middleware onto the executor
-    // when it supports `.use()` (mirrors the Python binding). Duck-typed since
-    // the create() executor type only requires callAsync.
+    // Wire apcore system modules + observability observers onto the executor
+    // when it supports `.addOutcomeObserver()` (mirrors the Python binding).
+    // Duck-typed since the create() executor type only requires callAsync.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const supportsUse = typeof (executor as any).use === "function";
+    const supportsObservers = typeof (executor as any).addOutcomeObserver === "function";
 
     // P1-B: register system.* modules BEFORE building the AgentCard so they are
     // subject to the same visibility rules as every other skill.
-    // Requires sysModules=true and an executor exposing .use().
-    if (opts.sysModules && supportsUse) {
+    // Requires sysModules=true and an executor exposing .addOutcomeObserver().
+    if (opts.sysModules && supportsObservers) {
       try {
+        const { Config } = await import("../../config/index.js");
+        const { registerSysModules } = await import("../../ops/index.js");
         // `sys_modules` is a TOP-LEVEL section of apcore's config, and
         // `registerSysModules` reads `config.get('sys_modules.enabled')` in
         // legacy mode. Nesting it under `apcore:` — as this did — meant the
@@ -255,7 +349,7 @@ export class A2AServerFactory {
           sys_modules: { ...nestedSys, ...topSys, enabled: true },
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        registerSysModules(registry as any, executor as any, new Config(sysData));
+        await registerSysModules(registry as any, { config: new Config(sysData) });
       } catch (e) {
         // Continue without sys modules — but say so. A bare `catch {}` here is
         // the same defect apcore-a2a#5 was made of: an outcome nobody can
@@ -281,16 +375,17 @@ export class A2AServerFactory {
     // P1-A: structured per-call logging (always; low overhead). Error-history
     // tracking only when metrics is on and sys modules are not (which may
     // already install error tracking), matching the Python binding.
-    if (supportsUse) {
+    if (opts.observeExecutions !== false && supportsObservers) {
       try {
+        const { LoggingObserver } = await import("../../ops/index.js");
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (executor as any).use(new ObsLoggingMiddleware());
+        (executor as any).addOutcomeObserver(new LoggingObserver());
         if (opts.metrics && !opts.sysModules) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (executor as any).use(new ErrorHistoryMiddleware(new ErrorHistory()));
+          (executor as any).addOutcomeObserver(new ErrorHistoryObserver(new ErrorHistory()));
         }
       } catch {
-        // Observability middleware is best-effort.
+        // Observability observer is best-effort.
       }
     }
 
@@ -377,6 +472,16 @@ export class A2AServerFactory {
 
     // Build Express app
     const app = express();
+    if (local) {
+      app.use((req, res, next) => {
+        const peer = req.socket.remoteAddress;
+        if (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") {
+          next();
+        } else {
+          res.sendStatus(403);
+        }
+      });
+    }
     app.use(express.json());
 
     const explorerPrefix = opts.explorerPrefix ?? "/explorer";
@@ -388,6 +493,7 @@ export class A2AServerFactory {
         createAuthMiddleware({
           authenticator: opts.auth,
           exemptPrefixes,
+          requirePartition: multiTenant,
         }),
       );
     }

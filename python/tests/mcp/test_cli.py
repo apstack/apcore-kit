@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -21,6 +22,17 @@ def _run_main(*args: str) -> None:
         main()
 
 
+@pytest.fixture
+def governed_http_args(tmp_path):
+    acl = tmp_path / "acl.yaml"
+    acl.write_text("default_effect: deny\nrules: []\n")
+    return (
+        "--jwt-secret", "mcp-test-only-verification-key",
+        "--acl-file", str(acl),
+        "--audit-file", str(tmp_path / "audit.jsonl"),
+    )
+
+
 def _make_patches(stub_registry_cls=None, discover_return=5):
     """Create standard patches for Registry and serve.
 
@@ -29,13 +41,13 @@ def _make_patches(stub_registry_cls=None, discover_return=5):
     if stub_registry_cls is None:
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = discover_return
+        mock_instance.list.return_value = [MagicMock() for _ in range(discover_return)]
         mock_registry_cls.return_value = mock_instance
     else:
         mock_registry_cls = stub_registry_cls
 
     return {
-        "registry_patch": patch("apcore.discovery.Registry", mock_registry_cls),
+        "registry_patch": patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls),
         "serve_patch": patch("apcore_kit.mcp.__main__.serve"),
         "mock_registry_cls": mock_registry_cls,
     }
@@ -71,7 +83,7 @@ class TestDefaults:
 class TestAllOptions:
     """Verify all CLI options are parsed and forwarded correctly."""
 
-    def test_all_options_forwarded(self, tmp_path):
+    def test_all_options_forwarded(self, tmp_path, governed_http_args):
         """All explicit options are forwarded to serve()."""
         patches = _make_patches()
         with (
@@ -93,10 +105,11 @@ class TestAllOptions:
                 "2.0.0",
                 "--log-level",
                 "DEBUG",
+                *governed_http_args,
             )
 
             # Registry constructed with correct extensions_dir (converted to str)
-            mock_reg.assert_called_once_with(extensions_dir=str(tmp_path))
+            mock_reg.assert_called_once_with([tmp_path])
 
             # serve() called with all forwarded options
             mock_serve.assert_called_once()
@@ -235,13 +248,90 @@ class TestTransportValidation:
             _run_main("--extensions-dir", str(tmp_path), "--transport", "websocket")
         assert exc_info.value.code == 2
 
-    def test_all_valid_transports_accepted(self, tmp_path):
+    @pytest.mark.parametrize("transport", ["streamable-http", "sse"])
+    def test_http_transport_requires_jwt(self, tmp_path, monkeypatch, capsys, transport):
+        monkeypatch.delenv("APCORE_JWT_SECRET", raising=False)
+        patches = _make_patches()
+        with patches["registry_patch"], patches["serve_patch"] as mock_serve:
+            with pytest.raises(SystemExit, match="2"):
+                _run_main("--extensions-dir", str(tmp_path), "--transport", transport)
+        mock_serve.assert_not_called()
+        assert "requires JWT authentication" in capsys.readouterr().err
+
+    @pytest.mark.asyncio
+    async def test_network_registry_uses_acl_and_fail_closed_audit(self, tmp_path, governed_http_args):
+        from apcore import Registry
+        from apcore.errors import ModuleError
+        from apcore_kit.mcp import APCoreMCP
+
+        class Echo:
+            input_schema = {"type": "object"}
+            output_schema = {"type": "object"}
+            description = "Echo invocation"
+
+            def execute(self, inputs, context):
+                executed.append(inputs)
+                return inputs
+
+        executed = []
+        policy = tmp_path / "acl.yaml"
+        policy.write_text(
+            "default_effect: deny\nrules:\n  - callers: ['@external']\n    targets: [demo.allowed]\n    effect: allow\n"
+        )
+        registry = Registry()
+        registry.register("demo.allowed", Echo())
+        registry.register("demo.denied", Echo())
+        with (
+            patch("apcore_kit.toolkit.create_discovery_registry", return_value=registry),
+            patch("apcore_kit.mcp.__main__.serve") as mock_serve,
+        ):
+            _run_main("--extensions-dir", str(tmp_path), "--transport", "streamable-http", *governed_http_args)
+
+        options = mock_serve.call_args.kwargs
+        assert options["require_auth"] is True
+        mcp = APCoreMCP(registry, authenticator=options["authenticator"], governance=options["governance"])
+        assert mcp._executor.is_governed
+        assert await mcp._executor.call_async("demo.allowed", {}) == {}
+        with pytest.raises(ModuleError) as denial:
+            await mcp._executor.call_async("demo.denied", {})
+        assert denial.value.code == "ACL_DENIED"
+        assert executed == [{}]
+        audit_path = tmp_path / "audit.jsonl"
+        records = [json.loads(line) for line in audit_path.read_text().splitlines()]
+        assert [(record["module_id"], record["phase"]) for record in records] == [
+            ("demo.allowed", "intent"),
+            ("demo.allowed", "outcome"),
+            ("demo.denied", "outcome"),
+        ]
+        assert records[-1]["execution_state"] == "not_executed"
+
+        audit_path.unlink()
+        audit_path.mkdir()
+        with pytest.raises(ModuleError) as failure:
+            await mcp._executor.call_async("demo.allowed", {})
+        assert failure.value.code == "AUDIT_RESERVATION_FAILED"
+        assert executed == [{}]
+
+    def test_all_valid_transports_accepted(self, tmp_path, governed_http_args):
         """All three valid transports are accepted."""
         for transport in ("stdio", "streamable-http", "sse"):
             patches = _make_patches()
             with patches["registry_patch"], patches["serve_patch"] as mock_serve:
-                _run_main("--extensions-dir", str(tmp_path), "--transport", transport)
+                _run_main("--extensions-dir", str(tmp_path), "--transport", transport, *governed_http_args)
                 assert mock_serve.call_args.kwargs["transport"] == transport
+
+    def test_configured_http_transport_also_requires_jwt(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.delenv("APCORE_JWT_SECRET", raising=False)
+        patches = _make_patches()
+        with (
+            patches["registry_patch"],
+            patches["serve_patch"] as mock_serve,
+            patch("apcore_kit.config.Config.load", return_value={"mcp.transport": "streamable-http"}),
+            pytest.raises(SystemExit, match="2"),
+        ):
+            _run_main("--extensions-dir", str(tmp_path))
+        mock_serve.assert_not_called()
+        assert "requires JWT authentication" in capsys.readouterr().err
 
 
 # ===========================================================================
@@ -297,20 +387,17 @@ class TestFullWiring:
         """main() creates Registry(extensions_dir=...), calls discover(), then serve()."""
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = 3
+        mock_instance.list.return_value = [MagicMock(), MagicMock(), MagicMock()]
         mock_registry_cls.return_value = mock_instance
 
         with (
-            patch("apcore.discovery.Registry", mock_registry_cls) as mock_reg,
+            patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls) as mock_reg,
             patch("apcore_kit.mcp.__main__.serve") as mock_serve,
         ):
             _run_main("--extensions-dir", str(tmp_path))
 
-            # Registry created with the correct extensions_dir (converted to str)
-            mock_reg.assert_called_once_with(extensions_dir=str(tmp_path))
-
-            # discover() called on the instance
-            mock_instance.discover.assert_called_once()
+            # Discovery helper called with the resolved extensions directory
+            mock_reg.assert_called_once_with([tmp_path.resolve()])
 
             # serve() called with the registry instance as first positional arg
             mock_serve.assert_called_once()
@@ -320,11 +407,11 @@ class TestFullWiring:
         """If discover returns 0, server still starts (with a warning)."""
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = 0
+        mock_instance.list.return_value = []
         mock_registry_cls.return_value = mock_instance
 
         with (
-            patch("apcore.discovery.Registry", mock_registry_cls),
+            patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls),
             patch("apcore_kit.mcp.__main__.serve") as mock_serve,
         ):
             _run_main("--extensions-dir", str(tmp_path))
@@ -336,11 +423,11 @@ class TestFullWiring:
         """If serve() raises, main() exits with code 2."""
         mock_registry_cls = MagicMock()
         mock_instance = MagicMock()
-        mock_instance.discover.return_value = 1
+        mock_instance.list.return_value = [MagicMock()]
         mock_registry_cls.return_value = mock_instance
 
         with (
-            patch("apcore.discovery.Registry", mock_registry_cls),
+            patch("apcore_kit.toolkit.create_discovery_registry", mock_registry_cls),
             patch("apcore_kit.mcp.__main__.serve", side_effect=RuntimeError("bind failed")),
         ):
             with pytest.raises(SystemExit) as exc_info:
@@ -611,7 +698,7 @@ class TestBackendSourceConfigBusFallback:
         with (
             patches["registry_patch"],
             patches["serve_patch"] as mock_serve,
-            patch("apcore.config.Config") as mock_cfg_cls,
+            patch("apcore_kit.config.Config") as mock_cfg_cls,
         ):
             mock_cfg_cls.load.return_value = fake_cfg
             _run_main()  # no --extensions-dir, no --from-openapi
@@ -624,7 +711,7 @@ class TestBackendSourceConfigBusFallback:
 
     def test_neither_flag_nor_config_bus_still_exits_2(self, capsys):
         fake_cfg = _FakeMcpOpenapiConfig(None)
-        with patch("apcore.config.Config") as mock_cfg_cls:
+        with patch("apcore_kit.config.Config") as mock_cfg_cls:
             mock_cfg_cls.load.return_value = fake_cfg
             with pytest.raises(SystemExit) as exc_info:
                 _run_main()

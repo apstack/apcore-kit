@@ -1,5 +1,12 @@
 # TypeScript SDK changelog
 
+## [0.3.0] - 2026-12-18
+
+- Import host layers from `apcore-kit/config`, `apcore-kit/runtime`, and `apcore-kit/ops`; Core keeps the pure-memory contract and governed executor.
+- Network MCP/A2A serving requires a governed executor, a non-permissive authorizer, a fail-closed audit sink, and mandatory authentication.
+- Connect Core registry and executor observations to Kit runtime events with `attachEventEmitter`.
+- Use Kit Ops for Prometheus metrics and histogram-backed health events. `PlatformNotifyMiddleware` is an optional host adapter for `apcore.health.*` notifications.
+
 ## [0.2.1] - 2026-12-07
 
 - Add Windows CI coverage for the TypeScript SDK and packed npm consumers.

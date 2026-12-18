@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 from typing import BinaryIO
 
-from apcore_kit.cli.config import ConfigResolver
 from apcore_kit.cli.module_errors import InvalidCliInputError
 
 DEFAULT_INPUT_LIMIT = 10 * 1024 * 1024
@@ -15,11 +14,13 @@ _MAX_LIMIT = (1 << 53) - 1
 _READ_SIZE = 64 * 1024
 
 
-def resolve_input_limit(large_input: bool, max_input_bytes: int | None) -> int | None:
+def resolve_input_limit(large_input: bool, max_input_bytes: int | None, *, host_config: bool = True) -> int | None:
     if large_input:
         return None
     value = max_input_bytes
-    if value is None:
+    if value is None and host_config:
+        from apcore_kit.cli.config import ConfigResolver
+
         value = ConfigResolver().resolve("apcore-cli.stdin_buffer_limit", env_var="APCORE_CLI_STDIN_BUFFER_LIMIT")
     if value is None:
         return DEFAULT_INPUT_LIMIT

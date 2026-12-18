@@ -1,30 +1,51 @@
 // apcore-cli -- Pipeline strategy commands (FE-11).
 // Provides describe-pipeline subcommand showing execution pipeline steps.
 
-use apcore::StrategyInfo;
+use apcore::{Executor, Registry, StrategyInfo};
 use clap::{Arg, Command};
 use serde_json::Value;
 use std::io::IsTerminal;
 
 // ---------------------------------------------------------------------------
-// Strategy info — delegates to apcore preset builders
+// Strategy info — delegates to the canonical Core executor description
 // ---------------------------------------------------------------------------
 
-/// Return a `StrategyInfo` for the named preset strategy by invoking the
-/// canonical builder from the `apcore` crate. This ensures the CLI always
-/// reflects the same steps that the `apcore` executor actually uses, rather
-/// than maintaining a parallel hardcoded list that can drift out of sync.
+/// Return a `StrategyInfo` for the named strategy from the canonical `apcore`
+/// executor. This ensures the CLI always reflects the exact governed 11-step
+/// PEP the executor actually runs rather than a parallel hardcoded list.
 ///
-/// Returns `None` for unknown strategy names.
+/// Legacy preset names are accepted as aliases of the fixed `governed`
+/// strategy; unknown names return `None`.
 fn get_strategy_info(strategy: &str) -> Option<StrategyInfo> {
     match strategy {
-        "standard" => Some(apcore::build_standard_strategy().info()),
-        "internal" => Some(apcore::build_internal_strategy().info()),
-        "testing" => Some(apcore::build_testing_strategy().info()),
-        "performance" => Some(apcore::build_performance_strategy().info()),
-        "minimal" => Some(apcore::build_minimal_strategy().info()),
+        "governed" | "standard" | "internal" | "testing" | "performance" | "minimal" => {
+            Some(Executor::new_default(Registry::new()).describe_pipeline())
+        }
         _ => None,
     }
+}
+
+/// Build the JSON payload for `describe-pipeline`. Every Core PEP step is
+/// non-removable under Governed Assembly Mode and carries no purity claim.
+fn describe_pipeline_payload(info: &StrategyInfo) -> Value {
+    let steps: Vec<Value> = info
+        .step_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            serde_json::json!({
+                "index": index + 1,
+                "name": name,
+                "pure": false,
+                "removable": false,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "strategy": info.name,
+        "step_count": info.step_count,
+        "steps": steps,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -38,7 +59,14 @@ pub fn describe_pipeline_command() -> Command {
         .arg(
             Arg::new("strategy")
                 .long("strategy")
-                .value_parser(["standard", "internal", "testing", "performance", "minimal"])
+                .value_parser([
+                    "governed",
+                    "standard",
+                    "internal",
+                    "testing",
+                    "performance",
+                    "minimal",
+                ])
                 .default_value("standard")
                 .value_name("STRATEGY")
                 .help("Strategy to describe (default: standard)."),
@@ -78,40 +106,8 @@ pub fn dispatch_describe_pipeline(matches: &clap::ArgMatches) {
         }
     };
 
-    // Step metadata: which steps are pure and which are non-removable.
-    let pure_steps = [
-        "context_creation",
-        "call_chain_guard",
-        "module_lookup",
-        "acl_check",
-        "input_validation",
-    ];
-    let non_removable = [
-        "context_creation",
-        "module_lookup",
-        "execute",
-        "return_result",
-    ];
-
     if fmt == "json" || !std::io::stdout().is_terminal() {
-        let steps_json: Vec<Value> = info
-            .step_names
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                serde_json::json!({
-                    "index": i + 1,
-                    "name": s,
-                    "pure": pure_steps.contains(&s.as_str()),
-                    "removable": !non_removable.contains(&s.as_str()),
-                })
-            })
-            .collect();
-        let payload = serde_json::json!({
-            "strategy": info.name,
-            "step_count": info.step_count,
-            "steps": steps_json,
-        });
+        let payload = describe_pipeline_payload(&info);
         println!(
             "{}",
             serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string())
@@ -121,17 +117,7 @@ pub fn dispatch_describe_pipeline(matches: &clap::ArgMatches) {
         println!("  #    Step                         Pure   Removable   Timeout");
         println!("  ---- ---------------------------- ------ ----------- --------");
         for (i, s) in info.step_names.iter().enumerate() {
-            let pure = if pure_steps.contains(&s.as_str()) {
-                "yes"
-            } else {
-                "no"
-            };
-            let removable = if non_removable.contains(&s.as_str()) {
-                "no"
-            } else {
-                "yes"
-            };
-            println!("  {:<4} {:<28} {:<6} {:<11} --", i + 1, s, pure, removable);
+            println!("  {:<4} {:<28} {:<6} {:<11} --", i + 1, s, "no", "no");
         }
     }
 
@@ -149,38 +135,59 @@ mod tests {
     #[test]
     fn test_get_strategy_info_standard() {
         let info = get_strategy_info("standard").expect("standard strategy must exist");
+        let canonical = Executor::new_default(Registry::new()).describe_pipeline();
         assert_eq!(info.step_count, 11);
+        assert_eq!(info.step_names, canonical.step_names);
         assert_eq!(info.step_names[0], "context_creation");
-        assert!(info.step_names.contains(&"execute".to_string()));
-        assert_eq!(info.name, "standard");
+        assert!(info
+            .step_names
+            .contains(&"pre_execute_authorization".to_string()));
+        assert!(info.step_names.contains(&"dispatch_admission".to_string()));
+        assert!(info.step_names.contains(&"audit_outcome".to_string()));
+        assert!(!info.step_names.contains(&"acl_check".to_string()));
+        assert_eq!(info.name, "governed");
+    }
+
+    #[test]
+    fn test_describe_pipeline_payload_marks_every_step_non_removable() {
+        let info = get_strategy_info("governed").expect("governed strategy must exist");
+        let payload = describe_pipeline_payload(&info);
+        assert_eq!(payload["step_count"], 11);
+        let steps = payload["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 11);
+        for step in steps {
+            assert_eq!(step["removable"], false, "{step}");
+            assert_eq!(step["pure"], false, "{step}");
+        }
     }
 
     #[test]
     fn test_get_strategy_info_internal() {
         let info = get_strategy_info("internal").expect("internal strategy must exist");
-        assert_eq!(info.step_count, 9);
-        assert!(!info.step_names.contains(&"acl_check".to_string()));
+        assert_eq!(info.step_count, 11);
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_testing() {
         let info = get_strategy_info("testing").expect("testing strategy must exist");
-        assert_eq!(info.step_count, 8);
-        assert!(!info.step_names.contains(&"call_chain_guard".to_string()));
+        assert_eq!(info.step_count, 11);
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_performance() {
         let info = get_strategy_info("performance").expect("performance strategy must exist");
-        assert_eq!(info.step_count, 9);
-        assert!(!info.step_names.contains(&"middleware_before".to_string()));
+        assert_eq!(info.step_count, 11);
+        assert_eq!(info.name, "governed");
     }
 
     #[test]
     fn test_get_strategy_info_minimal() {
         let info = get_strategy_info("minimal").expect("minimal strategy must exist");
-        assert!(info.step_count <= 4);
+        assert_eq!(info.step_count, 11);
         assert!(info.step_names.contains(&"execute".to_string()));
+        assert_eq!(info.name, "governed");
     }
 
     #[test]

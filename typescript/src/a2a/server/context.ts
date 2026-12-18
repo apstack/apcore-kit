@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { ServerCallContext, UnauthenticatedUser } from "@a2a-js/sdk/server";
 import type { User } from "@a2a-js/sdk/server";
 import type { Identity } from "apcore-js";
+import { verifiedPartition } from "../../internal/verified-partition.js";
 import { getAuthIdentity } from "../auth/storage.js";
 
 export const TASK_OWNER_KEY = "apcoreOwner";
@@ -10,8 +11,13 @@ export const TASK_SKILL_KEY = "apcoreSkill";
 const OWNER_PREFIX = "apcore:";
 
 export function scopedOwner(identity: Identity | null): string | null {
-  const owner = identity?.ownerKey?.() ?? null;
-  return owner === null ? null : createHash("sha256").update("apcore-a2a-owner-v1\0" + owner).digest("hex");
+  if (identity === null) return null;
+  const partition = verifiedPartition(identity);
+  const owner = identity.ownerKey?.() ?? null;
+  const partitionedOwner = partition === null ? owner : JSON.stringify([partition, owner ?? identity.id]);
+  return partitionedOwner === null
+    ? null
+    : createHash("sha256").update("apcore-a2a-owner-v1\0" + partitionedOwner).digest("hex");
 }
 
 /**

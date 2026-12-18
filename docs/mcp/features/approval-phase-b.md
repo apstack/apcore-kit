@@ -83,6 +83,14 @@ Pass a registry to have the adapter set up the approval gate. The effective exec
 
 Use Phase B for foreground tools over stdio or Streamable HTTP. Keep the caller authenticated when serving multiple principals. A background invocation that requires this approval returns a refusal and can be retried as a foreground invocation where the tool supports foreground execution.
 
+### Rust host-managed approvals
+
+For a governed Rust MCP server, supply a host `GovernedApprovalHandler` in the Core executor's `GovernedConfig`. A registry-backed server can receive the same configuration through `APCoreMCPBuilder::governance`. The host handles review and delivers the opaque resume credential through its authenticated channel. The requester sends it as `params._meta.approvalId` with the original tool arguments. Core checks the caller and final invocation binding before consuming the grant at dispatch.
+
+`GovernedStorageBackedApprovalHandler` persists the full invocation binding, verifies pending grants without consumption, and atomically consumes an approved grant. A host-managed handler can install `with_credential_delivery(|audit_id, credential| ...)` to deliver each credential through an authenticated channel after its record is saved. The local MCP builder's `approval_store(...)` path uses the governed handler and the foreground MCP response instead. A custom store implements the governed save, verify, and consume operations before opting in with `supports_governed_approval`.
+
+Python's `StorageBackedApprovalHandler` implements the same verify/consume contract when the supplied store implements `GovernedApprovalStore`; `InMemoryApprovalStore` does. TypeScript exposes the equivalent store-backed governed handler. A host migrating from legacy approval can therefore keep the same public audit id and resume credential while moving the executor to governed assembly.
+
 ## `__apcore_approval_check` Meta-Tool Spec
 
 Pass the public `approval_id` as a tool argument. The tool uses the trusted identity from the active MCP connection. A successful poll returns a JSON object in its text content.
@@ -99,7 +107,7 @@ The notify callback receives the public approval record ID, module ID, and busin
 
 ## Production Store Guidance
 
-Use a shared durable store when approvals must survive restarts or reach multiple server instances. Give each record an expiry. Apply `resolve` and `consume_scoped` as conditional atomic updates. For consumption, compare the approved status, deadline, invocation scope, and verifier in the same transaction that marks the grant consumed.
+Use a shared durable store when approvals must survive restarts or reach multiple server instances. Give each record an expiry. Apply `resolve` and governed consumption as conditional atomic updates. For consumption, compare the approved status, deadline, complete invocation binding, and verifier in the same transaction that marks the grant consumed.
 
 ## Cross-SDK Conformance Notes
 

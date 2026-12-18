@@ -184,6 +184,8 @@ pub struct Task {
     pub artifacts: Vec<Artifact>,
     #[serde(default)]
     pub history: Vec<Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Map<String, Value>>,
 }
 
 /// A2A 1.0 `TaskStatusUpdateEvent` (no `final` flag; no `kind`).
@@ -193,6 +195,8 @@ pub struct TaskStatusUpdateEvent {
     pub task_id: String,
     pub context_id: String,
     pub status: TaskStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Map<String, Value>>,
 }
 
 /// A2A 1.0 `TaskArtifactUpdateEvent`.
@@ -286,6 +290,7 @@ mod tests {
             task_id: "t1".into(),
             context_id: "c1".into(),
             status: TaskStatus::new(TaskState::Working),
+            metadata: None,
         });
         let v = serde_json::to_value(ev).unwrap();
         // A2A 1.0: discriminated by wrapper key, no `type`/`kind`/`final`.

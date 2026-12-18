@@ -70,6 +70,15 @@ export function exitWith(code: number): never {
   throw new CliExit(code);
 }
 
+/** Finish pending preflight output before invoking an exit handler. */
+export async function exitAfterPreflight(code: number, exit: ExitHandler = exitWith): Promise<void> {
+  if (process.stdout.writableLength > 0) {
+    await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+  }
+  exit(code);
+  if (code !== 0) throw new CliExit(code);
+}
+
 /** Restore `process.exit`; intended for tests. */
 export function resetExitHandler(): void {
   exitHandler = defaultExitHandler;

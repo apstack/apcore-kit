@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { Artifact } from "@a2a-js/sdk";
 import type { Part } from "@a2a-js/sdk";
 import { SchemaConverter } from "./schema.js";
@@ -49,7 +49,7 @@ export class PartConverter {
   }
 
   outputToParts(output: unknown, taskId?: string): Artifact {
-    const artifactId = `art-${taskId || uuidv4()}`;
+    const artifactId = `art-${taskId || randomUUID()}`;
 
     if (output === null || output === undefined) {
       return Artifact.fromJSON({ artifactId, parts: [] });

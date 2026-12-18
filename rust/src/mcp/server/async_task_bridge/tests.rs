@@ -7,8 +7,14 @@ use std::sync::Arc;
 
 fn make_executor() -> Arc<Executor> {
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
-    Arc::new(Executor::new(registry, config))
+    Arc::new(Executor::in_memory_governed(registry, trusted_governance()))
+}
+
+fn trusted_governance() -> apcore::GovernedConfig {
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(apcore::AllowAllAuthorizer));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    governance
 }
 
 /// Build an executor with an async-hinted module pre-registered under
@@ -17,6 +23,15 @@ fn make_executor() -> Arc<Executor> {
 /// module ids with ASYNC_MODULE_NOT_ASYNC).
 fn make_executor_with_async(module_id: &str) -> Arc<Executor> {
     make_executor_with_async_approval(module_id, false)
+}
+
+#[cfg(feature = "mcp-host")]
+fn governed_with_acl(executor: Arc<Executor>, acl: crate::config::ACL) -> Arc<Executor> {
+    let inner = Arc::try_unwrap(executor).expect("unique executor");
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    Arc::new(inner.with_governed(governance))
 }
 
 fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -> Arc<Executor> {
@@ -44,7 +59,6 @@ fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -
     }
 
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
 
     let mut metadata = HashMap::new();
     metadata.insert("async".to_string(), json!(true));
@@ -73,7 +87,7 @@ fn make_executor_with_async_approval(module_id: &str, requires_approval: bool) -
         .register(module_id, Box::new(AsyncDummyModule), descriptor)
         .expect("register async module");
 
-    Arc::new(Executor::new(registry, config))
+    Arc::new(Executor::in_memory_governed(registry, trusted_governance()))
 }
 
 #[test]
@@ -214,6 +228,7 @@ async fn handle_meta_tool_submit_then_status() {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn delegated_tasks_require_both_current_grant_and_owner() {
     fn identity(subject: &str, scopes: Vec<String>) -> Identity {
         let root = Identity::new(subject.into(), "user".into(), vec![], HashMap::new())
@@ -225,10 +240,9 @@ async fn delegated_tasks_require_both_current_grant_and_owner() {
         let actor = Identity::new("worker".into(), "agent".into(), vec![], HashMap::new());
         root.delegate(actor, scopes).unwrap()
     }
-    let mut executor = make_executor_with_async("sample.run");
-    Arc::get_mut(&mut executor)
-        .unwrap()
-        .set_acl(apcore::ACL::new(
+    let executor = governed_with_acl(
+        make_executor_with_async("sample.run"),
+        crate::config::ACL::new(
             serde_json::from_value(json!([{
                 "callers": ["@external"], "targets": ["sample.run"], "effect": "allow",
                 "conditions": {"scopes": ["run"]}
@@ -236,7 +250,8 @@ async fn delegated_tasks_require_both_current_grant_and_owner() {
             .unwrap(),
             "deny",
             None,
-        ));
+        ),
+    );
     let bridge = AsyncTaskBridge::new(executor);
     let owner = identity("alice", vec!["run".into(), "read".into()]);
     let submitted = bridge
@@ -284,19 +299,24 @@ async fn delegated_tasks_require_both_current_grant_and_owner() {
 
 #[tokio::test]
 async fn background_execution_rejects_only_calls_that_require_phase_b_approval() {
-    use crate::mcp::adapters::approval::StorageBackedApprovalHandler;
+    use crate::mcp::adapters::approval::GovernedStorageBackedApprovalHandler;
     use crate::mcp::approval_store::InMemoryApprovalStore;
 
     for (requires_approval, expected) in
         [(false, TaskStatus::Completed), (true, TaskStatus::Failed)]
     {
-        let mut executor = make_executor_with_async_approval("sample.render", requires_approval);
-        Arc::get_mut(&mut executor)
-            .unwrap()
-            .set_approval_handler(Box::new(
-                StorageBackedApprovalHandler::new(Arc::new(InMemoryApprovalStore::new()))
-                    .with_notify(|_, _, _| panic!("background task must not create approval")),
-            ));
+        let executor = Arc::try_unwrap(make_executor_with_async_approval(
+            "sample.render",
+            requires_approval,
+        ))
+        .expect("unique executor");
+        let mut governance = trusted_governance();
+        governance.approval_handler = Some(Arc::new(
+            GovernedStorageBackedApprovalHandler::new(Arc::new(InMemoryApprovalStore::new()))
+                .for_tool_responses()
+                .with_notify(|_, _, _| panic!("background task must not create approval")),
+        ));
+        let executor = Arc::new(executor.with_governed(governance));
         let bridge = AsyncTaskBridge::new(executor);
         let task_id = bridge
             .submit("sample.render", json!({}), None, None, None, None)
@@ -316,10 +336,12 @@ async fn background_execution_rejects_only_calls_that_require_phase_b_approval()
         .unwrap();
         assert_eq!(terminal.status, expected);
         if requires_approval {
-            assert!(terminal
-                .error
-                .unwrap()
-                .contains("Background tasks do not support Phase B approval"));
+            let error = terminal.error.unwrap();
+            assert!(
+                error.contains("ApprovalDenied") || error.contains("APPROVAL_DENIED"),
+                "{error}"
+            );
+            assert!(!error.contains("Background tasks do not support Phase B approval"));
         }
     }
 }
@@ -435,18 +457,45 @@ async fn handle_meta_tool_list_filters_by_status() {
 
 #[tokio::test]
 async fn cancel_session_tasks_cancels_tracked_ids() {
-    let bridge = AsyncTaskBridge::with_limits(make_executor(), 0, 100);
+    struct PendingModule;
+
+    #[async_trait::async_trait]
+    impl apcore::module::Module for PendingModule {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn description(&self) -> &str {
+            "Hold the task until the session cancels it"
+        }
+        async fn execute(
+            &self,
+            _: Value,
+            _: &Context<Value>,
+        ) -> Result<Value, apcore::errors::ModuleError> {
+            std::future::pending().await
+        }
+    }
+
+    let executor = make_executor();
+    executor
+        .registry()
+        .register_module("test.pending", Box::new(PendingModule))
+        .unwrap();
+    let bridge = AsyncTaskBridge::with_limits(executor, 1, 100);
     let t1 = bridge
-        .submit("m1", json!({}), None, None, None, Some("sess-a"))
+        .submit("test.pending", json!({}), None, None, None, Some("sess-a"))
         .await
         .unwrap();
     let t2 = bridge
-        .submit("m2", json!({}), None, None, None, Some("sess-a"))
+        .submit("test.pending", json!({}), None, None, None, Some("sess-a"))
         .await
         .unwrap();
     // Task from another session should not be affected.
     let t3 = bridge
-        .submit("m3", json!({}), None, None, None, Some("sess-b"))
+        .submit("test.pending", json!({}), None, None, None, Some("sess-b"))
         .await
         .unwrap();
 
@@ -462,8 +511,9 @@ async fn cancel_session_tasks_cancels_tracked_ids() {
     );
     assert!(matches!(
         bridge.get_status(&t3.task_id).unwrap().map(|i| i.status),
-        Some(TaskStatus::Pending) | Some(TaskStatus::Running) | Some(TaskStatus::Failed)
+        Some(TaskStatus::Pending) | Some(TaskStatus::Running)
     ));
+    bridge.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -630,7 +680,6 @@ async fn preview_meta_tool_returns_predicted_changes() {
     }
 
     let registry = Arc::new(Registry::default());
-    let config = Arc::new(apcore::config::Config::default());
     let descriptor = apcore::registry::ModuleDescriptor {
         module_id: "demo.preview".to_string(),
         name: None,
@@ -652,7 +701,7 @@ async fn preview_meta_tool_returns_predicted_changes() {
         .register("demo.preview", Box::new(PreviewableModule), descriptor)
         .expect("register previewable module");
 
-    let executor = Arc::new(apcore::executor::Executor::new(registry, config));
+    let executor = Arc::new(Executor::in_memory_governed(registry, trusted_governance()));
     let bridge = AsyncTaskBridge::new(executor);
     let result = bridge
         .handle_meta_tool(
@@ -681,8 +730,10 @@ async fn preview_meta_tool_returns_predicted_changes() {
 /// Stands in for a CLI-wrapping module: both its preflight warning
 /// and its predicted change name the resolved binary and the argv.
 #[derive(Debug)]
+#[cfg(feature = "mcp-host")]
 struct DestructiveModule;
 
+#[cfg(feature = "mcp-host")]
 #[async_trait::async_trait]
 impl apcore::module::Module for DestructiveModule {
     fn input_schema(&self) -> Value {
@@ -721,6 +772,7 @@ impl apcore::module::Module for DestructiveModule {
 
 /// An executor holding `demo.destructive`, with an ACL that denies every
 /// caller.
+#[cfg(feature = "mcp-host")]
 fn destructive_module_executor_denying_all() -> apcore::executor::Executor {
     destructive_module_executor("deny")
 }
@@ -728,6 +780,7 @@ fn destructive_module_executor_denying_all() -> apcore::executor::Executor {
 /// An executor holding `demo.destructive` behind a single ACL rule that
 /// applies `effect` to every caller. Shared by the denial tests and their
 /// allow-control so all of them observe the same real `PreflightResult`.
+#[cfg(feature = "mcp-host")]
 fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
     let registry = Arc::new(Registry::default());
     let descriptor = apcore::registry::ModuleDescriptor {
@@ -754,14 +807,14 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
         .register("demo.destructive", Box::new(DestructiveModule), descriptor)
         .expect("register destructive module");
 
-    let acl = apcore::ACL::new(
+    let acl = crate::config::ACL::new(
         vec![{
             // apcore 0.29.0 made `ACLRule` `#[non_exhaustive]`, so a struct
             // literal no longer compiles from outside that crate —
             // `ACLRule::new` takes the three required fields and the rest
             // are assigned on the returned value. (The comment this
             // replaces said the opposite, and was true until 0.29.0.)
-            let mut rule = apcore::ACLRule::new(
+            let mut rule = crate::config::ACLRule::new(
                 vec!["*".to_string()],
                 vec!["demo.destructive".to_string()],
                 effect.to_string(),
@@ -772,13 +825,14 @@ fn destructive_module_executor(effect: &str) -> apcore::executor::Executor {
         "allow",
         None,
     );
-    let mut executor =
-        apcore::executor::Executor::new(registry, Arc::new(apcore::config::Config::default()));
-    executor.set_acl(acl);
-    executor
+    let mut governance = apcore::GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(crate::config::ACLAuthorizer::new(acl)));
+    governance.audit_sink = Some(Arc::new(apcore::InMemoryAuditSink::default()));
+    apcore::executor::Executor::new_default(registry).with_governed(governance)
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn upstream_withholds_module_introspection_from_a_denied_caller() {
     // PROTOCOL_SPEC §12.8.5.1, implemented in apcore 0.27. This bridge no
     // longer filters its own envelope, so the security property is
@@ -820,17 +874,14 @@ async fn upstream_withholds_module_introspection_from_a_denied_caller() {
         preflight.predicted_changes.is_empty(),
         "§12.8.5.1: predicted_changes must be empty for an ACL-denied caller"
     );
-    // Control on the other half of the envelope decision: the gate does
-    // NOT suppress `requires_approval`, because apcore resolves it from the
-    // descriptor's annotations before the ACL check runs. `handle_preview`
-    // reports it verbatim for exactly that reason.
     assert!(
-        preflight.requires_approval,
-        "requires_approval is a module property and survives a denial"
+        !preflight.requires_approval,
+        "denied callers receive no approval metadata"
     );
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn upstream_still_introspects_for_an_allowed_caller() {
     // Control for the test above. Without it, an apcore that stopped
     // running preflight()/preview() altogether would satisfy every denial
@@ -862,6 +913,7 @@ async fn upstream_still_introspects_for_an_allowed_caller() {
 }
 
 #[tokio::test]
+#[cfg(feature = "mcp-host")]
 async fn preview_meta_tool_withholds_predicted_changes_when_acl_denies() {
     let executor = destructive_module_executor_denying_all();
     let bridge = AsyncTaskBridge::new(Arc::new(executor));
@@ -893,14 +945,10 @@ async fn preview_meta_tool_withholds_predicted_changes_when_acl_denies() {
 
     // Nothing that names the resolved binary or the argv may survive it.
     assert_eq!(result.get("valid").and_then(Value::as_bool), Some(false));
-    // `requires_approval` is deliberately NOT masked. It reports a property
-    // of the module's annotations, not a fact about the denied call, and
-    // apcore-python and apcore-typescript both pass it through — masking it
-    // here made Rust the only SDK of three answering `false`.
     assert_eq!(
         result.get("requires_approval").and_then(Value::as_bool),
-        Some(true),
-        "requires_approval must pass through a denial, matching the peer SDKs"
+        Some(false),
+        "denied callers receive no approval metadata"
     );
     assert_eq!(
         result
@@ -1389,5 +1437,312 @@ async fn cancel_invokes_manager_cancel_before_dropping_progress_maps() {
         "post-cancel emit must be a no-op (sender already cleared); \
              got {:?}",
         captured.lock().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn async_submission_inherits_idempotency_key_and_trace() {
+    use crate::mcp::server::router::ExecutionRouter;
+    use crate::mcp::server::transport::WIRE_CALL_CANCEL;
+    use tokio::sync::Notify;
+
+    struct CaptureModule {
+        started: Arc<Notify>,
+        finish: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl apcore::module::Module for CaptureModule {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn description(&self) -> &str {
+            "capture idempotency key"
+        }
+        async fn execute(
+            &self,
+            _inputs: Value,
+            ctx: &Context<Value>,
+        ) -> Result<Value, apcore::errors::ModuleError> {
+            self.started.notify_one();
+            self.finish.notified().await;
+            Ok(json!({"key": ctx.idempotency_key(), "trace": ctx.trace_id}))
+        }
+    }
+
+    let started = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let registry = Registry::default();
+    let mut metadata = HashMap::new();
+    metadata.insert("async".to_string(), json!(true));
+    let descriptor = ModuleDescriptor {
+        module_id: "demo.idem".to_string(),
+        name: None,
+        description: "capture".to_string(),
+        documentation: None,
+        input_schema: json!({"type": "object", "properties": {}}),
+        output_schema: json!({"type": "object"}),
+        version: "1.0.0".to_string(),
+        tags: vec![],
+        annotations: Some(ModuleAnnotations::default()),
+        examples: vec![],
+        metadata,
+        display: None,
+        sunset_date: None,
+        dependencies: vec![],
+        enabled: true,
+    };
+    registry
+        .register(
+            "demo.idem",
+            Box::new(CaptureModule {
+                started: Arc::clone(&started),
+                finish: Arc::clone(&finish),
+            }),
+            descriptor,
+        )
+        .expect("register");
+    let executor = Arc::new(Executor::in_memory_governed(
+        Arc::new(registry),
+        trusted_governance(),
+    ));
+    let bridge = Arc::new(AsyncTaskBridge::new(executor));
+    let router =
+        ExecutionRouter::new_with_formatter(false, None).with_async_bridge(Arc::clone(&bridge));
+
+    let trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    let extra = json!({"_meta": {
+        "apcore": {"idempotency_key": "demo-42"},
+        "traceparent": format!("00-{trace_id}-00f067aa0ba902b7-01")
+    }});
+    for (tool, args) in [
+        ("demo.idem", json!({})),
+        (
+            META_TOOL_SUBMIT,
+            json!({"module_id": "demo.idem", "arguments": {}}),
+        ),
+    ] {
+        let request_cancel = apcore::CancelToken::new();
+        let (reply, is_error, _) = WIRE_CALL_CANCEL
+            .scope(
+                request_cancel.clone(),
+                router.handle_call(tool, &args, Some(&extra)),
+            )
+            .await;
+        assert!(!is_error);
+        let envelope: Value = serde_json::from_str(reply[0].data.as_str().unwrap()).unwrap();
+        let task_id = envelope["task_id"].as_str().expect("task_id");
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), started.notified())
+            .await
+            .expect("task starts");
+        request_cancel.cancel();
+        finish.notify_one();
+        let completed = wait_for_projected_result(&bridge, task_id).await;
+        assert_eq!(completed, json!({"key": "demo-42", "trace": trace_id}));
+    }
+}
+
+async fn wait_for_projected_result(bridge: &AsyncTaskBridge, task_id: &str) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let info = bridge.get_status(task_id).unwrap().unwrap();
+            match info.status {
+                TaskStatus::Completed => break info.result.unwrap(),
+                TaskStatus::Failed | TaskStatus::Cancelled => panic!("task failed: {info:?}"),
+                _ => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await
+    .expect("task completes")
+}
+
+#[tokio::test]
+async fn task_list_is_summary_and_status_redacts_sensitive_result() {
+    use tokio::sync::Notify;
+
+    struct SensitiveModule {
+        sensitive: bool,
+        hold: Option<(Arc<Notify>, Arc<Notify>)>,
+    }
+
+    #[async_trait::async_trait]
+    impl apcore::module::Module for SensitiveModule {
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn output_schema(&self) -> Value {
+            json!({"type": "object", "properties": {
+                "token": {"type": "string", "x-sensitive": self.sensitive},
+                "note": {"type": "string"}
+            }})
+        }
+        fn description(&self) -> &str {
+            "sensitive output"
+        }
+        async fn execute(
+            &self,
+            inputs: Value,
+            _ctx: &Context<Value>,
+        ) -> Result<Value, apcore::errors::ModuleError> {
+            if inputs["hold"] == true {
+                let (started, finish) = self.hold.as_ref().unwrap();
+                started.notify_one();
+                finish.notified().await;
+            }
+            Ok(json!({"token": "dummy-value", "note": "fixture note"}))
+        }
+    }
+
+    let started = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let registry = Registry::default();
+    registry
+        .register_module(
+            "demo.secret",
+            Box::new(SensitiveModule {
+                sensitive: true,
+                hold: Some((Arc::clone(&started), Arc::clone(&finish))),
+            }),
+        )
+        .expect("register");
+    let registry = Arc::new(registry);
+    let executor = Arc::new(Executor::in_memory_governed(
+        Arc::clone(&registry),
+        trusted_governance(),
+    ));
+    let bridge = AsyncTaskBridge::new(executor).with_output_schemas(HashMap::from([(
+        "demo.secret".to_owned(),
+        json!({"type": "object", "properties": {"note": {"x-sensitive": true}}}),
+    )]));
+    let submitted = bridge
+        .submit("demo.secret", json!({}), None, None, None, None)
+        .await
+        .expect("submit");
+    wait_for_projected_result(&bridge, &submitted.task_id).await;
+
+    let list = bridge
+        .handle_meta_tool(META_TOOL_LIST, &json!({}), None, None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = &list["tasks"][0];
+    assert!(
+        task.get("result").is_none(),
+        "list must be a summary projection: {task:?}"
+    );
+    assert_eq!(task["task_id"], submitted.task_id);
+
+    let in_flight = bridge
+        .submit("demo.secret", json!({"hold": true}), None, None, None, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), started.notified())
+        .await
+        .expect("task starts before replacement");
+    registry
+        .replace(
+            "demo.secret",
+            SensitiveModule {
+                sensitive: false,
+                hold: None,
+            },
+            None,
+        )
+        .unwrap();
+    finish.notify_one();
+    assert_eq!(
+        wait_for_projected_result(&bridge, &in_flight.task_id).await,
+        apcore::REDACTED_VALUE,
+    );
+
+    let status = bridge
+        .handle_meta_tool(
+            META_TOOL_STATUS,
+            &json!({"task_id": submitted.task_id}),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status["result"]["token"], apcore::REDACTED_VALUE);
+    assert_eq!(status["result"]["note"], apcore::REDACTED_VALUE);
+
+    let new_task = bridge
+        .submit("demo.secret", json!({}), None, None, None, None)
+        .await
+        .expect("submit against replacement");
+    assert_eq!(
+        wait_for_projected_result(&bridge, &new_task.task_id).await,
+        json!({"token": "dummy-value", "note": apcore::REDACTED_VALUE}),
+    );
+}
+
+#[tokio::test]
+async fn submit_with_context_does_not_mark_the_callers_shared_data() {
+    let bridge = AsyncTaskBridge::new(make_executor_with_async("demo.context"));
+    let caller_context = Context::<Value>::anonymous();
+    let submitted = bridge
+        .submit_with_context(
+            "demo.context",
+            json!({}),
+            caller_context.clone(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("submit");
+    assert!(!submitted.task_id.is_empty());
+    assert!(
+        caller_context
+            .data
+            .read()
+            .get(crate::mcp::adapters::approval::BACKGROUND_APPROVAL_CONTEXT_KEY)
+            .is_none(),
+        "background marker must not leak into the caller's shared context data"
+    );
+    bridge.manager().shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn status_fails_closed_for_externally_stored_completed_result() {
+    let bridge = AsyncTaskBridge::new(make_executor());
+    let mut info = TaskInfo::default();
+    info.task_id = "external-complete".to_owned();
+    info.module_id = "demo.secret".to_owned();
+    info.status = TaskStatus::Completed;
+    info.result = Some(json!({"token": "secret"}));
+    info.submitted_at = 0.0;
+    bridge
+        .manager()
+        .store()
+        .save(&info)
+        .await
+        .expect("store seeded record");
+
+    let status = bridge
+        .handle_meta_tool(
+            META_TOOL_STATUS,
+            &json!({"task_id": "external-complete"}),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("meta-tool routed")
+        .expect("status ok");
+    assert_eq!(status["result"], json!(apcore::REDACTED_VALUE));
+    assert!(
+        status.get("result_projected").is_none(),
+        "projection provenance is internal and must not leak on the wire"
     );
 }

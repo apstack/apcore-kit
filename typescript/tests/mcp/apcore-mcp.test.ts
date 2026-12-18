@@ -1,3 +1,5 @@
+import { remoteTestEntry } from "../fixtures/remote-entry.js";
+import { DenyAllAuthorizer, Executor as CoreExecutor, InMemoryAuditSink, Registry as CoreRegistry } from "apcore-js";
 /**
  * Tests for APCoreMCP unified class.
  *
@@ -221,10 +223,10 @@ describe("APCoreMCP", () => {
   // ── Extensions dir error ────────────────────────────────────────────────
 
   describe("extensions dir resolution", () => {
-    it("throws descriptive error when apcore-js not installed", async () => {
+    it("throws descriptive error for a missing extensions directory", async () => {
       const mcp = new APCoreMCP("./nonexistent-extensions");
 
-      await expect(mcp.serve()).rejects.toThrow(/Failed to create Registry/);
+      await expect((mcp as unknown as { _resolveBackend(): Promise<unknown> })._resolveBackend()).rejects.toThrow(/Extensions root does not exist|Failed to create Registry/);
     });
   });
 
@@ -263,7 +265,8 @@ describe("APCoreMCP bootstrap output ownership", () => {
 
   it.each(["streamable-http", "sse"] as const)("leaves explicit %s class setup on ordinary stdout", async (transport) => {
     const stdout = process.stdout.write;
-    const mcp = new APCoreMCP(createMockExecutor(), { async: false });
+    const executor = remoteTestEntry(new CoreRegistry(), { authorizer: new DenyAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+    const mcp = new APCoreMCP(executor, { async: false, authenticator: { authenticate: async () => null } });
     await mcp.serve({ transport, onStartup: () => { expect(process.stdout.write).toBe(stdout); } });
     expect(process.stdout.write).toBe(stdout);
   });

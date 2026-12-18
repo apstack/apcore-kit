@@ -4,6 +4,9 @@ description: "Public API spec: the top-level package entry point exposing serve(
 
 # Feature: Public API
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field | Value |
 |-------|-------|
 | Feature ID | F-08 |
@@ -137,14 +140,14 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
         """Launch a compliant A2A agent server. Blocks until shutdown.
 
         Args:
-            registry_or_executor: apcore Registry or Executor object (duck-typed).
+            registry_or_executor: Core Registry or a compiled remote Core BoundEntry.
             host: Bind address. Default: "0.0.0.0".
             port: Bind port. Default: 8000.
             name: Agent display name. Default: from registry config or "Apcore Agent".
             description: Agent description. Default: from registry config.
             version: Semver version. Default: from registry config or "0.0.0".
             url: Public base URL for Agent Card. Default: f"http://{host}:{port}".
-            auth: Authenticator object (duck-typed). Default: None (no auth).
+            auth: Trusted authenticator. Required for a remote listener or ASGI mount.
             task_store: TaskStore object (duck-typed). Default: InMemoryTaskStore().
             cors_origins: List of allowed CORS origins. Default: None (no CORS).
             push_notifications: Enable webhook push notifications. Default: False.
@@ -152,7 +155,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
             explorer_prefix: URL prefix for Explorer. Default: "/explorer".
             cancel_on_disconnect: Deprecated. Has no effect; DefaultRequestHandler does not support disabling cancel-on-disconnect. Default: True.
             shutdown_timeout: Seconds to wait for graceful shutdown. Default: 30.
-            execution_timeout: Seconds before task execution times out. Can also be set via APCORE_A2A_EXECUTION_TIMEOUT environment variable. When omitted, the server resolves the timeout from configuration with a 300-second fallback.
+            execution_timeout: Seconds before task execution times out. In-memory hosts use APCORE_A2A_EXECUTION_TIMEOUT or default to 300 seconds when omitted. Directory-backed hosts also read apcore-a2a.execution_timeout from Kit Config.
             metrics: Enable GET /metrics endpoint. Default: False.
             sys_modules: Register apcore's `system.*` modules (health/usage/manifest)
                 and wire observability middleware. Default: False. The three
@@ -320,6 +323,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 === "TypeScript"
 
     ```typescript
+    // Supply a remote-governance-ready executor and authenticator, or a public remote BoundEntry.
     // src/serve.ts — asyncServe() does NOT start a server; it returns the
     // Express app, ready to mount (outer.use("/a2a", app)) or hand to supertest.
     export async function asyncServe(
@@ -376,7 +380,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
 
     ```typescript
     import request from "supertest";
-    const app = await asyncServe(registry);
+    const app = await asyncServe(executor, { auth });
     const res = await request(app).get("/.well-known/agent-card.json");
     ```
 
@@ -415,7 +419,7 @@ Top-level package entry point. Exposes `serve()` (blocking), `async_serve()` (re
     import express from "express";
     import { asyncServe } from "apcore-kit/a2a";
     const outer = express();
-    const a2aApp = await asyncServe(registry, { url: "https://example.com/a2a" });
+    const a2aApp = await asyncServe(executor, { auth, url: "https://example.com/a2a" });
     outer.use("/a2a", a2aApp);
     outer.listen(8000);
     ```
@@ -503,7 +507,7 @@ Available at package level for convenience:
     import apcore_kit.a2a
     from my_modules import registry
 
-    apcore_a2a.serve(registry)
+    apcore_kit.a2a.serve(registry)
     ```
 
 === "TypeScript"
@@ -579,7 +583,7 @@ Available at package level for convenience:
     ```typescript
     import { asyncServe } from "apcore-kit/a2a";
 
-    const app = await asyncServe(registry, { url: "https://myagent.example.com" });
+    const app = await asyncServe(executor, { auth, url: "https://myagent.example.com" });
     // app is an Express instance — mount it or pass to http.createServer().
     ```
 

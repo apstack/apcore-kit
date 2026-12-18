@@ -18,8 +18,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Command } from "commander";
-import { APCore } from "apcore-js";
-import { ACL } from "apcore-js/full";
+import { APCore, InMemoryAuditSink } from "apcore-js";
+import { ACL, ACLAuthorizer } from "../../src/config/index.js";
 
 import { registerAclCommand } from "../../src/cli/acl-cmd.js";
 import {
@@ -263,16 +263,17 @@ describe("resolveAclRoot — FE-14 §4.1 four-tier chain", () => {
     expect(resolveAclRoot(new ConfigResolver())).toBeNull();
   });
 
-  it("T-ACL-01: a null root loads nothing — no synthesized default-deny ACL", () => {
+  it("T-ACL-01: explicit missing ACL path fails closed (CONFIG_NOT_FOUND)", () => {
     const dir = scratch();
-    expect(loadCliAcl(path.join(dir, "does-not-exist"))).toBeNull();
+    expect(() => loadCliAcl(path.join(dir, "does-not-exist"))).toThrow(/Configured ACL policy not found/);
   });
 
-  it("T-ACL-02: ./acl in cwd is the tier-4 default once it exists", () => {
+  it("T-ACL-02: ./acl in cwd is ignored by default and resolved when discover is enabled", () => {
     const dir = scratch();
     writeFile(path.join(dir, "acl"), "global_acl.yaml", CLEAN_ACL);
     process.chdir(dir);
-    expect(resolveAclRoot(new ConfigResolver())).toBe(DEFAULTS["acl.root"]);
+    expect(resolveAclRoot(new ConfigResolver())).toBeNull();
+    expect(resolveAclRoot(new ConfigResolver(), undefined, { discover: true })).toBe(DEFAULTS["acl.root"]);
   });
 
   it("T-ACL-03: tier 1 (--acl / create_cli acl=) beats acl.root in apcore.yaml", () => {
@@ -310,10 +311,10 @@ describe("resolveAclRoot — FE-14 §4.1 four-tier chain", () => {
 });
 
 describe("loadCliAcl — FE-14 §4.2 directory convention", () => {
-  it("T-ACL-05: a directory with no global_acl.yaml attaches nothing", () => {
+  it("T-ACL-05: an explicitly configured directory with no global_acl.yaml fails closed", () => {
     const dir = scratch();
     fs.mkdirSync(path.join(dir, "acl"));
-    expect(loadCliAcl(path.join(dir, "acl"))).toBeNull();
+    expect(() => loadCliAcl(path.join(dir, "acl"))).toThrow(/Configured ACL policy not found/);
   });
 
   it("T-ACL-02: a directory holding global_acl.yaml loads it", () => {
@@ -398,7 +399,7 @@ describe("invalid ACL documents exit 47 (FE-14 §6, FR-14-09)", () => {
       throw new Error("__EXIT__");
     }) as never);
 
-    expect(() => createCli({ progName: "t" })).toThrow("__EXIT__");
+    expect(() => createCli({ progName: "t", acl: path.join(dir, "acl") })).toThrow("__EXIT__");
     expect(code).toBe(47);
     expect(err.join("")).toMatch(/Invalid ACL configuration in .*global_acl\.yaml/);
   });
@@ -824,7 +825,8 @@ describe("apcli acl status (FE-14 §4.7)", () => {
 describe("an attached ACL makes existing surfaces live (FE-14 §4.9)", () => {
   /** Real APCore holding `db.migrate` behind a deny rule. */
   async function deniedApp() {
-    const app = new APCore();
+    const acl = new ACL([{ callers: ["*"], targets: ["db.migrate"], effect: "deny" }], "allow");
+    const app = new APCore({ authorizer: new ACLAuthorizer(acl), auditSink: new InMemoryAuditSink() });
     await app.registry.register("db.migrate", {
       moduleId: "db.migrate",
       description: "Migrate the test database",
@@ -833,17 +835,7 @@ describe("an attached ACL makes existing surfaces live (FE-14 §4.9)", () => {
       execute: async () => ({ migrated: true }),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const executor = app.executor as any;
-    executor.setAcl(
-      new ACL(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        [{ callers: ["*"], targets: ["db.migrate"], effect: "deny" }] as any,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        "allow" as any,
-      ),
-    );
-    return executor;
+    return app.executor;
   }
 
   it("T-ACL-22: a denied call raises ACL_DENIED, which the CLI maps to exit 77", async () => {
@@ -945,7 +937,7 @@ rules:
     // The discriminating half. If the in-process path let this through, the
     // case above would be proving nothing about the ACL.
     attach(SANDBOX_ACL);
-    const app = new APCore();
+    const app = new APCore({ authorizer: new ACLAuthorizer(getAttachedAcl()!), auditSink: new InMemoryAuditSink() });
     await app.registry.register("ops.control", {
       moduleId: "ops.control",
       description: "Run the test control operation",
@@ -956,7 +948,6 @@ rules:
     } as any);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const executor = app.executor as any;
-    executor.setAcl(getAttachedAcl());
 
     const err = await executor.call("ops.control", {}).catch((e: unknown) => e);
     expect((err as { code?: string }).code).toBe("ACL_DENIED");
@@ -1004,10 +995,9 @@ rules:
       new Sandbox(true).execute("db.read", { limit: 1 }, executor),
     ).rejects.toThrow("__SPAWN_REACHED__");
     expect(spawnMock.calls).toHaveLength(1);
-    // Isolation is unaffected: the gate is a decision, not a change of path.
     const argv = spawnMock.calls[0][1] as string[];
-    expect(argv).toContain("--internal-sandbox-runner");
-    expect(argv).toContain("db.read");
+    expect(path.basename(argv[0])).toBe("sandbox-worker.js");
+    expect(argv.slice(1)).toEqual(["db.read"]);
   });
 
   it("the gate reads the arguments projection, so argument-scoped rules apply", async () => {
@@ -1161,21 +1151,32 @@ describe("attachment policy (FE-14 §4.2)", () => {
     expect(attached).toHaveLength(0);
   });
 
-  it("T-ACL-29: a host-supplied executor WITH acl= gets the explicitly-passed ACL", () => {
+  it("T-ACL-29: a host-supplied legacy executor WITH acl= is rejected", () => {
     const dir = scratch();
     const source = writeFile(dir, "explicit.yaml", CLEAN_ACL);
     const { executor, attached } = makeSpyExecutor();
-    createCli({ progName: "t", registry: makeRegistry(), executor, acl: source });
-    expect(attached).toHaveLength(1);
-    expect((attached[0] as ACL).rules).toHaveLength(1);
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    expect(() =>
+      createCli({ progName: "t", registry: makeRegistry(), executor, acl: source }),
+    ).toThrow(/exit 47/);
+    expect(attached).toHaveLength(0);
+    exit.mockRestore();
   });
 
-  it("T-ACL-29: a pre-built ACL instance is attached as given", () => {
+  it("T-ACL-29: a pre-built ACL instance cannot attach to a legacy executor", () => {
     const { acl, dir } = aclFrom(CLEAN_ACL);
     tempDirs.push(dir);
     const { executor, attached } = makeSpyExecutor();
-    createCli({ progName: "t", registry: makeRegistry(), executor, acl });
-    expect(attached[0]).toBe(acl);
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    expect(() =>
+      createCli({ progName: "t", registry: makeRegistry(), executor, acl }),
+    ).toThrow(/exit 47/);
+    expect(attached).toHaveLength(0);
+    exit.mockRestore();
   });
 
   it("T-ACL-01: with no ACL anywhere, nothing is attached and behaviour is unchanged", () => {
@@ -1796,13 +1797,12 @@ rules:
           : null,
     } as unknown as Registry;
 
-    createCli({ progName: "t", registry, executor, acl });
-
-    expect(attached).toHaveLength(1);
-    // Identity, not equivalence: a rebuild would produce an ACL that is deeply
-    // equal and is NOT the host's object.
-    expect(attached[0]).toBe(acl);
-    // Which is what keeps `reload()` available to the embedder that needs it.
-    expect(() => (attached[0] as ACL).reload()).not.toThrow();
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    expect(() => createCli({ progName: "t", registry, executor, acl })).toThrow(/exit 47/);
+    expect(attached).toHaveLength(0);
+    exit.mockRestore();
+    expect(() => acl.reload()).not.toThrow();
   });
 });

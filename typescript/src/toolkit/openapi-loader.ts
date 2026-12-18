@@ -19,7 +19,7 @@
  */
 
 import * as fs from 'node:fs';
-import * as yaml from 'js-yaml';
+import { loadYamlParser } from "../internal/optional-yaml.js";
 
 /** Options for {@link loadSpec}. */
 export interface LoadSpecOptions {
@@ -42,7 +42,7 @@ function parseDocument(text: string, source: string): Record<string, unknown> {
   }
   let loaded: unknown;
   try {
-    loaded = yaml.load(text);
+    loaded = loadYamlParser("apcore-kit/toolkit").load(text);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new SyntaxError(`loadSpec: malformed YAML spec at ${source}: ${msg}`);

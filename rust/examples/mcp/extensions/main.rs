@@ -12,19 +12,20 @@
 //!
 //!     cargo run --example extensions
 //!
-//! Then open http://127.0.0.1:8000/explorer in your browser.
+//! Set `APCORE_JWT_SECRET`, `APCORE_MCP_ACL_FILE`, and `APCORE_MCP_AUDIT_FILE`
+//! before running the example. Send a signed JWT to access `/mcp` or `/explorer`.
 //!
 //! Available tools:
 //!   - text.echo
 //!   - math.calc
 //!   - greeting
 
+#[path = "../governance.rs"]
+mod governance;
 mod modules;
 
 use std::sync::Arc;
 
-use apcore::config::Config;
-use apcore::executor::Executor;
 use apcore::registry::registry::Registry;
 use apcore_kit::mcp::{APCoreMCP, ExplorerOptions, ServeOptions};
 
@@ -46,15 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         registry.list(None, None, None).len()
     );
 
-    // 2. Build an executor over the registry.
-    let executor = Arc::new(Executor::new(
-        Arc::new(registry),
-        Arc::new(Config::default()),
-    ));
-
-    // 3. Launch MCP server with Explorer UI.
-    let mcp = APCoreMCP::builder()
-        .backend(executor)
+    let mcp = governance::configure(APCoreMCP::builder())?
+        .backend(Arc::new(registry))
         .name("apcore-mcp-extensions-demo")
         .transport("streamable-http")
         .host("127.0.0.1")

@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
-from apcore import Executor, Registry
+from apcore import AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry
 from apcore.errors import ModuleError
 from jsonschema import Draft202012Validator
 
@@ -35,7 +35,7 @@ async def test_mcp_input_contract(case, validate_inputs):
     schema = deepcopy(case["input_schema"])
     registry = Registry()
     registry.register("demo.echo", Echo(schema))
-    executor = Executor.from_registry(registry)
+    executor = Executor.from_registry(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     factory = MCPServerFactory()
     tool = factory.build_tools(registry)[0]
     expected = deepcopy(schema) or {"properties": {}}
@@ -86,16 +86,24 @@ def test_mcp_rejects_malformed_schema(schema):
 def test_mcp_root_schema_contract(case: dict[str, Any]) -> None:
     schema = deepcopy(case["input_schema"])
     registry = Registry()
+    factory = MCPServerFactory()
+    if case.get("registry_rejects"):
+        assert not case["accepted"]
+        with pytest.raises(ModuleError) as error:
+            registry.register("demo.echo", Echo(schema))
+        assert error.value.code == "GENERAL_INVALID_INPUT"
+        assert registry.get_definition("demo.echo") is None
+        assert factory.build_tools(registry) == []
+        return
     registry.register("demo.echo", Echo(schema))
     descriptor = registry.get_definition("demo.echo")
-    factory = MCPServerFactory()
     if case["accepted"]:
         tool = factory.build_tool(descriptor)
         assert tool.input_schema["type"] == "object"
         assert len(factory.build_tools(registry)) == 1
         assert Draft202012Validator(schema).is_valid({})
         assert Draft202012Validator(tool.input_schema).is_valid({})
-        assert Executor.from_registry(registry).validate("demo.echo", {}).valid
+        assert Executor.from_registry(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink()).validate("demo.echo", {}).valid
     else:
         with pytest.raises(ValueError, match="MCP input schema must allow an object root"):
             factory.build_tool(descriptor)

@@ -5,56 +5,56 @@ import type { MetricsExporter } from "../../../src/mcp/server/transport.js";
 
 describe("installObservability", () => {
   it("returns an empty stack when flags are off", async () => {
-    const executor = { use: vi.fn() };
+    const executor = { addOutcomeObserver: vi.fn() };
     const stack = await installObservability(executor, undefined, undefined);
     expect(stack.metricsCollector).toBeUndefined();
     expect(stack.usageCollector).toBeUndefined();
     expect(stack.middleware).toEqual([]);
-    expect(executor.use).not.toHaveBeenCalled();
+    expect(executor.addOutcomeObserver).not.toHaveBeenCalled();
   });
 
   it("passes through a pre-instantiated MetricsExporter without re-wiring", async () => {
     const exporter: MetricsExporter = {
       exportPrometheus: () => "# test\n",
     };
-    const executor = { use: vi.fn() };
+    const executor = { addOutcomeObserver: vi.fn() };
     const stack = await installObservability(executor, exporter, undefined);
     expect(stack.metricsCollector).toBe(exporter);
     expect(stack.middleware).toEqual([]);
-    expect(executor.use).not.toHaveBeenCalled();
+    expect(executor.addOutcomeObserver).not.toHaveBeenCalled();
   });
 
-  it("auto-wires MetricsMiddleware when metricsCollector=true", async () => {
-    const executor = { use: vi.fn() };
+  it("auto-wires MetricsObserver when metricsCollector=true", async () => {
+    const executor = { addOutcomeObserver: vi.fn() };
     const stack = await installObservability(executor, true, undefined);
     expect(stack.metricsCollector).toBeDefined();
     expect(typeof stack.metricsCollector?.exportPrometheus).toBe("function");
-    // MetricsMiddleware should have been installed.
-    expect(executor.use).toHaveBeenCalledTimes(1);
+    // MetricsObserver should have been installed.
+    expect(executor.addOutcomeObserver).toHaveBeenCalledTimes(1);
   });
 
-  it("observability=true installs both MetricsMiddleware + UsageMiddleware", async () => {
-    const executor = { use: vi.fn() };
+  it("observability=true installs both MetricsObserver + UsageObserver", async () => {
+    const executor = { addOutcomeObserver: vi.fn() };
     const stack = await installObservability(executor, undefined, true);
     expect(stack.metricsCollector).toBeDefined();
     expect(stack.usageCollector).toBeDefined();
-    expect(executor.use).toHaveBeenCalledTimes(2);
+    expect(executor.addOutcomeObserver).toHaveBeenCalledTimes(2);
   });
 
-  it("fine-grained object form toggles individual middleware", async () => {
-    const executor = { use: vi.fn() };
+  it("fine-grained object form toggles individual observers", async () => {
+    const executor = { addOutcomeObserver: vi.fn() };
     const stack = await installObservability(executor, undefined, {
       metrics: true,
       usage: false,
     });
     expect(stack.metricsCollector).toBeDefined();
     expect(stack.usageCollector).toBeUndefined();
-    expect(executor.use).toHaveBeenCalledTimes(1);
+    expect(executor.addOutcomeObserver).toHaveBeenCalledTimes(1);
   });
 
-  it("warns when executor lacks .use() but still returns collectors", async () => {
+  it("warns when executor lacks .addOutcomeObserver() but still returns collectors", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const executor = {}; // no .use()
+    const executor = {}; // no .addOutcomeObserver()
     const stack = await installObservability(executor, undefined, true);
     expect(stack.metricsCollector).toBeDefined();
     expect(stack.usageCollector).toBeDefined();

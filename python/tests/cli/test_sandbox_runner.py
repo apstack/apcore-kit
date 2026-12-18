@@ -24,7 +24,7 @@ def _invoke_main(module_id: str, stdin_json: str, extra_env: dict | None = None)
         patch("sys.stdin", io.StringIO(stdin_json)),
         patch("sys.stdout", captured),
         patch.dict("os.environ", env_override, clear=False),
-        patch("apcore.discovery.Registry", return_value=mock_registry),
+        patch("apcore_kit.toolkit.create_discovery_registry", return_value=mock_registry),
         patch("apcore.executor.Executor", return_value=mock_executor),
     ):
         main()
@@ -43,14 +43,13 @@ class TestSandboxRunnerMain:
             patch.object(sys, "argv", ["runner", "math.add"]),
             patch("sys.stdin", io.StringIO('{"a": 1}')),
             patch("sys.stdout", captured),
-            patch("apcore.discovery.Registry", return_value=mock_registry),
+            patch("apcore_kit.toolkit.create_discovery_registry", return_value=mock_registry),
             patch("apcore.executor.Executor", return_value=mock_executor),
         ):
             from apcore_kit.cli._sandbox_runner import main
 
             main()
 
-        mock_registry.discover.assert_called_once()
         mock_executor.call.assert_called_once_with("math.add", {"a": 1})
         assert json.loads(captured.getvalue()) == {"answer": 42}
 
@@ -66,14 +65,14 @@ class TestSandboxRunnerMain:
             patch("sys.stdin", io.StringIO("{}")),
             patch("sys.stdout", io.StringIO()),
             patch.dict("os.environ", {"APCORE_EXTENSIONS_ROOT": "/abs/ext"}, clear=False),
-            patch("apcore.discovery.Registry", registry_cls),
+            patch("apcore_kit.toolkit.create_discovery_registry", registry_cls),
             patch("apcore.executor.Executor", return_value=mock_executor),
         ):
             from apcore_kit.cli._sandbox_runner import main
 
             main()
 
-        registry_cls.assert_called_once_with(extensions_dir="/abs/ext")
+        registry_cls.assert_called_once_with(["/abs/ext"])
 
     def test_empty_input_object_accepted(self):
         """main() must accept an empty JSON object '{}' as input without error."""
@@ -86,7 +85,7 @@ class TestSandboxRunnerMain:
             patch.object(sys, "argv", ["runner", "mod.id"]),
             patch("sys.stdin", io.StringIO("{}")),
             patch("sys.stdout", captured),
-            patch("apcore.discovery.Registry", return_value=mock_registry),
+            patch("apcore_kit.toolkit.create_discovery_registry", return_value=mock_registry),
             patch("apcore.executor.Executor", return_value=mock_executor),
         ):
             from apcore_kit.cli._sandbox_runner import main

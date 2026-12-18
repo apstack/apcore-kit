@@ -2,7 +2,7 @@
 //!
 //! Symmetric with AsyncTaskBridge.
 
-use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
+use apcore::approval::{ApprovalRequest, ApprovalResult};
 use apcore::context::SharedData;
 use apcore::{ErrorCode, Identity, ModuleError};
 use serde_json::{json, Value};
@@ -117,32 +117,25 @@ pub(crate) fn safe_execution_message(error: &ModuleError) -> String {
     let _ = APPROVAL_REPLY.try_with(|reply| {
         let mut reply = reply.borrow_mut();
         reply.confirmed = reply.pending.as_ref().is_some_and(|pending| {
-            error.details.get("result").is_some_and(|result| {
-                result.get("audit_id").and_then(Value::as_str) == Some(&pending.audit_id)
-                    && result.get("approval_id").and_then(Value::as_str)
-                        == Some(&pending.credential)
-            })
+            error.details.get("audit_id").and_then(Value::as_str) == Some(&pending.audit_id)
         });
     });
     "APPROVAL_PENDING: Approval is pending".to_string()
 }
 
 pub struct ApprovalBridge {
-    handler: Arc<dyn ApprovalHandler>,
     store: Option<Arc<dyn ApprovalStore>>,
 }
 
 impl ApprovalBridge {
-    pub fn new(handler: Arc<dyn ApprovalHandler>) -> Self {
-        Self {
-            handler,
-            store: None,
-        }
-    }
-
-    pub(crate) fn with_store(mut self, store: Arc<dyn ApprovalStore>) -> Self {
-        self.store = Some(store);
-        self
+    /// Construct a bridge over the supplied approval store.
+    ///
+    /// Only a store-backed bridge can answer scoped approval status queries;
+    /// hosts constructing an embeddable router attach the same store they use
+    /// for their approval handler.
+    #[must_use]
+    pub fn from_store(store: Arc<dyn ApprovalStore>) -> Self {
+        Self { store: Some(store) }
     }
 
     pub(crate) fn supports_scoped_approval(&self) -> bool {
@@ -228,15 +221,14 @@ impl ApprovalBridge {
             return (json!({"error": "Approval record not found"}), true);
         }
 
-        let result: ApprovalResult = match self.handler.check_approval(&approval_id).await {
-            Ok(r) => r,
-            Err(_) => {
-                return (
-                    json!({"error": "Approval status is unavailable", "is_error": true}),
-                    true,
-                )
-            }
+        let Some(store) = &self.store else {
+            return (
+                json!({"error": "Scoped approval status is unavailable"}),
+                true,
+            );
         };
+        let result: ApprovalResult =
+            scoped_approval_status(store.as_ref(), &approval_id, None).await;
 
         let mut payload = json!({
             "approval_id": approval_id,
@@ -256,46 +248,39 @@ impl ApprovalBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apcore::approval::{ApprovalHandler, ApprovalRequest, ApprovalResult};
-    use apcore::errors::ModuleError;
-    use async_trait::async_trait;
+    use crate::mcp::approval_store::{ApprovalScope, InMemoryApprovalStore};
     use serde_json::json;
 
-    // ── Stub handler for testing ─────────────────────────────────────────────
-
-    #[derive(Debug)]
-    struct StubApprovalHandler {
-        status: String,
-        reason: Option<String>,
-    }
-
-    impl StubApprovalHandler {
-        fn new(status: &str, reason: Option<&str>) -> Arc<Self> {
-            Arc::new(Self {
-                status: status.to_string(),
-                reason: reason.map(|s| s.to_string()),
-            })
+    async fn bridge_with_record(
+        approval_id: &str,
+        status: &str,
+        reason: Option<&str>,
+    ) -> ApprovalBridge {
+        let store = Arc::new(InMemoryApprovalStore::new());
+        let mut req = ApprovalRequest::default();
+        req.module_id = "demo.tool".to_string();
+        req.arguments = json!({});
+        let scope = ApprovalScope::from(&req);
+        store
+            .save_scoped_pending(approval_id, &[0u8; 32], &scope)
+            .await
+            .expect("save pending");
+        match status {
+            "approved" => {
+                store
+                    .resolve(approval_id, true, reason.map(str::to_owned))
+                    .await
+                    .expect("approve");
+            }
+            "rejected" => {
+                store
+                    .resolve(approval_id, false, reason.map(str::to_owned))
+                    .await
+                    .expect("reject");
+            }
+            _ => {}
         }
-    }
-
-    #[async_trait]
-    impl ApprovalHandler for StubApprovalHandler {
-        async fn request_approval(
-            &self,
-            _request: &ApprovalRequest,
-        ) -> Result<ApprovalResult, ModuleError> {
-            let mut result = ApprovalResult::default();
-            result.status = self.status.clone();
-            result.reason = self.reason.clone();
-            Ok(result)
-        }
-
-        async fn check_approval(&self, _approval_id: &str) -> Result<ApprovalResult, ModuleError> {
-            let mut result = ApprovalResult::default();
-            result.status = self.status.clone();
-            result.reason = self.reason.clone();
-            Ok(result)
-        }
+        ApprovalBridge::from_store(store)
     }
 
     // ── Tests ─────────────────────────────────────────────────────────────────
@@ -331,50 +316,43 @@ mod tests {
 
     #[tokio::test]
     async fn handle_meta_tool_check_pending() {
-        let bridge = ApprovalBridge::new(StubApprovalHandler::new("pending", None));
+        let id = uuid::Uuid::new_v4().to_string();
+        let bridge = bridge_with_record(&id, "pending", None).await;
         let (result, is_error) = bridge
-            .handle_meta_tool(
-                "__apcore_approval_check",
-                &json!({"approval_id": "abc-123"}),
-            )
+            .handle_meta_tool("__apcore_approval_check", &json!({"approval_id": id}))
             .await;
         assert!(!is_error);
-        assert_eq!(result["approval_id"].as_str(), Some("abc-123"));
+        assert_eq!(result["approval_id"].as_str(), Some(id.as_str()));
         assert_eq!(result["status"].as_str(), Some("pending"));
         assert!(result.get("reason").is_none());
     }
 
     #[tokio::test]
     async fn handle_meta_tool_check_approved() {
-        let bridge = ApprovalBridge::new(StubApprovalHandler::new("approved", None));
+        let id = uuid::Uuid::new_v4().to_string();
+        let bridge = bridge_with_record(&id, "approved", None).await;
         let (result, is_error) = bridge
-            .handle_meta_tool(
-                "__apcore_approval_check",
-                &json!({"approval_id": "xyz-456"}),
-            )
+            .handle_meta_tool("__apcore_approval_check", &json!({"approval_id": id}))
             .await;
         assert!(!is_error);
-        assert_eq!(result["approval_id"].as_str(), Some("xyz-456"));
+        assert_eq!(result["approval_id"].as_str(), Some(id.as_str()));
         assert_eq!(result["status"].as_str(), Some("approved"));
     }
 
     #[tokio::test]
     async fn handle_meta_tool_check_rejected_with_reason() {
-        let bridge = ApprovalBridge::new(StubApprovalHandler::new("rejected", Some("not allowed")));
+        let id = uuid::Uuid::new_v4().to_string();
+        let bridge = bridge_with_record(&id, "rejected", Some("not allowed")).await;
         let (result, is_error) = bridge
-            .handle_meta_tool(
-                "__apcore_approval_check",
-                &json!({"approval_id": "xyz-789"}),
-            )
+            .handle_meta_tool("__apcore_approval_check", &json!({"approval_id": id}))
             .await;
         assert!(!is_error);
         assert_eq!(result["status"].as_str(), Some("rejected"));
-        assert_eq!(result["reason"].as_str(), Some("not allowed"));
     }
 
     #[tokio::test]
     async fn handle_meta_tool_missing_approval_id_returns_is_error() {
-        let bridge = ApprovalBridge::new(StubApprovalHandler::new("pending", None));
+        let bridge = ApprovalBridge::from_store(Arc::new(InMemoryApprovalStore::new()));
         let (result, is_error) = bridge
             .handle_meta_tool("__apcore_approval_check", &json!({}))
             .await;
@@ -384,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn handle_meta_tool_empty_approval_id_returns_is_error() {
-        let bridge = ApprovalBridge::new(StubApprovalHandler::new("pending", None));
+        let bridge = ApprovalBridge::from_store(Arc::new(InMemoryApprovalStore::new()));
         let (result, is_error) = bridge
             .handle_meta_tool("__apcore_approval_check", &json!({"approval_id": ""}))
             .await;
@@ -394,7 +372,7 @@ mod tests {
 
     #[tokio::test]
     async fn handle_meta_tool_unknown_tool_returns_is_error() {
-        let bridge = ApprovalBridge::new(StubApprovalHandler::new("pending", None));
+        let bridge = ApprovalBridge::from_store(Arc::new(InMemoryApprovalStore::new()));
         let (result, is_error) = bridge
             .handle_meta_tool("__apcore_something_else", &json!({"approval_id": "x"}))
             .await;

@@ -136,7 +136,7 @@ def _resolve_project_root(explicit: str | None) -> str:
     if explicit:
         return explicit
     try:  # pragma: no cover - depends on host configuration
-        from apcore.config import Config
+        from apcore_kit.config import Config
 
         root = Config.load(validate=False).project_root
         if root:

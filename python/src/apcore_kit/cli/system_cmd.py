@@ -436,7 +436,7 @@ def register_config_command(apcli_group: click.Group, executor: Any) -> None:
     def config_get_cmd(key: str) -> None:
         """Read a configuration value by dot-path key."""
         try:
-            from apcore.config import Config
+            from apcore_kit.config import Config
 
             value = Config().get(key)
             click.echo(f"{key} = {value!r}")

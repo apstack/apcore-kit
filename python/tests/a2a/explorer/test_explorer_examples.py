@@ -14,6 +14,7 @@ from uuid import uuid4
 from tests._paths import PYTHON_ROOT
 import pytest
 from starlette.testclient import TestClient
+from apcore.audit import InMemoryAuditSink
 
 # Ensure binding_demo is on sys.path so binding YAML can resolve `myapp:*`
 _BINDING_DEMO_DIR = str(PYTHON_ROOT / "examples" / "a2a" / "binding_demo")
@@ -77,17 +78,20 @@ def _extract_output(result: dict) -> dict:
 @pytest.fixture(scope="module")
 def app():
     """Build a full A2A Starlette app with all 5 example modules + explorer."""
-    from apcore import BindingLoader, Executor, Registry
+    from apcore import Executor
+    from apcore_kit.toolkit import BindingLoader, create_discovery_registry
 
-    from apcore_kit.a2a._serve import async_serve
+    from apcore_kit.a2a._serve import _build_asgi_app
 
-    registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
-    registry.discover()
+    registry = create_discovery_registry([EXTENSIONS_DIR])
     loader = BindingLoader()
     loader.load_binding_dir(str(BINDING_DIR), registry)
 
-    executor = Executor(registry)
-    return asyncio.run(async_serve(executor, explorer=True))
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
+    acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+    executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+    return asyncio.run(_build_asgi_app(executor, allow_loopback_local=True, explorer=True))
 
 
 @pytest.fixture(scope="module")
@@ -388,14 +392,17 @@ class TestHealthEndpoint:
 class TestExplorerCustomPrefix:
     @pytest.fixture()
     def custom_app(self):
-        from apcore import Executor, Registry
+        from apcore import Executor
 
-        from apcore_kit.a2a._serve import async_serve
+        from apcore_kit.a2a._serve import _build_asgi_app
+        from apcore_kit.toolkit import create_discovery_registry
 
-        registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
-        registry.discover()
-        executor = Executor(registry)
-        return asyncio.run(async_serve(executor, explorer=True, explorer_prefix="/dev"))
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
+        registry = create_discovery_registry([EXTENSIONS_DIR])
+        acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+        executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+        return asyncio.run(_build_asgi_app(executor, allow_loopback_local=True, explorer=True, explorer_prefix="/dev"))
 
     def test_custom_prefix_index(self, custom_app):
         c = TestClient(custom_app)
@@ -419,14 +426,17 @@ class TestExplorerCustomPrefix:
 class TestExplorerDisabledByDefault:
     @pytest.fixture()
     def no_explorer_app(self):
-        from apcore import Executor, Registry
+        from apcore import Executor
 
-        from apcore_kit.a2a._serve import async_serve
+        from apcore_kit.a2a._serve import _build_asgi_app
+        from apcore_kit.toolkit import create_discovery_registry
 
-        registry = Registry(extensions_dir=str(EXTENSIONS_DIR))
-        registry.discover()
-        executor = Executor(registry)
-        return asyncio.run(async_serve(executor, explorer=False))
+        from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
+
+        registry = create_discovery_registry([EXTENSIONS_DIR])
+        acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
+        executor = Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink())
+        return asyncio.run(_build_asgi_app(executor, allow_loopback_local=True, explorer=False))
 
     def test_explorer_404_when_disabled(self, no_explorer_app):
         assert TestClient(no_explorer_app).get("/explorer/").status_code == 404

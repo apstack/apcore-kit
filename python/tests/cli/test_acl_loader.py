@@ -1,7 +1,7 @@
 """FE-14 ACL root resolution, loading and factory wiring.
 
 Covers the T-ACL-* matrix rows that live below the command layer:
-T-ACL-01..08 (resolution + load faults), T-ACL-25 (strategy bypass warning),
+T-ACL-01..08 (resolution + load faults), rejection of strategy overrides,
 T-ACL-26/27/27a/27b/27c (§4.8 audit wiring), T-ACL-28/29 (embedded-host
 attachment rules) and the identity-flag plumbing behind T-ACL-14/15.
 """
@@ -30,7 +30,6 @@ from apcore_kit.cli.acl_loader import (
     make_acl_audit_logger,
     resolve_acl_root,
     resolve_audit_settings,
-    set_cli_acl,
     set_cli_identity,
 )
 from apcore_kit.cli.cli import set_audit_logger
@@ -161,10 +160,11 @@ class TestResolveAclRoot:
         """T-ACL-01: no ./acl directory -> nothing resolves."""
         assert resolve_acl_root(ConfigResolver()) is None
 
-    def test_tier4_existing_default_resolves(self, workdir):
-        """T-ACL-02: ./acl present -> the default root is the answer."""
+    def test_tier4_ambient_default_ignored_unless_discover_enabled(self, workdir):
+        """P0-02: ambient ./acl on disk is ignored unless discover=True."""
         _write_acl_dir(workdir)
-        assert resolve_acl_root(ConfigResolver()) == "./acl"
+        assert resolve_acl_root(ConfigResolver()) is None
+        assert resolve_acl_root(ConfigResolver(), discover=True) == "./acl"
 
     def test_tier1_cli_flag_beats_yaml(self, workdir):
         """T-ACL-03: --acl wins over acl.root in apcore.yaml."""
@@ -193,7 +193,8 @@ class TestResolveAclRoot:
     def test_empty_env_falls_through(self, workdir, monkeypatch):
         monkeypatch.setenv(ACL_ROOT_ENV_VAR, "")
         _write_acl_dir(workdir)
-        assert resolve_acl_root(ConfigResolver()) == "./acl"
+        assert resolve_acl_root(ConfigResolver()) is None
+        assert resolve_acl_root(ConfigResolver(), discover=True) == "./acl"
 
     def test_never_raises_for_nonexistent_explicit_root(self, workdir):
         assert resolve_acl_root(ConfigResolver(), "./nope") == "./nope"
@@ -205,16 +206,22 @@ class TestResolveAclRoot:
 
 
 class TestLoadCliAcl:
-    def test_missing_path_attaches_nothing(self, workdir):
-        """Hard invariant: a missing path MUST NOT synthesize an empty ACL."""
-        assert acl_file_for_root("./nope") is None
-        assert load_cli_acl("./nope") is None
+    def test_missing_path_fails_closed(self, workdir):
+        """P0-02: an explicit missing ACL path MUST fail closed with ConfigNotFoundError."""
+        from apcore_kit.config.errors import ConfigNotFoundError
 
-    def test_directory_without_global_acl_attaches_nothing(self, workdir):
-        """T-ACL-05: directory present, conventional file absent -> no-op."""
+        assert acl_file_for_root("./nope") is None
+        with pytest.raises(ConfigNotFoundError):
+            load_cli_acl("./nope")
+
+    def test_directory_without_global_acl_fails_closed(self, workdir):
+        """P0-02: explicit ACL directory missing global_acl.yaml MUST fail closed."""
+        from apcore_kit.config.errors import ConfigNotFoundError
+
         (workdir / "acl").mkdir()
         assert acl_file_for_root("./acl") is None
-        assert load_cli_acl("./acl") is None
+        with pytest.raises(ConfigNotFoundError):
+            load_cli_acl("./acl")
 
     def test_directory_with_global_acl_loads(self, workdir):
         _write_acl_dir(workdir)
@@ -233,7 +240,7 @@ class TestLoadCliAcl:
 
     def test_unknown_rule_key_raises_acl_rule_error(self, workdir):
         """T-ACL-06: an unknown rule key is refused, naming the rule index."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         path = workdir / "bad.yaml"
         path.write_text(
@@ -247,7 +254,7 @@ class TestLoadCliAcl:
 
     def test_invalid_effect_raises(self, workdir):
         """T-ACL-07: `effect: permit` is outside the closed enum."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         path = workdir / "bad.yaml"
         path.write_text(
@@ -259,7 +266,7 @@ class TestLoadCliAcl:
 
     def test_empty_callers_raises(self, workdir):
         """T-ACL-08: pattern-array arity is closed."""
-        from apcore.errors import ACLRuleError
+        from apcore_kit.config import ACLRuleError
 
         path = workdir / "bad.yaml"
         path.write_text(
@@ -333,11 +340,26 @@ class TestFactoryWiring:
         create_cli(extensions_dir=str(workdir / "extensions"))
         assert is_acl_attached() is False
 
-    def test_acl_dir_is_attached(self, workdir):
-        """T-ACL-02: ./acl/global_acl.yaml present -> attached."""
+    def test_ambient_acl_dir_ignored_unless_discover_enabled(self, workdir):
+        """P0-02: ./acl on disk is ignored unless discover_acl=True, and fails if missing with discover_acl=True."""
         _write_acl_dir(workdir)
         create_cli(extensions_dir=str(workdir / "extensions"))
+        assert is_acl_attached() is False
+
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         assert is_acl_attached() is True
+
+    def test_explicit_missing_acl_exits_47_without_executing_module(self, workdir):
+        """P0-02: explicit missing acl= path fails startup with exit 47."""
+        with pytest.raises(SystemExit) as exc:
+            create_cli(extensions_dir=str(workdir / "extensions"), acl=str(workdir / "missing.yaml"))
+        assert exc.value.code == 47
+
+    def test_discover_acl_without_policy_exits_47(self, workdir):
+        """P0-02: explicit discover_acl=True without ./acl policy fails startup with exit 47."""
+        with pytest.raises(SystemExit) as exc:
+            create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
+        assert exc.value.code == 47
 
     def test_acl_kwarg_path_attaches(self, workdir):
         path = workdir / "custom.yaml"
@@ -366,25 +388,26 @@ class TestFactoryWiring:
         executor.set_acl.assert_not_called()
         assert is_acl_attached() is False
 
-    def test_injected_executor_with_explicit_acl_is_honoured(self, workdir):
-        """T-ACL-29: an explicit acl= is an instruction and always wins."""
+    def test_injected_executor_with_explicit_acl_is_rejected(self, workdir):
+        """T-ACL-29: governance must be configured on the supplied executor."""
         _write_acl_dir(workdir)
         registry = MagicMock()
         registry.list.return_value = []
         executor = MagicMock()
-        create_cli(registry=registry, executor=executor, acl="./acl")
-        executor.set_acl.assert_called_once()
-        assert is_acl_attached() is True
+        with pytest.raises(ValueError, match="Authorizer"):
+            create_cli(registry=registry, executor=executor, acl="./acl")
+        executor.set_acl.assert_not_called()
 
-    def test_prebuilt_acl_instance_is_attached_verbatim(self, workdir):
-        from apcore import ACL, ACLRule
+    def test_prebuilt_acl_instance_cannot_attach_to_legacy_executor(self, workdir):
+        from apcore_kit.config import ACL, ACLRule
 
         acl = ACL(rules=[ACLRule(callers=["*"], targets=["*"], effect="allow")], default_effect="deny")
         registry = MagicMock()
         registry.list.return_value = []
         executor = MagicMock()
-        create_cli(registry=registry, executor=executor, acl=acl)
-        assert executor.set_acl.call_args.args[0] is acl
+        with pytest.raises(ValueError, match="Authorizer"):
+            create_cli(registry=registry, executor=executor, acl=acl)
+        executor.set_acl.assert_not_called()
 
     def test_acl_and_openapi_are_registered_under_apcli(self, workdir):
         """FE-14 §4.10 / FE-15a §4.7 — four edit sites, third one."""
@@ -476,36 +499,29 @@ class TestFactoryWiring:
 
 
 # ---------------------------------------------------------------------------
-# Strategy bypass warning (§6.2)
+# Fixed governed assembly
 # ---------------------------------------------------------------------------
 
 
-class TestStrategyBypassWarning:
-    @pytest.mark.parametrize("strategy", ["internal", "testing", "minimal"])
-    def test_warns_for_acl_dropping_strategies(self, strategy, capsys):
-        """T-ACL-25: the warning names the *configured* ACL."""
-        from apcore_kit.cli.strategy import warn_if_acl_bypassed
+class TestStrategyExit:
+    @pytest.mark.parametrize("strategy", ["internal", "testing", "minimal", "standard", "performance"])
+    def test_rejects_strategy_override_before_dispatch(self, strategy):
+        from apcore import Registry
+        from apcore.decorator import module
 
-        set_cli_acl(object())
-        warn_if_acl_bypassed(strategy)
-        err = capsys.readouterr().err
-        assert f"'{strategy}' strategy" in err
-        assert "configured ACL is not enforced" in err
+        calls = []
+        registry = Registry()
 
-    @pytest.mark.parametrize("strategy", ["standard", "performance", None, ""])
-    def test_silent_for_acl_preserving_strategies(self, strategy, capsys):
-        from apcore_kit.cli.strategy import warn_if_acl_bypassed
+        @module(id="demo.read", registry=registry)
+        def read() -> dict:
+            calls.append("read")
+            return {"ok": True}
 
-        set_cli_acl(object())
-        warn_if_acl_bypassed(strategy)
-        assert capsys.readouterr().err == ""
-
-    def test_silent_when_no_acl_attached(self, capsys):
-        from apcore_kit.cli.strategy import warn_if_acl_bypassed
-
-        set_cli_acl(None)
-        warn_if_acl_bypassed("testing")
-        assert capsys.readouterr().err == ""
+        cli = create_cli(registry=registry, apcli=True)
+        result = CliRunner().invoke(cli, ["apcli", "exec", "demo.read", "--strategy", strategy])
+        assert result.exit_code == 2, result.output
+        assert "No such option '--strategy'" in result.output
+        assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -579,7 +595,7 @@ class TestAuditWiring:
         callback and not just the loader being able to.
         """
         _write_acl_dir(workdir)
-        create_cli(extensions_dir=str(workdir / "extensions"))
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         set_audit_logger(AuditLogger(path=audit_path))
 
         acl = get_cli_acl()
@@ -624,7 +640,7 @@ class TestAuditWiring:
         """T-ACL-27: the deny entry is absent; the allow entry is written."""
         _write_acl_dir(workdir)
         _write_audit_config(workdir, include_denied=False)
-        create_cli(extensions_dir=str(workdir / "extensions"))
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         set_audit_logger(AuditLogger(path=audit_path))
 
         acl = get_cli_acl()
@@ -651,7 +667,7 @@ class TestAuditWiring:
         alone would also pass against a rebuild that installed a callback the
         `include_denied` filter happened to drop everything through.
         """
-        from apcore import ACL as _ACL
+        from apcore_kit.config import ACL as _ACL
 
         _write_acl_dir(workdir)
         _write_audit_config(workdir, enabled=False)
@@ -665,7 +681,7 @@ class TestAuditWiring:
             return result
 
         with patch.object(_ACL, "load", _spy):
-            create_cli(extensions_dir=str(workdir / "extensions"))
+            create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         loaded = captured["acl"]
         set_audit_logger(AuditLogger(path=audit_path))
 
@@ -701,7 +717,7 @@ class TestAuditWiring:
         literal `"deny"`; this one is the only case that catches it.
         """
         _write_acl_dir(workdir, _ALLOW_DEFAULT_ACL)
-        create_cli(extensions_dir=str(workdir / "extensions"))
+        create_cli(extensions_dir=str(workdir / "extensions"), discover_acl=True)
         set_audit_logger(AuditLogger(path=audit_path))
 
         acl = get_cli_acl()
@@ -729,7 +745,7 @@ class TestAuditWiring:
 
     def test_embedder_supplied_acl_is_attached_unchanged(self, workdir, audit_path):
         """T-ACL-27c: identity, not equivalence — so it retains `reload()`."""
-        from apcore import ACL as _ACL
+        from apcore_kit.config import ACL as _ACL
 
         acl_dir = _write_acl_dir(workdir)
         supplied = _ACL.load(str(acl_dir / "global_acl.yaml"))
@@ -737,17 +753,11 @@ class TestAuditWiring:
         registry = MagicMock()
         registry.list.return_value = []
         executor = MagicMock()
-        create_cli(registry=registry, executor=executor, acl=supplied)
+        with pytest.raises(ValueError, match="Authorizer"):
+            create_cli(registry=registry, executor=executor, acl=supplied)
 
-        assert executor.set_acl.call_args.args[0] is supplied
-        assert get_cli_acl() is supplied
-        # Never rebuilt, whatever `acl.audit.enabled` says, so `reload()` works.
+        executor.set_acl.assert_not_called()
         supplied.reload()
-
-        # And no CLI callback was grafted onto it: the embedder owns its own
-        # audit sink, or deliberately has none.
-        set_audit_logger(AuditLogger(path=audit_path))
-        supplied.check_access("@external", "system.control.disable", None)
         assert _audit_records(audit_path) == []
 
     def test_callback_is_inert_when_no_audit_logger_is_installed(self, workdir):
@@ -778,7 +788,7 @@ class TestAuditWiring:
 
     def test_make_acl_audit_logger_filters_only_denials(self, audit_path):
         """The filter is the callback's, not the writer's."""
-        from apcore import AuditEntry
+        from apcore_kit.config import AuditEntry
 
         def _entry(decision: str) -> AuditEntry:
             return AuditEntry(
@@ -797,7 +807,7 @@ class TestAuditWiring:
 
     def test_writer_records_what_it_is_given(self, audit_path):
         """`log_acl_decision` applies no policy of its own — §4.8's split."""
-        from apcore import AuditEntry
+        from apcore_kit.config import AuditEntry
 
         from apcore_kit.cli.cli import get_audit_logger
 

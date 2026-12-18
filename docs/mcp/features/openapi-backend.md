@@ -4,6 +4,9 @@ description: "OpenAPI Backend feature spec: a third MCP backend source that turn
 
 # OpenAPI Backend
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 > Feature spec for code-forge implementation planning.
 > Source: Toolkit 0.11.0 OpenAPI Scanner (`docs/features/openapi-scanner.md` § Phase 3 —
 > Consumers), extended to apcore-mcp.
@@ -366,7 +369,7 @@ are reviewable artifacts — an API contract change becomes visible to a human b
 the module IDs an ACL rule depends on stop moving on their own.
 
 !!! warning "Two different classes are named `BindingLoader`"
-    `apcore_toolkit.BindingLoader` and `apcore.BindingLoader` are unrelated implementations that
+    `apcore_kit.toolkit.BindingLoader` and `apcore.BindingLoader` are unrelated implementations that
     share a name. This spec means the **toolkit's**, which takes its file path from the caller.
 
     apcore 0.30.0 gave *apcore's* `BindingLoader` a normative directory-resolution contract

@@ -6,9 +6,9 @@ pub mod adapters;
 pub mod apcore_a2a;
 pub mod artifacts;
 pub mod auth;
+#[cfg(feature = "a2a-host")]
 pub mod cli;
 pub mod client;
-pub mod event_subscriber;
 pub mod explorer;
 #[cfg(feature = "openapi")]
 pub mod openapi_backend;
@@ -28,7 +28,7 @@ pub use crate::a2a::apcore_a2a::{
     async_serve, async_serve_with_auth, bind_addr, build_app, build_app_with_auth, serve,
 };
 pub use crate::a2a::apcore_a2a::{
-    APCoreA2A, APCoreA2ABuilder, APCoreA2AConfig, APCoreA2AError, BackendSource,
+    APCoreA2A, APCoreA2ABuilder, APCoreA2AConfig, APCoreA2AError, BackendSource, HostAuthenticator,
 };
 pub use crate::a2a::artifacts::{
     ArtifactLinkPolicy, ArtifactLinkPolicyError, ArtifactResolver, HostedArtifact,
@@ -58,7 +58,6 @@ pub use crate::a2a::adapters::{
 
 // Re-exports: client
 pub use crate::a2a::client::{A2AClient, A2AClientError, AgentCardFetcher, ClientResult};
-pub use crate::a2a::event_subscriber::{register_a2a_subscriber, A2AEventSubscriber};
 
 // Re-exports: OpenAPI backend (feature `openapi`)
 #[cfg(feature = "openapi")]

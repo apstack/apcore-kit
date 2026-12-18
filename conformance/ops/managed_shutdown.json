@@ -1,0 +1,20 @@
+{
+  "profile": "managed-shutdown",
+  "description": "Host shutdown and delivery of its terminal lifecycle event.",
+  "test_cases": [
+    {
+      "id": "module_lifecycle.phase_b.shutdown_event",
+      "operation": "managed_shutdown_event",
+      "module_id": "lifecycle.counter",
+      "expected": {
+        "final_status": "completed",
+        "event_flush": "completed",
+        "event_count": 1,
+        "event_matches_operation": true,
+        "events": [
+          "unload"
+        ]
+      }
+    }
+  ]
+}

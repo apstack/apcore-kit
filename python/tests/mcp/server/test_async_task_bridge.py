@@ -14,11 +14,14 @@ from typing import Any
 
 import pytest
 from apcore import Context, Identity
-from apcore.async_task import AsyncTaskManager, TaskInfo, TaskStatus
-from apcore.errors import ACLDeniedError, TaskLimitExceededError
+from apcore_kit.runtime import AsyncTaskManager, TaskInfo, TaskStatus
+from apcore.errors import ACLDeniedError
+from apcore_kit.runtime.errors import TaskLimitExceededError
 
 from apcore_kit.mcp.server.async_task_bridge import META_TOOL_NAMES, AsyncTaskBridge
 from apcore_kit.mcp.server.factory import MCPServerFactory
+from apcore.authorizer import AllowAllAuthorizer
+from apcore.audit import InMemoryAuditSink
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -123,6 +126,62 @@ async def test_status_tool_returns_result_when_completed() -> None:
     body = json.loads(content[0]["text"])
     assert body["status"] == "completed"
     assert body["result"] == {"done": True, "module": "m"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redact_output", [True, False])
+async def test_status_uses_the_producing_registration_after_reload(redact_output: bool) -> None:
+    from apcore import REDACTED_VALUE, Executor, Registry
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    class ExampleModule:
+        description = "Produce an example value"
+        input_schema = {"type": "object"}
+
+        def __init__(self, sensitive: bool) -> None:
+            self.output_schema = {
+                "type": "object",
+                "properties": {"sample": {"type": "string", "x-sensitive": sensitive}},
+            }
+
+        async def execute(self, inputs: dict, context: Context) -> dict:
+            if inputs.get("hold"):
+                started.set()
+                await finish.wait()
+            return {"sample": "fixture value"}
+
+    module_id = "demo.project"
+    registry = Registry()
+    registry.register(module_id, ExampleModule(sensitive=True))
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    bridge = AsyncTaskBridge.with_limits(executor, redact_output=redact_output)
+
+    async def wait_for_completion(task_id: str) -> None:
+        async with asyncio.timeout(2):
+            while bridge.manager.get_status(task_id).status is not TaskStatus.COMPLETED:
+                await asyncio.sleep(0)
+
+    old_task = (await bridge.submit(module_id, {}, None))["task_id"]
+    await wait_for_completion(old_task)
+    in_flight = (await bridge.submit(module_id, {"hold": True}, None))["task_id"]
+    await asyncio.wait_for(started.wait(), 2)
+    registry.replace(module_id, ExampleModule(sensitive=False))
+    finish.set()
+    await wait_for_completion(in_flight)
+    new_task = (await bridge.submit(module_id, {}, None))["task_id"]
+    await wait_for_completion(new_task)
+
+    for task_id, expected in (
+        (old_task, {"sample": REDACTED_VALUE if redact_output else "fixture value"}),
+        (in_flight, REDACTED_VALUE if redact_output else {"sample": "fixture value"}),
+        (new_task, {"sample": "fixture value"}),
+    ):
+        content, is_error, _ = await bridge.handle_meta_tool("__apcore_task_status", {"task_id": task_id})
+        assert not is_error
+        assert json.loads(content[0]["text"])["result"] == expected
+    await bridge.manager.shutdown()
 
 
 @pytest.mark.asyncio
@@ -311,7 +370,7 @@ async def test_preview_meta_tool_returns_predicted_changes() -> None:
 
     registry = Registry()
     registry.register("demo.preview", _PreviewableModule())
-    executor = Executor(registry)
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
     mgr = AsyncTaskManager(executor)
     bridge = AsyncTaskBridge(mgr)
 
@@ -397,7 +456,7 @@ async def test_preview_meta_tool_rejects_non_object_arguments() -> None:
 
 
 def test_error_mapper_handles_circuit_breaker_open() -> None:
-    from apcore.errors import CircuitBreakerOpenError
+    from apcore_kit.runtime import CircuitBreakerOpenError
 
     from apcore_kit.mcp.adapters.errors import ErrorMapper
 
@@ -464,8 +523,8 @@ async def test_submit_tool_accepts_null_and_empty_arguments(value: object) -> No
 
 @pytest.mark.asyncio
 async def test_scoped_background_task_rechecks_owner_and_current_access() -> None:
-    from apcore import Context, Executor, Identity, Registry
-    from apcore.acl import ACL, ACLRule
+    from apcore import Executor, InMemoryAuditSink, Registry
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
     class Module:
         description = "Return the operation result"
@@ -483,10 +542,23 @@ async def test_scoped_background_task_rechecks_owner_and_current_access() -> Non
     original = subject.delegate(actor, ["run"])
     narrowed = subject.delegate(actor, ["read"])
     different = Identity("other", scopes=["run"], issuer="issuer").delegate(actor, ["run"])
-    with Executor(registry, acl=acl) as executor:
+    with Executor(
+        registry,
+        authorizer=ACLAuthorizer(acl),
+        audit_sink=InMemoryAuditSink(),
+    ) as executor:
         bridge = AsyncTaskBridge.with_limits(executor)
-        task_id = (await bridge.submit("task.run", {}, Context.create(original)))["task_id"]
         try:
+            task_id = (await bridge.submit("task.run", {}, Context.create(original)))["task_id"]
+            async with asyncio.timeout(2):
+                while True:
+                    task = await bridge.manager.get_status_async(task_id)
+                    assert task is not None
+                    if task.status not in (TaskStatus.PENDING, TaskStatus.RUNNING):
+                        break
+                    await asyncio.sleep(0.005)
+            assert task.status == TaskStatus.COMPLETED
+
             for identity in (None, narrowed, different):
                 _, denied, _ = await bridge.handle_meta_tool(
                     "__apcore_task_status", {"task_id": task_id}, router_extra={"identity": identity}
@@ -495,7 +567,17 @@ async def test_scoped_background_task_rechecks_owner_and_current_access() -> Non
             content, denied, _ = await bridge.handle_meta_tool(
                 "__apcore_task_status", {"task_id": task_id}, router_extra={"identity": original}
             )
-            assert not denied and json.loads(content[0]["text"])["task_id"] == task_id
+            assert not denied
+            payload = json.loads(content[0]["text"])
+            assert payload["task_id"] == task_id
+            assert payload["result"] == {"result": "ok"}
+
+            assert acl.remove_rule(["@external"], ["task.run"])
+            content, denied, _ = await bridge.handle_meta_tool(
+                "__apcore_task_status", {"task_id": task_id}, router_extra={"identity": original}
+            )
+            assert denied
+            assert json.loads(content[0]["text"])["error"] == "ASYNC_TASK_NOT_FOUND"
         finally:
             await bridge.shutdown()
 
@@ -573,3 +655,72 @@ async def test_scoped_task_publication_waits_for_storage(
         if second_legacy is not None:
             await asyncio.gather(second_legacy, return_exceptions=True)
         await bridge.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preserve_marker", [True, False])
+async def test_status_preserves_projected_result_through_record_roundtrip(
+    preserve_marker: bool,
+) -> None:
+    """Persistent stores reconstruct TaskInfo from documented fields."""
+    from apcore import Executor, Registry, REDACTED_VALUE
+
+    from apcore_kit.runtime import InMemoryTaskStore
+
+    class ExampleModule:
+        description = "Produce an example value"
+        input_schema = {"type": "object"}
+        output_schema = {
+            "type": "object",
+            "properties": {
+                "sample": {"type": "string", "x-sensitive": True},
+                "note": {"type": "string"},
+            },
+        }
+
+        async def execute(self, inputs: dict, context: Context) -> dict:
+            return {"sample": "fixture value", "note": "visible"}
+
+    class RoundTripStore(InMemoryTaskStore):
+        async def save(self, info: TaskInfo) -> None:
+            payload = {
+                "task_id": info.task_id,
+                "module_id": info.module_id,
+                "status": info.status,
+                "submitted_at": info.submitted_at,
+                "started_at": info.started_at,
+                "completed_at": info.completed_at,
+                "result": info.result,
+                "error": info.error,
+                "retry_count": info.retry_count,
+                "max_retries": info.max_retries,
+                "audit_diagnostic": info.audit_diagnostic,
+                "audit_error_code": info.audit_error_code,
+            }
+            if preserve_marker:
+                payload["result_projected"] = info.result_projected
+            await super().save(TaskInfo(**payload))
+
+    registry = Registry()
+    registry.register("demo.roundtrip", ExampleModule())
+    executor = Executor(registry, authorizer=AllowAllAuthorizer(), audit_sink=InMemoryAuditSink())
+    manager = AsyncTaskManager(executor, store=RoundTripStore())
+    bridge = AsyncTaskBridge(manager)
+
+    task_id = (await bridge.submit("demo.roundtrip", {}, None))["task_id"]
+    async with asyncio.timeout(2):
+        while True:
+            info = await manager.get_status_async(task_id)
+            if info is not None and info.status is TaskStatus.COMPLETED:
+                break
+            await asyncio.sleep(0)
+
+    content, is_error, _ = await bridge.handle_meta_tool(
+        "__apcore_task_status", {"task_id": task_id}
+    )
+    assert not is_error
+    assert json.loads(content[0]["text"])["result"] == {
+        "sample": REDACTED_VALUE,
+        "note": "visible",
+    }
+    await manager.shutdown()

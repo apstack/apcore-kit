@@ -1,3 +1,4 @@
+import { ACL as KitACL } from "../../src/config/index.js";
 /**
  * Tests for ACL exposure — builder + resolveExecutor wiring.
  *
@@ -28,7 +29,7 @@ describe("buildAclFromConfig()", () => {
         { callers: ["role:admin"], targets: ["sys.*"], effect: "allow" },
       ],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("logs at INFO on success — cross-language parity with Python (A-004)", async () => {
@@ -68,7 +69,7 @@ describe("buildAclFromConfig()", () => {
       default_effect: "allow",
       rules: [],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("defaults default_effect to 'deny' when omitted", async () => {
@@ -91,7 +92,7 @@ describe("buildAclFromConfig()", () => {
         },
       ],
     });
-    expect(acl).toBeInstanceOf(apcore.ACL);
+    expect(acl).toBeInstanceOf(KitACL);
   });
 
   it("throws on invalid default_effect", async () => {
@@ -183,7 +184,7 @@ describe("resolveExecutor() acl option", () => {
     };
   }
 
-  it("installs ACL on a pre-existing Executor", async () => {
+  it("rejects ACL on a pre-existing Executor without governance", async () => {
     const registry: Registry = {
       list: () => [],
       getDefinition: () => null,
@@ -192,9 +193,10 @@ describe("resolveExecutor() acl option", () => {
     const executor = makeExecutor(registry);
     const acl = { __marker: "acl" };
 
-    await resolveExecutor(executor, { acl });
-
-    expect(executor.installedAcl).toBe(acl);
+    await expect(resolveExecutor(executor, { acl })).rejects.toThrow(
+      /Configure governance/,
+    );
+    expect(executor.installedAcl).toBeNull();
   });
 
   it("leaves ACL alone when omitted", async () => {
@@ -208,7 +210,7 @@ describe("resolveExecutor() acl option", () => {
     expect(executor.installedAcl).toBeNull();
   });
 
-  it("throws when executor lacks .setAcl()", async () => {
+  it("rejects ACL on an executor that cannot accept governance", async () => {
     const registry: Registry = {
       list: () => [],
       getDefinition: () => null,
@@ -221,6 +223,6 @@ describe("resolveExecutor() acl option", () => {
 
     await expect(
       resolveExecutor(executor, { acl: { __marker: "acl" } }),
-    ).rejects.toThrow(/does not support \.setAcl\(\)/);
+    ).rejects.toThrow(/Configure governance/);
   });
 });

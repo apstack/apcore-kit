@@ -197,24 +197,18 @@ class TestRegisterListDescribeSmoke:
 class TestApcliExecPolicyFlags:
     """D11-005: apcli exec must expose the same policy gates as build_module_command."""
 
-    def test_apcli_exec_applies_strategy_flag(self):
-        """Passing --strategy direct to apcli exec must route through call_with_trace
-        exactly like build_module_command does when strategy is set."""
+    def test_apcli_exec_applies_trace_without_a_strategy_override(self):
         module_def = _make_module_def("foo.bar")
         registry = MagicMock()
         registry.get_definition.return_value = module_def
         executor = MagicMock()
-        executor.call_with_trace.return_value = ({"result": "ok"}, MagicMock())
+        trace = MagicMock(strategy_name="governed", steps=[], total_duration_ms=0.0, success=True)
+        executor.call_with_trace.return_value = ({"result": "ok"}, trace)
         cli = _build_apcli_with(register_exec_command, registry, executor)
-        result = CliRunner().invoke(
-            cli,
-            ["exec", "foo.bar", "--strategy", "internal", "--yes", "--format", "json"],
-        )
+        result = CliRunner().invoke(cli, ["exec", "foo.bar", "--trace", "--yes", "--format", "json"])
         assert result.exit_code == 0, result.output
         executor.call_with_trace.assert_called_once()
-        _args, _kwargs = executor.call_with_trace.call_args
-        # strategy must be passed through
-        assert _kwargs.get("strategy") == "internal" or (len(_args) >= 3 and _args[2] == "internal")
+        assert "strategy" not in executor.call_with_trace.call_args.kwargs
 
     def test_apcli_exec_dry_run_flag(self):
         """--dry-run must invoke executor.validate and NOT call executor.call."""
@@ -235,15 +229,15 @@ class TestApcliExecPolicyFlags:
         executor.validate.assert_called_once()
         executor.call.assert_not_called()
 
-    def test_apcli_exec_exposes_strategy_option(self):
-        """The exec command must advertise --strategy as a Click option."""
+    def test_apcli_exec_omits_the_removed_strategy_option(self):
+        """A caller can only use the executor’s fixed governed pipeline."""
         registry = MagicMock()
         executor = MagicMock()
         cli = _build_apcli_with(register_exec_command, registry, executor)
         exec_cmd = cli.commands.get("exec")
         assert exec_cmd is not None
         param_names = {p.name for p in exec_cmd.params}
-        assert "strategy" in param_names, "--strategy option must be registered on apcli exec"
+        assert "strategy" not in param_names
 
     def test_apcli_exec_exposes_trace_option(self):
         """The exec command must advertise --trace as a Click option."""
@@ -276,4 +270,53 @@ class TestApcliExecPolicyFlags:
         assert "stream" in param_names, "--stream option must be registered on apcli exec"
 
 
-_ = pytest  # silence unused import
+def test_apcli_exec_dry_run_invalid_input_exits_with_check_code():
+    from types import SimpleNamespace
+
+    module_def = _make_module_def("foo.bar")
+    registry = MagicMock()
+    registry.get_definition.return_value = module_def
+    executor = MagicMock()
+    executor.validate.return_value = SimpleNamespace(
+        valid=False,
+        requires_approval=False,
+        checks=[SimpleNamespace(check="schema", passed=False, error=None, warnings=[])],
+    )
+    cli = _build_apcli_with(register_exec_command, registry, executor)
+    result = CliRunner().invoke(
+        cli,
+        ["exec", "foo.bar", "--input", "{}", "--dry-run", "--yes", "--format", "json"],
+    )
+    assert result.exit_code == 45, result.output
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_apcli_exec_dry_run_preserves_embedded_exit_handling(valid):
+    from types import SimpleNamespace
+
+    class HostExit(Exception):
+        pass
+
+    registry = MagicMock()
+    registry.get_definition.return_value = _make_module_def()
+    executor = MagicMock()
+    executor.validate.return_value = SimpleNamespace(
+        valid=valid,
+        requires_approval=False,
+        checks=[SimpleNamespace(check="schema", passed=valid, error=None, warnings=[])],
+    )
+    host_exit = MagicMock(side_effect=HostExit)
+    on_error = MagicMock()
+    cli = _build_apcli_with(register_exec_command, registry, executor, exit=host_exit, on_error=on_error)
+    args = ["exec", "foo.bar", "--dry-run", "--yes", "--format", "json"]
+
+    result = CliRunner().invoke(cli, args, standalone_mode=False)
+
+    if valid:
+        assert result.exception is None
+        host_exit.assert_not_called()
+    else:
+        host_exit.assert_called_once_with(45)
+        assert isinstance(result.exception, HostExit)
+    on_error.assert_not_called()
+    executor.call.assert_not_called()

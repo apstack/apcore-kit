@@ -64,7 +64,7 @@ def client() -> TestClient:
     executor.call_async = AsyncMock(return_value={"result": "ok"})
     del executor.stream  # force the single-shot path
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
         executor,
         name="Scoping Agent",
@@ -235,7 +235,7 @@ def test_without_an_authenticator_every_caller_shares_one_owner_bucket():
     executor.call_async = AsyncMock(return_value={"result": "ok"})
     del executor.stream
 
-    app, _ = A2AServerFactory().create(
+    app, _ = A2AServerFactory()._create(
         registry,
         executor,
         name="Open Agent",
@@ -255,7 +255,8 @@ def test_delegated_task_ownership_uses_subject_and_current_scope():
     from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
     from a2a.types import ListTasksRequest
     from apcore import Executor, Registry
-    from apcore.acl import ACL, ACLRule
+    from apcore.audit import InMemoryAuditSink
+    from apcore_kit.config import ACL, ACLAuthorizer, ACLRule
 
     class Module:
         description = "Return the operation result"
@@ -289,8 +290,8 @@ def test_delegated_task_ownership_uses_subject_and_current_scope():
         ACLRule(["@external"], ["echo"], "allow", conditions={"scopes": ["run"]}),
         ACLRule(["@external"], ["restricted"], "allow", conditions={"scopes": ["admin"]}),
     ])
-    with Executor(registry, acl=acl) as executor:
-        app, _ = A2AServerFactory().create(
+    with Executor(registry, authorizer=ACLAuthorizer(acl), audit_sink=InMemoryAuditSink()) as executor:
+        app, _ = A2AServerFactory()._create(
             registry, executor, name="Task scoping", description="d", version="1", url="http://localhost",
             auth=Auth(), task_store=SingleRowStore(),
         )

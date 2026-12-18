@@ -168,6 +168,186 @@ async fn prompt_with_timeout(
 /// Default approval prompt timeout in seconds.
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 60;
 
+struct InvocationApproval {
+    module_id: String,
+    auto_approve: bool,
+    timeout_secs: u64,
+}
+
+tokio::task_local! {
+    static INVOCATION_APPROVAL: InvocationApproval;
+}
+
+/// Environment variable overriding the approval prompt timeout in seconds.
+pub const APPROVAL_TIMEOUT_ENV: &str = "APCORE_CLI_APPROVAL_TIMEOUT";
+
+/// Minimum and maximum accepted approval timeout in seconds.
+const APPROVAL_TIMEOUT_MIN_SECS: u64 = 1;
+const APPROVAL_TIMEOUT_MAX_SECS: u64 = 3600;
+
+fn parse_flag_timeout(raw: &str) -> Option<u64> {
+    match raw.trim().parse::<i64>() {
+        Ok(value) => Some(clamp_approval_timeout(value)),
+        Err(_) => {
+            log_warn(format_args!(
+                "--approval-timeout='{raw}' is not an integer. Ignoring."
+            ));
+            None
+        }
+    }
+}
+
+fn parse_configured_timeout(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.parse::<i64>() {
+        Ok(value) if value > 0 => Some(clamp_approval_timeout(value)),
+        Ok(_) => {
+            log_warn(format_args!(
+                "{APPROVAL_TIMEOUT_ENV}='{raw}' must be > 0. Ignoring."
+            ));
+            None
+        }
+        Err(_) => {
+            log_warn(format_args!(
+                "{APPROVAL_TIMEOUT_ENV}='{raw}' is not an integer. Ignoring."
+            ));
+            None
+        }
+    }
+}
+
+fn clamp_approval_timeout(value: i64) -> u64 {
+    if value <= 0 {
+        APPROVAL_TIMEOUT_MIN_SECS
+    } else {
+        u64::try_from(value)
+            .unwrap_or(u64::MAX)
+            .clamp(APPROVAL_TIMEOUT_MIN_SECS, APPROVAL_TIMEOUT_MAX_SECS)
+    }
+}
+
+pub(crate) fn resolve_approval_timeout(
+    flag: Option<&str>,
+    #[cfg_attr(not(feature = "cli-host"), allow(unused_variables))] standalone: bool,
+) -> u64 {
+    if let Some(timeout) = flag.and_then(parse_flag_timeout) {
+        return timeout;
+    }
+    #[cfg(feature = "cli-host")]
+    if standalone {
+        let resolver = crate::cli::config::ConfigResolver::new(None, Some("apcore.yaml".into()));
+        if let Some(raw) =
+            resolver.resolve("cli.approval_timeout", None, Some(APPROVAL_TIMEOUT_ENV))
+        {
+            return parse_configured_timeout(&raw).unwrap_or(DEFAULT_APPROVAL_TIMEOUT_SECS);
+        }
+    }
+    if let Ok(raw) = std::env::var(APPROVAL_TIMEOUT_ENV) {
+        if let Some(timeout) = parse_configured_timeout(&raw) {
+            return timeout;
+        }
+    }
+    DEFAULT_APPROVAL_TIMEOUT_SECS
+}
+
+#[cfg(feature = "cli-host")]
+pub(crate) async fn with_invocation_approval<F: std::future::Future>(
+    module_id: &str,
+    auto_approve: bool,
+    timeout_secs: u64,
+    future: F,
+) -> F::Output {
+    INVOCATION_APPROVAL
+        .scope(
+            InvocationApproval {
+                module_id: module_id.to_string(),
+                auto_approve,
+                timeout_secs,
+            },
+            future,
+        )
+        .await
+}
+
+/// The standalone CLI makes fresh approval decisions for Core's validated invocation.
+#[derive(Debug)]
+pub struct GovernedCliApprovalHandler;
+
+#[async_trait::async_trait]
+impl apcore::ApprovalHandler for GovernedCliApprovalHandler {
+    async fn request_approval(
+        &self,
+        request: &apcore::ApprovalRequest,
+    ) -> Result<apcore::ApprovalResult, apcore::ModuleError> {
+        use std::io::IsTerminal;
+        let (auto_approve, timeout_secs) = INVOCATION_APPROVAL
+            .try_with(|options| {
+                (
+                    request.caller_id.is_none()
+                        && options.module_id == request.module_id
+                        && options.auto_approve,
+                    options.timeout_secs,
+                )
+            })
+            .unwrap_or((false, DEFAULT_APPROVAL_TIMEOUT_SECS));
+        let mut annotations = serde_json::to_value(&request.annotations).unwrap_or_default();
+        annotations["requires_approval"] = serde_json::Value::Bool(true);
+        let module_def =
+            serde_json::json!({"module_id": request.module_id, "annotations": annotations});
+        let is_tty = std::io::stdin().is_terminal();
+        let result = if request.caller_id.is_none() {
+            check_approval_with_tty_timeout(&module_def, auto_approve, is_tty, timeout_secs).await
+        } else if is_tty {
+            let message = get_approval_message(&module_def, &request.module_id);
+            prompt_with_timeout(&request.module_id, &message, timeout_secs).await
+        } else {
+            Err(ApprovalError::NonInteractive {
+                module_id: request.module_id.clone(),
+            })
+        };
+        Ok(match result {
+            Ok(()) => apcore::ApprovalResult::approved("cli"),
+            Err(error @ ApprovalError::Timeout { .. }) => {
+                let mut result = apcore::ApprovalResult::rejected(error.to_string());
+                result.status = "timeout".into();
+                result
+            }
+            Err(error) => apcore::ApprovalResult::rejected(error.to_string()),
+        })
+    }
+
+    async fn verify_approval(
+        &self,
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalVerification, apcore::ModuleError> {
+        Ok(apcore::ApprovalVerification {
+            valid: false,
+            status: "rejected".into(),
+            reason: None,
+            approval_correlation_id: None,
+        })
+    }
+
+    async fn consume_approval(
+        &self,
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalConsumeResult, apcore::ModuleError> {
+        Ok(apcore::ApprovalConsumeResult {
+            consumed: false,
+            status: "rejected".into(),
+            reason: None,
+            approval_correlation_id: None,
+        })
+    }
+}
+
 /// Internal implementation accepting `is_tty` for testability.
 ///
 /// Delegates to [`check_approval_with_tty_timeout`] with
@@ -478,22 +658,19 @@ impl CliApprovalHandler {
 
     /// Inherent ergonomic alias for [`request_approval`]. Takes a
     /// `module_def: &Value` and runs the synchronous approval prompt path —
-    /// **not** the apcore Phase B polling protocol.
+    /// **not** Core's two-phase approval protocol.
     ///
-    /// Naming clarification (audit D10-truncated #3, 2026-05-07): both this
-    /// inherent method and the [`apcore::ApprovalHandler`] trait impl below
-    /// are spelled `check_approval`, but they have **different semantics**:
+    /// This inherent helper is a Rust-only shorthand. The unified Core
+    /// [`apcore::ApprovalHandler`] trait has three methods:
     ///
-    /// | Method | Argument | Semantics | Spec |
-    /// |---|---|---|---|
-    /// | inherent `CliApprovalHandler::check_approval(&self, &Value)` | module definition | request a fresh approval (this alias) | Rust ergonomic helper |
-    /// | trait `<Self as apcore::ApprovalHandler>::check_approval(&self, &str)` | `approval_id` | Phase B polling (returns "rejected — CLI does not support async polling") | docs/features/approval-gate.md `## Contract: CliApprovalHandler.check_approval` |
+    /// | Trait method | Argument | CLI semantics |
+    /// |---|---|---|
+    /// | `request_approval` | `&ApprovalRequest` | Request a fresh approval through the TTY prompt. |
+    /// | `verify_approval` | `(credential, binding, now_ms)` | Reject Phase B credentials: the CLI has no resumable approval state. |
+    /// | `consume_approval` | `(credential, binding, now_ms)` | Refuse Phase B consumption for the same reason. |
     ///
-    /// Python and TypeScript handlers expose only the latter (the protocol
-    /// `check_approval(approval_id: str)`); the former is a Rust-only
-    /// shorthand that resolves by argument type. Callers that want the
-    /// protocol behavior must dispatch through the trait, e.g.
-    /// `<CliApprovalHandler as apcore::ApprovalHandler>::check_approval(&handler, id)`.
+    /// Callers that want protocol behavior dispatch through the trait, e.g.
+    /// `apcore::ApprovalHandler::verify_approval(&handler, credential, binding, now_ms)`.
     pub async fn check_approval(&self, module_def: &serde_json::Value) -> ApprovalResult {
         self.request_approval(module_def).await
     }
@@ -511,16 +688,17 @@ impl CliApprovalHandler {
 // `main.ts:357` does the equivalent.
 //
 // The adapter bridges three impedance mismatches between the CLI handler
-// and the apcore protocol trait:
+// and the unified three-method `apcore::ApprovalHandler` trait:
 //   1. apcore passes an `ApprovalRequest` (module_id + annotations) — we
 //      reconstruct the `serde_json::Value` shape `CliApprovalHandler`
 //      expects.
 //   2. apcore expects `Result<apcore::ApprovalResult, ModuleError>` — we
 //      translate the CLI's typed enum into the protocol shape with the
 //      canonical status strings (`"approved"`, `"rejected"`, `"timeout"`).
-//   3. apcore's `check_approval` accepts an approval-id (Phase B resume
-//      lookup); we have no Phase B state, so we return a synthetic rejected
-//      result — matching the documented `CallbackApprovalHandler` default.
+//   3. The trait's Phase B methods (`verify_approval` / `consume_approval`)
+//      carry a resumable credential + final-snapshot binding; the CLI has no
+//      Phase B state, so both return a synthetic rejected result — matching
+//      the documented `CallbackApprovalHandler` default.
 
 #[async_trait::async_trait]
 impl apcore::ApprovalHandler for CliApprovalHandler {
@@ -539,18 +717,32 @@ impl apcore::ApprovalHandler for CliApprovalHandler {
         Ok(cli_to_apcore_result(cli_result))
     }
 
-    async fn check_approval(
+    async fn verify_approval(
         &self,
-        _approval_id: &str,
-    ) -> Result<apcore::ApprovalResult, apcore::ModuleError> {
-        // Phase B resume is not implemented for the CLI handler; mirror
-        // CallbackApprovalHandler's default of "rejected".
-        // `apcore::ApprovalResult` is `#[non_exhaustive]` so we can only
-        // construct it via `Default::default()` + field mutation.
-        let mut result = apcore::ApprovalResult::default();
-        result.status = "rejected".to_string();
-        result.reason = Some("CLI handler does not support Phase B resume".to_string());
-        Ok(result)
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalVerification, apcore::ModuleError> {
+        Ok(apcore::ApprovalVerification {
+            valid: false,
+            status: "rejected".to_string(),
+            reason: Some("CLI handler does not support Phase B resume".to_string()),
+            approval_correlation_id: None,
+        })
+    }
+
+    async fn consume_approval(
+        &self,
+        _credential: &str,
+        _binding: &apcore::ApprovalBinding,
+        _now_ms: i64,
+    ) -> Result<apcore::ApprovalConsumeResult, apcore::ModuleError> {
+        Ok(apcore::ApprovalConsumeResult {
+            consumed: false,
+            status: "rejected".to_string(),
+            reason: Some("CLI handler does not support Phase B resume".to_string()),
+            approval_correlation_id: None,
+        })
     }
 }
 
@@ -1145,15 +1337,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apcore_handler_trait_check_approval_returns_rejected() {
-        // Phase B resume is unsupported by the CLI handler — protocol
-        // method `check_approval(approval_id)` returns rejected.
+    async fn apcore_handler_trait_verify_and_consume_return_rejected() {
+        // Phase B resume is unsupported by the CLI handler — unified protocol
+        // methods `verify_approval` and `consume_approval` reject.
         let handler = CliApprovalHandler::new(false, 60);
-        let result =
-            <CliApprovalHandler as apcore::ApprovalHandler>::check_approval(&handler, "any-id")
-                .await
-                .expect("apcore handler must return Ok");
-        assert_eq!(result.status, "rejected");
+        let binding = apcore::ApprovalBinding {
+            registry_namespace: "ns".to_string(),
+            resolved_module_id: "test.module".to_string(),
+            module_version: "1.0.0".to_string(),
+            version_slot: "default".to_string(),
+            registration_generation: 1,
+            caller_id: None,
+            identity_projection: None,
+            canonical_args_digest: "d".to_string(),
+            digest_encoding_version: apcore::ApprovalBinding::DEFAULT_DIGEST_ENCODING_VERSION
+                .to_string(),
+            scope: None,
+        };
+        let verified = <CliApprovalHandler as apcore::ApprovalHandler>::verify_approval(
+            &handler, "any-id", &binding, 0,
+        )
+        .await
+        .expect("apcore handler must return Ok");
+        assert!(!verified.valid);
+        assert_eq!(verified.status, "rejected");
+        let consumed = <CliApprovalHandler as apcore::ApprovalHandler>::consume_approval(
+            &handler, "any-id", &binding, 0,
+        )
+        .await
+        .expect("apcore handler must return Ok");
+        assert!(!consumed.consumed);
+        assert_eq!(consumed.status, "rejected");
+    }
+
+    #[test]
+    fn resolve_approval_timeout_reads_env_and_clamps_flag_and_env() {
+        let guard = ENV_MUTEX.lock().unwrap();
+        unsafe { std::env::remove_var(APPROVAL_TIMEOUT_ENV) };
+        assert_eq!(
+            resolve_approval_timeout(None, false),
+            DEFAULT_APPROVAL_TIMEOUT_SECS
+        );
+        for (raw, expected) in [("5", 5), ("0", 1), ("-3", 1), ("99999", 3600)] {
+            assert_eq!(
+                resolve_approval_timeout(Some(raw), false),
+                expected,
+                "flag {raw}"
+            );
+        }
+        unsafe { std::env::set_var(APPROVAL_TIMEOUT_ENV, "42") };
+        assert_eq!(resolve_approval_timeout(None, false), 42);
+        unsafe { std::env::set_var(APPROVAL_TIMEOUT_ENV, "99999") };
+        assert_eq!(resolve_approval_timeout(None, false), 3600);
+        for invalid in ["0", "-5", "abc", ""] {
+            unsafe { std::env::set_var(APPROVAL_TIMEOUT_ENV, invalid) };
+            assert_eq!(
+                resolve_approval_timeout(None, false),
+                DEFAULT_APPROVAL_TIMEOUT_SECS,
+                "env {invalid:?}"
+            );
+        }
+        // An explicit flag wins over the environment variable.
+        unsafe { std::env::set_var(APPROVAL_TIMEOUT_ENV, "300") };
+        assert_eq!(resolve_approval_timeout(Some("7"), false), 7);
+        unsafe { std::env::remove_var(APPROVAL_TIMEOUT_ENV) };
+        drop(guard);
     }
 
     #[test]

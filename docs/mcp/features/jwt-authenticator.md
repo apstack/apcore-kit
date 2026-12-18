@@ -88,11 +88,8 @@ TypeScript Streamable HTTP retains up to 1,000 scoped sessions per transport man
 
 Scoped background work uses the Core task manager with its private in-memory store. Configure that manager to use scoped task submission.
 
-### Permissive Mode
-If `require_auth=False` is configured, the middleware will attempt to authenticate but will allow the request to proceed even if no token is provided. In this case, the tool will execute with an `Anonymous` identity, and the Executor's ACL will decide if the call is permitted.
-
-### Stdio Immunity
-Authentication is automatically bypassed when using the `stdio` transport, as that transport is only accessible to the local process that launched the server (e.g., the user's IDE or desktop client).
+### Caller trust boundaries
+Remote MCP serving requires a Core BoundEntry and a trusted authenticator. It rejects permissive configurations such as `require_auth=False`. A local stdio connection can run in an explicit single-principal host. Stdio behind an external gateway has the same verified identity and binding requirements as other remote transports.
 
 ## Constraints
 

@@ -4,6 +4,9 @@ description: "CLI module spec: the A2A surface command-line entry point (`apcore
 
 # Feature: CLI Module
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field | Value |
 |-------|-------|
 | Feature ID | F-09 |
@@ -549,13 +552,13 @@ Each SDK registers the `apcore-a2a` binary through its own packaging manifest.
     [[bin]]
     name = "apcore-a2a"
     path = "rust/src/bin/apcore-a2a.rs"
-    required-features = ["a2a"]
+    required-features = ["a2a-host"]
     ```
 
     Build/run the binary with Cargo:
 
     ```bash
-    cargo run --features a2a --bin apcore-a2a -- serve --extensions-dir ./ext
+    cargo run --features a2a-host,openapi --bin apcore-a2a -- --from-openapi ./openapi.json
     ```
 
 ---

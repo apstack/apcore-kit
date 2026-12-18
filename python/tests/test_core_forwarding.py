@@ -27,14 +27,23 @@ def _public_names(module: types.ModuleType) -> list[str]:
 
 
 def _upstream_modules() -> list[str]:
-    root = Path(apcore.__file__).parent
-    names = []
+    """Modules the slim Kit `core` mirror actually forwards.
+
+    The 0.35 slim Core tree keeps only the in-memory microkernel modules; host
+    subsystems migrated to `apcore-kit` layers have no forwarding stub.
+    """
+    root = Path(core.__file__).parent
+    names: list[str] = []
     for path in root.rglob("*.py"):
         parts = path.relative_to(root).with_suffix("").parts
         if parts[-1] == "__init__":
             parts = parts[:-1]
-        if parts and not any(part.startswith("_") for part in parts):
-            names.append(".".join(parts))
+        if not parts or any(part.startswith("_") for part in parts):
+            continue
+        candidate = ".".join(parts)
+        if candidate == "__init__":
+            continue
+        names.append(candidate)
     return sorted(names)
 
 
@@ -47,15 +56,20 @@ def test_root_reraises_core_version() -> None:
     assert core.__version__ == apcore.__version__
 
 
-def test_root_exports_every_core_all_entry() -> None:
-    assert set(apcore.__all__) <= set(core.__all__)
+@pytest.mark.parametrize("name", ["ACL", "ACLRule", "Config", "discover", "enable", "register_sys_modules"])
+def test_root_does_not_expose_outgoing_core_apis(name: str) -> None:
+    assert name not in core.__all__
+    assert name not in dir(core)
+    assert not hasattr(core, name)
 
 
 def test_root_shares_class_and_function_identity() -> None:
     assert core.APCore is apcore.APCore
     assert core.Executor is apcore.Executor
-    assert core.discover is apcore.discover
-    assert core.register is apcore.register
+    assert core.ExecutorSettings is apcore.ExecutorSettings
+    assert core.Authorizer is apcore.Authorizer
+    assert core.capability is apcore.capability
+    assert core.InMemoryApprovalHandler is apcore.InMemoryApprovalHandler
 
 
 @pytest.mark.parametrize("name", _upstream_modules())
@@ -78,33 +92,27 @@ def test_private_submodules_are_not_loaded_through_kit() -> None:
 
 @pytest.mark.parametrize("child_first", [False, True])
 def test_colliding_submodule_imports_preserve_functions(child_first: bool) -> None:
+    """In 0.35 §3.2 the top-level @apcore.module decorator is retired; apcore.module is purely the submodule."""
     script = """
 import sys
 
 if sys.argv[1] == 'True':
     from apcore_kit.core.module import Module
-    from apcore_kit.core.registry.multi_class import multi_class
 
-from apcore_kit.core import module as kit_module
-from apcore_kit.core.registry import multi_class as kit_multi_class
-from apcore import module as upstream_module
-from apcore.registry import multi_class as upstream_multi_class
-
-from apcore_kit.core.module import Module
-from apcore_kit.core.registry.multi_class import multi_class
-from apcore_kit.core import module as after_module
-from apcore_kit.core.registry import multi_class as after_multi_class
+from apcore_kit.core.module import Module as KitModule
 from apcore.module import Module as UpstreamModule
+import apcore
+import apcore_kit.core
 
-assert callable(kit_module) and kit_module is upstream_module is after_module
-assert callable(kit_multi_class) and kit_multi_class is upstream_multi_class is after_multi_class is multi_class
-assert Module is UpstreamModule
+assert not callable(getattr(apcore, "module", None))
+assert not callable(getattr(apcore_kit.core, "module", None))
+assert KitModule is UpstreamModule
 """
     subprocess.run([sys.executable, "-c", script, str(child_first)], check=True)
 
 
 def test_optional_core_extras_stay_lazy() -> None:
-    """Importing the Core entry point must not add work beyond ``import apcore``."""
+    """Importing ``apcore_kit.core`` must not pull in Kit host layers or retired Core subsystems."""
     script = """
 import json
 import sys
@@ -117,4 +125,19 @@ print(json.dumps(sorted(set(sys.modules) - set(baseline))))
         [sys.executable, "-c", script], capture_output=True, text=True, check=True
     )
     added = json.loads(result.stdout)
-    assert [name for name in added if name.startswith("apcore.")] == [], added
+    disallowed_prefixes = (
+        "apcore_kit.config",
+        "apcore_kit.runtime",
+        "apcore_kit.ops",
+        "apcore_kit.toolkit",
+        "apcore_kit.app",
+        "apcore_kit.mcp",
+        "apcore_kit.a2a",
+        "apcore_kit.cli",
+        "apcore.acl",
+        "apcore.config",
+        "apcore.events",
+        "apcore.observability",
+    )
+    bad = [name for name in added if name.startswith(disallowed_prefixes)]
+    assert bad == [], bad

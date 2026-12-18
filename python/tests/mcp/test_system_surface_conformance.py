@@ -19,9 +19,9 @@ from tests.mcp._request import request_handler
 from typing import Any
 
 import pytest
-from apcore import Executor, Registry
-from apcore.config import Config
-from apcore.sys_modules.registration import register_sys_modules
+from apcore import Registry
+from apcore_kit.config import Config
+from apcore_kit.ops import register_sys_modules
 from mcp.server.lowlevel import Server
 
 from apcore_kit.mcp.server import factory as factory_module
@@ -41,9 +41,8 @@ class _StubRouter:
 @pytest.fixture()
 def real_registry() -> Registry:
     registry = Registry()
-    executor = Executor(registry=registry)
     config = Config(data=_FIXTURE["setup"]["config"])
-    register_sys_modules(registry=registry, executor=executor, config=config)
+    register_sys_modules(registry=registry, config=config)
     return registry
 
 

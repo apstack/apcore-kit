@@ -1,8 +1,7 @@
 //! Self-contained runnable example: expose an apcore module as an A2A agent.
 //!
-//! This example registers a tiny in-code `demo.greet` module and serves it, so
-//! it works out of the box with **no external setup** — no extensions directory,
-//! no deployed modules.
+//! This example serves the in-memory `demo.greet` module on loopback. Supply an
+//! HS256 signing secret in `APCORE_JWT_SECRET` and use a token with `sub` and `exp`.
 //!
 //! Run it with:
 //!
@@ -28,6 +27,7 @@
 //! # passed as a `data` part; `metadata.skillId` selects the module:
 //! curl -X POST http://localhost:8000/ \
 //!   -H 'content-type: application/json' \
+//!   -H "authorization: Bearer $A2A_TOKEN" \
 //!   -d '{"jsonrpc":"2.0","id":"1","method":"message/send",
 //!        "params":{"message":{"messageId":"m1","role":"ROLE_USER",
 //!                             "parts":[{"data":{"name":"Tercel"}}]},
@@ -41,11 +41,15 @@
 
 use std::sync::Arc;
 
+use apcore::authorizer::StaticAllowlistAuthorizer;
 use apcore::context::Context;
 use apcore::errors::ModuleError;
 use apcore::module::Module;
 use apcore::registry::registry::Registry;
-use apcore_kit::a2a::{APCoreA2AConfig, APCoreA2AError, BackendSource};
+use apcore::{GovernedConfig, InMemoryAuditSink};
+use apcore_kit::a2a::{
+    APCoreA2AConfig, APCoreA2AError, BackendSource, HostAuthenticator, JWTAuthenticator,
+};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -94,16 +98,39 @@ fn demo_registry() -> Arc<Registry> {
 #[tokio::main]
 async fn main() {
     let source = BackendSource::Registry(demo_registry());
+    let secret = std::env::var("APCORE_JWT_SECRET")
+        .ok()
+        .filter(|secret| secret.len() >= 32);
+    let Some(secret) = secret else {
+        eprintln!("Set APCORE_JWT_SECRET to an HS256 signing secret of at least 32 bytes.");
+        std::process::exit(2);
+    };
+    let authenticator =
+        JWTAuthenticator::new(secret).with_require_claims(vec!["sub".to_owned(), "exp".to_owned()]);
+    let mut governance = GovernedConfig::default();
+    governance.authorizer = Some(Arc::new(StaticAllowlistAuthorizer::new([
+        (None, "demo.greet".to_owned()),
+        (Some("@external".to_owned()), "demo.greet".to_owned()),
+    ])));
+    governance.audit_sink = Some(Arc::new(InMemoryAuditSink::default()));
 
     // Bind URL is overridable via A2A_URL so the example can dodge a port
     // already taken by another server (e.g. a Docker container on :8000).
     let url = std::env::var("A2A_URL").unwrap_or_else(|_| "http://localhost:8000".to_string());
+    let port = reqwest::Url::parse(&url)
+        .ok()
+        .and_then(|url| url.port())
+        .unwrap_or(8000);
 
     let config = APCoreA2AConfig {
         name: "example-agent".to_string(),
         description: "apcore-a2a runnable example".to_string(),
+        host: "127.0.0.1".to_string(),
+        port,
         explorer: true,
         url,
+        governance: Some(governance),
+        authenticator: Some(HostAuthenticator::new(Arc::new(authenticator))),
         ..Default::default()
     };
 

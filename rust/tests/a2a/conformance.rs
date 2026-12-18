@@ -5,6 +5,7 @@
 //! them through this crate's public API. When the fixtures are absent each test
 //! returns early (the spec repo is not vendored into the SDK repo).
 
+use crate::build_fixture_a2a_app as build_app;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,8 +18,8 @@ use apcore_kit::a2a::adapters::agent_card::AgentCapabilities;
 use apcore_kit::a2a::auth::protocol::Authenticator;
 use apcore_kit::a2a::types::Part;
 use apcore_kit::a2a::{
-    build_app, APCoreA2AConfig, AgentCardBuilder, BackendSource, ErrorMapper, JWTAuthenticator,
-    PartConverter, SchemaConverter, SkillMapper,
+    AgentCardBuilder, BackendSource, ErrorMapper, JWTAuthenticator, PartConverter, SchemaConverter,
+    SkillMapper,
 };
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
@@ -174,12 +175,10 @@ async fn router_with(modules: Vec<(&str, Box<dyn Module>)>) -> axum::Router {
     for (id, m) in modules {
         registry.register_module(id, m).expect("register module");
     }
-    let (router, _card) = build_app(
-        BackendSource::Registry(Arc::new(registry)),
-        APCoreA2AConfig::default(),
-    )
-    .await
-    .expect("build app");
+    let config = crate::fixture_a2a_config(&registry);
+    let (router, _card) = build_app(BackendSource::Registry(Arc::new(registry)), config)
+        .await
+        .expect("build app");
     router
 }
 
@@ -253,7 +252,6 @@ async fn collect_sse(router: axum::Router, body: Value) -> Vec<Value> {
 const DRIVEN_FIXTURES: &[&str] = &[
     "agent_card.json",
     "error_mapping.json",
-    "event_subscriber.json",
     "jwt_claim_coercion.json",
     // Driven by tests/openapi_backend_conformance.rs (feature `openapi`).
     "openapi_backend.json",
@@ -266,16 +264,10 @@ const DRIVEN_FIXTURES: &[&str] = &[
 ///
 /// Listing a name in `DRIVEN_FIXTURES` is a claim; for a fixture this file does
 /// not itself load, the claim is checked by requiring the driver to exist.
-const EXTERNAL_DRIVERS: &[(&str, &str)] = &[
-    (
-        "event_subscriber.json",
-        "tests/a2a/event_subscriber_conformance.rs",
-    ),
-    (
-        "openapi_backend.json",
-        "tests/a2a/openapi_backend_conformance.rs",
-    ),
-];
+const EXTERNAL_DRIVERS: &[(&str, &str)] = &[(
+    "openapi_backend.json",
+    "tests/a2a/openapi_backend_conformance.rs",
+)];
 
 #[test]
 fn every_spec_fixture_has_a_driver() {

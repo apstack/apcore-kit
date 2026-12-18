@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
+import { REDACTED_VALUE, redactSensitive } from "apcore-js";
+import { AsyncTaskManager } from "../../../src/runtime/async-task.js";
 import { elicit, MCP_ELICIT_KEY, MCP_PROGRESS_KEY, reportProgress } from "../../../src/mcp/helpers.js";
 import {
   AsyncTaskBridge,
+  createAsyncTaskBridge,
   META_TOOL_NAMES,
   APCORE_META_TOOL_PREFIX,
   type AsyncTaskManagerLike,
@@ -44,6 +47,21 @@ describe("AsyncTaskBridge hint parity", () => {
 });
 
 describe("AsyncTaskBridge", () => {
+  it("enforces the configured admission cap independently of the running limit", async () => {
+    let finish!: () => void;
+    const work = new Promise<void>((resolve) => { finish = resolve; });
+    const bridge = await createAsyncTaskBridge(
+      { async callAsync() { await work; return {}; } },
+      { maxConcurrent: 2, maxTasks: 1 },
+    );
+    expect(bridge).not.toBeNull();
+    try {
+      await expect(bridge!.submit("demo.long_task", {})).resolves.toMatchObject({ status: "pending" });
+      await expect(bridge!.submit("demo.long_task", {})).rejects.toMatchObject({ code: "TASK_LIMIT_EXCEEDED" });
+    } finally {
+      finish();
+    }
+  });
   it("isAsyncModule detects metadata.async=true", () => {
     const bridge = new AsyncTaskBridge(buildManager());
     const descriptor = makeDescriptor({ metadata: { async: true } });
@@ -758,5 +776,127 @@ describe("__apcore_module_preview meta-tool", () => {
         arguments: [1, 2, 3],
       }),
     ).rejects.toThrow(/JSON object or null/);
+  });
+});
+
+describe("AsyncTaskBridge producing-registration result projection", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      token: { type: "string", "x-sensitive": true },
+      note: { type: "string" },
+    },
+  };
+  const descriptor = makeDescriptor({
+    moduleId: "demo.secret",
+    outputSchema: schema,
+    metadata: { async: true },
+  });
+
+  it("resolves a module registered after the bridge was created", async () => {
+    let registered = false;
+    const module = { outputSchema: schema };
+    const handle = { moduleId: "demo.secret", versionSlot: "", generation: 1 };
+    const registry = {
+      resolveSlotSnapshot(moduleId: string) {
+        if (!registered || moduleId !== "demo.secret") throw new Error("not found");
+        return { module, descriptor, handle };
+      },
+    };
+    const manager = new AsyncTaskManager({
+      executor: { async callAsync() { return { token: "secret", note: "visible" }; } },
+    });
+    const bridge = new AsyncTaskBridge(manager, {
+      registry,
+      descriptorLookup: (id) => (registered && id === "demo.secret" ? descriptor : null),
+      redactSensitive,
+    });
+    registered = true;
+
+    const { task_id } = await bridge.submit("demo.secret", {});
+    const projection = await vi.waitFor(async () => {
+      const value = await bridge.handleMetaTool(META_TOOL_NAMES.STATUS, { task_id });
+      expect((value as { status: string }).status).toBe("completed");
+      return value as Record<string, unknown>;
+    });
+    expect(projection.result).toEqual({ token: REDACTED_VALUE, note: "visible" });
+    await manager.shutdown();
+  });
+
+  it("fails closed when the producing registration is replaced mid-flight", async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const replacedSchema = {
+      type: "object",
+      properties: { token: { type: "string" }, note: { type: "string" } },
+    };
+    let currentSchema = schema;
+    let generation = 1;
+    let currentModule: { outputSchema: unknown } = { outputSchema: schema };
+    const registry = {
+      resolveSlotSnapshot() {
+        return {
+          module: currentModule,
+          descriptor: { ...descriptor, outputSchema: currentSchema },
+          handle: { moduleId: "demo.secret", versionSlot: "", generation },
+        };
+      },
+    };
+    const manager = new AsyncTaskManager({
+      executor: {
+        async callAsync() {
+          await held;
+          return { token: "secret", note: "visible" };
+        },
+      },
+    });
+    const bridge = new AsyncTaskBridge(manager, { registry, redactSensitive });
+    const { task_id } = await bridge.submit("demo.secret", { hold: true });
+    await vi.waitFor(async () => {
+      const value = await bridge.handleMetaTool(META_TOOL_NAMES.STATUS, { task_id });
+      expect((value as { status: string }).status).toBe("running");
+    });
+    generation = 2;
+    currentSchema = replacedSchema;
+    currentModule = { outputSchema: replacedSchema };
+    finish();
+    const projection = await vi.waitFor(async () => {
+      const value = await bridge.handleMetaTool(META_TOOL_NAMES.STATUS, { task_id });
+      expect((value as { status: string }).status).toBe("completed");
+      return value as Record<string, unknown>;
+    });
+    expect(projection.result).toBe(REDACTED_VALUE);
+    await manager.shutdown();
+  });
+
+  it("does not give background tasks the request cancellation token", async () => {
+    const submittedContexts: unknown[] = [];
+    const manager = buildManager({
+      submit: vi.fn(async (_moduleId, _inputs, opts) => {
+        submittedContexts.push((opts as { context?: unknown }).context);
+        return "task-1";
+      }) as unknown as AsyncTaskManagerLike["submit"],
+    });
+    const bridge = new AsyncTaskBridge(manager, {
+      descriptorLookup: (id) => (id === "async.module" ? descriptor : null),
+    });
+    const executor = {
+      registry: {
+        getDefinition: (id: string) => (id === "async.module" ? descriptor : null),
+      },
+      call: vi.fn(),
+    } as unknown as Executor;
+    const router = new ExecutionRouter(executor, { asyncTaskBridge: bridge });
+
+    await router.handleCall("async.module", {});
+    await router.handleCall(META_TOOL_NAMES.SUBMIT, {
+      module_id: "async.module",
+      arguments: {},
+    });
+
+    expect(submittedContexts).toHaveLength(2);
+    for (const context of submittedContexts) {
+      expect((context as { cancelToken: unknown }).cancelToken).toBeNull();
+    }
   });
 });

@@ -4,6 +4,9 @@ description: "Built-in Command Group (FE-13) relocating all CLI-provided command
 
 # Feature Spec: Built-in Command Group (`apcli`)
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-13
 **Status**: Implemented (v0.7.0; refined v0.8.0)
 **Priority**: P0
@@ -1078,23 +1081,6 @@ let cli = create_cli(CliConfig {
     ..Default::default()
 });
 cli.run();
-```
-
-### 10.7 Go
-
-```go
-import "github.com/aipartnerup/apcore-cli-go"
-
-cli := apcorecli.CreateCli(apcorecli.CliConfig{
-    Registry: app.Registry,
-    Executor: app.Executor,
-    Apcli: &apcorecli.ApcliConfig{
-        Mode:       apcorecli.ApcliModeExclude,
-        Exclude:    []string{"init", "describe-pipeline"},
-        DisableEnv: true,
-    },
-})
-cli.Run()
 ```
 
 ---

@@ -28,17 +28,17 @@ class _StubRegistry:
         return None
 
 
-def _count_middleware(executor: Any, cls_name: str) -> int:
-    """Count middleware instances registered on executor matching class name."""
-    mws = executor.middlewares
-    return sum(1 for m in mws if type(m).__name__ == cls_name)
+def _count_observer(executor: Any, cls_name: str) -> int:
+    """Count Step 11 OutcomeObserver instances registered on executor matching class name."""
+    observers = executor._governed_config.outcome_observers
+    return sum(1 for obs in observers if type(obs).__name__ == cls_name)
 
 
 def test_observability_installs_metrics_and_usage_middleware() -> None:
     mcp = APCoreMCP(_StubRegistry(), observability=True)
 
-    assert _count_middleware(mcp.executor, "MetricsMiddleware") == 1
-    assert _count_middleware(mcp.executor, "UsageMiddleware") == 1
+    assert _count_observer(mcp.executor, "MetricsObserver") == 1
+    assert _count_observer(mcp.executor, "UsageObserver") == 1
     # UsageCollector exposed as attribute.
     assert mcp._usage_collector is not None
 
@@ -46,8 +46,8 @@ def test_observability_installs_metrics_and_usage_middleware() -> None:
 def test_metrics_collector_true_installs_metrics_only() -> None:
     mcp = APCoreMCP(_StubRegistry(), metrics_collector=True)
 
-    assert _count_middleware(mcp.executor, "MetricsMiddleware") == 1
-    assert _count_middleware(mcp.executor, "UsageMiddleware") == 0
+    assert _count_observer(mcp.executor, "MetricsObserver") == 1
+    assert _count_observer(mcp.executor, "UsageObserver") == 0
     # Resolved to a real MetricsCollector (not the bool).
     mc = mcp._metrics_collector
     assert mc is not None
@@ -56,7 +56,7 @@ def test_metrics_collector_true_installs_metrics_only() -> None:
 
 
 def test_custom_metrics_exporter_preserved_no_middleware() -> None:
-    """Passing a pre-built MetricsExporter without observability installs no middleware."""
+    """Passing a pre-built MetricsExporter without observability installs no observers."""
 
     class _CustomExporter:
         def export_prometheus(self) -> str:
@@ -66,16 +66,16 @@ def test_custom_metrics_exporter_preserved_no_middleware() -> None:
     mcp = APCoreMCP(_StubRegistry(), metrics_collector=custom)
 
     assert mcp._metrics_collector is custom
-    assert _count_middleware(mcp.executor, "MetricsMiddleware") == 0
+    assert _count_observer(mcp.executor, "MetricsObserver") == 0
 
 
 def test_create_usage_routes_returns_summary_and_detail() -> None:
     """Explorer usage routes wrap a UsageCollector into two JSON endpoints."""
-    from apcore.observability import UsageCollector
+    from apcore.perception import UsageCollector
 
     uc = UsageCollector()
-    uc.record("m", "caller", 10.0, success=True)
-    routes = create_usage_routes(uc, prefix="/explorer")
+    uc.record_call("m", duration_ms=10.0)
+    routes = create_usage_routes(uc, prefix="/explorer", module_ids=["mod"])
 
     assert len(routes) == 2
     paths = {r.path for r in routes}
@@ -84,15 +84,15 @@ def test_create_usage_routes_returns_summary_and_detail() -> None:
 
 @pytest.mark.asyncio
 async def test_usage_route_returns_json_summary() -> None:
-    from apcore.observability import UsageCollector
+    from apcore.perception import UsageCollector
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
     uc = UsageCollector()
-    uc.record("mod", "caller-1", 5.0, success=True)
-    uc.record("mod", "caller-1", 7.0, success=False)
+    uc.record_call("mod", duration_ms=5.0)
+    uc.record_call("mod", duration_ms=7.0, is_error=True)
 
-    app = Starlette(routes=create_usage_routes(uc, prefix="/explorer"))
+    app = Starlette(routes=create_usage_routes(uc, prefix="/explorer", module_ids=["mod"]))
     with TestClient(app) as client:
         resp = client.get("/explorer/api/usage")
         assert resp.status_code == 200

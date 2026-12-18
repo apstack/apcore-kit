@@ -483,14 +483,16 @@
       "input_schema": {
         "type": []
       },
-      "accepted": false
+      "accepted": false,
+      "registry_rejects": true
     },
     {
       "id": "null_type_keyword",
       "input_schema": {
         "type": null
       },
-      "accepted": false
+      "accepted": false,
+      "registry_rejects": true
     },
     {
       "id": "invalid_union_member",
@@ -500,7 +502,8 @@
           42
         ]
       },
-      "accepted": false
+      "accepted": false,
+      "registry_rejects": true
     },
     {
       "id": "unknown_union_member",
@@ -510,7 +513,8 @@
           "unknown"
         ]
       },
-      "accepted": false
+      "accepted": false,
+      "registry_rejects": true
     },
     {
       "id": "duplicate_union_member",
@@ -520,7 +524,8 @@
           "object"
         ]
       },
-      "accepted": false
+      "accepted": false,
+      "registry_rejects": true
     }
   ]
 }

@@ -18,6 +18,7 @@ from starlette.applications import Starlette
 
 from apcore_kit import __version__ as __version__
 from apcore_kit.mcp._stdio import configured_output
+from apcore_kit.mcp._utils import RegistryGovernance
 from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 from apcore_kit.mcp.adapters.approval import ElicitationApprovalHandler, StorageBackedApprovalHandler
 from apcore_kit.mcp.adapters.errors import ErrorMapper, internal_error_response
@@ -28,7 +29,7 @@ from apcore_kit.mcp.apcore_mcp import APCoreMCP
 from apcore_kit.mcp.apcore_mcp import (
     _load_config_bus_overrides as _load_config_bus_overrides,  # noqa: F401 - re-export for tests
 )
-from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, InMemoryApprovalStore, ScopedApprovalStore
+from apcore_kit.mcp.approval_store import ApprovalScope, ApprovalStore, GovernedApprovalStore, InMemoryApprovalStore
 from apcore_kit.mcp.artifacts import MCPArtifactStore
 from apcore_kit.mcp.auth import (
     Authenticator,
@@ -73,6 +74,7 @@ __all__ = [
     "MCPArtifactStore",
     # Public API
     "APCoreMCP",
+    "RegistryGovernance",
     "serve",
     "async_serve",
     "to_openai_tools",
@@ -96,7 +98,7 @@ __all__ = [
     "ApprovalScope",
     "ApprovalStore",
     "InMemoryApprovalStore",
-    "ScopedApprovalStore",
+    "GovernedApprovalStore",
     "StorageBackedApprovalHandler",
     "ApprovalBridge",
     "APPROVAL_META_TOOL_NAMES",
@@ -176,15 +178,16 @@ def serve(
     multi_round: MultiRound | None = None,
     output_formatter: Callable | None = None,
     output_format: str | None = None,
-    strategy: str | None = None,
     redact_output: bool = True,
     trace: bool = False,
     middleware: list[object] | None = None,
     acl: object | None = None,
+    governance: RegistryGovernance | None = None,
     observability: bool = False,
     async_tasks: bool = True,
     async_max_concurrent: int = 10,
     async_max_tasks: int = 1000,
+    _use_config_transport: bool = True,
 ) -> None:
     """Launch an MCP Server that exposes all apcore modules as tools.
 
@@ -226,12 +229,12 @@ def serve(
         multi_round: Optional MCP 2026 input preflights for published tools and resources.
         output_formatter: Optional callable that formats results into text.
         output_format: Optional built-in output format name ("json", "csv", "jsonl").
-        strategy: Pipeline execution strategy ("standard", "internal",
-            "testing", "performance", "minimal").
         redact_output: Redact sensitive fields from tool outputs.
         trace: Enable pipeline trace capture.
-        middleware: Optional list of apcore ``Middleware`` instances.
-        acl: Optional apcore ``ACL`` instance.
+        middleware: Optional list of Step 11 ``OutcomeObserver`` instances.
+        acl: Optional Kit ACL for a registry-backed executor. Configure the
+            authorizer on a governed executor before supplying it.
+        governance: Authorizer and fail-closed audit sink for a registry backend.
         observability: Auto-provision metrics + usage middleware when True.
         async_tasks: Enable AsyncTaskBridge meta tools.
         async_max_concurrent: Max concurrent async tasks.
@@ -256,19 +259,21 @@ def serve(
             multi_round=multi_round,
             output_formatter=output_formatter,
             output_format=output_format,
-            strategy=strategy,
             redact_output=redact_output,
             trace=trace,
             dynamic=dynamic,
             middleware=middleware,
             acl=acl,
+            governance=governance,
             observability=observability,
             async_tasks=async_tasks,
             async_max_concurrent=async_max_concurrent,
             async_max_tasks=async_max_tasks,
+            load_host_config=_use_config_transport,
         )
         mcp.serve(
             transport=transport,
+            _use_config_transport=_use_config_transport,
             host=host,
             port=port,
             on_startup=on_startup,
@@ -308,15 +313,16 @@ def async_serve(
     multi_round: MultiRound | None = None,
     output_formatter: Callable | None = None,
     output_format: str | None = None,
-    strategy: str | None = None,
     trace: bool = False,
     redact_output: bool = True,
     middleware: list[object] | None = None,
     acl: object | None = None,
+    governance: RegistryGovernance | None = None,
     observability: bool = False,
     async_tasks: bool = True,
     async_max_concurrent: int = 10,
     async_max_tasks: int = 1000,
+    load_host_config: bool | None = None,
 ) -> _AsyncServeCtx:
     """Build an MCP Starlette ASGI app for embedding into a larger service.
 
@@ -328,7 +334,7 @@ def async_serve(
 
     Example::
 
-        async with async_serve(registry) as mcp_app:
+        async with async_serve(bound_entry, authenticator=authenticator) as mcp_app:
             combined = Starlette(routes=[
                 Mount("/mcp", app=mcp_app),
                 Mount("/a2a", app=a2a_app),
@@ -354,17 +360,17 @@ def async_serve(
         multi_round=multi_round,
         output_formatter=output_formatter,
         output_format=output_format,
-        strategy=strategy,
         redact_output=redact_output,
         trace=trace,
         dynamic=dynamic,
         middleware=middleware,
         acl=acl,
+        governance=governance,
         observability=observability,
         async_tasks=async_tasks,
         async_max_concurrent=async_max_concurrent,
         async_max_tasks=async_max_tasks,
-        _load_pipeline_from_config=False,
+        load_host_config=load_host_config,
     )
     return _AsyncServeCtx(
         mcp,
@@ -448,6 +454,6 @@ def to_openai_tools(
         # needs the registry. Avoid spinning up an AsyncTaskManager.
         async_tasks=False,
         # Avoid Config Bus pipeline construction overhead.
-        _load_pipeline_from_config=False,
+        load_host_config=False,
     )
     return mcp.to_openai_tools(embed_annotations=embed_annotations, strict=strict)

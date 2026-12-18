@@ -13,9 +13,12 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { serve, VERSION, JWTAuthenticator, ElicitationApprovalHandler } from "./index.js";
+import type { Registry } from "apcore-js";
+import type { ServeOptions } from "./index.js";
 import { withStdioOutput } from "./server/stdio-output.js";
+import { VERSION } from "../version.js";
 import type { Algorithm } from "jsonwebtoken";
+import { missingPeerDiagnostic } from "../internal/optional-peer.js";
 
 function printUsage(): void {
   console.log(`
@@ -53,7 +56,8 @@ Options:
   --jwt-issuer <string>      Expected JWT issuer claim
   --jwt-require-auth         Require auth (default: true)
   --jwt-permissive           Permissive mode: allow unauthenticated requests (overrides --jwt-require-auth)
-  --strategy <name>          Execution strategy: standard, internal, testing, performance, minimal
+  --acl-file <path>          Kit ACL YAML file (required for HTTP/SSE)
+  --audit-file <path>        Durable JSONL audit destination (required for HTTP/SSE)
   --approval <mode>          Approval mode: elicit, auto-approve, always-deny, off (default: off)
   --output-format <type>     Built-in output format: json, csv, jsonl (default: json)
   --exempt-paths <paths>     Comma-separated paths exempt from auth (default: /health,/metrics; /usage requires auth per D11-2 contract)
@@ -98,8 +102,9 @@ export async function main(): Promise<void> {
         "jwt-issuer": { type: "string" },
         "jwt-require-auth": { type: "boolean", default: true },
         "jwt-permissive": { type: "boolean", default: false },
+        "acl-file": { type: "string" },
+        "audit-file": { type: "string" },
         approval: { type: "string", default: "off" },
-        strategy: { type: "string" },
         "output-format": { type: "string", default: "json" },
         "exempt-paths": { type: "string" },
         observability: { type: "boolean", default: false },
@@ -122,6 +127,13 @@ export async function main(): Promise<void> {
   }
 
   const launch = async (): Promise<void> => {
+    if (isEntrypoint()) await import("../internal/core-peer-node.js");
+    const core = await import("apcore-js");
+    if (!("Registry" in core)) fail("apcore-mcp requires an apcore-js package that exports Registry.");
+    const { Registry } = core;
+    const { openGovernedAuditLog } = await import("../internal/governed-audit.js");
+    const { createDiscoveryRegistry } = await import("../toolkit/index.js");
+    const { serve, JWTAuthenticator, ElicitationApprovalHandler } = await import("./index.js");
     // Backend-source rule: at least one, both allowed, both requires a prefix.
     // A third route — mcp.openapi.spec configured on the Config Bus alone,
     // with neither CLI flag — also counts (PRD F-054 Acceptance Criterion 1).
@@ -189,31 +201,22 @@ export async function main(): Promise<void> {
       fail(`--name must be at most 255 characters, got ${name.length}.`);
     }
 
-    // Dynamic import of apcore Registry (peer dependency)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let Registry: new (options?: { extensionsDir?: string }) => {
-      discover(): Promise<number>;
-    };
-    try {
-      const apcore = await import("apcore-js/full");
-      Registry = apcore.Registry;
-    } catch {
-      fail(
-        "Failed to import 'apcore-js' package. Install it with: npm install apcore-js",
-      );
-    }
-
-    // Create the Registry. The union is assembled in a fixed order —
-    // extensions directory first, then OpenAPI operations — so a collision
-    // report names the OpenAPI side, which is the one the operator can
-    // rename with a prefix. Neither flag given: pass `undefined` through to
-    // serve() -> its Config-Bus fallback, rather than handing it an empty
-    // stand-in Registry() that would be mistaken for a second, explicit
-    // backend source and wrongly require mcp.openapi.prefix.
-    let registry: { discover(): Promise<number> } | undefined;
+    // Create the Registry through the toolkit's explicit bounded discoverer.
+    // The union is assembled in a fixed order — extensions directory first,
+    // then OpenAPI operations — so a collision report names the OpenAPI side,
+    // which is the one the operator can rename with a prefix. Neither flag
+    // given: pass `undefined` through to serve() -> its Config-Bus fallback,
+    // rather than handing it an empty stand-in Registry() that would be
+    // mistaken for a second, explicit backend source and wrongly require
+    // mcp.openapi.prefix.
+    let registry: Registry | undefined;
     if (resolvedDir) {
-      registry = new Registry({ extensionsDir: resolvedDir });
-      const numModules = await registry.discover();
+      try {
+        registry = await createDiscoveryRegistry([resolvedDir]);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+      const numModules = registry.list().length;
       if (numModules === 0) {
         console.warn(`Warning: No modules discovered in '${extensionsDir}'.`);
       } else {
@@ -267,17 +270,6 @@ export async function main(): Promise<void> {
       );
     }
 
-    // Validate strategy
-    const strategy = values.strategy as string | undefined;
-    if (strategy) {
-      const validStrategies = ["standard", "internal", "testing", "performance", "minimal"];
-      if (!validStrategies.includes(strategy)) {
-        fail(
-          `--strategy must be one of: ${validStrategies.join(", ")}. Got '${strategy}'.`,
-        );
-      }
-    }
-
     // Validate output-format
     const outputFormat = values["output-format"] as string | undefined;
     const validOutputFormats = ["json", "csv", "jsonl"];
@@ -291,27 +283,7 @@ export async function main(): Promise<void> {
     if (approvalMode === "elicit") {
       approvalHandler = new ElicitationApprovalHandler();
     } else if (approvalMode === "auto-approve" || approvalMode === "always-deny") {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const apcore = await import("apcore-js") as any;
-        if (approvalMode === "auto-approve") {
-          const AutoApprove = apcore.AutoApproveHandler ?? apcore.default?.AutoApproveHandler;
-          if (AutoApprove) {
-            approvalHandler = new AutoApprove();
-          } else {
-            fail("apcore-js does not export AutoApproveHandler.");
-          }
-        } else {
-          const AlwaysDeny = apcore.AlwaysDenyHandler ?? apcore.default?.AlwaysDenyHandler;
-          if (AlwaysDeny) {
-            approvalHandler = new AlwaysDeny();
-          } else {
-            fail("apcore-js does not export AlwaysDenyHandler.");
-          }
-        }
-      } catch {
-        fail(`Failed to import approval handler from apcore-js for mode '${approvalMode}'.`);
-      }
+      approvalHandler = new core.InMemoryApprovalHandler(approvalMode === "auto-approve" ? "approved" : "rejected");
     }
 
     // Build JWT authenticator.
@@ -329,15 +301,19 @@ export async function main(): Promise<void> {
       jwtKey = (values["jwt-secret"] as string) || process.env.APCORE_JWT_SECRET;
     }
     const jwtRequireAuth = values["jwt-permissive"] ? false : (values["jwt-require-auth"] as boolean);
+    const networkTransport = transport !== "stdio";
+    const jwtAlgorithm = values["jwt-algorithm"] as Algorithm | undefined;
+    if (networkTransport && (!jwtKey?.trim() || !jwtRequireAuth || jwtAlgorithm === "none")) {
+      fail("MCP HTTP serving requires JWT authentication with a signed verification key.", 2);
+    }
     const authenticator = jwtKey
       ? new JWTAuthenticator({
           secret: jwtKey,
-          algorithms: values["jwt-algorithm"]
-            ? [values["jwt-algorithm"] as Algorithm]
-            : undefined,
+          algorithms: jwtAlgorithm ? [jwtAlgorithm] : undefined,
           audience: values["jwt-audience"],
           issuer: values["jwt-issuer"],
           requireAuth: jwtRequireAuth,
+          requireClaims: networkTransport ? ["sub", "exp"] : undefined,
         })
       : undefined;
 
@@ -347,6 +323,30 @@ export async function main(): Promise<void> {
       ? exemptPathsRaw.split(",").map((p) => p.trim())
       : undefined;
 
+    let governance: ServeOptions["governance"];
+    if (networkTransport) {
+      if (approvalMode !== "off") {
+        fail("MCP HTTP serving uses the fixed governed pipeline. Configure approval on an embedded executor.", 2);
+      }
+      if (exemptPaths?.some((path) => path !== "/health" && path !== "/metrics")) {
+        fail("MCP HTTP serving allows authentication exemptions only for /health and /metrics.", 2);
+      }
+      const aclFile = values["acl-file"];
+      const auditFile = values["audit-file"];
+      if (!aclFile || !auditFile) {
+        fail("MCP HTTP serving requires --acl-file and --audit-file.", 2);
+      }
+      try {
+        const { ACL, ACLAuthorizer } = await import("../config/acl.js");
+        governance = {
+          authorizer: new ACLAuthorizer(ACL.load(aclFile)),
+          auditSink: openGovernedAuditLog(auditFile),
+        };
+      } catch (error) {
+        fail(`Could not load MCP HTTP governance: ${error instanceof Error ? error.message : String(error)}`, 2);
+      }
+    }
+
     const observabilityEnabled = values.observability as boolean;
     const asyncDisabled = values["no-async"] as boolean;
     const asyncEnabled = asyncDisabled ? false : (values.async as boolean);
@@ -354,6 +354,7 @@ export async function main(): Promise<void> {
     // Launch the MCP server
     try {
       await serve(registry as never, {
+        hostConfig: true,
         transport: transport as "stdio" | "streamable-http" | "sse",
         host: values.host as string,
         port,
@@ -364,14 +365,17 @@ export async function main(): Promise<void> {
         explorerPrefix: values["explorer-prefix"] as string,
         allowExecute: values["allow-execute"] as boolean,
         authenticator,
+        requireAuth: networkTransport ? true : undefined,
+        governance,
         exemptPaths,
         approvalHandler,
-        strategy,
         outputFormat: outputFormat as "json" | "csv" | "jsonl",
         observability: observabilityEnabled,
         async: asyncEnabled,
       });
     } catch (error) {
+      const diagnostic = missingPeerDiagnostic("mcp", "apcore-mcp", error);
+      if (diagnostic) fail(diagnostic.message, 2);
       console.error("Server startup failed:", error);
       process.exit(2);
     }
@@ -393,7 +397,9 @@ function isEntrypoint(): boolean {
 }
 
 if (isEntrypoint()) {
-  main().catch((error) => {
+  main().catch((error: unknown) => {
+    const diagnostic = missingPeerDiagnostic("mcp", "apcore-mcp", error);
+    if (diagnostic) fail(diagnostic.message, 2);
     console.error("Unexpected error:", error);
     process.exit(2);
   });

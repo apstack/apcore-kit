@@ -15,55 +15,32 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 # ---------------------------------------------------------------------------
-# B1: Config Bus mcp.pipeline strategy object crashes serve() at startup
+# B1: Config Bus validates declarations against the fixed governed pipeline
 # ---------------------------------------------------------------------------
 
 
 class TestConfigBusStrategyFix:
-    """B1 — resolve_executor must accept ExecutionStrategy objects, not just strings."""
+    @pytest.mark.parametrize(
+        "declaration",
+        [
+            {"strategy": "minimal"},
+            {"strategy": "bogus"},
+            {"strategy": object()},
+            {"remove": ["acl_check"]},
+        ],
+    )
+    def test_rejects_alternate_pipeline(self, declaration: dict[str, Any]) -> None:
+        from apcore import Registry
+        from apcore.errors import InvalidInputError
+        from apcore_kit.config import Config
+        from apcore_kit.mcp import _load_config_bus_overrides
 
-    def _make_registry(self) -> MagicMock:
-        """Registry mock: must NOT have call_async so resolve_executor creates an Executor."""
-        m = MagicMock()
-        del m.call_async  # remove so hasattr() returns False
-        return m
-
-    def test_string_strategy_accepted(self) -> None:
-        """Known string strategies still pass validation."""
-        from apcore_kit.mcp._utils import resolve_executor
-
-        mock_registry = self._make_registry()
-        with patch("apcore.executor.Executor") as mock_exec_cls:
-            mock_exec_cls.return_value = MagicMock()
-            executor = resolve_executor(mock_registry, strategy="standard")
-            assert executor is not None
-
-    def test_unknown_string_strategy_rejected(self) -> None:
-        """Unknown string strategy must still raise ValueError."""
-        from apcore_kit.mcp._utils import resolve_executor
-
-        mock_registry = self._make_registry()
-        with pytest.raises(ValueError, match="Unknown strategy"):
-            resolve_executor(mock_registry, strategy="bogus")
-
-    def test_object_strategy_accepted(self) -> None:
-        """ExecutionStrategy objects (non-str) must pass through without ValueError.
-
-        This is the regression: before the fix, any non-string strategy raised
-        ValueError because ``strategy not in _VALID_STRATEGIES`` is always True
-        for objects.
-        """
-        from apcore_kit.mcp._utils import resolve_executor
-
-        mock_registry = self._make_registry()
-        strategy_object = object()  # simulates an ExecutionStrategy instance
-
-        with patch("apcore.executor.Executor") as mock_exec_cls:
-            mock_exec_cls.return_value = MagicMock()
-            # Must NOT raise ValueError
-            resolve_executor(mock_registry, strategy=strategy_object)
-            call_kwargs = mock_exec_cls.call_args[1]
-            assert call_kwargs["strategy"] is strategy_object
+        config = Config({"mcp": {"pipeline": declaration}})
+        with patch("apcore_kit.config.Config.load", return_value=config):
+            with pytest.raises(InvalidInputError) as rejection:
+                _load_config_bus_overrides(registry=Registry(), load_pipeline=True)
+        assert rejection.value.code == "CONFIG_INVALID"
+        assert "mcp.pipeline" in str(rejection.value)
 
 
 # ---------------------------------------------------------------------------
@@ -605,7 +582,7 @@ class TestPyC3ConfigBusPortStringConversion:
         del r.call_async  # not an executor
         return r
 
-    def test_string_port_is_coerced_to_int_in_serve(self) -> None:
+    def test_string_port_is_coerced_to_int_in_serve(self, network_mcp_options) -> None:
         """Config Bus returning '9999' (str) must set port=9999 for HTTP transport."""
         captured_ports: list[Any] = []
 
@@ -619,8 +596,7 @@ class TestPyC3ConfigBusPortStringConversion:
         mock_config.get.side_effect = fake_config_get
 
         with (
-            patch("apcore.config.Config") as mock_config_cls,
-            patch("apcore.pipeline_config.build_strategy_from_config", return_value=None),
+            patch("apcore_kit.config.Config") as mock_config_cls,
             patch("apcore_kit.mcp.MCPServerFactory") as mock_fac,
             patch("apcore_kit.mcp.ExecutionRouter"),
             patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
@@ -640,14 +616,14 @@ class TestPyC3ConfigBusPortStringConversion:
 
             from apcore_kit.mcp import serve
 
-            serve(mock_registry, transport="streamable-http")
+            serve(mock_registry, transport="streamable-http", **network_mcp_options)
 
         assert len(captured_ports) == 1, "run_streamable_http was not called"
         assert captured_ports[0] == 9999, (
             f"Expected port=9999 (int) from Config Bus string '9999', " f"but got port={captured_ports[0]!r}"
         )
 
-    def test_invalid_string_port_falls_back_to_default(self) -> None:
+    def test_invalid_string_port_falls_back_to_default(self, network_mcp_options) -> None:
         """Non-numeric string port must leave port at default (8000)."""
         captured_ports: list[Any] = []
 
@@ -661,8 +637,7 @@ class TestPyC3ConfigBusPortStringConversion:
         mock_config.get.side_effect = fake_config_get
 
         with (
-            patch("apcore.config.Config") as mock_config_cls,
-            patch("apcore.pipeline_config.build_strategy_from_config", return_value=None),
+            patch("apcore_kit.config.Config") as mock_config_cls,
             patch("apcore_kit.mcp.MCPServerFactory") as mock_fac,
             patch("apcore_kit.mcp.ExecutionRouter"),
             patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
@@ -683,7 +658,7 @@ class TestPyC3ConfigBusPortStringConversion:
             from apcore_kit.mcp import serve
 
             # Must not raise; must fall back to default 8000
-            serve(mock_registry, transport="streamable-http")
+            serve(mock_registry, transport="streamable-http", **network_mcp_options)
 
         assert len(captured_ports) == 1
         # Default port is 8000 when the string is non-numeric
@@ -725,7 +700,7 @@ class TestPyW1AsyncServeConfigBusParity:
     """
 
     @pytest.mark.asyncio
-    async def test_async_serve_uses_name_from_config_bus(self) -> None:
+    async def test_async_serve_uses_name_from_config_bus(self, network_mcp_options) -> None:
         """When Config Bus provides mcp.name='from-config', async_serve must use it."""
         captured_server_names: list[str] = []
 
@@ -742,7 +717,7 @@ class TestPyW1AsyncServeConfigBusParity:
         mock_app = MagicMock()
 
         with (
-            patch("apcore.config.Config") as mock_config_cls,
+            patch("apcore_kit.config.Config") as mock_config_cls,
             patch("apcore_kit.mcp.MCPServerFactory") as mock_fac,
             patch("apcore_kit.mcp.ExecutionRouter"),
             patch("apcore_kit.mcp.TransportManager") as mock_tm_cls,
@@ -771,9 +746,11 @@ class TestPyW1AsyncServeConfigBusParity:
             mock_registry = MagicMock()
             mock_registry.list.return_value = []
             mock_registry.get_definition.return_value = None
-            mock_registry.call_async = MagicMock()  # make it look like an executor
+            from apcore import Registry
 
-            async with async_serve(mock_registry, name="default-name"):
+            mock_registry = Registry()
+
+            async with async_serve(mock_registry, name="default-name", load_host_config=True, **network_mcp_options):
                 pass
 
         # After fix: name should be overridden by Config Bus value
