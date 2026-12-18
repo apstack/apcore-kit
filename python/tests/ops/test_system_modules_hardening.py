@@ -165,9 +165,16 @@ async def test_update_config_changes_default_execution_timeout() -> None:
     case = CASES["config_update_changes_default_execution_timeout"]
     setup, expected = case["setup"], case["expected"]
 
+    from apcore.clock import FakeClock
+
+    clock = FakeClock()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
     class _Delayed(_Module):
         async def execute(self, inputs: dict[str, Any], context: Context) -> dict[str, Any]:
-            await asyncio.sleep(setup["probe_duration_ms"] / 1000)
+            started.set()
+            await release.wait()
             return {}
 
     config = Config()
@@ -187,9 +194,15 @@ async def test_update_config_changes_default_execution_timeout() -> None:
         app.registry.register("fixture.timeout", _Delayed())
         result = await app.call_async("system.control.update_config", case["action"]["input"])
         assert result["success"] is expected["call_success"]
+        pending = asyncio.create_task(
+            app.call_async("fixture.timeout", context=Context.create(clock=clock))
+        )
+        await asyncio.wait_for(started.wait(), timeout=2)
+        clock.advance(10)
         with pytest.raises(ModuleError) as error:
-            await app.call_async("fixture.timeout")
+            await pending
         assert error.value.code == expected["probe_error_code"]
+        release.set()
     finally:
         app.close()
 

@@ -887,13 +887,19 @@ impl AsyncTaskManager {
         task_id: &str,
         shutting_down: bool,
     ) -> Result<bool, ModuleError> {
-        if self.flush_before_cancel(task_id, shutting_down).await? {
+        if !matches!(
+            self.flush_before_cancel(task_id, shutting_down).await?,
+            FlushOutcome::None
+        ) {
             return Ok(false);
         }
         let current = self.store.get(task_id).await;
         // Execution can finish during the read. Its reported outcome takes
         // precedence over cancelling the previously active store record.
-        if self.flush_before_cancel(task_id, shutting_down).await? {
+        if !matches!(
+            self.flush_before_cancel(task_id, shutting_down).await?,
+            FlushOutcome::None
+        ) {
             return Ok(false);
         }
         if !current?.is_some_and(|info| info.status.is_active()) {
@@ -901,8 +907,12 @@ impl AsyncTaskManager {
         }
         self.stop_local_task(task_id).await;
 
-        if self.flush_before_cancel(task_id, shutting_down).await? {
-            return Ok(false);
+        // The runner may record its own cancelled outcome after observing the
+        // cancellation signal above. That outcome is this call's cancellation.
+        match self.flush_before_cancel(task_id, shutting_down).await? {
+            FlushOutcome::Terminal(status) => return Ok(status == TaskStatus::Cancelled),
+            FlushOutcome::Deferred => return Ok(false),
+            FlushOutcome::None => {}
         }
         let Some(mut updated) = self
             .store
@@ -922,7 +932,12 @@ impl AsyncTaskManager {
         &self,
         task_id: &str,
         shutting_down: bool,
-    ) -> Result<bool, ModuleError> {
+    ) -> Result<FlushOutcome, ModuleError> {
+        let pending_status = self
+            .pending_terminals
+            .lock()
+            .get(task_id)
+            .map(|pending| pending.status);
         match flush_pending_terminal(
             self.store.as_ref(),
             self.pending_terminals.as_ref(),
@@ -931,15 +946,19 @@ impl AsyncTaskManager {
         )
         .await
         {
+            Ok(true) => Ok(FlushOutcome::Terminal(
+                pending_status.unwrap_or(TaskStatus::Failed),
+            )),
+            Ok(false) => Ok(FlushOutcome::None),
             Err(error) if !shutting_down => {
                 debug!(
                     task_id = %task_id,
                     code = %error.wire_code(),
                     "terminal outcome still awaiting persistence; cancellation declined"
                 );
-                Ok(true)
+                Ok(FlushOutcome::Deferred)
             }
-            outcome => outcome,
+            Err(error) => Err(error),
         }
     }
 
@@ -1265,6 +1284,12 @@ async fn check_capacity_and_save(
     }
     store.save(info).await?;
     Ok(())
+}
+
+enum FlushOutcome {
+    None,
+    Terminal(TaskStatus),
+    Deferred,
 }
 
 const INITIAL_STORE_RETRY_DELAY: Duration = Duration::from_millis(10);

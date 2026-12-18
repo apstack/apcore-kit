@@ -199,17 +199,16 @@ impl FileRefResolver {
         let mut docs = self.documents.clone();
         let mut pending_files = Vec::new();
 
-        let physical_root = self
-            .schemas_dir
-            .as_ref()
-            .map(|d| d.canonicalize())
-            .transpose()
-            .map_err(|e| {
-                ModuleError::new(
-                    ErrorCode::SchemaNotFound,
-                    format!("Schemas root cannot be resolved: {e}"),
-                )
-            })?;
+        let physical_root = self.schemas_dir.as_ref().and_then(|dir| {
+            let resolved = crate::physical_path::resolve_physical_path(dir);
+            resolved.exists().then_some(resolved)
+        });
+        if self.schemas_dir.is_some() && physical_root.is_none() {
+            return Err(ModuleError::new(
+                ErrorCode::SchemaNotFound,
+                "Schemas root cannot be resolved",
+            ));
+        }
 
         let root_file = self
             .current_file
@@ -575,10 +574,12 @@ impl SchemaLoader {
             ));
         }
 
-        let base = self
-            .schemas_dir
-            .clone()
-            .unwrap_or_else(|| PathBuf::from("."));
+        let base = crate::physical_path::resolve_physical_path(
+            &self
+                .schemas_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(".")),
+        );
         let module_path = module_id.replace('.', "/");
         let candidates = [
             base.join(format!("{module_path}.schema.yaml")),

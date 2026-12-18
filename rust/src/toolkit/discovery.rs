@@ -93,12 +93,13 @@ pub fn scan_extensions(
     extensions: Option<&[&str]>,
     ignore_patterns: &[String],
 ) -> Result<Vec<DiscoveredFile>, ModuleError> {
-    let canonical_root = root.canonicalize().map_err(|e| {
-        ModuleError::new(
+    let canonical_root = crate::physical_path::resolve_physical_path(root);
+    if !canonical_root.is_dir() {
+        return Err(ModuleError::new(
             ErrorCode::official("CONFIG_NOT_FOUND"),
-            format!("Extensions root not found: {} ({e})", root.display()),
-        )
-    })?;
+            format!("Extensions root not found: {}", root.display()),
+        ));
+    }
 
     let ext_list = extensions.unwrap_or(DEFAULT_MODULE_EXTENSIONS);
     let mut results = Vec::new();
