@@ -57,7 +57,7 @@ function writeModule(name: string, fns: string[]): string {
 function writeBinding(dir: string, fileName: string, moduleId: string, target: string): void {
   writeFileSync(
     join(dir, fileName),
-    `bindings:\n  - module_id: "${moduleId}"\n    target: "${target}"\n`,
+    `bindings:\n  - module_id: "${moduleId}"\n    target: ${JSON.stringify(target)}\n`,
     'utf-8',
   );
 }
@@ -168,7 +168,7 @@ describe('loadBindingDir resolves the directory from bindings.dir', () => {
     writeBinding(fileDir, 'f.binding.yaml', 'prec.from_file', `${modPath}:fromFile`);
 
     vi.stubEnv('APCORE_BINDINGS_DIR', envDir);
-    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: "${fileDir}"\n`);
+    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: ${JSON.stringify(fileDir)}\n`);
     const config = Config.load(configPath);
 
     await loader.loadBindingDir(undefined, registry, undefined, config);
@@ -186,7 +186,7 @@ describe('loadBindingDir resolves the directory from bindings.dir', () => {
     writeBinding(explicitDir, 'a.binding.yaml', 'arg.from_arg', `${modPath}:fromArg`);
     writeBinding(configuredDir, 'c.binding.yaml', 'arg.from_cfg', `${modPath}:fromCfg`);
 
-    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: "${configuredDir}"\n`);
+    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: ${JSON.stringify(configuredDir)}\n`);
     const config = Config.load(configPath);
 
     await loader.loadBindingDir(explicitDir, registry, undefined, config);
@@ -252,7 +252,7 @@ describe('loadBindingDir resolves the pattern from bindings.pattern', () => {
     const configPath = writeConfig(
       tmpDir,
       'apcore.yaml',
-      `bindings:\n  dir: "${bindDir}"\n  pattern: "*.bind.yaml"\n`,
+      `bindings:\n  dir: ${JSON.stringify(bindDir)}\n  pattern: "*.bind.yaml"\n`,
     );
     const config = Config.load(configPath);
 
@@ -273,7 +273,7 @@ describe('loadBindingDir resolves the pattern from bindings.pattern', () => {
     const configPath = writeConfig(
       tmpDir,
       'apcore.yaml',
-      `bindings:\n  dir: "${bindDir}"\n  pattern: "*.bind.yaml"\n`,
+      `bindings:\n  dir: ${JSON.stringify(bindDir)}\n  pattern: "*.bind.yaml"\n`,
     );
     const config = Config.load(configPath);
 
@@ -290,7 +290,7 @@ describe('loadBindingDir resolves the pattern from bindings.pattern', () => {
     writeBinding(bindDir, 'k.binding.yaml', 'patdef.kept', `${modPath}:kept`);
     writeBinding(bindDir, 's.other.yaml', 'patdef.skipped', `${modPath}:skipped`);
 
-    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: "${bindDir}"\n`);
+    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: ${JSON.stringify(bindDir)}\n`);
     const config = Config.load(configPath);
 
     const results = await loader.loadBindingDir(undefined, registry, undefined, config);
@@ -322,7 +322,7 @@ describe('a missing resolved directory raises, naming it (§5.12.6 clause 5)', (
 
   it('names the directory when it came from bindings.dir', async () => {
     const missing = join(tmpDir, 'no-such-configured-dir');
-    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: "${missing}"\n`);
+    const configPath = writeConfig(tmpDir, 'apcore.yaml', `bindings:\n  dir: ${JSON.stringify(missing)}\n`);
     const config = Config.load(configPath);
 
     const err = await loader

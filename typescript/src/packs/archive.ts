@@ -12,6 +12,7 @@ export interface ArchiveLimits {
   maxEntries: number;
   maxPlaintextBytes: number;
   allowedExtensions: Set<string>;
+  packageRoot?: string;
 }
 
 const DEFAULT_EXTENSIONS = new Set([".json", ".yaml", ".yml", ".md", ".txt", ".html", ".xml"]);
@@ -29,6 +30,7 @@ export function defaultLimits(options: Record<string, any> = {}): ArchiveLimits 
     maxEntries: options.max_entries ?? 10_000,
     maxPlaintextBytes: options.max_plaintext_bytes ?? DEFAULT_MAX,
     allowedExtensions: new Set((options.allowed_extensions ?? [...DEFAULT_EXTENSIONS]).map((v: string) => v.toLowerCase())),
+    ...(typeof options.package_root === "string" ? { packageRoot: options.package_root } : {}),
   };
 }
 
@@ -53,6 +55,11 @@ function safePath(name: string, limits: ArchiveLimits, isDir = false): string {
     const dot = parts[parts.length - 1]!.lastIndexOf(".");
     const extension = dot >= 0 ? parts[parts.length - 1]!.slice(dot).toLowerCase() : "";
     if (!limits.allowedExtensions.has(extension)) fail("PACK_UNSAFE_PATH", name);
+  }
+  if (limits.packageRoot !== undefined) {
+    const root = limits.packageRoot.replace(/[\\/]+$/, "");
+    const full = `${root}\\${name.replaceAll("/", "\\")}`;
+    if (full.length > 240) fail("PACK_UNSAFE_PATH", name);
   }
   return name;
 }

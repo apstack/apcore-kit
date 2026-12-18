@@ -19,7 +19,7 @@ def binding_setup(tmp_path):
     """Create a binding YAML file and target Python module for testing."""
     target_dir = tmp_path / "targets"
     target_dir.mkdir()
-    (target_dir / "__init__.py").write_text("")
+    (target_dir / "__init__.py").write_text("", encoding="utf-8")
     (target_dir / "math_ops.py").write_text(
         textwrap.dedent(
             """\
@@ -27,7 +27,7 @@ def binding_setup(tmp_path):
             \"\"\"Multiply two numbers.\"\"\"
             return {"product": a * b}
     """
-        )
+        ), encoding="utf-8"
     )
 
     binding_data = {
@@ -41,7 +41,7 @@ def binding_setup(tmp_path):
         ]
     }
     binding_path = tmp_path / "test.binding.yaml"
-    binding_path.write_text(yaml.dump(binding_data))
+    binding_path.write_text(yaml.dump(binding_data), encoding="utf-8")
 
     sys.path.insert(0, str(tmp_path))
 

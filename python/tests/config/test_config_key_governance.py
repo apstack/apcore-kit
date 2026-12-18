@@ -204,7 +204,7 @@ def _write_legacy(tmp_path: Path, case: dict[str, Any]) -> str:
     if meta is not None:
         document["_config"] = meta
     path = tmp_path / "legacy.yaml"
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return str(path)
 
 
@@ -216,7 +216,7 @@ def _write_namespace(tmp_path: Path, case: dict[str, Any]) -> str:
     if meta is not None:
         document["_config"] = meta
     path = tmp_path / "namespace.yaml"
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return str(path)
 
 
@@ -311,7 +311,7 @@ class TestUnknownFrameworkKeys:
         meta["allow_unknown"] = True
         document = {**_REQUIRED_SCAFFOLD, **tree, "_config": meta}
         path = tmp_path / "allow_unknown.yaml"
-        path.write_text(yaml.safe_dump(document, sort_keys=False))
+        path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
         with pytest.raises(ConfigError) as exc:
             Config.load(str(path), validate=True)
@@ -335,7 +335,7 @@ class TestUnknownFrameworkKeys:
             "sys_modules": {"enabled": True, "usage": {"enabled": True}},
         }
         path = tmp_path / "strict_ok.yaml"
-        path.write_text(yaml.safe_dump(document, sort_keys=False))
+        path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
         config = Config.load(str(path), validate=True)
         assert config.get("executor.max_call_depth") == 7
@@ -364,7 +364,7 @@ def _resolve_ref(node: Any, doc: dict[str, Any], schemas_dir: Path | None = None
         if file_part:
             if schemas_dir is None:
                 break
-            current = json.loads((schemas_dir / file_part).read_text())
+            current = json.loads((schemas_dir / file_part).read_text(encoding="utf-8"))
             node = current
         target: Any = current
         for part in pointer.lstrip("/").split("/"):
@@ -405,7 +405,7 @@ def test_framework_key_surface_is_derived_from_the_canonical_schema() -> None:
     could not guard — the nested closedness those schemas actually declare
     (sync finding A-D-020).
     """
-    fixture = json.loads(fixture_path("config_key_governance.json").read_text())
+    fixture = json.loads(fixture_path("config_key_governance.json").read_text(encoding="utf-8"))
 
     def _find_allowed(node: object) -> list[str] | None:
         if isinstance(node, dict):
@@ -472,7 +472,7 @@ def test_every_section_the_schema_closes_is_enforced() -> None:
     strict becomes a rejection the canonical schema does not back.
     """
     schemas = schemas_dir()
-    config_schema = json.loads((schemas / "apcore-config.schema.json").read_text())
+    config_schema = json.loads((schemas / "apcore-config.schema.json").read_text(encoding="utf-8"))
     open_sections = []
     for section in _FRAMEWORK_SECTION_KEYS:
         node = _resolve_ref(config_schema["properties"][section], config_schema, schemas_dir=schemas)
@@ -511,7 +511,7 @@ def test_legacy_default_table_mirrors_defaults_schema_exactly() -> None:
     and undefined/None in both peers over the same call (sync finding A-D-021).
     """
     schemas = schemas_dir()
-    canonical = _schema_defaults(json.loads((schemas / "defaults.schema.json").read_text()))
+    canonical = _schema_defaults(json.loads((schemas / "defaults.schema.json").read_text(encoding="utf-8")))
 
     def _leaves(node: Any, prefix: str = "") -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -547,7 +547,7 @@ def test_sys_modules_namespace_supplies_every_declared_default() -> None:
     namespace default cannot express distinctly from absence.
     """
     schemas = schemas_dir()
-    declared = _schema_defaults(json.loads((schemas / "sys-modules.schema.json").read_text()))
+    declared = _schema_defaults(json.loads((schemas / "sys-modules.schema.json").read_text(encoding="utf-8")))
     expected = {k: v for k, v in declared.items() if v is not None}
     assert len(expected) >= 13, f"the schema's default set looks wrong: {expected}"
 
@@ -578,7 +578,7 @@ def test_sys_modules_namespace_supplies_every_declared_default() -> None:
 def _load_bare_namespace_document(tmp_path: Path) -> Config:
     """driver_contract.builtin_namespace: a namespace-mode document declaring nothing else."""
     path = tmp_path / "bare.yaml"
-    path.write_text(yaml.safe_dump({"apcore": dict(_REQUIRED_SCAFFOLD)}, sort_keys=False))
+    path.write_text(yaml.safe_dump({"apcore": dict(_REQUIRED_SCAFFOLD)}, sort_keys=False), encoding="utf-8")
     return Config.load(str(path), validate=True)
 
 

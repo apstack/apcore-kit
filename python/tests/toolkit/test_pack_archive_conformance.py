@@ -22,12 +22,21 @@ def test_archive_safety(case: dict[str, Any]) -> None:
     if platforms and platform not in platforms:
         pytest.skip(f"case runs on {platforms}")
     calls: dict[str, int] = {}
+    limits = {
+        **(case.get("limits") or {}),
+        **({"allowed_extensions": case["allowed_extensions"]} if "allowed_extensions" in case else {}),
+    }
+    if "windows_package_file_path_units" in case:
+        units = case["windows_package_file_path_units"]
+        relative = next(iter(case.get("expected_files_utf8") or {"readme.txt": ""})).replace("/", "\\")
+        root_len = units - 1 - len(relative.encode("utf-16-le")) // 2
+        limits["package_root"] = "C:\\" + "a" * max(0, root_len - 3)
     try:
         files = extract_artifact(
             case["catalog_json"],
             base64.b64decode(case["wire_base64"]),
             case.get("source_config", _SOURCE),
-            limits={**(case.get("limits") or {}), **({"allowed_extensions": case["allowed_extensions"]} if "allowed_extensions" in case else {})},
+            limits=limits,
             decryptor=(case.get("decryptor") or {}).get("kind"),
             validator=case.get("validator"),
             hook_calls=calls,

@@ -28,6 +28,9 @@ macro_rules! surface_message_loggers {
     };
 }
 
+#[allow(dead_code)]
+mod physical_path;
+
 #[cfg(feature = "a2a")]
 pub mod a2a;
 #[cfg(feature = "app")]

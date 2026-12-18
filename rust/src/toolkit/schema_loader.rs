@@ -52,12 +52,7 @@ pub fn contained_schema_file(
     if !candidate.exists() {
         return Ok(None);
     }
-    let canonical = candidate.canonicalize().map_err(|e| {
-        ModuleError::new(
-            ErrorCode::SchemaNotFound,
-            format!("Cannot resolve schema path '{}': {e}", candidate.display()),
-        )
-    })?;
+    let canonical = crate::physical_path::resolve_physical_path(candidate);
     if !canonical.starts_with(physical_root) {
         return Err(ModuleError::new(
             ErrorCode::SchemaNotFound,
@@ -199,22 +194,21 @@ impl FileRefResolver {
         let mut docs = self.documents.clone();
         let mut pending_files = Vec::new();
 
-        let physical_root = self
-            .schemas_dir
-            .as_ref()
-            .map(|d| d.canonicalize())
-            .transpose()
-            .map_err(|e| {
-                ModuleError::new(
-                    ErrorCode::SchemaNotFound,
-                    format!("Schemas root cannot be resolved: {e}"),
-                )
-            })?;
+        let physical_root = self.schemas_dir.as_ref().and_then(|dir| {
+            let resolved = crate::physical_path::resolve_physical_path(dir);
+            resolved.exists().then_some(resolved)
+        });
+        if self.schemas_dir.is_some() && physical_root.is_none() {
+            return Err(ModuleError::new(
+                ErrorCode::SchemaNotFound,
+                "Schemas root cannot be resolved",
+            ));
+        }
 
         let root_file = self
             .current_file
             .as_ref()
-            .and_then(|f| f.canonicalize().ok().or_else(|| Some(f.clone())));
+            .map(|f| crate::physical_path::resolve_physical_path(f));
 
         if let Some(ref rf) = root_file {
             docs.insert(rf.to_string_lossy().into_owned(), schema.clone());
@@ -575,10 +569,12 @@ impl SchemaLoader {
             ));
         }
 
-        let base = self
-            .schemas_dir
-            .clone()
-            .unwrap_or_else(|| PathBuf::from("."));
+        let base = crate::physical_path::resolve_physical_path(
+            &self
+                .schemas_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(".")),
+        );
         let module_path = module_id.replace('.', "/");
         let candidates = [
             base.join(format!("{module_path}.schema.yaml")),
@@ -586,7 +582,7 @@ impl SchemaLoader {
             base.join(format!("{module_path}.schema.json")),
         ];
 
-        let physical_root = base.canonicalize().ok();
+        let physical_root = base.is_dir().then_some(base.clone());
         let mut last_err: Option<ModuleError> = None;
         for path in &candidates {
             if let Some(root) = physical_root.as_ref() {

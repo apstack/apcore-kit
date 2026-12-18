@@ -168,7 +168,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "acl.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
 
         acl = ACL.load(str(yaml_file))
         assert acl.check(caller_id="api.handler", target_id="db.read") is True
@@ -184,7 +184,7 @@ class TestACLLoad:
     def test_load_invalid_yaml_raises_acl_rule_error(self, tmp_path: Path) -> None:
         """Malformed YAML content raises ACLRuleError."""
         yaml_file = tmp_path / "bad.yaml"
-        yaml_file.write_text(":::invalid yaml{{{}}}:::")
+        yaml_file.write_text(":::invalid yaml{{{}}}:::", encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -192,7 +192,7 @@ class TestACLLoad:
     def test_load_yaml_missing_rules_key(self, tmp_path: Path) -> None:
         """YAML without a 'rules' key raises ACLRuleError."""
         yaml_file = tmp_path / "no_rules.yaml"
-        yaml_file.write_text("version: '1.0'\ndefault_effect: deny\n")
+        yaml_file.write_text("version: '1.0'\ndefault_effect: deny\n", encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -200,7 +200,7 @@ class TestACLLoad:
     def test_load_yaml_rules_not_list(self, tmp_path: Path) -> None:
         """YAML where 'rules' is not a list raises ACLRuleError."""
         yaml_file = tmp_path / "rules_dict.yaml"
-        yaml_file.write_text("version: '1.0'\nrules: not_a_list\n")
+        yaml_file.write_text("version: '1.0'\nrules: not_a_list\n", encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -216,7 +216,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "no_callers.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -232,7 +232,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "no_targets.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -248,7 +248,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "no_effect.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -265,7 +265,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "bad_effect.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -282,7 +282,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "callers_string.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
         with pytest.raises(ACLRuleError):
             ACL.load(str(yaml_file))
 
@@ -304,7 +304,7 @@ class TestACLLoad:
         """
         )
         yaml_file = tmp_path / "with_conditions.yaml"
-        yaml_file.write_text(yaml_content)
+        yaml_file.write_text(yaml_content, encoding="utf-8")
 
         acl = ACL.load(str(yaml_file))
         assert len(acl._rules) == 1
@@ -503,7 +503,7 @@ class TestACLRuntimeModification:
         """
         )
         yaml_file = tmp_path / "acl.yaml"
-        yaml_file.write_text(yaml_content_v1)
+        yaml_file.write_text(yaml_content_v1, encoding="utf-8")
 
         acl = ACL.load(str(yaml_file))
         assert acl.check(caller_id="api.handler", target_id="db.read") is False
@@ -519,7 +519,7 @@ class TestACLRuntimeModification:
                 effect: allow
         """
         )
-        yaml_file.write_text(yaml_content_v2)
+        yaml_file.write_text(yaml_content_v2, encoding="utf-8")
 
         acl.reload()
         assert acl.check(caller_id="api.handler", target_id="db.read") is True
@@ -697,7 +697,7 @@ def _write_acl(tmp_path: Path, rule: dict[str, object], default_effect: str = "d
     """Write a one-rule ACL file, so the loader door is exercised as a file."""
     body = json.dumps({"default_effect": default_effect, "rules": [rule]})
     path = tmp_path / "acl.yaml"
-    path.write_text(body)  # JSON is a YAML subset, so safe_load reads it verbatim
+    path.write_text(body, encoding="utf-8")  # JSON is a YAML subset, so safe_load reads it verbatim
     return str(path)
 
 
@@ -1080,7 +1080,7 @@ class TestTheLowestIndexedBadRuleIsTheOneRefused:
             }
         )
         path = tmp_path / "acl.yaml"
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=r"Rule 0 has an invalid 'callers'"):
             ACL.load(str(path))
@@ -1097,7 +1097,7 @@ class TestTheLowestIndexedBadRuleIsTheOneRefused:
             }
         )
         path = tmp_path / "acl.yaml"
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=r"Rule 0 has invalid effect 'Allow'"):
             ACL.load(str(path))
@@ -1147,7 +1147,7 @@ class TestTheLowestIndexedBadRuleIsTheOneRefused:
             }
         )
         path = tmp_path / "acl.yaml"
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=expected):
             ACL.load(str(path))
@@ -1176,7 +1176,7 @@ class TestDefaultEffectIsJudgedBeforeAnyRule:
             }
         )
         path = tmp_path / "acl.yaml"
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=r"Invalid default_effect 'Allow'"):
             ACL.load(str(path))
@@ -1200,7 +1200,7 @@ class TestDefaultEffectIsJudgedBeforeAnyRule:
             }
         )
         path = tmp_path / "acl.yaml"
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=r"Rule 0 has an invalid 'callers'"):
             ACL.load(str(path))
@@ -1226,7 +1226,7 @@ class TestDefaultEffectIsJudgedBeforeAnyRule:
         a drift here and this test is the only guard.
         """
         path = tmp_path / "acl.yaml"
-        path.write_text(json.dumps(document))
+        path.write_text(json.dumps(document), encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=r"Invalid default_effect 'Allow'"):
             ACL.load(str(path))
@@ -1244,7 +1244,7 @@ class TestDefaultEffectIsJudgedBeforeAnyRule:
     ) -> None:
         """Control for the boundary above: moving `default_effect` ahead must not swallow them."""
         path = tmp_path / "acl.yaml"
-        path.write_text(json.dumps(document))
+        path.write_text(json.dumps(document), encoding="utf-8")
 
         with pytest.raises(ACLRuleError, match=expected):
             ACL.load(str(path))

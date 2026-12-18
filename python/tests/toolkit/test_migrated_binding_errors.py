@@ -66,7 +66,7 @@ def test_binding_errors(case: dict[str, Any]) -> None:
 
 
 def test_binding_yaml_canonical() -> None:
-    data = yaml.safe_load(fixture_path("binding_yaml_canonical.yaml").read_text())
+    data = yaml.safe_load(fixture_path("binding_yaml_canonical.yaml").read_text(encoding="utf-8"))
     bindings = data.get("bindings", [])
     assert len(bindings) == 3
     ids = [entry["module_id"] for entry in bindings]

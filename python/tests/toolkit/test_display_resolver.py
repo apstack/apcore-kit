@@ -290,7 +290,7 @@ def test_binding_data_takes_precedence_over_binding_path(resolver: DisplayResolv
     """When both binding_data and binding_path are provided, binding_data wins."""
     # Write a file that would override to "from-file"
     (tmp_path / "test.binding.yaml").write_text(
-        "bindings:\n  - module_id: image.resize\n    display:\n      alias: from-file\n"
+        "bindings:\n  - module_id: image.resize\n    display:\n      alias: from-file\n", encoding="utf-8"
     )
     # binding_data overrides with "from-data"
     result = resolver.resolve(
@@ -309,17 +309,17 @@ bindings:
       alias: img-resize
 """
     f = tmp_path / "test.binding.yaml"
-    f.write_text(yaml_content)
+    f.write_text(yaml_content, encoding="utf-8")
     result = resolver.resolve([_mod("image.resize")], binding_path=f)
     assert result[0].metadata["display"]["alias"] == "img-resize"
 
 
 def test_binding_path_directory_loads_all_yaml_files(resolver: DisplayResolver, tmp_path) -> None:
     (tmp_path / "a.binding.yaml").write_text(
-        "bindings:\n  - module_id: image.resize\n    display:\n      alias: img-resize\n"
+        "bindings:\n  - module_id: image.resize\n    display:\n      alias: img-resize\n", encoding="utf-8"
     )
     (tmp_path / "b.binding.yaml").write_text(
-        "bindings:\n  - module_id: text.summarize\n    display:\n      alias: summarize\n"
+        "bindings:\n  - module_id: text.summarize\n    display:\n      alias: summarize\n", encoding="utf-8"
     )
     mods = [_mod("image.resize"), _mod("text.summarize", "Summarize text")]
     result = resolver.resolve(mods, binding_path=tmp_path)

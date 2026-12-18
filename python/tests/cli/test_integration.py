@@ -202,7 +202,7 @@ class TestAuditLogIntegration:
             result = runner.invoke(cmd, [])
             assert result.exit_code == 0
 
-            entries = log_path.read_text().strip().split("\n")
+            entries = log_path.read_text(encoding="utf-8").strip().split("\n")
             entry = json.loads(entries[-1])
             assert entry["module_id"] == "math.add"
             assert entry["status"] == "success"
@@ -229,7 +229,7 @@ class TestAuditLogIntegration:
             result = runner.invoke(cmd, [])
             assert result.exit_code == 1
 
-            entries = log_path.read_text().strip().split("\n")
+            entries = log_path.read_text(encoding="utf-8").strip().split("\n")
             entry = json.loads(entries[-1])
             assert entry["status"] == "error"
         finally:

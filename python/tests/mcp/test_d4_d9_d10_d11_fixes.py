@@ -26,7 +26,7 @@ class TestLicenseFileExists:
     def test_license_contains_apache(self) -> None:
         license_path = PYTHON_ROOT / "LICENSE"
         assert license_path.exists(), "LICENSE file missing"
-        content = license_path.read_text()
+        content = license_path.read_text(encoding="utf-8")
         assert "Apache" in content, "LICENSE must contain 'Apache'"
 
 
@@ -257,7 +257,7 @@ class TestMCPDefaultsWiredIntoServe:
 
 
 def test_mcp_is_declared_as_an_extra() -> None:
-    project = tomllib.loads((REPOSITORY / "python/pyproject.toml").read_text())["project"]
+    project = tomllib.loads((REPOSITORY / "python/pyproject.toml").read_text(encoding="utf-8"))["project"]
     dependencies = project["dependencies"]
     mcp_dependencies = project["optional-dependencies"]["mcp"]
     assert not any(name.startswith(("apcore-toolkit", "mcp", "a2a-sdk", "click")) for name in dependencies)

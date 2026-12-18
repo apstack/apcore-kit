@@ -21,6 +21,7 @@ from apcore_kit.config.acl import (
 from apcore_kit.config.config import Config
 from apcore_kit.config.errors import ConfigError, ConfigNotFoundError
 from apcore_kit.config.errors import ACLRuleError
+from apcore_kit._internal.paths import resolve_physical_path
 
 # Keep the ACL diagnostics on the same logger for file-backed and in-memory use.
 _logger = logging.getLogger("apcore.acl")
@@ -235,7 +236,7 @@ def find_acl_file(config: Config) -> str | None:
     if root == "":
         root = Config.get_default("acl.root")
 
-    path = Path(config.resolve_path(str(root)))
+    path = Path(resolve_physical_path(config.resolve_path(str(root))))
     mode = _discovery_mode(path)
     if mode is None:
         return None

@@ -149,7 +149,7 @@ class ConfigResolver:
     def _load_config_file(self) -> dict[str, Any] | None:
         """Load and flatten a YAML config file."""
         try:
-            with open(self._config_path) as f:
+            with open(self._config_path, encoding="utf-8") as f:
                 try:
                     import yaml
                 except ImportError as error:

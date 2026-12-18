@@ -34,7 +34,7 @@ def fixture_path(name: str) -> Path:
 
 
 def load_fixture(name: str) -> dict[str, Any]:
-    return json.loads(fixture_path(name).read_text())
+    return json.loads(fixture_path(name).read_text(encoding="utf-8"))
 
 
 def case_ids(name: str) -> list[str]:

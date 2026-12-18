@@ -18,7 +18,7 @@ from apcore.schema.types import ResolvedSchema
 
 def write_yaml(path: Path, data: dict[str, Any]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.dump(data, default_flow_style=False))
+    path.write_text(yaml.dump(data, default_flow_style=False), encoding="utf-8")
     return path
 
 
@@ -84,7 +84,7 @@ class TestLoad:
 
     def test_invalid_yaml_raises(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.schema.yaml"
-        bad.write_text("{{invalid: yaml: ---")
+        bad.write_text("{{invalid: yaml: ---", encoding="utf-8")
         loader = make_loader(tmp_path)
         with pytest.raises(SchemaParseError):
             loader.load("bad")
@@ -99,7 +99,7 @@ class TestLoad:
             loader.load("incomplete")
 
     def test_empty_file_raises(self, tmp_path: Path) -> None:
-        (tmp_path / "empty.schema.yaml").write_text("")
+        (tmp_path / "empty.schema.yaml").write_text("", encoding="utf-8")
         loader = make_loader(tmp_path)
         with pytest.raises(SchemaParseError):
             loader.load("empty")

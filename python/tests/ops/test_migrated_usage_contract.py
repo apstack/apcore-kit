@@ -45,7 +45,7 @@ _SCHEMA_FOR = {
 
 
 def _validate_against_canonical_schema(module: str, output: dict[str, Any]) -> None:
-    schema = json.loads((_SCHEMAS / _SCHEMA_FOR[module]).read_text())
+    schema = json.loads((_SCHEMAS / _SCHEMA_FOR[module]).read_text(encoding="utf-8"))
     errors = sorted(Draft202012Validator(schema).iter_errors(output), key=lambda e: list(e.path))
     assert not errors, "\n".join(f"{list(e.path)}: {e.message}" for e in errors)
 

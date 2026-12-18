@@ -10,7 +10,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolvePhysicalPath } from '../internal/realpath.js';
 import * as nodePath from 'node:path';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { loadYamlParser } from "../internal/optional-yaml.js";
@@ -55,15 +56,14 @@ function realpathLenient(targetPath: string): string {
   let current = resolve(targetPath);
   const tail: string[] = [];
   for (;;) {
-    try {
-      const resolved = realpathSync.native(current);
+    if (existsSync(current)) {
+      const resolved = resolvePhysicalPath(current);
       return tail.length === 0 ? resolved : nodePath.join(resolved, ...tail);
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return resolve(targetPath);
-      tail.unshift(nodePath.basename(current));
-      current = parent;
     }
+    const parent = dirname(current);
+    if (parent === current) return resolve(targetPath);
+    tail.unshift(nodePath.basename(current));
+    current = parent;
   }
 }
 
@@ -100,7 +100,7 @@ export class FileRefResolver {
 
   constructor(schemasDir: string, maxDepth = 32) {
     const lexical = resolve(schemasDir);
-    this._schemasDir = existsSync(lexical) ? realpathSync.native(lexical) : lexical;
+    this._schemasDir = existsSync(lexical) ? resolvePhysicalPath(lexical) : lexical;
     this._maxDepth = maxDepth;
   }
 
@@ -316,11 +316,11 @@ export class SchemaLoader {
     this._config = config ?? null;
     if (schemasDir != null) {
       const lexical = resolve(schemasDir);
-      this._schemasDir = existsSync(lexical) ? realpathSync.native(lexical) : lexical;
+      this._schemasDir = existsSync(lexical) ? resolvePhysicalPath(lexical) : lexical;
     } else {
       const schemaRoot = (config?.get('schema.root', './schemas') as string | undefined) || './schemas';
       const configured = config?.resolvePathValue?.(schemaRoot) ?? config?.resolvePath?.(schemaRoot) ?? resolve(schemaRoot);
-      this._schemasDir = existsSync(configured) ? realpathSync.native(configured) : configured;
+      this._schemasDir = existsSync(configured) ? resolvePhysicalPath(configured) : configured;
     }
     const maxDepth = Number(config?.get('schema.max_ref_depth', 32) ?? 32);
     this._resolver = new FileRefResolver(this._schemasDir, maxDepth);
@@ -342,12 +342,12 @@ export class SchemaLoader {
     let filePath: string;
     let physicalRoot: string;
     try {
-      filePath = realpathSync.native(declaredPath);
-      physicalRoot = realpathSync.native(this._schemasDir);
+      filePath = resolvePhysicalPath(declaredPath);
+      physicalRoot = resolvePhysicalPath(this._schemasDir);
     } catch {
       throw new SchemaNotFoundError(moduleId);
     }
-    if (!isWithinDirectory(physicalRoot, filePath)) {
+    if (!isWithinDirectory(physicalRoot, filePath) || !existsSync(filePath)) {
       throw new SchemaNotFoundError(moduleId);
     }
 

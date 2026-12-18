@@ -212,7 +212,7 @@ async def test_control_managed_reload_reports_terminal_status(case: dict[str, An
         result = await app.call_async(
             _RELOAD, {**selection, "reason": "conformance", "lifecycle": {"drain_timeout_ms": 0}}
         )
-        validator = Draft202012Validator(json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text()))
+        validator = Draft202012Validator(json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text(encoding="utf-8")))
         validator.validate(result)
         report = result["lifecycle_report"]
         if scenario == "managed_reload_no_match":

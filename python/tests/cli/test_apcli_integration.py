@@ -212,7 +212,7 @@ class TestIncludeExclude:
     def test_t_apcli_23_yaml_mode_auto_rejected(self, tmp_path, monkeypatch):
         """T-APCLI-23: yaml mode=auto → exit 2."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli:\n  mode: auto\n")
+        cfg.write_text("apcli:\n  mode: auto\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         with pytest.raises(SystemExit) as exc:
             _make_standalone_cli(tmp_path)
@@ -239,7 +239,7 @@ class TestTierPrecedenceIntegration:
     def test_t_apcli_10_env_overrides_yaml_hide_to_show(self, tmp_path, monkeypatch):
         """T-APCLI-10: env=show + yaml apcli=false → visible."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli: false\n")
+        cfg.write_text("apcli: false\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("APCORE_CLI_APCLI", "show")
         cli = _make_standalone_cli(tmp_path)
@@ -248,7 +248,7 @@ class TestTierPrecedenceIntegration:
     def test_t_apcli_11_env_overrides_yaml_show_to_hide(self, tmp_path, monkeypatch):
         """T-APCLI-11: env=hide + yaml apcli=true → hidden."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli: true\n")
+        cfg.write_text("apcli: true\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("APCORE_CLI_APCLI", "hide")
         cli = _make_standalone_cli(tmp_path)
@@ -275,7 +275,7 @@ class TestTierPrecedenceIntegration:
     def test_t_apcli_37_disable_env_alone_with_auto_detect(self, tmp_path, monkeypatch):
         """T-APCLI-37: yaml disable_env only → visibility follows auto-detect."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli:\n  disable_env: true\n")
+        cfg.write_text("apcli:\n  disable_env: true\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("APCORE_CLI_APCLI", "show")  # should be ignored
         cli = _make_embedded_cli(apcli=None)
@@ -285,7 +285,7 @@ class TestTierPrecedenceIntegration:
     def test_t_apcli_38_cli_config_beats_yaml(self, tmp_path, monkeypatch):
         """T-APCLI-38: yaml apcli=false + CliConfig apcli=true → visible."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli: false\n")
+        cfg.write_text("apcli: false\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         cli = _make_standalone_cli(tmp_path, apcli=True)
         assert cli.commands["apcli"].hidden is False
@@ -344,7 +344,7 @@ class TestEnvVarParsingIntegration:
     def test_t_apcli_12_bogus_env_falls_through_to_yaml(self, tmp_path, monkeypatch):
         """T-APCLI-12: env=bogus → WARNING logged; yaml/default used."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli: false\n")
+        cfg.write_text("apcli: false\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("APCORE_CLI_APCLI", "bogus")
         cli = _make_standalone_cli(tmp_path)
@@ -364,7 +364,7 @@ class TestEnvVarParsingIntegration:
         import logging as pylogging
 
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text("apcli:\n  mode: none\n  disable_env: 'yes'\n")
+        cfg.write_text("apcli:\n  mode: none\n  disable_env: 'yes'\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         with caplog.at_level(pylogging.WARNING, logger="apcore_kit.cli.builtin_group"):
             _make_standalone_cli(tmp_path)

@@ -135,7 +135,7 @@ def _create_decorator_module(
         description=description,
         params_str="",
     )
-    filepath.write_text(content)
+    filepath.write_text(content, encoding="utf-8")
     click.echo(f"Created {filepath}")
 
 
@@ -167,7 +167,7 @@ def _create_convention_module(
         cli_group_line=cli_group_line,
         tags_line=tags_line,
     )
-    filepath.write_text(content)
+    filepath.write_text(content, encoding="utf-8")
     click.echo(f"Created {filepath}")
 
 
@@ -189,7 +189,7 @@ def _create_binding_module(
         target=target,
         description=description,
     )
-    yaml_file.write_text(yaml_content)
+    yaml_file.write_text(yaml_content, encoding="utf-8")
     click.echo(f"Created {yaml_file}")
 
     # Also create the target function file — honour --dir so all artifacts land together
@@ -201,5 +201,5 @@ def _create_binding_module(
     src_content = (
         f'def {func_name}() -> dict:\n    """{description}"""\n    # TODO: implement\n    return {{"status": "ok"}}\n'
     )
-    src_file.write_text(src_content)
+    src_file.write_text(src_content, encoding="utf-8")
     click.echo(f"Created {src_file}")

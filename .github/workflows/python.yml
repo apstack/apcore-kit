@@ -47,7 +47,7 @@ jobs:
         run: |
           uv venv python/.venv
           python_path=$(uv run --project python --no-sync python -c 'import sys; print(sys.executable)')
-          uv pip install --python "$python_path" "$APCORE_PYTHON_WHEEL" -e './python[all]' --group python/pyproject.toml:dev
+          uv pip install --python "$python_path" "$KIT_CORE_PYTHON_WHEEL" -e './python[all]' --group python/pyproject.toml:dev
           uv pip check --python "$python_path"
       - run: uv run --project python --no-sync python scripts/gen-core-forwarders.py --check
       - run: uv run --project python --no-sync ruff check python/src python/tests
@@ -68,7 +68,7 @@ jobs:
             uv venv "$temporary/$extra"
             python="$temporary/$extra/bin/python"
             if [[ "$extra" == base ]]; then
-              uv pip install --python "$python" "$APCORE_PYTHON_WHEEL" "$wheel"
+              uv pip install --python "$python" "$KIT_CORE_PYTHON_WHEEL" "$wheel"
               "$python" -c 'import apcore_kit.toolkit; import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("mcp", "a2a", "click"))'
               "$python" - <<'PY'
           from apcore.module import Module as UpstreamModule
@@ -89,7 +89,7 @@ jobs:
                 grep -F "apcore-kit[$component]" missing-extra.log
               done
             else
-              uv pip install --python "$python" "$APCORE_PYTHON_WHEEL" "apcore-kit[$extra] @ file://$wheel"
+              uv pip install --python "$python" "$KIT_CORE_PYTHON_WHEEL" "apcore-kit[$extra] @ file://$wheel"
               if [[ "$extra" == all ]]; then
                 "$python" -c 'from apcore_kit import mcp, a2a, cli'
                 for command in apcore-mcp apcore-a2a apcore-cli; do "$temporary/$extra/bin/$command" --help; done
@@ -165,7 +165,7 @@ jobs:
           New-Item -ItemType Directory -Path (Join-Path $consumer 'extensions') -Force | Out-Null
           uv venv --python ${{ matrix.python }} $venv
           $python = Join-Path $venv 'Scripts/python.exe'
-          uv pip install --python $python $env:APCORE_PYTHON_WHEEL "$($wheel.FullName)[all]"
+          uv pip install --python $python $env:KIT_CORE_PYTHON_WHEEL "$($wheel.FullName)[all]"
           uv pip check --python $python
           Set-Location $consumer
           & $python -c 'from apcore_kit import a2a, cli, core, mcp, toolkit'
@@ -195,7 +195,7 @@ jobs:
           legacy="$RUNNER_TEMP/mcp-management-legacy"
           python -m venv "$modern"
           python -m venv "$legacy"
-          "$modern/bin/python" -m pip install "$APCORE_PYTHON_WHEEL" -e './python[mcp]' -r "$example/requirements-test.txt"
+          "$modern/bin/python" -m pip install "$KIT_CORE_PYTHON_WHEEL" -e './python[mcp]' -r "$example/requirements-test.txt"
           "$modern/bin/python" -m pip check
           "$modern/bin/python" -m pytest -q "$example"
           "$legacy/bin/python" -m pip install 'mcp==1.30.0'

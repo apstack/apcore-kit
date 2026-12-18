@@ -352,6 +352,7 @@ impl ACL {
         let Some(root_path) = config.resolve_path("acl.root") else {
             return Ok(None);
         };
+        let root_path = crate::physical_path::resolve_physical_path(&root_path);
 
         let Some(metadata) = Self::discover_metadata(&root_path)? else {
             return Ok(None);

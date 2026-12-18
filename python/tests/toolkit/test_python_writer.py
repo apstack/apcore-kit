@@ -141,7 +141,7 @@ class TestPythonWriterFileOutput:
         results = self.writer.write([sample_module], str(tmp_path))
         files = list(tmp_path.glob("*.py"))
         assert len(files) == 1
-        code = files[0].read_text()
+        code = files[0].read_text(encoding="utf-8")
         assert "Auto-generated apcore module" in code
         assert len(results) == 1
         assert results[0].path is not None

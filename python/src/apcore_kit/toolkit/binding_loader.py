@@ -9,6 +9,8 @@ round-trip workflows. No code is imported.
 
 from __future__ import annotations
 
+from apcore_kit._internal.paths import resolve_physical_path
+
 import copy
 import importlib
 import logging
@@ -181,7 +183,7 @@ def _schema_ref_path(
                 allowed_root = binding_dir
         else:
             default_root = config.get_default("schema.root") or "./schemas"
-            allowed_root = Path(config.resolve_path(str(config.get("schema.root", default_root) or default_root))).resolve()
+            allowed_root = Path(resolve_physical_path(config.resolve_path(str(config.get("schema.root", default_root) or default_root))))
     except (OSError, RuntimeError, ValueError):
         raise confined_err from None
     if not (ref_path.is_relative_to(binding_dir) or ref_path.is_relative_to(allowed_root)):

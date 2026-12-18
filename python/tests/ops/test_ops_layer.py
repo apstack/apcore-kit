@@ -60,7 +60,7 @@ class _CaptureEmitter:
 
 
 def test_official_layer_error_codes_ops() -> None:
-    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text())
+    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text(encoding="utf-8"))
     case = next(c for c in fixture["cases"] if c["layer_id"] == "ops")
 
     registry, authority = ErrorCodeRegistry.with_authority()
@@ -74,7 +74,7 @@ def test_official_layer_error_codes_ops() -> None:
 
 
 def test_in_memory_update_config_fixture(tmp_path: Path) -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "in_memory_update_config.json").read_text())
+    fixture = json.loads((CONFORMANCE_OPS / "in_memory_update_config.json").read_text(encoding="utf-8"))
     backing: dict[str, Any] = {"executor": {"default_timeout": 30000}}
     mod = UpdateConfigModule(backing)
     before_files = list(tmp_path.iterdir())
@@ -167,7 +167,7 @@ async def test_reload_path_filter_fixture(case: dict[str, Any]) -> None:
         return
 
     result = await module.execute(case["input"])
-    schema = json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text())
+    schema = json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(result)
     targets = expected["reloaded_modules_set"]
     assert result["success"] is expected["success"]
@@ -198,7 +198,7 @@ async def test_reload_path_filter_fixture(case: dict[str, Any]) -> None:
 
 @pytest.mark.asyncio
 async def test_contextual_audit_fixture() -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "contextual_audit.json").read_text())
+    fixture = json.loads((CONFORMANCE_OPS / "contextual_audit.json").read_text(encoding="utf-8"))
 
     for case in fixture["test_cases"]:
         reg = Registry()
@@ -250,7 +250,7 @@ async def test_contextual_audit_fixture() -> None:
 
 
 def test_prometheus_metrics_and_context_logger_redaction() -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "prometheus_metrics.json").read_text())
+    fixture = json.loads((CONFORMANCE_OPS / "prometheus_metrics.json").read_text(encoding="utf-8"))
     case = fixture["test_cases"][0]
     state = case["input"]["collector_state"]
 
@@ -304,7 +304,9 @@ async def test_usage_exporter_fixture() -> None:
 
     periodic = PeriodicUsageExporter(collector, _MemExporter(), interval_seconds=0.02, period="1h")
     await periodic.start()
-    await asyncio.sleep(0.085)
+    deadline = asyncio.get_running_loop().time() + 2
+    while len(exported) < 2 and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.01)
     await periodic.stop()
     await periodic.stop()  # idempotent
 
@@ -406,6 +408,12 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
     from apcore_kit.app import create_app
     from apcore_kit.config import Config
 
+    from apcore.clock import FakeClock
+
+    clock = FakeClock()
+    started = _asyncio.Event()
+    release = _asyncio.Event()
+
     class SlowModule:
         description = "Sleep past the configured timeout"
         input_schema: dict[str, Any] = {"type": "object", "properties": {}}
@@ -413,7 +421,8 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
         annotations = ModuleAnnotations()
 
         async def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
-            await _asyncio.sleep(0.2)
+            started.set()
+            await release.wait()
             return {"ok": True}
 
     config = Config()
@@ -444,8 +453,13 @@ async def test_app_update_config_changes_the_next_call_timeout() -> None:
     assert len(audit_sink.records) == 2
     assert all(record.redacted_inputs["value"] == "***REDACTED***" for record in audit_sink.records)
 
+    started.clear()
+    pending = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create(clock=clock)))
+    await _asyncio.wait_for(started.wait(), timeout=2)
+    clock.advance(50)
     with pytest.raises(ModuleTimeoutError):
-        await app.executor.call_async("demo.slow", {}, Context.create())
+        await pending
+    release.set()
 
 
 @pytest.mark.asyncio
@@ -460,6 +474,12 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     from apcore_kit.app import create_app
     from apcore_kit.config import Config
 
+    from apcore.clock import FakeClock
+
+    clock = FakeClock()
+    started = _asyncio.Event()
+    release = _asyncio.Event()
+
     class SlowModule:
         description = "Sleep past the original timeout"
         input_schema: dict[str, Any] = {"type": "object", "properties": {}}
@@ -467,7 +487,8 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
         annotations = ModuleAnnotations()
 
         async def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
-            await _asyncio.sleep(0.15)
+            started.set()
+            await release.wait()
             return {"ok": True}
 
     config = Config()
@@ -487,17 +508,24 @@ async def test_app_update_config_does_not_change_an_in_flight_call() -> None:
     app.registry.register("demo.slow", SlowModule())
     context = Context.create()
 
-    in_flight = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create()))
-    await _asyncio.sleep(0.02)
+    in_flight = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create(clock=clock)))
+    await _asyncio.wait_for(started.wait(), timeout=2)
     await app.executor.call_async(
         "system.control.update_config",
         {"key": "executor.default_timeout", "value": 20, "reason": "test"},
         context,
     )
     # The started call captured the original timeout.
+    release.set()
     assert (await in_flight) == {"ok": True}
+    started.clear()
+    release.clear()
+    pending = _asyncio.create_task(app.executor.call_async("demo.slow", {}, Context.create(clock=clock)))
+    await _asyncio.wait_for(started.wait(), timeout=2)
+    clock.advance(20)
     with pytest.raises(ModuleTimeoutError):
-        await app.executor.call_async("demo.slow", {}, Context.create())
+        await pending
+    release.set()
 
 
 @pytest.mark.asyncio

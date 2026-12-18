@@ -331,7 +331,7 @@ async fn async_tasks_cancel_property_async() {
     // returns true and transitions it to CANCELLED.
     let manager = make_manager();
     let task_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit");
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -364,7 +364,7 @@ async fn async_tasks_cancel_property_thread_safe() {
     for _ in 0..n {
         task_ids.push(
             manager
-                .submit("test.slow", json!({"delay": 1.0}), None)
+                .submit("test.slow", json!({"delay": 10.0}), None)
                 .await
                 .expect("submit"),
         );
@@ -399,7 +399,7 @@ async fn async_tasks_cancel_property_idempotent() {
     // state stays CANCELLED across both calls.
     let manager = make_manager();
     let task_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit");
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -514,7 +514,7 @@ async fn async_tasks_get_result_error_not_completed() {
     // RUNNING). Rust message: "Task <id> is not completed (status=...)".
     let manager = make_manager();
     let task_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit");
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -574,7 +574,7 @@ async fn async_tasks_list_tasks_input_status_filter() {
         .expect("submit echo");
     drain(&manager, &completed_id, DRAIN_TIMEOUT).await;
     let running_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit slow");
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -667,7 +667,7 @@ async fn async_tasks_cleanup_eligible_terminal_only() {
         .expect("submit echo");
     drain(&manager, &done_id, DRAIN_TIMEOUT).await;
     let running_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit slow");
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -724,7 +724,7 @@ async fn async_tasks_shutdown_side_effect_1_cancel_active() {
     for _ in 0..8 {
         ids.push(
             manager
-                .submit("test.slow", json!({"delay": 1.0}), None)
+                .submit("test.slow", json!({"delay": 10.0}), None)
                 .await
                 .expect("submit"),
         );
@@ -747,7 +747,7 @@ async fn async_tasks_shutdown_property_idempotent() {
     // unchanged across the second call.
     let manager = make_manager();
     let task_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit");
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -1263,7 +1263,7 @@ async fn async_tasks_store_error_reaches_the_caller() {
         Arc::clone(&store) as Arc<dyn TaskStore>,
     );
     let task_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit while the store is healthy");
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1298,7 +1298,7 @@ async fn async_tasks_store_error_reaches_the_caller() {
     unavailable(
         "submit",
         manager
-            .submit("test.slow", json!({"delay": 1.0}), None)
+            .submit("test.slow", json!({"delay": 10.0}), None)
             .await,
     );
     unavailable("shutdown", manager.shutdown().await);
@@ -1317,7 +1317,7 @@ async fn async_tasks_store_error_control_healthy_store_succeeds() {
         Arc::clone(&store) as Arc<dyn TaskStore>,
     );
     let task_id = manager
-        .submit("test.slow", json!({"delay": 1.0}), None)
+        .submit("test.slow", json!({"delay": 10.0}), None)
         .await
         .expect("submit");
 
@@ -1344,7 +1344,7 @@ async fn async_tasks_list_tasks_return_insertion_order() {
     for i in 0..12 {
         submitted.push(
             manager
-                .submit("test.slow", json!({"delay": 1.0, "i": i}), None)
+                .submit("test.slow", json!({"delay": 10.0, "i": i}), None)
                 .await
                 .expect("submit"),
         );

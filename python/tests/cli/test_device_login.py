@@ -109,7 +109,7 @@ def test_unsafe_verification_address_fails_before_polling(device_config, monkeyp
 
 
 def test_login_rejects_an_invalid_endpoint_port(device_config, monkeypatch, capsys):
-    device_config.write_text(device_config.read_text().replace("/device", ":wrong/device"))
+    device_config.write_text(device_config.read_text(encoding="utf-8").replace("/device", ":wrong/device"), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["apcore-cli", "apcli", "login", "--no-browser"])
     with pytest.raises(SystemExit) as result:
         main()
@@ -152,7 +152,7 @@ def test_browser_launcher_does_not_hold_up_polling(device_config, monkeypatch):
 def test_default_keyring_storage_isolated_by_client(device_config, monkeypatch):
     from apcore_kit.cli.security import device_login
 
-    device_config.write_text(device_config.read_text().replace("    token_storage: file\n", ""))
+    device_config.write_text(device_config.read_text(encoding="utf-8").replace("    token_storage: file\n", ""), encoding="utf-8")
     records: dict[tuple[str, str], str] = {}
     monkeypatch.setattr(device_login.keyring, "get_password", lambda service, account: records.get((service, account)))
     monkeypatch.setattr(

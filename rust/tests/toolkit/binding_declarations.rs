@@ -108,7 +108,7 @@ fn configured_binding_limits_apply_to_scanning_and_registration() {
     }));
     let loader = BindingLoader::with_config(&config).unwrap();
     let accepted = json!({"bindings": [{
-        "module_id": "demo.echo", "target": "demo:echo", "description": "你好",
+        "module_id": "demo.echo", "target": "demo:echo", "description": "\u{4f60}\u{597d}",
         "documentation": "abc", "tags": ["safe"], "version": "1.2.3-rc.1+build.5",
         "input_schema": {"type":"object"}, "output_schema": {"type":"object"}
     }]});
@@ -130,7 +130,11 @@ fn configured_binding_limits_apply_to_scanning_and_registration() {
     );
 
     for (field, value, key) in [
-        ("description", json!("你好啊"), "description_max_length"),
+        (
+            "description",
+            json!("\u{4f60}\u{597d}\u{554a}"),
+            "description_max_length",
+        ),
         ("documentation", json!("abcd"), "documentation_max_length"),
         ("tags", json!(["unsafe"]), "tags_pattern"),
         ("version", json!("1.2"), "version_require_semver"),

@@ -56,7 +56,7 @@ class TestLocalRefResolvesAgainstFileRootThenSchemaNode:
     def test_layout_a_file_root_definitions(self, tmp_path):
         """The spec's own §4.11 example: `definitions:` beside `input_schema`."""
         (tmp_path / "demo").mkdir()
-        (tmp_path / "demo" / "a.schema.yaml").write_text(_LAYOUT_A)
+        (tmp_path / "demo" / "a.schema.yaml").write_text(_LAYOUT_A, encoding="utf-8")
 
         loader = _loader(tmp_path)
         resolved_input, _ = loader.resolve(loader.load("demo.a"))
@@ -66,7 +66,7 @@ class TestLocalRefResolvesAgainstFileRootThenSchemaNode:
     def test_layout_b_schema_node_defs_still_resolves(self, tmp_path):
         """The fallback keeps the layout two of three SDKs already accept."""
         (tmp_path / "demo").mkdir()
-        (tmp_path / "demo" / "b.schema.yaml").write_text(_LAYOUT_B)
+        (tmp_path / "demo" / "b.schema.yaml").write_text(_LAYOUT_B, encoding="utf-8")
 
         loader = _loader(tmp_path)
         resolved_input, _ = loader.resolve(loader.load("demo.b"))
@@ -85,7 +85,7 @@ class TestLocalRefResolvesAgainstFileRootThenSchemaNode:
 
     def test_schema_definition_carries_its_source_file(self, tmp_path):
         (tmp_path / "demo").mkdir()
-        (tmp_path / "demo" / "a.schema.yaml").write_text(_LAYOUT_A)
+        (tmp_path / "demo" / "a.schema.yaml").write_text(_LAYOUT_A, encoding="utf-8")
 
         sd = _loader(tmp_path).load("demo.a")
 
@@ -99,7 +99,7 @@ class TestLocalRefResolvesAgainstFileRootThenSchemaNode:
 
         (tmp_path / "demo").mkdir()
         (tmp_path / "demo" / "c.schema.yaml").write_text(
-            _LAYOUT_A.replace("#/definitions/User", "#/definitions/Missing")
+            _LAYOUT_A.replace("#/definitions/User", "#/definitions/Missing"), encoding="utf-8"
         )
 
         loader = _loader(tmp_path)
@@ -177,8 +177,8 @@ class TestNodeFallbackIsScopedToItsOwnDocument:
 
     def _write(self, tmp_path, ext_source):
         (tmp_path / "demo").mkdir()
-        (tmp_path / "demo" / "caller.schema.yaml").write_text(_CALLER_REACHING_OUT)
-        (tmp_path / "demo" / "ext.schema.yaml").write_text(ext_source)
+        (tmp_path / "demo" / "caller.schema.yaml").write_text(_CALLER_REACHING_OUT, encoding="utf-8")
+        (tmp_path / "demo" / "ext.schema.yaml").write_text(ext_source, encoding="utf-8")
 
     def test_external_dangling_local_ref_does_not_fall_back_to_the_caller(self, tmp_path):
         from apcore.errors import SchemaNotFoundError

@@ -33,7 +33,7 @@ class TestInitModule:
         assert result.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
         assert len(files) == 1
-        content = files[0].read_text()
+        content = files[0].read_text(encoding="utf-8")
         assert "@module" in content
         assert 'id="ops.deploy"' in content
 
@@ -43,7 +43,7 @@ class TestInitModule:
         assert result.exit_code == 0
         yaml_files = list(tmp_path.rglob("*.yaml"))
         assert len(yaml_files) == 1
-        content = yaml_files[0].read_text()
+        content = yaml_files[0].read_text(encoding="utf-8")
         assert "ops.deploy" in content
         from apcore_kit.toolkit import BindingLoader
 
@@ -59,7 +59,7 @@ class TestInitModule:
         result = runner.invoke(cli, ["init", "module", "ops.deploy", "--dir", str(tmp_path)])
         assert result.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
-        content = files[0].read_text()
+        content = files[0].read_text(encoding="utf-8")
         assert "CLI_GROUP" in content
 
     def test_init_with_description(self, cli, tmp_path):
@@ -78,7 +78,7 @@ class TestInitModule:
         )
         assert result.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
-        content = files[0].read_text()
+        content = files[0].read_text(encoding="utf-8")
         assert "Deploy to production" in content
 
     def test_init_module_help(self, cli):
@@ -101,14 +101,14 @@ class TestInitModuleForce:
         files = list(tmp_path.rglob("*.py"))
         assert len(files) == 1
         target = files[0]
-        target.write_text("# user edits\ndef deploy(): return {'custom': True}\n")
-        original = target.read_text()
+        target.write_text("# user edits\ndef deploy(): return {'custom': True}\n", encoding="utf-8")
+        original = target.read_text(encoding="utf-8")
 
         # Second run — should refuse to overwrite
         r2 = runner.invoke(cli, ["init", "module", "ops.deploy", "--dir", str(tmp_path)])
         assert r2.exit_code == 0, r2.output  # command itself doesn't abort
         assert "already exists" in r2.output or "already exists" in (r2.stderr_bytes or b"").decode()
-        assert target.read_text() == original, "User edits must be preserved"
+        assert target.read_text(encoding="utf-8") == original, "User edits must be preserved"
 
     def test_rerun_decorator_without_force_refuses(self, cli, tmp_path):
         runner = CliRunner()
@@ -116,9 +116,9 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
         target = files[0]
-        target.write_text("# user impl")
+        target.write_text("# user impl", encoding="utf-8")
         runner.invoke(cli, ["init", "module", "ops.deploy", "--style", "decorator", "--dir", str(tmp_path)])
-        assert target.read_text() == "# user impl"
+        assert target.read_text(encoding="utf-8") == "# user impl"
 
     def test_rerun_with_force_overwrites(self, cli, tmp_path):
         runner = CliRunner()
@@ -126,11 +126,11 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         files = list(tmp_path.rglob("*.py"))
         target = files[0]
-        target.write_text("# user edits")
+        target.write_text("# user edits", encoding="utf-8")
         r2 = runner.invoke(cli, ["init", "module", "ops.deploy", "--dir", str(tmp_path), "--force"])
         assert r2.exit_code == 0
-        assert target.read_text() != "# user edits"
-        assert "TODO" in target.read_text()
+        assert target.read_text(encoding="utf-8") != "# user edits"
+        assert "TODO" in target.read_text(encoding="utf-8")
 
     def test_rerun_binding_yaml_without_force_refuses(self, cli, tmp_path):
         runner = CliRunner()
@@ -138,9 +138,9 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         yaml_files = list(tmp_path.rglob("*.yaml"))
         target = yaml_files[0]
-        target.write_text("# hand-edited")
+        target.write_text("# hand-edited", encoding="utf-8")
         runner.invoke(cli, ["init", "module", "ops.deploy", "--style", "binding", "--dir", str(tmp_path)])
-        assert target.read_text() == "# hand-edited"
+        assert target.read_text(encoding="utf-8") == "# hand-edited"
 
     def test_binding_src_created_inside_dir(self, cli, tmp_path):
         """--style binding --dir X must create both yaml and src inside X, not in cwd."""
@@ -158,10 +158,10 @@ class TestInitModuleForce:
         assert r1.exit_code == 0
         py_files = list(tmp_path.rglob("*.py"))
         assert len(py_files) == 1
-        py_files[0].write_text("# user edits")
+        py_files[0].write_text("# user edits", encoding="utf-8")
 
         r2 = runner.invoke(cli, ["init", "module", "ops.deploy", "--style", "binding", "--dir", str(tmp_path)])
         assert r2.exit_code == 0
         combined = (r2.output or "") + ((r2.stderr_bytes or b"").decode())
         assert "already exists" in combined, "Silent refusal must now emit an 'already exists' message"
-        assert py_files[0].read_text() == "# user edits", "User edits must be preserved"
+        assert py_files[0].read_text(encoding="utf-8") == "# user edits", "User edits must be preserved"

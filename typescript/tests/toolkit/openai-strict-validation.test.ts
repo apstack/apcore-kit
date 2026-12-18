@@ -179,7 +179,7 @@ describe('BindingLoader auto_schema: strict enforcement', () => {
     const file = join(dir, 'b.binding.yaml');
     writeFileSync(
       file,
-      `bindings:\n  - module_id: ${moduleId}\n    target: "${target}:run"\n` +
+      `bindings:\n  - module_id: ${moduleId}\n    target: ${JSON.stringify(`${target}:run`)}\n` +
         `    auto_schema: ${autoSchema}\n`,
     );
     return file;
@@ -244,7 +244,7 @@ describe('BindingLoader auto_schema: strict enforcement', () => {
       COMPATIBLE,
     );
     const file = join(dir, 'b.binding.yaml');
-    writeFileSync(file, `bindings:\n  - module_id: strict.implicit\n    target: "${target}:run"\n`);
+    writeFileSync(file, `bindings:\n  - module_id: strict.implicit\n    target: ${JSON.stringify(`${target}:run`)}\n`);
 
     const modules = await loader.loadBindings(file, registry);
     expect(modules).toHaveLength(1);

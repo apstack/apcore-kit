@@ -104,4 +104,4 @@ it("negotiates 2026-07-28 and calls governed tools over stdio", async () => {
   } finally {
     await client.close();
   }
-});
+}, 15_000);

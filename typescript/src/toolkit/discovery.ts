@@ -7,8 +7,8 @@
  * - Explicit module exports and optional metadata sidecars
  */
 
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   InvalidInputError,
@@ -19,6 +19,7 @@ import {
 } from 'apcore-js';
 import { ConfigError } from '../config/errors.js';
 import { createNodeLifecycleCallbacks } from '../internal/node-lifecycle.js';
+import { resolvePhysicalPath } from '../internal/realpath.js';
 import { loadYamlParser } from '../internal/optional-yaml.js';
 import { matchesBindingPattern } from './binding-loader.js';
 import { isWithinDirectory } from './schema-loader.js';
@@ -73,7 +74,7 @@ export function scanExtensions(
   ignorePatterns: readonly string[] = [],
   maxFiles: number = DEFAULT_MAX_FILES,
 ): DiscoveredExtension[] {
-  const rootResolved = isAbsolute(root) ? root : resolve(root);
+  const rootResolved = resolvePhysicalPath(root);
   if (!existsAndIsDir(rootResolved)) {
     throw new ModuleError(
       'CONFIG_NOT_FOUND',
@@ -83,7 +84,7 @@ export function scanExtensions(
   }
 
   const patterns = ignorePatterns.filter((p) => p !== '');
-  const rootReal = realpathSync.native(rootResolved);
+  const rootReal = resolvePhysicalPath(rootResolved);
   const visitedRealPaths = new Set<string>([rootReal]);
   const results: DiscoveredExtension[] = [];
   const seenIds = new Set<string>();
@@ -122,7 +123,7 @@ export function scanExtensions(
         let realTarget: string;
         let targetStat;
         try {
-          realTarget = realpathSync.native(entryPath);
+          realTarget = resolvePhysicalPath(entryPath);
           targetStat = statSync(realTarget);
         } catch {
           continue;
@@ -138,7 +139,7 @@ export function scanExtensions(
       if (isDir) {
         let realDir: string;
         try {
-          realDir = realpathSync.native(entryPath);
+          realDir = resolvePhysicalPath(entryPath);
         } catch {
           continue;
         }
@@ -152,7 +153,7 @@ export function scanExtensions(
 
         let realFile: string;
         try {
-          realFile = realpathSync.native(entryPath);
+          realFile = resolvePhysicalPath(entryPath);
         } catch {
           continue;
         }
@@ -301,7 +302,7 @@ function loadModuleMetadata(entry: DiscoveredExtension, followSymlinks: boolean)
   if (entryStat.isSymbolicLink()) {
     if (!followSymlinks) return undefined;
     try {
-      metadataFile = realpathSync.native(sidecar);
+      metadataFile = resolvePhysicalPath(sidecar);
     } catch (cause) {
       if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ENOENT') return undefined;
       throw cause;

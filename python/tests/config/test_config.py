@@ -64,7 +64,7 @@ schema:
 acl:
   root: ./acl
   default_effect: allow
-"""
+""", encoding="utf-8"
         )
         # Create the directories so semantic validation passes
         (tmp_path / "ext").mkdir()
@@ -81,19 +81,19 @@ acl:
 
     def test_load_invalid_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "bad.yaml"
-        yaml_file.write_text("key: [unclosed bracket")
+        yaml_file.write_text("key: [unclosed bracket", encoding="utf-8")
         with pytest.raises(ConfigError, match="Invalid YAML"):
             Config.load(str(yaml_file))
 
     def test_load_non_dict_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "list.yaml"
-        yaml_file.write_text("- item1\n- item2\n")
+        yaml_file.write_text("- item1\n- item2\n", encoding="utf-8")
         with pytest.raises(ConfigError, match="must be a mapping"):
             Config.load(str(yaml_file))
 
     def test_load_empty_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "empty.yaml"
-        yaml_file.write_text("")
+        yaml_file.write_text("", encoding="utf-8")
         # Empty YAML → empty dict → defaults applied, validation may warn
         config = Config.load(str(yaml_file), validate=False)
         # Defaults should be merged
@@ -101,7 +101,7 @@ acl:
 
     def test_load_merges_defaults(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "partial.yaml"
-        yaml_file.write_text("executor:\n  default_timeout: 5000\n")
+        yaml_file.write_text("executor:\n  default_timeout: 5000\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("executor.default_timeout") == 5000
         # Defaults for fields not in file
@@ -116,28 +116,28 @@ acl:
 class TestConfigEnvOverrides:
     def test_env_overrides_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("executor:\n  default_timeout: 5000\n")
+        yaml_file.write_text("executor:\n  default_timeout: 5000\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_EXECUTOR_DEFAULT__TIMEOUT", "9999")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("executor.default_timeout") == 9999
 
     def test_env_bool_coercion(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("{}")
+        yaml_file.write_text("{}", encoding="utf-8")
         monkeypatch.setenv("APCORE_EXTENSIONS_AUTO__DISCOVER", "false")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("extensions.auto_discover") is False
 
     def test_env_float_coercion(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("{}")
+        yaml_file.write_text("{}", encoding="utf-8")
         monkeypatch.setenv("APCORE_OBSERVABILITY_TRACING_SAMPLING__RATE", "0.5")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("observability.tracing.sampling_rate") == 0.5
 
     def test_env_string_value(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("{}")
+        yaml_file.write_text("{}", encoding="utf-8")
         monkeypatch.setenv("APCORE_PROJECT_NAME", "envproject")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("project.name") == "envproject"
@@ -245,12 +245,12 @@ class TestConfigReload:
         # the fixture must be a valid document: version + project.name.
         header = 'version: "1.0.0"\nproject:\n  name: test\n'
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text(header + "executor:\n  default_timeout: 1000\n")
+        yaml_file.write_text(header + "executor:\n  default_timeout: 1000\n", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert config.get("executor.default_timeout") == 1000
 
         # Modify file
-        yaml_file.write_text(header + "executor:\n  default_timeout: 9999\n")
+        yaml_file.write_text(header + "executor:\n  default_timeout: 9999\n", encoding="utf-8")
         config.reload()
         assert config.get("executor.default_timeout") == 9999
 
@@ -292,7 +292,7 @@ class TestConfigData:
 
     def test_repr_with_yaml_path(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("{}")
+        yaml_file.write_text("{}", encoding="utf-8")
         config = Config.load(str(yaml_file), validate=False)
         assert "yaml_path=" in repr(config)
 
@@ -341,7 +341,7 @@ class TestSysModulesConfig:
         # table must not make them unreachable, because §9.15.3 registers
         # `sys_modules` as a namespace that declares all fourteen.
         path = tmp_path / "apcore.json"
-        path.write_text(json.dumps({"apcore": {"version": "1.0"}}))
+        path.write_text(json.dumps({"apcore": {"version": "1.0"}}), encoding="utf-8")
         config = Config.load(path)
         assert config.get("sys_modules.error_history.max_entries_per_module") == 50
         assert config.get("sys_modules.error_history.max_total_entries") == 1000
@@ -362,7 +362,7 @@ class TestSysModulesConfig:
     def test_config_sys_modules_from_yaml(self, tmp_path: Path) -> None:
         yaml_content = "sys_modules:\n  enabled: true\nversion: '0.8.0'\nextensions:\n  root: ./extensions\nschema:\n  root: ./schemas\nacl:\n  root: ./acl\n  default_effect: deny\nproject:\n  name: test"
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text(yaml_content)
+        config_file.write_text(yaml_content, encoding="utf-8")
         config = Config.load(str(config_file), validate=False)
         assert config.get("sys_modules.enabled") is True
 
@@ -374,14 +374,14 @@ class TestSysModulesConfig:
     def test_config_project_source_repo_yaml(self, tmp_path: Path) -> None:
         yaml_content = "project:\n  name: test\n  source_repo: 'https://github.com/org/repo'\nversion: '0.8.0'\nextensions:\n  root: ./extensions\nschema:\n  root: ./schemas\nacl:\n  root: ./acl\n  default_effect: deny"
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text(yaml_content)
+        config_file.write_text(yaml_content, encoding="utf-8")
         config = Config.load(str(config_file), validate=False)
         assert config.get("project.source_repo") == "https://github.com/org/repo"
 
     def test_config_project_source_root_yaml(self, tmp_path: Path) -> None:
         yaml_content = "project:\n  name: test\n  source_root: 'src/modules'\nversion: '0.8.0'\nextensions:\n  root: ./extensions\nschema:\n  root: ./schemas\nacl:\n  root: ./acl\n  default_effect: deny"
         config_file = tmp_path / "apcore.yaml"
-        config_file.write_text(yaml_content)
+        config_file.write_text(yaml_content, encoding="utf-8")
         config = Config.load(str(config_file), validate=False)
         assert config.get("project.source_root") == "src/modules"
 
@@ -498,21 +498,21 @@ class TestRequiredFieldsAreReachable:
 
     def test_missing_version_in_file_raises(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("project:\n  name: test\n")
+        yaml_file.write_text("project:\n  name: test\n", encoding="utf-8")
         with pytest.raises(ConfigError, match="Missing required field: 'version'") as exc_info:
             Config.load(str(yaml_file))
         assert exc_info.value.code == "CONFIG_INVALID"
 
     def test_missing_project_name_in_file_raises(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text('version: "1.0.0"\n')
+        yaml_file.write_text('version: "1.0.0"\n', encoding="utf-8")
         with pytest.raises(ConfigError, match="Missing required field: 'project.name'") as exc_info:
             Config.load(str(yaml_file))
         assert exc_info.value.code == "CONFIG_INVALID"
 
     def test_empty_file_reports_both_missing_fields(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("{}\n")
+        yaml_file.write_text("{}\n", encoding="utf-8")
         with pytest.raises(ConfigError) as exc_info:
             Config.load(str(yaml_file))
         assert exc_info.value.details["errors"] == [
@@ -527,7 +527,7 @@ class TestRequiredFieldsAreReachable:
         # them MUST NOT make the document invalid (§9.1). This passed before
         # too — but only because the merge had hidden the check entirely.
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text('version: "1.0.0"\nproject:\n  name: test\n')
+        yaml_file.write_text('version: "1.0.0"\nproject:\n  name: test\n', encoding="utf-8")
         config = Config.load(str(yaml_file))
         assert config.get("extensions.root") == "./extensions"
         assert config.get("schema.root") == "./schemas"
@@ -537,7 +537,7 @@ class TestRequiredFieldsAreReachable:
 
     def test_declared_excludes_merged_defaults(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text('version: "1.0.0"\nproject:\n  name: test\n')
+        yaml_file.write_text('version: "1.0.0"\nproject:\n  name: test\n', encoding="utf-8")
         config = Config.load(str(yaml_file))
         declared = config.declared
         assert declared == {"version": "1.0.0", "project": {"name": "test"}}
@@ -546,7 +546,7 @@ class TestRequiredFieldsAreReachable:
 
     def test_declared_is_a_copy(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text('version: "1.0.0"\nproject:\n  name: test\n')
+        yaml_file.write_text('version: "1.0.0"\nproject:\n  name: test\n', encoding="utf-8")
         config = Config.load(str(yaml_file))
         config.declared["version"] = "9.9.9"
         assert config.declared["version"] == "1.0.0"
@@ -559,7 +559,7 @@ class TestRequiredFieldsAreReachable:
         it reads the declared document rather than the merged one.
         """
         yaml_file = tmp_path / "apcore.yaml"
-        yaml_file.write_text("extensions:\n  root: ./ext\n")
+        yaml_file.write_text("extensions:\n  root: ./ext\n", encoding="utf-8")
         patched = dict(_DEFAULTS)
         patched["version"] = "0.16.0"
         patched["project"] = {"name": "apcore"}
@@ -588,7 +588,7 @@ class TestDeclaredIncludesEnvOverrides:
     def test_env_override_satisfies_a_required_field(self, tmp_path, monkeypatch):
         # File declares version but NOT project.name.
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text('version: "1.0.0"\n')
+        cfg.write_text('version: "1.0.0"\n', encoding="utf-8")
         monkeypatch.setenv("APCORE_PROJECT_NAME", "from-env")
 
         config = Config.load(str(cfg))  # validate=True by default
@@ -598,7 +598,7 @@ class TestDeclaredIncludesEnvOverrides:
 
     def test_missing_everywhere_still_fails(self, tmp_path, monkeypatch):
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text('version: "1.0.0"\n')
+        cfg.write_text('version: "1.0.0"\n', encoding="utf-8")
         monkeypatch.delenv("APCORE_PROJECT_NAME", raising=False)
 
         with pytest.raises(ConfigError, match="project.name"):
@@ -607,7 +607,7 @@ class TestDeclaredIncludesEnvOverrides:
     def test_defaults_still_cannot_satisfy_requiredness(self, tmp_path, monkeypatch):
         """The env change must not have re-opened the defaults loophole."""
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text('version: "1.0.0"\n')
+        cfg.write_text('version: "1.0.0"\n', encoding="utf-8")
         monkeypatch.delenv("APCORE_PROJECT_NAME", raising=False)
         monkeypatch.setitem(_DEFAULTS, "project", {"name": "from-defaults"})
 
@@ -626,7 +626,7 @@ class TestReloadHonoursOriginalValidateFlag:
     def test_reload_does_not_validate_when_load_did_not(self, tmp_path):
         # A document that would fail validation: no project.name.
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text('version: "1.0.0"\n')
+        cfg.write_text('version: "1.0.0"\n', encoding="utf-8")
 
         config = Config.load(str(cfg), validate=False)
         config.reload()  # must not raise
@@ -635,11 +635,11 @@ class TestReloadHonoursOriginalValidateFlag:
 
     def test_reload_validates_when_load_did(self, tmp_path):
         cfg = tmp_path / "apcore.yaml"
-        cfg.write_text('version: "1.0.0"\nproject:\n  name: "ok"\n')
+        cfg.write_text('version: "1.0.0"\nproject:\n  name: "ok"\n', encoding="utf-8")
         config = Config.load(str(cfg))
 
         # Edit the file into an invalid state, then refresh.
-        cfg.write_text('version: "1.0.0"\n')
+        cfg.write_text('version: "1.0.0"\n', encoding="utf-8")
         with pytest.raises(ConfigError, match="project.name"):
             config.reload()
 

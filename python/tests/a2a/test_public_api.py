@@ -507,7 +507,7 @@ async def test_async_serve_with_path_string(tmp_path):
         '    description = "Echo module"\n'
         "\n"
         "    def execute(self, inputs, ctx=None):\n"
-        '        return {"text": inputs.get("text", "")}\n'
+        '        return {"text": inputs.get("text", "")}\n', encoding="utf-8"
     )
 
     app = await async_serve(str(ext_dir), auth=make_valid_auth(), **_remote_gov())
@@ -545,7 +545,7 @@ async def test_async_serve_with_pathlib_path(tmp_path):
         '    description = "Ping module"\n'
         "\n"
         "    def execute(self, inputs, ctx=None):\n"
-        '        return {"pong": True}\n'
+        '        return {"pong": True}\n', encoding="utf-8"
     )
 
     app = await async_serve(Path(ext_dir), auth=make_valid_auth(), **_remote_gov())

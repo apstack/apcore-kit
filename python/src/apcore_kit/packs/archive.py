@@ -42,13 +42,17 @@ class ArchiveLimits:
     max_entries: int = _DEFAULT_MAX_ENTRIES
     max_plaintext_bytes: int = _DEFAULT_MAX_UNPACKED
     allowed_extensions: set[str] = field(default_factory=lambda: set(_DEFAULT_EXTENSIONS))
+    package_root: str | None = None
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any] | None) -> "ArchiveLimits":
         limits = cls()
         for key, value in (options or {}).items():
-            if hasattr(limits, key) and isinstance(value, int):
+            if hasattr(limits, key) and isinstance(value, int) and not isinstance(value, bool):
                 setattr(limits, key, value)
+        package_root = (options or {}).get("package_root")
+        if isinstance(package_root, str):
+            limits.package_root = package_root
         allowed = (options or {}).get("allowed_extensions")
         if allowed:
             limits.allowed_extensions = {str(item).lower() for item in allowed}
@@ -92,6 +96,12 @@ def _safe_path(name: str, limits: ArchiveLimits, *, is_dir: bool = False) -> str
     if not is_dir:
         extension = "." + parts[-1].rsplit(".", 1)[-1].lower() if "." in parts[-1] else ""
         if extension not in limits.allowed_extensions:
+            raise _error("PACK_UNSAFE_PATH", name)
+    if limits.package_root is not None:
+        root = limits.package_root.rstrip("\\/")
+        relative = name.replace("/", "\\")
+        full = f"{root}\\{relative}"
+        if len(full.encode("utf-16-le")) // 2 > 240:
             raise _error("PACK_UNSAFE_PATH", name)
     return name
 

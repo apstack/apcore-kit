@@ -11,7 +11,7 @@ from tests._paths import shared_fixtures
 from apcore_kit.toolkit import BindingLoadError, BindingLoader
 
 _FIXTURE = shared_fixtures("toolkit") / "binding_structure.json"
-_CASES = json.loads(_FIXTURE.read_text())["test_cases"]
+_CASES = json.loads(_FIXTURE.read_text(encoding="utf-8"))["test_cases"]
 
 
 @pytest.mark.parametrize("strict", [False, True], ids=["loose", "strict"])
@@ -19,7 +19,7 @@ _CASES = json.loads(_FIXTURE.read_text())["test_cases"]
 def test_binding_structure(case: dict, strict: bool, tmp_path: Path) -> None:
     data = copy.deepcopy(case["data"])
     file_path = tmp_path / "case.binding.yaml"
-    file_path.write_text(yaml.safe_dump(data))
+    file_path.write_text(yaml.safe_dump(data), encoding="utf-8")
     loader = BindingLoader()
     expected_error = case.get("strict_error" if strict else "loose_error")
     for load in [lambda: loader.load_data(data, strict=strict), lambda: loader.load(file_path, strict=strict)]:

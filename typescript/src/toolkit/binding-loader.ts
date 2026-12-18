@@ -15,6 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadYamlParser } from "../internal/optional-yaml.js";
+import { resolvePhysicalPath } from "../internal/realpath.js";
 import {
   FunctionModule,
   jsonSchemaToTypeBox,
@@ -140,18 +141,18 @@ function readReferencedSchemas(reference: unknown, filePath: string, config?: Bi
       path.isAbsolute(reference) || path.win32.isAbsolute(reference) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(reference)) {
     throw new BindingFileInvalidError(filePath, 'schema_ref must be a non-empty relative file path');
   }
-  const directory = fs.realpathSync.native(path.dirname(filePath));
+  const directory = resolvePhysicalPath(path.dirname(filePath));
   const allowed = [directory];
   const configured = configuredString(config?.get('schema.root'));
   const sibling = path.join(path.dirname(directory), 'schemas');
   const schemas = configured ? config?.resolvePathValue?.(configured) ?? path.resolve(configured) : sibling;
   if (fs.existsSync(schemas)) {
-    const physical = fs.realpathSync.native(schemas);
+    const physical = resolvePhysicalPath(schemas);
     if (configured || physical === sibling) allowed.push(physical);
   }
   let candidate: string;
   try {
-    candidate = fs.realpathSync.native(`${directory}${path.sep}${reference}`);
+    candidate = resolvePhysicalPath(`${directory}${path.sep}${reference}`);
   } catch {
     throw new BindingFileInvalidError(filePath, 'Schema reference file is not available');
   }
@@ -454,11 +455,11 @@ export class BindingLoader extends BindingParser {
   ): Promise<FunctionModule[]> {
     const configured = configuredString(config?.get('bindings.dir')) ?? './bindings';
     const selected = directory ?? config?.resolvePathValue?.(configured) ?? configured;
-    if (!fs.statSync(selected, { throwIfNoEntry: false })?.isDirectory()) {
+    const physical = resolvePhysicalPath(selected);
+    if (!fs.statSync(physical, { throwIfNoEntry: false })?.isDirectory()) {
       throw new BindingFileInvalidError(selected, 'Directory does not exist');
     }
     const effectivePattern = pattern ?? configuredString(config?.get('bindings.pattern')) ?? DEFAULT_BINDING_PATTERN;
-    const physical = fs.realpathSync.native(selected);
     const files = fs.readdirSync(physical, { withFileTypes: true })
       .filter((entry) => matchesBindingPattern(effectivePattern, entry.name) && entryKind(path.join(physical, entry.name), entry) === 'file')
       .map((entry) => entry.name).sort();

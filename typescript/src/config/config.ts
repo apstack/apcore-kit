@@ -385,7 +385,7 @@ export class Config {
     const segments = raw.split(process.platform === "win32" ? /[\\/]/ : /\//);
     const preserve = segments.includes("..") || segments.slice(1).includes(".") || segments.at(-1) === "";
     if (!preserve) return path.resolve(this._projectRoot, raw);
-    const separator = this._projectRoot.endsWith(path.sep) ? "" : path.sep;
+    const separator = this._projectRoot.endsWith("/") || this._projectRoot.endsWith("\\") ? "" : "/";
     return `${this._projectRoot}${separator}${raw}`;
   }
 

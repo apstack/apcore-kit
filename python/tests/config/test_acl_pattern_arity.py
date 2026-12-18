@@ -198,7 +198,7 @@ def _door_load(case: dict[str, Any]) -> ACL:
     doc = {"default_effect": case["default_effect"], "rules": _raw_rules(case)}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
         return ACL.load(str(path))
 
 
@@ -721,7 +721,7 @@ def test_every_loader_refusal_spells_the_rule_index_the_same_way(axis: str, bad_
     }
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
         with pytest.raises(ACLRuleError) as excinfo:
             ACL.load(str(path))
 
@@ -744,7 +744,7 @@ def test_a_default_effect_refusal_names_no_rule_index() -> None:
     doc = {"default_effect": "Allow", "rules": [{"callers": [], "targets": ["*"], "effect": "allow"}]}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
         with pytest.raises(ACLRuleError) as excinfo:
             ACL.load(str(path))
 
@@ -769,6 +769,6 @@ def test_the_loader_message_names_the_rule_index() -> None:
     }
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "acl.yaml"
-        path.write_text(yaml.safe_dump(doc))
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
         with pytest.raises(ACLRuleError, match=r"Rule 1 has an invalid 'targets'"):
             ACL.load(str(path))

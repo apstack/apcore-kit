@@ -239,7 +239,7 @@ describe('BindingLoader', () => {
 
     it('throws BindingFileInvalidError for binding entry missing module_id', async () => {
       const modPath = writeTempModule('dummy_mod.mjs', 'export function dummy() { return {}; }\n');
-      const yamlPath = writeTempYaml('noid.binding.yaml', `bindings:\n  - target: "${modPath}:dummy"\n`);
+      const yamlPath = writeTempYaml('noid.binding.yaml', `bindings:\n  - target: ${JSON.stringify(`${modPath}:dummy`)}\n`);
       await expect(loader.loadBindings(yamlPath, registry)).rejects.toThrow(BindingFileInvalidError);
     });
 
@@ -255,7 +255,7 @@ describe('BindingLoader', () => {
       );
       const yamlPath = writeTempYaml(
         'inline.binding.yaml',
-        `bindings:\n  - module_id: "test.inline"\n    target: "${modPath}:process"\n    description: "Inline schema test"\n    version: "2.0.0"\n    tags:\n      - demo\n    input_schema:\n      type: object\n      properties:\n        name:\n          type: string\n    output_schema:\n      type: object\n      properties:\n        result:\n          type: string\n`,
+        `bindings:\n  - module_id: "test.inline"\n    target: ${JSON.stringify(`${modPath}:process`)}\n    description: "Inline schema test"\n    version: "2.0.0"\n    tags:\n      - demo\n    input_schema:\n      type: object\n      properties:\n        name:\n          type: string\n    output_schema:\n      type: object\n      properties:\n        result:\n          type: string\n`,
       );
       const results = await loader.loadBindings(yamlPath, registry);
       expect(results).toHaveLength(1);
@@ -271,7 +271,7 @@ describe('BindingLoader', () => {
       );
       const yamlPath = writeTempYaml(
         'resources.binding.yaml',
-        `bindings:\n  - module_id: "test.resources"\n    target: "${modPath}:process"\n    resources:\n      timeout: 1234\n    input_schema:\n      type: object\n    output_schema:\n      type: object\n`,
+        `bindings:\n  - module_id: "test.resources"\n    target: ${JSON.stringify(`${modPath}:process`)}\n    resources:\n      timeout: 1234\n    input_schema:\n      type: object\n    output_schema:\n      type: object\n`,
       );
       const results = await loader.loadBindings(yamlPath, registry);
       expect(results).toHaveLength(1);
@@ -282,7 +282,7 @@ describe('BindingLoader', () => {
       const modPath = writeTempModule('permissive_mod.mjs', 'export function loose(inputs) { return { ok: true }; }\n', false);
       const yamlPath = writeTempYaml(
         'permissive.binding.yaml',
-        `bindings:\n  - module_id: "test.permissive"\n    target: "${modPath}:loose"\n`,
+        `bindings:\n  - module_id: "test.permissive"\n    target: ${JSON.stringify(`${modPath}:loose`)}\n`,
       );
       await expect(loader.loadBindings(yamlPath, registry)).rejects.toThrow(BindingSchemaInferenceFailedError);
       expect(registry.has('test.permissive')).toBe(false);
@@ -292,7 +292,7 @@ describe('BindingLoader', () => {
       const modPath = writeTempModule('registered_mod.mjs', 'export function handler() { return {}; }\n');
       const yamlPath = writeTempYaml(
         'register.binding.yaml',
-        `bindings:\n  - module_id: "test.registered"\n    target: "${modPath}:handler"\n`,
+        `bindings:\n  - module_id: "test.registered"\n    target: ${JSON.stringify(`${modPath}:handler`)}\n`,
       );
       await loader.loadBindings(yamlPath, registry);
       expect(registry.has('test.registered')).toBe(true);
@@ -305,7 +305,7 @@ describe('BindingLoader', () => {
       );
       const yamlPath = writeTempYaml(
         'multi.binding.yaml',
-        `bindings:\n  - module_id: "test.multi.a"\n    target: "${modPath}:funcA"\n  - module_id: "test.multi.b"\n    target: "${modPath}:funcB"\n`,
+        `bindings:\n  - module_id: "test.multi.a"\n    target: ${JSON.stringify(`${modPath}:funcA`)}\n  - module_id: "test.multi.b"\n    target: ${JSON.stringify(`${modPath}:funcB`)}\n`,
       );
       const results = await loader.loadBindings(yamlPath, registry);
       expect(results).toHaveLength(2);
@@ -370,11 +370,11 @@ describe('BindingLoader', () => {
 
       writeTempYaml(
         join('bindings', 'alpha.binding.yaml'),
-        `bindings:\n  - module_id: "dir.alpha"\n    target: "${modPath}:alpha"\n`,
+        `bindings:\n  - module_id: "dir.alpha"\n    target: ${JSON.stringify(`${modPath}:alpha`)}\n`,
       );
       writeTempYaml(
         join('bindings', 'beta.binding.yaml'),
-        `bindings:\n  - module_id: "dir.beta"\n    target: "${modPath}:beta"\n`,
+        `bindings:\n  - module_id: "dir.beta"\n    target: ${JSON.stringify(`${modPath}:beta`)}\n`,
       );
 
       const results = await loader.loadBindingDir(bindDir, registry);

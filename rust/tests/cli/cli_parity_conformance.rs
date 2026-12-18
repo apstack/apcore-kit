@@ -49,6 +49,7 @@ fn string_args(case: &Value) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "example extensions use POSIX shell scripts")]
 fn cli_parity_fixture() {
     let fx = fixture();
 

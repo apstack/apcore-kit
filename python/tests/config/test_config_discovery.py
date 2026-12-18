@@ -13,7 +13,7 @@ from apcore_kit.config.config import Config, discover_config_file
 class TestDiscoverConfigFile:
     def test_env_var_takes_priority(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         config_file = tmp_path / "custom.yaml"
-        config_file.write_text("version: '0.8.0'\n")
+        config_file.write_text("version: '0.8.0'\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_CONFIG_FILE", str(config_file))
         result = discover_config_file()
         assert result == str(config_file)
@@ -29,28 +29,28 @@ class TestDiscoverConfigFile:
         monkeypatch.delenv("APCORE_CONFIG_FILE", raising=False)
         monkeypatch.chdir(tmp_path)
         project_yaml = tmp_path / "project.yaml"
-        project_yaml.write_text("version: '0.8.0'\n")
+        project_yaml.write_text("version: '0.8.0'\n", encoding="utf-8")
         result = discover_config_file()
         assert result == "project.yaml"
 
     def test_project_yml_found_in_cwd(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv("APCORE_CONFIG_FILE", raising=False)
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "project.yml").write_text("version: '0.8.0'\n")
+        (tmp_path / "project.yml").write_text("version: '0.8.0'\n", encoding="utf-8")
         result = discover_config_file()
         assert result == "project.yml"
 
     def test_apcore_yaml_found_in_cwd(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv("APCORE_CONFIG_FILE", raising=False)
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "apcore.yaml").write_text("version: '0.8.0'\n")
+        (tmp_path / "apcore.yaml").write_text("version: '0.8.0'\n", encoding="utf-8")
         result = discover_config_file()
         assert result == "apcore.yaml"
 
     def test_apcore_yml_found_in_cwd(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv("APCORE_CONFIG_FILE", raising=False)
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "apcore.yml").write_text("version: '0.8.0'\n")
+        (tmp_path / "apcore.yml").write_text("version: '0.8.0'\n", encoding="utf-8")
         result = discover_config_file()
         assert result == "apcore.yml"
 
@@ -67,7 +67,7 @@ class TestDiscoverConfigFile:
             xdg_dir = fake_home / ".config" / "apcore"
 
         xdg_dir.mkdir(parents=True)
-        (xdg_dir / "config.yaml").write_text("version: '0.8.0'\n")
+        (xdg_dir / "config.yaml").write_text("version: '0.8.0'\n", encoding="utf-8")
         monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
         result = discover_config_file()
         assert result is not None
@@ -81,7 +81,7 @@ class TestDiscoverConfigFile:
         fake_home = tmp_path / "home"
         legacy_dir = fake_home / ".apcore"
         legacy_dir.mkdir(parents=True)
-        (legacy_dir / "config.yaml").write_text("version: '0.8.0'\n")
+        (legacy_dir / "config.yaml").write_text("version: '0.8.0'\n", encoding="utf-8")
 
         # Make XDG path not exist
         if sys.platform == "darwin":
@@ -97,10 +97,10 @@ class TestDiscoverConfigFile:
 
     def test_env_var_takes_priority_over_cwd_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         env_file = tmp_path / "env_config.yaml"
-        env_file.write_text("version: '0.8.0'\n")
+        env_file.write_text("version: '0.8.0'\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_CONFIG_FILE", str(env_file))
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "project.yaml").write_text("version: '0.8.0'\n")
+        (tmp_path / "project.yaml").write_text("version: '0.8.0'\n", encoding="utf-8")
         result = discover_config_file()
         assert result == str(env_file)
 
@@ -114,7 +114,7 @@ class TestConfigLoad:
             "acl": {"root": "./acl", "default_effect": "deny"},
             "project": {"name": "test"},
         }
-        path.write_text(yaml.dump(data))
+        path.write_text(yaml.dump(data), encoding="utf-8")
 
     def test_load_without_path_returns_defaults_when_no_file(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -186,7 +186,7 @@ class TestConfigFileEnvVarIsNotAnOverride:
     def test_legacy_mode_declares_exactly_the_file_keys(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         self._clear_apcore_env(monkeypatch)
         config_file = tmp_path / "custom.yaml"
-        config_file.write_text("version: '1.0.0'\nproject:\n  name: demo\n")
+        config_file.write_text("version: '1.0.0'\nproject:\n  name: demo\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_CONFIG_FILE", str(config_file))
 
         config = Config.load(str(config_file))
@@ -198,7 +198,7 @@ class TestConfigFileEnvVarIsNotAnOverride:
     ) -> None:
         self._clear_apcore_env(monkeypatch)
         config_file = tmp_path / "ns.yaml"
-        config_file.write_text("apcore:\n  version: '1.0.0'\n  project:\n    name: demo\n")
+        config_file.write_text("apcore:\n  version: '1.0.0'\n  project:\n    name: demo\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_CONFIG_FILE", str(config_file))
 
         config = Config.load(str(config_file))
@@ -212,7 +212,7 @@ class TestConfigFileEnvVarIsNotAnOverride:
         key, so ``APCORE_BINDINGS_DIR`` is §9.2 working as designed."""
         self._clear_apcore_env(monkeypatch)
         config_file = tmp_path / "custom.yaml"
-        config_file.write_text("version: '1.0.0'\nproject:\n  name: demo\n")
+        config_file.write_text("version: '1.0.0'\nproject:\n  name: demo\n", encoding="utf-8")
         monkeypatch.setenv("APCORE_CONFIG_FILE", str(config_file))
         monkeypatch.setenv("APCORE_BINDINGS_DIR", "./generated")
 
