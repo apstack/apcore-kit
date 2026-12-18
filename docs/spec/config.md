@@ -316,9 +316,8 @@ A **path-typed** key is a configuration key whose value is a filesystem path. Th
 | `acl.root` | `APCORE_ACL_ROOT` | `"./acl"` |
 | `bindings.dir` | `APCORE_BINDINGS_DIR` | `"./bindings"` |
 | `id_map.overrides` | `APCORE_ID__MAP_OVERRIDES` | `null` (no ID map) |
-| `sys_modules.control.overrides_path` | `APCORE_SYS_CONTROL_OVERRIDES__PATH` | `null` (no overrides file) |
 
-`id_map.overrides` and `sys_modules.control.overrides_path` are path-typed (D-138).
+`id_map.overrides` is path-typed (D-138). Disk-writing override files were retired in `0.3.0`; runtime toggles and config updates are in-memory only.
 
 **Requirements:**
 
@@ -735,7 +734,7 @@ Config.register_namespace(
 **TypeScript:**
 
 ```typescript
-import { Config } from 'apcore-js/config';
+import { Config } from 'apcore-kit/config';
 
 // Nested style (default)
 Config.registerNamespace({
@@ -1548,7 +1547,7 @@ Config.reserved_namespaces()
 
 === "TypeScript"
     ```typescript
-    import { Config } from 'apcore-js/config';
+    import { Config } from 'apcore-kit/config';
 
     // Static getter — no Config instance needed
     const reserved: ReadonlySet<string> = Config.reservedNamespaces;
@@ -1908,7 +1907,7 @@ Config.register_namespace(
 
 ```typescript
 // nestjs-apcore/src/index.ts
-import { Config } from 'apcore-js/config';
+import { Config } from 'apcore-kit/config';
 
 Config.registerNamespace({
   name: 'nestjs-apcore',

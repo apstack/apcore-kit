@@ -10,6 +10,14 @@ provides the Toolkit, MCP, A2A, and CLI as opt-in host capabilities.
 New here? Read [How APCore Kit works](concepts.md) first — five terms, two minutes —
 or jump straight to [Choose your surface](choose-surface.md) if you only want one adapter.
 
+## How to read this documentation
+
+| If you are… | Start with | Then read |
+| --- | --- | --- |
+| **New to APCore Kit** | This page | [How APCore Kit works](concepts.md) → [Choose your surface](choose-surface.md) → the matching surface quickstart |
+| **A developer integrating or migrating** | [Packages and imports](reference/packages.md) | [Core 0.35 & Kit 0.3 Migration Guide](migration/core-0.35-kit-0.3.md) → [Layered architecture spec](spec/0.3-layer-architecture.md) → `docs/spec/` |
+| **An AI coding agent** | [llms.txt](https://apcore-kit.apstack.org/llms.txt) | This page, [Packages and imports](reference/packages.md), and the surface specs; treat pages marked **Historical 0.2.x reference** as legacy only |
+
 ## Before you start
 
 1. **A language runtime** — Python 3.11+, Node.js 20.10+, or Rust 1.88+.
@@ -204,6 +212,13 @@ Continue with the [Toolkit quickstart](toolkit/getting-started.md).
 
 The TypeScript package root re-exports the Toolkit. Full extras, features, and subpath
 details are in [Packages and imports](reference/packages.md).
+
+!!! note "Using an AI coding agent?"
+    Point it at the published [llms.txt](https://apcore-kit.apstack.org/llms.txt) and the
+    [Core 0.35 & Kit 0.3 Migration Guide](migration/core-0.35-kit-0.3.md). The older
+    PRD/SRS/technical-design/test-plan documents and pre-0.3 feature pages are marked
+    **Historical 0.2.x reference**; current APIs are defined by `docs/spec/`,
+    `docs/reference/packages.md`, and the surface quickstarts.
 
 ## Where to go next
 

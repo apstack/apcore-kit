@@ -4,6 +4,9 @@ description: "DisplayResolver applies a sparse binding.yaml overlay resolving al
 
 # Display Overlay
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 The `DisplayResolver` applies a sparse `binding.yaml` overlay to a list of `ScannedModule` objects, resolving surface-facing presentation fields — alias, description, guidance, tags, and documentation — into `metadata["display"]` for downstream CLI, MCP, and A2A consumers.
 
 The overlay is provided either as pre-parsed `binding_data` or a `binding_path` pointing at YAML file(s). `ScannedModule` also carries an independent [`display` field](#scannedmoduledisplay-field) (since 0.5.0) used by `YAMLWriter` and `BindingLoader` for round-trip persistence — `DisplayResolver` itself does not consume that field.
@@ -16,7 +19,7 @@ This approach is intentionally **sparse**: a binding file only needs to contain 
 
 ## `DisplayResolver`
 
-**Class**: `apcore_toolkit.display.DisplayResolver`
+**Class**: `apcore_kit.toolkit.display.DisplayResolver`
 **Module**: `python/src/apcore_kit/toolkit/display/resolver.py`
 
 ### Method Signature

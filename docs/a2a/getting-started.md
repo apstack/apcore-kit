@@ -124,12 +124,11 @@ document.
 === "Python"
 
     ```python
-    from apcore import Registry
     from apcore_kit.a2a import serve
+    from apcore_kit.toolkit import create_discovery_registry
 
-    # 1. Set up your registry
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    # 1. Discover modules from the extensions directory
+    registry = create_discovery_registry(["./extensions"])
 
     # 2. Launch the A2A server (blocks until shutdown)
     serve(registry, name="My Agent", port=8000)
@@ -138,11 +137,10 @@ document.
 === "TypeScript"
 
     ```typescript
-    import { Registry } from "apcore-js/full";
     import { serve } from "apcore-kit/a2a";
+    import { createDiscoveryRegistry } from "apcore-kit/toolkit";
 
-    const registry = new Registry({ extensionsDir: "./extensions" });
-    await registry.discover();
+    const registry = await createDiscoveryRegistry(["./extensions"]);
 
     serve(registry, {
       name: "My Agent",
@@ -152,25 +150,11 @@ document.
 
 === "Rust"
 
-    ```rust
-    use apcore_kit::a2a::{serve, APCoreA2AConfig, BackendSource};
-    use std::path::PathBuf;
-
-    #[tokio::main]
-    async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        // 1. Point the backend at your extensions directory
-        let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
-
-        // 2. Launch the A2A server (the port lives in the bind URL)
-        let config = APCoreA2AConfig {
-            name: "My Agent".into(),
-            url: "http://localhost:8000".into(),
-            ..Default::default()
-        };
-        serve(source, config).await?; // blocks until shutdown
-        Ok(())
-    }
-    ```
+    Rust network serving requires an `Authenticator` and a governed executor. See the
+    complete governed example in [Step 2](#step-2-define-a-module). For the
+    extension-directory backend, enable the `a2a-host` feature and use
+    `BackendSource::ExtensionsDir`; for an in-memory registry, use
+    `BackendSource::Registry`.
 
 Your agent is now running. Verify by visiting:
 
@@ -206,7 +190,7 @@ If you don't have existing modules, here's the fastest way to create one:
     from apcore import Registry, module
     from apcore_kit.a2a import serve
 
-    registry = Registry(extensions_dir="./extensions")
+    registry = Registry()
 
     @module(
         id="greeting.hello",
@@ -532,12 +516,11 @@ Protect your agent with JWT/Bearer authentication.
 
     ```python
     import os
-    from apcore import Registry
     from apcore_kit.a2a import serve
     from apcore_kit.a2a.auth import JWTAuthenticator
+    from apcore_kit.toolkit import create_discovery_registry
 
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
 
     auth = JWTAuthenticator(key=os.environ["APCORE_JWT_SECRET"])
 
@@ -582,14 +565,18 @@ Protect your agent with JWT/Bearer authentication.
 
     ```rust
     use apcore_kit::a2a::{async_serve_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
-    use std::path::PathBuf;
+    use apcore_kit::core::registry::registry::Registry;
     use std::sync::Arc;
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
+        let registry = Arc::new(Registry::new());
+        // ... register modules (see Step 2 for a complete governed example) ...
+        let source = BackendSource::Registry(registry);
         let config = APCoreA2AConfig {
             name: "Secure Agent".into(),
+            host: "127.0.0.1".into(),
+            port: 8000,
             url: "http://localhost:8000".into(),
             ..Default::default()
         };
@@ -662,12 +649,11 @@ Get the underlying app object and mount it into your existing web framework.
 
     ```python
     from fastapi import FastAPI
-    from apcore import Registry
     from apcore_kit.a2a import async_serve
+    from apcore_kit.toolkit import create_discovery_registry
 
     app = FastAPI()
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
 
     @app.on_event("startup")
     async def mount_a2a():
@@ -692,20 +678,27 @@ Get the underlying app object and mount it into your existing web framework.
 === "Rust (axum)"
 
     ```rust
-    use apcore_kit::a2a::{build_app, APCoreA2AConfig, BackendSource};
+    use apcore_kit::a2a::{build_app_with_auth, APCoreA2AConfig, BackendSource, JWTAuthenticator};
+    use apcore_kit::core::registry::registry::Registry;
     use axum::Router;
-    use std::path::PathBuf;
+    use std::sync::Arc;
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
-        let source = BackendSource::ExtensionsDir(PathBuf::from("./extensions"));
+        let registry = Arc::new(Registry::new());
+        // ... register modules ...
+        let source = BackendSource::Registry(registry);
         let config = APCoreA2AConfig {
+            host: "127.0.0.1".into(),
+            port: 8000,
             url: "https://example.com/a2a".into(),
             ..Default::default()
         };
+        let auth = JWTAuthenticator::new(std::env::var("APCORE_JWT_SECRET")?);
 
-        // `build_app` returns the A2A router (and Agent Card) without serving.
-        let (a2a_router, _card) = build_app(source, config).await?;
+        // `build_app_with_auth` returns the A2A router (and Agent Card) without serving.
+        let (a2a_router, _card) =
+            build_app_with_auth(source, config, Some(Arc::new(auth))).await?;
 
         let outer = Router::new().nest("/a2a", a2a_router);
 
@@ -723,7 +716,7 @@ Get the underlying app object and mount it into your existing web framework.
 
 | Option | Python | TypeScript | Rust | Default | Description |
 |--------|--------|------------|------|---------|-------------|
-| Host | `host` | `host` | (in `url`) | `"0.0.0.0"` (CLI: `"127.0.0.1"`) | Bind address |
+| Host | `host` | `host` | `host` | `"127.0.0.1"` (Rust config default: `"0.0.0.0"`; CLI: `"127.0.0.1"`) | Bind address |
 | Port | `port` | `port` | (in `url`) | `8000` | Bind port |
 | Name | `name` | `name` | `name` | From registry or `"Apcore Agent"` | Agent display name |
 | Description | `description` | `description` | `description` | From registry | Agent description |

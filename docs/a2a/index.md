@@ -50,11 +50,10 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 === "Python"
 
     ```python
-    from apcore import Registry
     from apcore_kit.a2a import serve
+    from apcore_kit.toolkit import create_discovery_registry
 
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
 
     serve(registry, name="My Agent", port=8000)   # blocks until shutdown
     ```
@@ -62,11 +61,10 @@ discovers capabilities over HTTP. Compare with [MCP](../mcp/index.md) and the
 === "TypeScript"
 
     ```typescript
-    import { Registry } from "apcore-js/full";
     import { serve } from "apcore-kit/a2a";
+    import { createDiscoveryRegistry } from "apcore-kit/toolkit";
 
-    const registry = new Registry({ extensionsDir: "./extensions" });
-    await registry.discover();
+    const registry = await createDiscoveryRegistry(["./extensions"]);
 
     serve(registry, { name: "My Agent", port: 8000 });
     ```

@@ -86,9 +86,9 @@ problem usually appears.
     adapter at the directory that discovery scans:
 
     ```python
-    from apcore import Registry
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    from apcore_kit.toolkit import create_discovery_registry
+
+    registry = create_discovery_registry(["./extensions"])
     ```
 
     A plain file inside the extensions directory is discovered only if it declares a

@@ -4,6 +4,9 @@ description: "Technical Design Document for apcore-mcp: architecture and compone
 
 # Technical Design Document: apcore-mcp
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                                    |
 |-------------|--------------------------------------------------------------------------|
 | Title       | apcore-mcp: Automatic MCP Server & OpenAI Tools Bridge                   |
@@ -694,7 +697,7 @@ python/src/apcore_kit/mcp
 
 ### 5.1 Monolithic Single-Module Architecture
 
-Solution B consolidates all logic into a single Python module file (`apcore_mcp.py`) with a flat function-based API. Instead of a layered architecture with separate adapter, server, and converter packages, all classes are defined in one file and all logic is co-located.
+Solution B consolidates all logic into a single Python module file (`apcore_kit.mcp.py`) with a flat function-based API. Instead of a layered architecture with separate adapter, server, and converter packages, all classes are defined in one file and all logic is co-located.
 
 ```
 python/src/apcore_kit/mcp
@@ -1070,7 +1073,7 @@ class ExecutionRouter:
         """
 ```
 
-**Error handling:** `handle_call()` wraps the entire execution in a try/except. It catches `ModuleError` (the base class for all apcore errors) and any `Exception`. All errors are converted to an error tuple with `is_error=True`. No exception ever propagates to the MCP Server layer. Unexpected exceptions are logged with full traceback at ERROR level via the `apcore_mcp.server.router` logger, but the error message sent to the MCP client is always the generic "Internal error occurred" to prevent information leakage.
+**Error handling:** `handle_call()` wraps the entire execution in a try/except. It catches `ModuleError` (the base class for all apcore errors) and any `Exception`. All errors are converted to an error tuple with `is_error=True`. No exception ever propagates to the MCP Server layer. Unexpected exceptions are logged with full traceback at ERROR level via the `apcore_kit.mcp.server.router` logger, but the error message sent to the MCP client is always the generic "Internal error occurred" to prevent information leakage.
 
 **Thread/async safety:** `handle_call()` is an async method. It delegates to `Executor.call_async()` which internally handles sync/async module bridging. Multiple concurrent tool calls are safe because each `call_async()` invocation creates its own `Context` with an independent call chain. The `Executor` is thread-safe (verified in source: uses `threading.RLock` for cache, `threading.Thread` for timeout enforcement).
 
@@ -1087,7 +1090,7 @@ class ExecutionRouter:
 ```python
 import logging
 
-logger = logging.getLogger("apcore_mcp.adapters.errors")
+logger = logging.getLogger("apcore_kit.mcp.adapters.errors")
 
 class ErrorMapper:
     """Maps apcore errors to MCP error response dicts."""
@@ -2007,7 +2010,7 @@ These are appended to the tool description as labeled lines, giving AI agents ri
 
 ### 6.14 Pipeline Strategy Manager (F-036)
 
-**File:** `python/src/apcore_kit/mcp/apcore_mcp.py` (`_load_config_bus_overrides`). The standalone `strategy.py` planned below was never split out.
+**File:** `python/src/apcore_kit/mcp/apcore_kit.mcp.py` (`_load_config_bus_overrides`). The standalone `strategy.py` planned below was never split out.
 
 **Responsibility:** Resolve the pipeline execution strategy from `serve()` parameters, CLI flags, and Config Bus, then configure the `Executor` accordingly.
 
@@ -2073,8 +2076,8 @@ def trace_to_metrics(
     """Send per-step timing to MetricsCollector.
 
     Emits metric events:
-      apcore_mcp.pipeline.step.duration_ms{step="<name>"} = <duration>
-      apcore_mcp.pipeline.total_duration_ms = <total>
+      apcore_kit.mcp.pipeline.step.duration_ms{step="<name>"} = <duration>
+      apcore_kit.mcp.pipeline.total_duration_ms = <total>
 
     No-op if metrics_collector is None.
     Exceptions logged at WARNING; never fails the tool call.
@@ -2154,7 +2157,7 @@ def redact_tool_output(
 
 ### 6.18 YAML Pipeline Config Loader (F-040)
 
-**File:** `python/src/apcore_kit/mcp/apcore_mcp.py` (`_load_config_bus_overrides` reads `mcp.pipeline` and calls apcore's `build_strategy_from_config`). The standalone `pipeline_config.py` planned below was never split out.
+**File:** `python/src/apcore_kit/mcp/apcore_kit.mcp.py` (`_load_config_bus_overrides` reads `mcp.pipeline` and calls apcore's `build_strategy_from_config`). The standalone `pipeline_config.py` planned below was never split out.
 
 **Responsibility:** Read `mcp.pipeline` from Config Bus and build a custom `ExecutionStrategy` via `build_strategy_from_config()`.
 
@@ -2354,7 +2357,7 @@ def serve(
 
         version:
             Type: str | None
-            Default: None (uses apcore_mcp.__version__)
+            Default: None (uses apcore_kit.mcp.__version__)
             Description: Server version string reported to MCP clients.
             Validation: If provided, must be non-empty.
                 Raises ValueError if empty string.
@@ -3367,8 +3370,8 @@ show_missing = true
 
 | Entry Point Type | Name         | Target                         | Description                          |
 |-----------------|--------------|--------------------------------|--------------------------------------|
-| Console script  | `apcore-mcp` | `apcore_mcp.__main__:main`    | CLI command for launching MCP server |
-| Module          | `__main__`   | `apcore_mcp.__main__`         | `python -m apcore_kit.mcp` support       |
+| Console script  | `apcore-mcp` | `apcore_kit.mcp.__main__:main`    | CLI command for launching MCP server |
+| Module          | `__main__`   | `apcore_kit.mcp.__main__`         | `python -m apcore_kit.mcp` support       |
 
 ### 13.3 PyPI Publishing Plan
 

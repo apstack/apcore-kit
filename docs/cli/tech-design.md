@@ -4,6 +4,9 @@ description: "Technical Design v2.x for apcore-cli: architecture for grouped com
 
 # Technical Design: apcore-cli
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 ---
 
 ## 1. Document Information
@@ -44,7 +47,7 @@ The `apcore` ecosystem provides a protocol for building AI-Perceivable modules w
 1. **Auto-Mapping**: Zero-config generation of CLI commands from `apcore` Module JSON Schema definitions (SRS FR-SCHEMA-001 through FR-SCHEMA-006).
 2. **Efficiency**: < 100ms CLI startup time, < 50ms adapter overhead excluding module execution (SRS NFR-PERF-001, NFR-PERF-002).
 3. **Safety**: TTY-aware Human-in-the-Loop approval gates for destructive or sensitive operations (SRS FR-APPR-001 through FR-APPR-005).
-4. **Composability**: Unix pipe integration via STDIN JSON input and TTY-adaptive output formatting (SRS FR-DISP-004, FR-DISC-004). The output formatter accepts `[table, json, csv, yaml, jsonl, markdown, skill]` on `list` / `describe` (which render `ScannedModule` metadata) and `[table, json, csv, yaml, jsonl]` on `exec` / `apcli system *` / `apcli strategy *` (arbitrary business payloads). The `markdown` and `skill` styles delegate to `apcore_toolkit.format_module(s)` so the rendering is byte-identical across the Python / TypeScript / Rust SDKs (toolkit `formatting.md` line 142). `--format skill` produces vendor-neutral SKILL.md content (`name` + `description` frontmatter only) directly loadable by Claude Code (`.claude/skills/<id>/SKILL.md`) and Gemini CLI (`.gemini/skills/<id>/SKILL.md`), enabling a one-shot skill-export workflow.
+4. **Composability**: Unix pipe integration via STDIN JSON input and TTY-adaptive output formatting (SRS FR-DISP-004, FR-DISC-004). The output formatter accepts `[table, json, csv, yaml, jsonl, markdown, skill]` on `list` / `describe` (which render `ScannedModule` metadata) and `[table, json, csv, yaml, jsonl]` on `exec` / `apcli system *` / `apcli strategy *` (arbitrary business payloads). The `markdown` and `skill` styles delegate to `apcore_kit.toolkit.format_module(s)` so the rendering is byte-identical across the Python / TypeScript / Rust SDKs (toolkit `formatting.md` line 142). `--format skill` produces vendor-neutral SKILL.md content (`name` + `description` frontmatter only) directly loadable by Claude Code (`.claude/skills/<id>/SKILL.md`) and Gemini CLI (`.gemini/skills/<id>/SKILL.md`), enabling a one-shot skill-export workflow.
 5. **Security**: Full authentication, encrypted config, audit logging, and sandboxed execution stack (SRS FR-SEC-001 through FR-SEC-004).
 6. **Scalable Navigation**: Grouped command hierarchy for projects with 50+ modules, with readable root help and intuitive `apcore-cli <group> <command>` invocation. *(New in v2.0)*
 7. **Display Overlay**: Surface-specific command naming and descriptions via `binding.yaml` display metadata, replacing direct module_id exposure. *(New in v2.0)*
@@ -209,7 +212,7 @@ This decision is recorded as ADR-08.
 1. Explicit `prog_name` parameter passed to `create_cli()` or `main()`.
 2. `os.path.basename(sys.argv[0])` — the invoking entry-point script name.
 
-**Rationale:** Downstream projects should be able to redistribute their CLI under a branded name with zero code changes. A project that installs its own entry-point `[project.scripts] myproject = "apcore_cli.__main__:main"` will automatically get `myproject --help` and `myproject, version X.Y.Z` without forking the source.
+**Rationale:** Downstream projects should be able to redistribute their CLI under a branded name with zero code changes. A project that installs its own entry-point `[project.scripts] myproject = "apcore_kit.cli.__main__:main"` will automatically get `myproject --help` and `myproject, version X.Y.Z` without forking the source.
 
 **Entry point (default, this package):**
 ```toml
@@ -221,7 +224,7 @@ apcore-kit = { version = "0.1", features = ["cli"] }
 ```toml
 # downstream_project/pyproject.toml
 [project.scripts]
-myproject = "apcore_cli.__main__:main"
+myproject = "apcore_kit.cli.__main__:main"
 # Result: `myproject --help` and `myproject, version X.Y.Z`
 ```
 
@@ -691,7 +694,7 @@ Logic steps (post-FE-13, v0.7+):
    (`list`, `describe`, `exec`, `validate`, `init`, `health`, `usage`, `enable`,
    `disable`, `reload`, `config`, `completion`, `describe-pipeline`) live under
    `<cli> apcli <sub>` — they are NOT spliced back at the root. The canonical 14-name
-   set now lives in `apcore_cli.builtin_group.APCLI_SUBCOMMAND_NAMES` and is owned
+   set now lives in `apcore_kit.cli.builtin_group.APCLI_SUBCOMMAND_NAMES` and is owned
    by FE-13 §4.9. Root-level reservation:
    ```python
    RESERVED_GROUP_NAMES = frozenset({"apcli"})
@@ -797,7 +800,7 @@ Logic steps:
 Logic steps (post-FE-13, v0.7+):
 1. Per FE-13 the only reserved root entry is `apcli`. The 14-entry built-in subcommand
    set (formerly `BUILTIN_COMMANDS`, retired in v0.7.0) is now owned by
-   `apcore_cli.builtin_group.APCLI_SUBCOMMAND_NAMES` and reachable as
+   `apcore_kit.cli.builtin_group.APCLI_SUBCOMMAND_NAMES` and reachable as
    `<cli> apcli <sub>` — it is NOT spliced into the root command set:
    ```python
    RESERVED_GROUP_NAMES = frozenset({"apcli"})
@@ -1615,7 +1618,7 @@ class Sandbox:
 
             input_json = json.dumps(input_data)
             result = subprocess.run(
-                [sys.executable, "-m", "apcore_cli._sandbox_runner",
+                [sys.executable, "-m", "apcore_kit.cli._sandbox_runner",
                  module_id],
                 input=input_json,
                 capture_output=True,
@@ -1919,12 +1922,12 @@ All exit codes aligned with apcore PROTOCOL_SPEC section 8.
 
 | Component | Logger Namespace | SRS Reference |
 |-----------|-----------------|---------------|
-| Core Dispatcher | `apcore_cli.cli` | NFR-MNT-002 |
-| Schema Parser | `apcore_cli.schema` | NFR-MNT-002 |
-| Approval Gate | `apcore_cli.approval` | NFR-MNT-002 |
-| Discovery | `apcore_cli.discovery` | NFR-MNT-002 |
-| Security Manager | `apcore_cli.security` | NFR-MNT-002 |
-| Config Resolver | `apcore_cli.config` | NFR-MNT-002 |
+| Core Dispatcher | `apcore_kit.cli.cli` | NFR-MNT-002 |
+| Schema Parser | `apcore_kit.cli.schema` | NFR-MNT-002 |
+| Approval Gate | `apcore_kit.cli.approval` | NFR-MNT-002 |
+| Discovery | `apcore_kit.cli.discovery` | NFR-MNT-002 |
+| Security Manager | `apcore_kit.cli.security` | NFR-MNT-002 |
+| Config Resolver | `apcore_kit.cli.config` | NFR-MNT-002 |
 
 **Log level behaviors:**
 

@@ -4,6 +4,9 @@ description: "Security Manager (FE-05) sub-package: API key auth for remote regi
 
 # Feature Spec: Security Manager
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-05
 **Status**: Ready for Implementation
 **Priority**: P1 (Auth, Encryption, Audit) / P2 (Sandbox)
@@ -677,7 +680,7 @@ Logic steps:
 3b. **Propagate and absolutize path-typed variables (invariant 6).** Resolve the extensions root as `self._extensions_root` else the inherited `APCORE_EXTENSIONS_ROOT`; if neither is present, raise `ModuleExecutionError("sandbox: extensions root not propagated")` **before** spawning. Absolutize it against the **parent's** cwd and set it in `env`. Then absolutize every other variable in `SANDBOX_PATH_TYPED_VARS` (currently `APCORE_ACL_ROOT`) that step 1's prefix pass-through carried in — the pass-through forwards them verbatim, so skipping this re-roots them to the tempdir.
 4. Serialize `input_data` to JSON string.
 5. Spawn the **language-specific sandbox runner entry point** as a child process:
-   - Python: `[sys.executable, "-m", "apcore_cli._sandbox_runner", module_id]`
+   - Python: `[sys.executable, "-m", "apcore_kit.cli._sandbox_runner", module_id]`
    - TypeScript/Node: `[process.execPath, "<pkg_runner_script>", "--internal-sandbox-runner", module_id]`
    - Rust: `[std::env::current_exe(), "--internal-sandbox-runner", module_id]`
    - Pass serialized JSON to stdin.

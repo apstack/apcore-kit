@@ -4,6 +4,9 @@ description: "Execution Router feature spec: central dispatcher routing MCP tool
 
 # Execution Router
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 > Feature spec for code-forge implementation planning.
 > Source: extracted from docs/mcp/tech-design-apcore-mcp.md
 > Created: 2026-04-06

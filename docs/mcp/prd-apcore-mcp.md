@@ -4,6 +4,9 @@ description: "Product Requirements Document for apcore-mcp, the adapter that aut
 
 # Product Requirements Document: apcore-mcp
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                        |
 |-------------|--------------------------------------------------------------|
 | Title       | apcore-mcp: Automatic MCP Server & OpenAI Tools Bridge       |
@@ -907,7 +910,7 @@ The wire format uses camelCase (`retryable`, `aiGuidance`, `userFixable`, `sugge
 
 **Description:** `serve()`, `async_serve()`, and `ExecutionRouter` accept an optional `output_formatter` callable that transforms dict execution results into text for LLM consumption. When not provided, results are serialised as raw JSON via `json.dumps()`. The formatter is only applied to dict-typed results; non-dict results (strings, lists, etc.) always use JSON serialisation.
 
-**User Story:** As a developer, I want to customise how tool outputs are formatted for the LLM (e.g., as Markdown tables via `apcore_toolkit.to_markdown`), so that I can improve readability and reduce token consumption without modifying my modules.
+**User Story:** As a developer, I want to customise how tool outputs are formatted for the LLM (e.g., as Markdown tables via `apcore_kit.toolkit.to_markdown`), so that I can improve readability and reduce token consumption without modifying my modules.
 
 **Acceptance Criteria:**
 1. `serve()` and `async_serve()` accept an `output_formatter` parameter typed as `Callable[[dict], str] | None`.
@@ -1220,7 +1223,7 @@ extra as its own `\n\n`-separated paragraph while Python joins them with `\n`.
 
 **Acceptance Criteria:**
 1. `rich_description` defaults to `False` (backward-compatible).
-2. When enabled and apcore-toolkit is installed (`pip install 'apcore-kit[mcp]'` / `optionalDependencies` in TS / linked at build time in Rust), `Tool.description` and OpenAI `function.description` are the Markdown output of `apcore_toolkit.format_module(style=Markdown)` (Python+Rust) or the canonical port (TS).
+2. When enabled and apcore-toolkit is installed (`pip install 'apcore-kit[mcp]'` / `optionalDependencies` in TS / linked at build time in Rust), `Tool.description` and OpenAI `function.description` are the Markdown output of `apcore_kit.toolkit.format_module(style=Markdown)` (Python+Rust) or the canonical port (TS).
 3. When apcore-toolkit is not installed, the factory falls back to plain text and emits ONE warning per factory instance.
 4. TS callers must `await MCPServerFactory.prepare()` once at startup to prime the lazy Markdown import; Python/Rust expose `prepare()` as a parity no-op.
 5. `embed_annotations` + `rich_description` together append the annotation suffix AFTER the Markdown block, separated by a blank line.
@@ -1250,9 +1253,9 @@ extra as its own `\n\n`-separated paragraph while Python joins them with `\n`.
 
 ### F-049: Public Markdown Module (v0.15+)
 
-**Title:** First-class `apcore_mcp.markdown` rendering helpers.
+**Title:** First-class `apcore_kit.mcp.markdown` rendering helpers.
 
-**Description:** Exposes the Markdown rendering helpers used internally by F-047 as a public submodule (`apcore_mcp.markdown` / TS `"apcore-mcp"` named exports / Rust `apcore_kit::mcp::markdown`) so callers can render module descriptors to canonical apcore-toolkit Markdown outside the bridge — e.g., for documentation generation or for embedding rendered descriptions in custom UIs.
+**Description:** Exposes the Markdown rendering helpers used internally by F-047 as a public submodule (`apcore_kit.mcp.markdown` / TS `"apcore-mcp"` named exports / Rust `apcore_kit::mcp::markdown`) so callers can render module descriptors to canonical apcore-toolkit Markdown outside the bridge — e.g., for documentation generation or for embedding rendered descriptions in custom UIs.
 
 **User Story:** As a docs generator author, I want to call the same Markdown renderer apcore-mcp uses internally so my generated docs and the bridge's tool descriptions stay in lockstep.
 

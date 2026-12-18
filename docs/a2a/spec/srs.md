@@ -4,6 +4,9 @@ description: "Software Requirements Specification (IEEE 830) for apcore-a2a: fun
 
 # Software Requirements Specification: apcore-a2a
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                                    |
 |-------------|--------------------------------------------------------------------------|
 | Title       | apcore-a2a: Automatic A2A Protocol Adapter for apcore Module Registry    |
@@ -2687,7 +2690,7 @@ on the other end.
 
 **Preconditions:**
 1. Remote A2A agent is running and accessible at a known URL.
-2. `apcore_a2a.client` package is installed.
+2. `apcore_kit.a2a.client` package is installed.
 
 **Main Flow:**
 1. Maya creates client: `client = A2AClient("https://remote-agent.example.com")`.

@@ -4,6 +4,9 @@ description: "Test plan and test cases for apcore-mcp covering 46 PRD features a
 
 # Test Plan & Test Cases: apcore-mcp
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                        |
 |-------------|--------------------------------------------------------------|
 | Title       | apcore-mcp Test Plan & Test Cases                            |
@@ -1699,7 +1702,7 @@ show_missing = true
 - **Preconditions:** None
 - **Test Data:** N/A
 - **Steps:**
-  1. Import `apcore_mcp.converters.openai` module.
+  1. Import `apcore_kit.mcp.converters.openai` module.
   2. Assert no `import openai` in the module source.
   3. Call `to_openai_tools(registry)`.
   4. Assert result is `list[dict]` (plain Python types only).

@@ -4,6 +4,9 @@ description: "Usability Enhancements (FE-11, v0.6.0) adding --dry-run, system co
 
 # Feature Spec: Usability Enhancements (v0.6.0)
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-11
 **Status**: Implemented (v0.6.0)
 **Priority**: P0–P2 (see per-section priority)

@@ -4,6 +4,9 @@ description: "CLI module spec: the A2A surface command-line entry point (`apcore
 
 # Feature: CLI Module
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field | Value |
 |-------|-------|
 | Feature ID | F-09 |

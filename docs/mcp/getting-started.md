@@ -120,11 +120,10 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     You can also pass an existing Registry or Executor:
 
     ```python
-    from apcore import Registry
     from apcore_kit.mcp import APCoreMCP
+    from apcore_kit.toolkit import create_discovery_registry
 
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
     mcp = APCoreMCP(registry, name="my-server", tags=["public"])
     ```
 
@@ -132,11 +131,10 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     <summary>Function-based API (still supported)</summary>
 
     ```python
-    from apcore import Registry
     from apcore_kit.mcp import serve, to_openai_tools
+    from apcore_kit.toolkit import create_discovery_registry
 
-    registry = Registry(extensions_dir="./extensions")
-    registry.discover()
+    registry = create_discovery_registry(["./extensions"])
 
     serve(registry, transport="stdio")
     tools = to_openai_tools(registry)
@@ -173,11 +171,10 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
     <summary>Function-based API (still supported)</summary>
 
     ```typescript
-    import { Registry } from "apcore-js/full";
     import { serve, toOpenaiTools } from "apcore-kit/mcp";
+    import { createDiscoveryRegistry } from "apcore-kit/toolkit";
 
-    const registry = new Registry({ extensionsDir: "./extensions" });
-    await registry.discover();
+    const registry = await createDiscoveryRegistry(["./extensions"]);
 
     await serve(registry, { transport: "stdio" });
     const tools = toOpenaiTools(registry);

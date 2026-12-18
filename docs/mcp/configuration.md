@@ -92,7 +92,7 @@ uppercase the key and prefix it with `APCORE_MCP_`.
 | `openapi` | `null` | OpenAPI backend — `{spec, base_url, prefix, include, exclude, include_deprecated, timeout, headers, acknowledge_unapproved_writes}`. `spec` is **path-typed**: a URL is used verbatim, a relative path resolves against `Config.project_root`, and a set-but-empty value is discarded — apcore's own §9.2.1 protections do not cover the `mcp` namespace. See see [OpenAPI Backend](features/openapi-backend.md#config-bus-mcpopenapi) |
 | `output_format` | — | **Not a Config Bus key in any SDK.** No language reads `mcp.output_format` / `APCORE_MCP_OUTPUT_FORMAT`; set the built-in format (`json`, `csv`, `jsonl`) programmatically (`output_format=` / `outputFormat` / `APCoreMCPBuilder::output_format`) or with the CLI's `--output-format` |
 
-MCP serves capability calls through the fixed governed pipeline. A supplied executor owns its authorizer and pipeline configuration. Startup validates existing `mcp.pipeline` declarations and reports when an explicit executor owns the configuration. Configure the execution and audit providers at assembly. See the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
+MCP serves capability calls through the fixed governed pipeline. A supplied executor owns its authorizer and pipeline configuration. Startup rejects a declared `mcp.pipeline`, `pipeline`, `middleware`, or `mcp.middleware` key with `CONFIG_INVALID`. Configure the execution and audit providers at assembly. See the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
 
 ## Programmatic API
 

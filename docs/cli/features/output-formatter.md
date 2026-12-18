@@ -4,6 +4,9 @@ description: "Output Formatter (FE-08) for TTY-adaptive rendering: rich tables f
 
 # Feature Spec: Output Formatter
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-08
 **Status**: Ready for Implementation
 **Priority**: P1
@@ -29,8 +32,8 @@ For `markdown` and `skill` styles (added v0.9.0, this feature spec), the formatt
 | FR-08-01 | FR-DISC-004 | TTY-adaptive output format selection with `--format` override. |
 | FR-08-02 | FR-DISC-001 | Table rendering for module lists using `rich.table.Table`. |
 | FR-08-03 | FR-DISC-003 | Syntax-highlighted JSON rendering using `rich.syntax.Syntax`. |
-| FR-08-04 | FR-DISC-004 AC-4 | `--format markdown` delegates to `apcore_toolkit.format_module(s)(..., style="markdown")` byte-identically across SDKs. (added v0.9.0) |
-| FR-08-05 | FR-DISC-004 AC-5 | `--format skill` delegates to `apcore_toolkit.format_module(s)(..., style="skill")` and produces vendor-neutral Claude / Gemini SKILL.md content. (added v0.9.0) |
+| FR-08-04 | FR-DISC-004 AC-4 | `--format markdown` delegates to `apcore_kit.toolkit.format_module(s)(..., style="markdown")` byte-identically across SDKs. (added v0.9.0) |
+| FR-08-05 | FR-DISC-004 AC-5 | `--format skill` delegates to `apcore_kit.toolkit.format_module(s)(..., style="skill")` and produces vendor-neutral Claude / Gemini SKILL.md content. (added v0.9.0) |
 
 ---
 
@@ -89,7 +92,7 @@ TTY-oriented) and can live in `apcore-cli-{py,ts,rust}` without parity.
 
 ### Inputs
 - modules: list[ModuleDefinition], required — List of module definitions to render. Empty list shows "No modules found."
-- format: str, required — one of `"table"`, `"json"`, `"csv"`, `"yaml"`, `"jsonl"`, `"markdown"`, `"skill"`. csv/yaml/jsonl added v0.6.0 per FE-11 §3.9; markdown/skill added v0.9.0 (this spec) and delegate to `apcore_toolkit.format_modules(..., style=...)`.
+- format: str, required — one of `"table"`, `"json"`, `"csv"`, `"yaml"`, `"jsonl"`, `"markdown"`, `"skill"`. csv/yaml/jsonl added v0.6.0 per FE-11 §3.9; markdown/skill added v0.9.0 (this spec) and delegate to `apcore_kit.toolkit.format_modules(..., style=...)`.
 - filter_tags: tuple[str, ...], optional — Tags used to customize the empty-list message. Default: `()`.
 
 ### Errors
@@ -110,7 +113,7 @@ TTY-oriented) and can live in `apcore-cli-{py,ts,rust}` without parity.
 
 ### Inputs
 - module_def: ModuleDefinition, required — Module definition to render in full detail.
-- format: str, required — one of `"table"`, `"json"`, `"csv"`, `"yaml"`, `"jsonl"`, `"markdown"`, `"skill"`. csv/yaml/jsonl added v0.6.0 per FE-11 §3.9; markdown/skill added v0.9.0 (this spec) and delegate to `apcore_toolkit.format_module(..., style=...)`.
+- format: str, required — one of `"table"`, `"json"`, `"csv"`, `"yaml"`, `"jsonl"`, `"markdown"`, `"skill"`. csv/yaml/jsonl added v0.6.0 per FE-11 §3.9; markdown/skill added v0.9.0 (this spec) and delegate to `apcore_kit.toolkit.format_module(..., style=...)`.
 
 ### Errors
 - (none raised)
@@ -186,7 +189,7 @@ Logic steps:
    b. Print `json.dumps(result, indent=2)` via `click.echo`.
 3. Elif `format in ("markdown", "skill")` (added v0.9.0):
    a. Adapt each `ModuleDefinition` / `ModuleDescriptor` to the toolkit's `ScannedModule` shape (or pass through if compatible). The adapter MUST preserve `module_id`, `description`, `input_schema`, `output_schema`, `annotations`, `tags`, `examples`, and `display`.
-   b. Call `apcore_toolkit.format_modules(scanned, style=format, display=True)`.
+   b. Call `apcore_kit.toolkit.format_modules(scanned, style=format, display=True)`.
    c. Print the returned string via `click.echo` (or the SDK's stdout primitive).
    d. Empty input: still print empty string (no "No modules found." chrome — markdown/skill outputs are file-shaped and chrome would corrupt downstream pipelines).
 
@@ -218,7 +221,7 @@ Logic steps:
    b. Print `json.dumps(result, indent=2)`.
 3. If `format in ("markdown", "skill")` (added v0.9.0):
    a. Adapt `module_def` to `ScannedModule` shape.
-   b. Print `apcore_toolkit.format_module(scanned, style=format, display=True)` via `click.echo`.
+   b. Print `apcore_kit.toolkit.format_module(scanned, style=format, display=True)` via `click.echo`.
 
 ### 4.4 Function: `format_exec_result`
 
@@ -230,7 +233,7 @@ Logic steps:
 3. Dispatch on the resolved format:
    - `"json"`: print `json.dumps(result, indent=2, default=str)`. (Tier 3 — stdlib, see tech-design ADR-09.)
    - `"table"`: render via Rich (or `comfy-table` / hand-rolled table in TS); for dict-of-scalars use a 2-column key/value table; for list-of-dicts use one row per item with columns from union-of-keys. (Tier 2 — SDK-native presentation.)
-   - `"csv"` (added v0.6.0; **promoted to toolkit-delegated tier v0.7.0**): MUST delegate to `apcore_toolkit.format_csv(rows, bom=False)`. The toolkit owns the canonical contract: header = union of keys across all rows (fixes prior single-row-keys data-loss bug); cell values serialized via toolkit's canonical encoder (Python repr / `str()` MUST NOT be used for non-scalars); RFC 4180 CRLF terminator; embedded `,` / `"` / `\n` / `\r` quote-wrapped. (Tier 1 — byte-equivalent across SDKs.)
+   - `"csv"` (added v0.6.0; **promoted to toolkit-delegated tier v0.7.0**): MUST delegate to `apcore_kit.toolkit.format_csv(rows, bom=False)`. The toolkit owns the canonical contract: header = union of keys across all rows (fixes prior single-row-keys data-loss bug); cell values serialized via toolkit's canonical encoder (Python repr / `str()` MUST NOT be used for non-scalars); RFC 4180 CRLF terminator; embedded `,` / `"` / `\n` / `\r` quote-wrapped. (Tier 1 — byte-equivalent across SDKs.)
    - `"yaml"` (added v0.6.0): print via idiomatic per-SDK YAML emitter (PyYAML / js-yaml / serde_yaml_ng). Currently Tier 2 (SDK-native, may differ across SDKs); toolkit-delegated byte-equivalent YAML is pending — see tech-design ADR-09 § YAML status.
    - `"jsonl"` (added v0.6.0; **promoted to toolkit-delegated tier v0.7.0**): MUST delegate to `apcore_kit.toolkit.format_jsonl(rows)`. Toolkit's canonical compact JSON form (no inter-token whitespace, insertion-order preserved, whole-number floats drop trailing `.0`, NaN/Inf → null, LF terminator). (Tier 1 — byte-equivalent across SDKs.)
 4. If `result is None`: print nothing (empty stdout).
@@ -304,6 +307,6 @@ def _truncate(text: str, max_length: int = 80) -> str:
 | T-OUT-13 | `format_exec_result(rows, format="yaml")` | YAML stream emitted via per-SDK idiomatic YAML library (Tier 2 — SDK-native; byte-equivalence pending). (added v0.6.0) |
 | T-OUT-14 | `format_exec_result(rows, format="jsonl")` | Output MUST be byte-identical to `apcore_kit.toolkit.format_jsonl(rows)` (toolkit conformance corpus at `conformance/toolkit/fixtures/format_jsonl.json`). Canonical compact JSON per row, LF terminator, no trailing blank. (added v0.6.0; toolkit-delegated v0.7.0) |
 | T-OUT-15 | `format_exec_result(rows, format="json", fields="id,metadata.author")` | Output rows projected to only the two named dot-paths; missing keys produce `null`. (added v0.6.0) |
-| T-OUT-16 | `format_module_list(modules, format="markdown")` | stdout matches `apcore_toolkit.format_modules(modules, style="markdown")` byte-for-byte. (added v0.9.0) |
+| T-OUT-16 | `format_module_list(modules, format="markdown")` | stdout matches `apcore_kit.toolkit.format_modules(modules, style="markdown")` byte-for-byte. (added v0.9.0) |
 | T-OUT-17 | `format_module_detail(module, format="skill")` | stdout starts with `---\nname: …\ndescription: …\n---\n` followed by the same Markdown body as `format="markdown"`. (added v0.9.0) |
 | T-OUT-18 | `apcli exec mod --format skill` / `apcli system health --format markdown` | Click rejects with exit code 2 (markdown/skill not in `exec`/`system *`/`strategy *` choice sets — those payloads are not `ScannedModule` data). (added v0.9.0) |

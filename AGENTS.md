@@ -36,6 +36,12 @@ Maintain strict separation between **shipped 0.3.0 code** and previous `0.2.1` r
 - When documenting `0.3.0` behavior on `0.2.1` reference pages, link to `docs/spec/0.3-layer-architecture.md` and `docs/migration/core-0.35-kit-0.3.md`.
 - Preserve `docs/packs/` and `conformance/packs/` verbatim unless explicitly executing a Packs delivery task.
 
+### Documentation Authority and Legacy Pages
+
+- **Current authoritative documentation:** `README.md`, `docs/getting-started.md`, `docs/concepts.md`, `docs/choose-surface.md`, `docs/reference/packages.md`, `docs/spec/*.md` (current 0.3 specifications), `docs/migration/core-0.35-kit-0.3.md`, and each surface's `index.md`, `getting-started.md`, and `configuration.md`.
+- **Historical 0.2.x reference:** PRD/SRS/technical-design/test-plan documents under `docs/mcp/`, `docs/cli/`, and `docs/a2a/spec/`, plus pre-0.3 feature pages, are retained for migration context only and carry a **Historical 0.2.x reference** banner. Do not treat their retired APIs (`mcp.pipeline`, `ExecutionStrategy`, `PipelineEngine`, `ExtensionManager`, declarative middleware, `Registry(extensions_dir=...)`, `apcore-js/full`, or old `apcore_mcp`/`apcore_a2a`/`apcore_toolkit` module paths) as current Kit APIs.
+- **When updating docs:** keep quickstarts and `docs/spec/` aligned with the shipped code and tests; add a legacy banner instead of silently leaving contradictory old APIs in current pages.
+
 ## Core vs Kit Ownership Boundary
 
 ### Owned by `apcore` (Re-exported via `apcore-kit/core`)

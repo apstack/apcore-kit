@@ -4,6 +4,9 @@ description: "Python-only ConventionScanner discovers plain functions in a comma
 
 # Convention Scanning
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 The `ConventionScanner` discovers plain Python functions as apcore modules from a `commands/` directory -- zero decorators, zero imports required. Each public function becomes a `ScannedModule` with schema inferred from type annotations and description extracted from docstrings.
 
 **Cross-reference**: [apcore PROTOCOL_SPEC — Convention-based Module Discovery](https://github.com/apstack/apcore/blob/main/PROTOCOL_SPEC.md) (Convention-based Module Discovery section)
@@ -16,7 +19,7 @@ This is the lowest-friction path to creating apcore modules: drop a `.py` file i
 
 ## `ConventionScanner`
 
-**Class**: `apcore_toolkit.convention_scanner.ConventionScanner`
+**Class**: `apcore_kit.toolkit.convention_scanner.ConventionScanner`
 **Module**: `python/src/apcore_kit/toolkit/convention_scanner.py`
 
 !!! note "Relationship to BaseScanner"

@@ -4,6 +4,9 @@ description: "Core Dispatcher (FE-01) providing the LazyModuleGroup/GroupedModul
 
 # Feature Spec: Core Dispatcher
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 **Feature ID**: FE-01
 **Status**: Ready for Implementation
 **Priority**: P0
@@ -262,7 +265,7 @@ class LazyModuleGroup(click.Group):
 **Method: `list_commands(ctx) -> list[str]`**
 
 Logic steps (post-FE-13, v0.7+):
-1. The only reserved root entry is `apcli` (`RESERVED_GROUP_NAMES = frozenset({"apcli"})`). The 14-entry `BUILTIN_COMMANDS` constant was retired in v0.7.0; the canonical built-in subcommand set now lives in `apcore_cli.builtin_group.APCLI_SUBCOMMAND_NAMES` and is reachable as `<cli> apcli <sub>`. Do NOT splice it back at the root.
+1. The only reserved root entry is `apcli` (`RESERVED_GROUP_NAMES = frozenset({"apcli"})`). The 14-entry `BUILTIN_COMMANDS` constant was retired in v0.7.0; the canonical built-in subcommand set now lives in `apcore_kit.cli.builtin_group.APCLI_SUBCOMMAND_NAMES` and is reachable as `<cli> apcli <sub>`. Do NOT splice it back at the root.
 2. If `_alias_map_built` is False: call `_build_alias_map()`.
 3. Compute `root_names = set(self._alias_map.keys())`. If the apcli group is registered AND visible per `ApcliGroup.is_group_visible()`, add `"apcli"`.
 4. Return `sorted(root_names)`.
@@ -382,7 +385,7 @@ Logic steps:
 | Integration Pattern | How to specify program name |
 |--------------------|-----------------------------|
 | Default entry point | No action needed. `argv[0]` basename is used automatically. |
-| Custom entry point in `pyproject.toml` | Add `myproject = "apcore_cli.__main__:main"` under `[project.scripts]`. The name `myproject` is used automatically. |
+| Custom entry point in `pyproject.toml` | Add `myproject = "apcore_kit.cli.__main__:main"` under `[project.scripts]`. The name `myproject` is used automatically. |
 | Programmatic override | Call `main(prog_name="myproject")` or `create_cli(prog_name="myproject")`. |
 | Other languages (Go, TypeScript, Rust) | Pass the desired name to the equivalent `createCLI(progName: string)` factory; fall back to `os.Args[0]` basename when not provided. |
 
@@ -443,7 +446,7 @@ code and retryability and omits evaluator details and guidance.
 | T-DISP-12 | Extensions dir with one corrupt module | Corrupt module skipped with WARNING. Valid modules available. |
 | T-DISP-13 | `--extensions-dir` overrides `APCORE_EXTENSIONS_ROOT` | CLI flag path is used. |
 | T-DISP-14 | Default entry point `apcore-cli --version` | Output: `apcore-cli, version X.Y.Z`. Exit 0. |
-| T-DISP-15 | Downstream entry point `myproject --version` (installed as `myproject = "apcore_cli.__main__:main"`) | Output: `myproject, version X.Y.Z`. Exit 0. |
+| T-DISP-15 | Downstream entry point `myproject --version` (installed as `myproject = "apcore_kit.cli.__main__:main"`) | Output: `myproject, version X.Y.Z`. Exit 0. |
 | T-DISP-16 | `create_cli(prog_name="custom-name")` invoked with `--help` | Help output contains `custom-name`. Does not contain `apcore-cli`. |
 | T-DISP-17 | `create_cli(prog_name=None)` invoked when `argv[0]` is `pytest` | Help output contains `pytest` (argv[0] basename). Falls back gracefully. |
 | T-DISP-18 | `create_cli(registry=mock_registry, executor=mock_executor)` | CLI created without filesystem access. No exit 47. Modules from registry available. |
@@ -482,7 +485,7 @@ The underlying handlers (`list_cmd`, `describe_cmd`, `exec_cmd`, `validate_cmd`,
 
 | Language | Class name | Module | Notes |
 |----------|-----------|--------|-------|
-| Python | `ModuleNotFoundError` | `apcore_cli.errors` | Previously `CliModuleNotFoundError` in v0.7.x — kept as a deprecated alias `CliModuleNotFoundError = ModuleNotFoundError` until v0.10.0 (D1-002). |
+| Python | `ModuleNotFoundError` | `apcore_kit.cli.errors` | Previously `CliModuleNotFoundError` in v0.7.x — kept as a deprecated alias `CliModuleNotFoundError = ModuleNotFoundError` until v0.10.0 (D1-002). |
 | TypeScript | `ModuleNotFoundError` | `errors.ts` | — |
 | Rust | `ModuleNotFoundError` | `src/lib.rs` | — |
 
@@ -492,7 +495,7 @@ Maps to exit code 44.
 
 | Language | Public surface |
 |----------|---------------|
-| Python | `apcore_cli.EXIT_CODES` dict + `apcore_cli.exit_code_for_error(err)` helper (parity with TS `EXIT_CODES` / `exitCodeForError` and Rust `EXIT_*` constants in `src/lib.rs`). 24 `EXIT_*` constants exported from `python/src/apcore_kit/cli/exit_codes.py`. (D1-003) |
+| Python | `apcore_kit.cli.EXIT_CODES` dict + `apcore_kit.cli.exit_code_for_error(err)` helper (parity with TS `EXIT_CODES` / `exitCodeForError` and Rust `EXIT_*` constants in `src/lib.rs`). 24 `EXIT_*` constants exported from `python/src/apcore_kit/cli/exit_codes.py`. (D1-003) |
 | TypeScript | `EXIT_CODES` dict + `exitCodeForError(err)` helper exported from `errors.ts`. |
 | Rust | 24 `EXIT_*` constants in `src/lib.rs`; `exit_code_for_error(&Error)` helper. |
 

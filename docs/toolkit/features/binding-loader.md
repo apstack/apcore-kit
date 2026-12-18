@@ -4,6 +4,9 @@ description: "Pure-data BindingLoader parses .binding.yaml back into ScannedModu
 
 # Binding Loader
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 !!! note "Normative binding specification"
     File format, target resolution, schema sources, `auto_schema`, discovery, and the
     `BINDING_*` error table are specified in the
@@ -25,7 +28,7 @@ Unlike `apcore.BindingLoader` (which `import_module`s the `target` and registers
 
 ## `BindingLoader`
 
-**Python module**: `apcore_toolkit.binding_loader` (also re-exported from `apcore_toolkit`)
+**Python module**: `apcore_kit.toolkit.binding_loader` (also re-exported from `apcore_toolkit`)
 **TypeScript module**: `apcore-kit`
 **Rust module**: `apcore_kit::toolkit::binding_loader` (also re-exported from `apcore_toolkit`)
 

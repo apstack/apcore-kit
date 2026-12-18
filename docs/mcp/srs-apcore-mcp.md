@@ -4,6 +4,9 @@ description: "IEEE 830 Software Requirements Specification for apcore-mcp: funct
 
 # Software Requirements Specification: apcore-mcp
 
+> **Historical 0.2.x reference.** This document predates the APCore 0.35 / APCore Kit 0.3 architecture split. It is retained for migration context and may describe retired APIs, configuration keys, or package paths. For current behavior, use the [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/) and the current specifications under `docs/spec/`.
+
+
 | Field       | Value                                                                    |
 |-------------|--------------------------------------------------------------------------|
 | Title       | apcore-mcp: Automatic MCP Server & OpenAI Tools Bridge                   |
@@ -1191,7 +1194,7 @@ preserved unchanged, including `keyword`.
 | **Priority** | P0 |
 | **Traces to** | F-005 |
 
-**Description:** The `serve()` function shall accept optional `name` (str, default `"apcore-mcp"`) and `version` (str or None, default None) parameters. These values shall be reported to MCP clients during protocol initialization. When `version` is `None`, the package version from `apcore_mcp.__version__` shall be used.
+**Description:** The `serve()` function shall accept optional `name` (str, default `"apcore-mcp"`) and `version` (str or None, default None) parameters. These values shall be reported to MCP clients during protocol initialization. When `version` is `None`, the package version from `apcore_kit.mcp.__version__` shall be used.
 
 **Input/Trigger:** `serve(registry, name="my-tools", version="2.0.0")`.
 
@@ -1200,7 +1203,7 @@ preserved unchanged, including `keyword`.
 **Boundary Conditions:**
 - `name` max length: 255 characters.
 - `name` minimum: 1 character (non-empty).
-- `version=None`: Uses `apcore_mcp.__version__`.
+- `version=None`: Uses `apcore_kit.mcp.__version__`.
 - `version=""`: Raises `ValueError`.
 
 **Error Conditions:**
@@ -2145,7 +2148,7 @@ preserved unchanged, including `keyword`.
 | **Priority** | P1 |
 | **Traces to** | F-016 |
 
-**Description:** All log messages emitted by apcore-mcp shall use loggers under the `apcore_mcp` namespace (e.g., `apcore_mcp`, `apcore_mcp.server.router`, `apcore_mcp.adapters.errors`). This enables users to configure log levels for apcore-mcp independently of other packages.
+**Description:** All log messages emitted by apcore-mcp shall use loggers under the `apcore_mcp` namespace (e.g., `apcore_mcp`, `apcore_kit.mcp.server.router`, `apcore_kit.mcp.adapters.errors`). This enables users to configure log levels for apcore-mcp independently of other packages.
 
 **Input/Trigger:** Any logging operation within apcore-mcp.
 
@@ -3131,7 +3134,7 @@ Workflow Hints: ...
 
 **Input/Trigger:** Tool call with trace mode and metrics_collector both enabled.
 
-**Expected Output:** Metric events emitted per step: `apcore_mcp.pipeline.step.duration_ms{step="context_creation"} = 0.3`.
+**Expected Output:** Metric events emitted per step: `apcore_kit.mcp.pipeline.step.duration_ms{step="context_creation"} = 0.3`.
 
 **Boundary Conditions:**
 - `metrics_collector` is `None` → no-op.
@@ -3964,8 +3967,8 @@ The scanner's own legality warning names the same ID and segment, so a WARNING a
 |-------|-------|
 | **ID** | NFR-MAINT-004 |
 | **Title** | Consistent logging format and namespace usage |
-| **Target** | All modules use `apcore_mcp.*` logger namespace |
-| **Measurement** | Code review: verify every `logging.getLogger()` call uses `__name__` or explicit `apcore_mcp.*` name |
+| **Target** | All modules use `apcore_kit.mcp.*` logger namespace |
+| **Measurement** | Code review: verify every `logging.getLogger()` call uses `__name__` or explicit `apcore_kit.mcp.*` name |
 | **Traces to** | F-016 |
 
 **Description:** Every Python module in apcore-mcp shall obtain its logger via `logging.getLogger(__name__)`, which produces logger names under the `apcore_mcp` namespace. No module shall use the root logger or a logger outside the `apcore_mcp` hierarchy.
