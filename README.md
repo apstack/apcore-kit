@@ -25,7 +25,7 @@ The Kit re-exports Core, so one install is enough for an application. Core stays
 | A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://apcore-kit.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
 | CLI | Projects modules into typed commands with approval gates and exit codes | [CLI](https://apcore-kit.apstack.org/cli/) | [Fixtures](conformance/cli/) |
 
-New to the project? Read [how APCore Kit works](docs/concepts.md) for the mental model, or [install and run](docs/getting-started.md) in five minutes.
+New to the project? Read [how APCore Kit works](docs/concepts.md) for the mental model, or [install and run](docs/getting-started.md) in five minutes. For AI coding agents, use the [Agent Skill](https://apcore-kit.apstack.org/skills/) or [llms.txt](https://apcore-kit.apstack.org/llms.txt).
 
 ## Quick start
 

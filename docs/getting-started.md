@@ -16,7 +16,7 @@ or jump straight to [Choose your surface](choose-surface.md) if you only want on
 | --- | --- | --- |
 | **New to APCore Kit** | This page | [How APCore Kit works](concepts.md) → [Choose your surface](choose-surface.md) → the matching surface quickstart |
 | **A developer integrating or migrating** | [Packages and imports](reference/packages.md) | [Core 0.35 & Kit 0.3 Migration Guide](migration/core-0.35-kit-0.3.md) → [Layered architecture spec](spec/0.3-layer-architecture.md) → `docs/spec/` |
-| **An AI coding agent** | [llms.txt](https://apcore-kit.apstack.org/llms.txt) | This page, [Packages and imports](reference/packages.md), and the surface specs; treat pages marked **Historical 0.2.x reference** as legacy only |
+| **An AI coding agent** | [Agent Skill](skills.md) · [llms.txt](https://apcore-kit.apstack.org/llms.txt) | This page, [Packages and imports](reference/packages.md), and the surface specs; treat pages marked **Historical 0.2.x reference** as legacy only |
 
 ## Before you start
 

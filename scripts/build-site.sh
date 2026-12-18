@@ -6,6 +6,7 @@ mkdir -p "$output"
 output=$(cd "$output" && pwd)
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
+python3 scripts/gen_agent_assets.py --check
 mkdocs build --strict --site-dir "$output"
 
 python3 - "$output" "${KIT_PAGES_RELEASE:-}" <<'PY'

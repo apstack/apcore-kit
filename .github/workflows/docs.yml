@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - 'docs/**'
+      - 'skills/**'
       - 'mkdocs.yml'
       - 'python/pyproject.toml'
       - 'rust/Cargo.toml'
       - 'typescript/package.json'
       - 'scripts/build-site.sh'
+      - 'scripts/gen_agent_assets.py'
+      - 'scripts/mkdocs_skills.py'
+      - 'scripts/test_gen_agent_assets.py'
       - 'scripts/pages_release.py'
       - 'scripts/test_pages_release.py'
       - 'scripts/release.py'
@@ -31,6 +35,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install mkdocs-material
       - run: python -m unittest discover -s scripts -p 'test_pages_release.py'
+      - run: python -m unittest discover -s scripts -p 'test_gen_agent_assets.py'
+      - run: python scripts/gen_agent_assets.py --check
       - run: ./scripts/build-site.sh _site
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

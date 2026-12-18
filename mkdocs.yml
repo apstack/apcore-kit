@@ -49,6 +49,9 @@ theme:
 
 exclude_docs: mcp/history/
 
+hooks:
+  - scripts/mkdocs_skills.py
+
 extra:
   social:
     - icon: fontawesome/brands/github
@@ -68,6 +71,7 @@ nav:
   - How APCore Kit works: concepts.md
   - Choose your surface: choose-surface.md
   - Glossary: glossary.md
+- Agent Skills: skills.md
 - Toolkit:
   - Overview: toolkit/index.md
   - Quickstart: toolkit/getting-started.md

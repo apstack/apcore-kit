@@ -1,0 +1,35 @@
+version_from: python/pyproject.toml
+
+references:
+  - title: Install and First Run
+    source: docs/getting-started.md
+  - title: How APCore Kit Works
+    source: docs/concepts.md
+  - title: Choose Your Surface
+    source: docs/choose-surface.md
+  - title: Packages and Imports
+    source: docs/reference/packages.md
+  - title: Toolkit Overview
+    source: docs/toolkit/index.md
+  - title: Toolkit Quickstart
+    source: docs/toolkit/getting-started.md
+  - title: Surface Formatting (SKILL.md Format)
+    source: docs/toolkit/features/formatting.md
+  - title: MCP Overview
+    source: docs/mcp/index.md
+  - title: MCP Quickstart
+    source: docs/mcp/getting-started.md
+  - title: A2A Overview
+    source: docs/a2a/index.md
+  - title: A2A Quickstart
+    source: docs/a2a/getting-started.md
+  - title: CLI Overview
+    source: docs/cli/index.md
+  - title: CLI Quickstart
+    source: docs/cli/getting-started.md
+  - title: Packs Overview
+    source: docs/packs/index.md
+  - title: 0.3 Layered Architecture Spec
+    source: docs/spec/0.3-layer-architecture.md
+  - title: Core 0.35 & Kit 0.3 Migration Guide
+    source: docs/migration/core-0.35-kit-0.3.md

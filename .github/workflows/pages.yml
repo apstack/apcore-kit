@@ -5,8 +5,11 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'skills/**'
       - 'mkdocs.yml'
       - 'scripts/build-site.sh'
+      - 'scripts/gen_agent_assets.py'
+      - 'scripts/mkdocs_skills.py'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
     inputs:

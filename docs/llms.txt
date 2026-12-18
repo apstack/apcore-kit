@@ -35,6 +35,14 @@
 - [A2A llms.txt](https://apcore-kit.apstack.org/a2a/llms.txt) · [A2A llms-full.txt](https://apcore-kit.apstack.org/a2a/llms-full.txt)
 - [CLI llms.txt](https://apcore-kit.apstack.org/cli/llms.txt) · [CLI llms-full.txt](https://apcore-kit.apstack.org/cli/llms-full.txt)
 
+## Agent Skills
+
+- [APCore Kit Agent Skill](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit/SKILL.md): installable Agent Skills entry point for building with apcore-kit 0.3.
+- [APCore Kit Skill References](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit/references/index.md): generated offline snapshot map of canonical docs.
+- [Agent Skills Discovery Index](https://apcore-kit.apstack.org/.well-known/agent-skills/index.json): well-known discovery index (schema 0.2.0) with archive URL and SHA-256 digest.
+- [APCore Kit Skill Archive](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit.tar.gz): `SKILL.md` and `references/` packaged at the archive root.
+- [APCore Agent Skill](https://apcore.apstack.org/.well-known/agent-skills/apcore/SKILL.md): companion Core-only Agent Skill.
+
 ## Upgrading
 
 - [Upgrade to the unified SDK](https://apcore-kit.apstack.org/migration/unified-sdk/): Replace the separate `apcore-toolkit`, `apcore-mcp`, `apcore-a2a`, and `apcore-cli` packages.
