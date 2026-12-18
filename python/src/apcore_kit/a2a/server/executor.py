@@ -368,11 +368,26 @@ class ApCoreAgentExecutor(AgentExecutor):
                 and run.audit_context.audit_diagnostic is not None
                 and run.audit_context.audit_diagnostic.module_outcome == "cancelled"
             ):
-                # P0-C: cooperative cancellation via CancelToken
-                self._notify("working", "canceled")
-                await self._publish_status(
-                    context, event_queue, TaskState.TASK_STATE_CANCELED, "Execution cancelled", error_code=code
-                )
+                reason = getattr(exc, "reason", None)
+                if (
+                    code == "EXECUTION_CANCELLED"
+                    and reason is None
+                    and not (token is not None and token.is_cancelled)
+                    and deadline - time.monotonic() <= 0.05
+                ):
+                    # A deadline timer may fire just before the clock crosses
+                    # the deadline (Windows timer granularity). No caller
+                    # cancellation was requested, so classify as timeout.
+                    if token is not None:
+                        token.cancel()
+                    self._notify("working", "failed")
+                    await self._fail(context, event_queue, "Execution timed out", error_code="MODULE_TIMEOUT")
+                else:
+                    # P0-C: cooperative cancellation via CancelToken
+                    self._notify("working", "canceled")
+                    await self._publish_status(
+                        context, event_queue, TaskState.TASK_STATE_CANCELED, "Execution cancelled", error_code=code
+                    )
             elif code == "APPROVAL_PENDING":
                 self._notify("working", "input_required")
                 await self._input_required(context, event_queue, exc)

@@ -67,16 +67,21 @@ class _GatedModule:
                 await asyncio.sleep(0.01)
             return {"name": name}
         finally:
-            if child is not None:
-                with anyio.CancelScope(shield=True):
-                    if child.returncode is None:
-                        child.terminate()
-                        try:
-                            await asyncio.wait_for(child.wait(), timeout=2)
-                        except (asyncio.TimeoutError, TimeoutError):
-                            child.kill()
-                            await child.wait()
-            self.exited.put_nowait((name, context.cancel_token.is_cancelled))
+            try:
+                if child is not None:
+                    with anyio.CancelScope(shield=True):
+                        if child.returncode is None:
+                            child.terminate()
+                            try:
+                                await asyncio.wait_for(asyncio.shield(child.wait()), timeout=2)
+                            except (asyncio.TimeoutError, TimeoutError):
+                                child.kill()
+                                try:
+                                    await asyncio.wait_for(asyncio.shield(child.wait()), timeout=2)
+                                except (asyncio.TimeoutError, TimeoutError):
+                                    pass
+            finally:
+                self.exited.put_nowait((name, context.cancel_token.is_cancelled))
 
 
 async def test_stdio_wire_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
