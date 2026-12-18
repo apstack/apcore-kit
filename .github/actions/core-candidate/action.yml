@@ -26,23 +26,60 @@ runs:
           rust) artifact=core-rust-distribution ;;
           *) echo "Unknown Core SDK: $CORE_SDK" >&2; exit 1 ;;
         esac
-        sha=${CORE_SHA:-$(gh api repos/apstack/apcore/branches/main --jq .commit.sha)}
-        [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-        run=$(gh api -X GET repos/apstack/apcore/actions/workflows/packages.yml/runs \
-          -f head_sha="$sha" -f branch=main -f status=success -F per_page=20 | jq -r --arg sha "$sha" '
-            [.workflow_runs[] | select(
-              .head_sha == $sha and .head_branch == "main" and
-              .head_repository.full_name == "apstack/apcore" and
-              .path == ".github/workflows/packages.yml" and
-              (.event == "push" or .event == "workflow_dispatch")
-            )][0].id // empty
-          ')
+        resolve_run_for_sha() {
+          local wanted="$1"
+          gh api -X GET repos/apstack/apcore/actions/workflows/packages.yml/runs \
+            -f head_sha="$wanted" -f branch=main -f status=success -F per_page=20 | jq -r --arg sha "$wanted" '
+              [.workflow_runs[] | select(
+                .head_sha == $sha and .head_branch == "main" and
+                .head_repository.full_name == "apstack/apcore" and
+                .path == ".github/workflows/packages.yml" and
+                (.event == "push" or .event == "workflow_dispatch")
+              )][0].id // empty
+            '
+        }
+
+        candidate_sha=""
+        if [[ -n "$CORE_SHA" ]]; then
+          sha="$CORE_SHA"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          run=$(resolve_run_for_sha "$sha")
+          candidate_sha="$sha"
+        else
+          sha=$(gh api repos/apstack/apcore/branches/main --jq .commit.sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          run=$(resolve_run_for_sha "$sha")
+          candidate_sha="$sha"
+          if [[ -z "$run" ]]; then
+            # A workflow-only commit on Core main does not trigger
+            # packages.yml. Fall back to the newest successful run on main
+            # whose commit is still an ancestor of the current main tip.
+            while IFS=$'\t' read -r id run_sha; do
+              [[ -n "$id" && -n "$run_sha" ]] || continue
+              compare=$(gh api "repos/apstack/apcore/compare/${run_sha}...${sha}" --jq .status)
+              if [[ "$compare" == "ahead" || "$compare" == "identical" ]]; then
+                run="$id"
+                candidate_sha="$run_sha"
+                break
+              fi
+            done < <(gh api -X GET repos/apstack/apcore/actions/workflows/packages.yml/runs \
+              -f branch=main -f status=success -F per_page=30 | jq -r '
+                [.workflow_runs[] | select(
+                  .head_branch == "main" and
+                  .head_repository.full_name == "apstack/apcore" and
+                  .path == ".github/workflows/packages.yml" and
+                  (.event == "push" or .event == "workflow_dispatch") and
+                  (.head_sha | test("^[0-9a-f]{40}$"))
+                )][] | [.id, .head_sha] | @tsv
+              ')
+          fi
+        fi
         if [[ -z "$run" ]]; then
           echo "No successful independent Core candidate run on main for $sha." >&2
           exit 1
         fi
         printf 'id=%s\nartifact=%s\n' "$run" "$artifact" >> "$GITHUB_OUTPUT"
-        printf 'Core candidate %s from run %s\n' "$sha" "$run"
+        printf 'Core candidate %s from run %s\n' "$candidate_sha" "$run"
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         repository: apstack/apcore
