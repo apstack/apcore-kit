@@ -297,7 +297,7 @@ class TestTransportValidation:
         assert denial.value.code == "ACL_DENIED"
         assert executed == [{}]
         audit_path = tmp_path / "audit.jsonl"
-        records = [json.loads(line) for line in audit_path.read_text().splitlines()]
+        records = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
         assert [(record["module_id"], record["phase"]) for record in records] == [
             ("demo.allowed", "intent"),
             ("demo.allowed", "outcome"),

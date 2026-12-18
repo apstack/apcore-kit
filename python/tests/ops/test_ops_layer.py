@@ -60,7 +60,7 @@ class _CaptureEmitter:
 
 
 def test_official_layer_error_codes_ops() -> None:
-    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text())
+    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text(encoding="utf-8"))
     case = next(c for c in fixture["cases"] if c["layer_id"] == "ops")
 
     registry, authority = ErrorCodeRegistry.with_authority()
@@ -74,7 +74,7 @@ def test_official_layer_error_codes_ops() -> None:
 
 
 def test_in_memory_update_config_fixture(tmp_path: Path) -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "in_memory_update_config.json").read_text())
+    fixture = json.loads((CONFORMANCE_OPS / "in_memory_update_config.json").read_text(encoding="utf-8"))
     backing: dict[str, Any] = {"executor": {"default_timeout": 30000}}
     mod = UpdateConfigModule(backing)
     before_files = list(tmp_path.iterdir())
@@ -167,7 +167,7 @@ async def test_reload_path_filter_fixture(case: dict[str, Any]) -> None:
         return
 
     result = await module.execute(case["input"])
-    schema = json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text())
+    schema = json.loads((schemas_dir() / "sys-control-reload-module.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(result)
     targets = expected["reloaded_modules_set"]
     assert result["success"] is expected["success"]
@@ -198,7 +198,7 @@ async def test_reload_path_filter_fixture(case: dict[str, Any]) -> None:
 
 @pytest.mark.asyncio
 async def test_contextual_audit_fixture() -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "contextual_audit.json").read_text())
+    fixture = json.loads((CONFORMANCE_OPS / "contextual_audit.json").read_text(encoding="utf-8"))
 
     for case in fixture["test_cases"]:
         reg = Registry()
@@ -250,7 +250,7 @@ async def test_contextual_audit_fixture() -> None:
 
 
 def test_prometheus_metrics_and_context_logger_redaction() -> None:
-    fixture = json.loads((CONFORMANCE_OPS / "prometheus_metrics.json").read_text())
+    fixture = json.loads((CONFORMANCE_OPS / "prometheus_metrics.json").read_text(encoding="utf-8"))
     case = fixture["test_cases"][0]
     state = case["input"]["collector_state"]
 

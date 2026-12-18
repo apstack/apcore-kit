@@ -108,7 +108,7 @@ def test_nested_explorer_card_points_to_the_mounted_a2a_endpoint():
 
 def test_explorer_no_auth_imports():
     init_path = PYTHON_ROOT / "src" / "apcore_kit" / "a2a" / "explorer" / "__init__.py"
-    source = init_path.read_text()
+    source = init_path.read_text(encoding="utf-8")
     assert "from apcore_kit.a2a.auth" not in source, "explorer/__init__.py must NOT import from apcore_kit.a2a.auth"
 
 
@@ -117,7 +117,7 @@ def test_explorer_no_auth_imports():
 
 def test_explorer_no_storage_imports():
     init_path = PYTHON_ROOT / "src" / "apcore_kit" / "a2a" / "explorer" / "__init__.py"
-    source = init_path.read_text()
+    source = init_path.read_text(encoding="utf-8")
     assert "from apcore_kit.a2a.storage" not in source, "explorer/__init__.py must NOT import from apcore_kit.a2a.storage"
 
 
@@ -127,7 +127,7 @@ def test_explorer_no_storage_imports():
 def test_index_html_no_cdn():
     html_path = REPOSITORY / "assets" / "a2a" / "explorer" / "index.html"
     assert html_path.exists(), "index.html must exist"
-    content = html_path.read_text()
+    content = html_path.read_text(encoding="utf-8")
     forbidden = [
         "cdn.jsdelivr.net",
         "unpkg.com",
@@ -168,7 +168,7 @@ def test_explorer_html_has_curl_section():
 def test_explorer_html_no_inline_onclick_examples():
     """Example links must use data attributes, not inline onclick handlers."""
     html_path = REPOSITORY / "assets" / "a2a" / "explorer" / "index.html"
-    content = html_path.read_text()
+    content = html_path.read_text(encoding="utf-8")
     assert 'onclick="useExample' not in content, "example-link must not use inline onclick"
     assert "data-skill-id" in content, "example-link must use data-skill-id attribute"
     assert "data-example" in content, "example-link must use data-example attribute"

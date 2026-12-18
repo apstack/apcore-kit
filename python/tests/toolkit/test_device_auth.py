@@ -94,7 +94,7 @@ def test_file_store_roundtrip_and_multiple_issuers(tmp_path: Path) -> None:
     assert store.load("https://one.example|cid") == a
     assert store.load("https://two.example|cid") == b
     # Credentials for several authorization servers coexist without collision.
-    assert set(json.loads((tmp_path / "credentials.json").read_text())) == {
+    assert set(json.loads((tmp_path / "credentials.json").read_text(encoding="utf-8"))) == {
         "https://one.example|cid",
         "https://two.example|cid",
     }
@@ -176,7 +176,7 @@ def test_file_store_writes_atomically(tmp_path: Path, monkeypatch: pytest.Monkey
         observed.append((str(src), str(dst)))
         # The destination must not exist in a half-written state: assert the
         # temp file is complete before the rename makes it visible.
-        json.loads(Path(src).read_text())
+        json.loads(Path(src).read_text(encoding="utf-8"))
         real_replace(src, dst)
 
     monkeypatch.setattr(os, "replace", spy)

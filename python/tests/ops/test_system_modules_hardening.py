@@ -61,7 +61,7 @@ class _Reloader:
 
 
 def _schema(name: str) -> dict[str, Any]:
-    return json.loads((schemas_dir() / f"{name}.schema.json").read_text())
+    return json.loads((schemas_dir() / f"{name}.schema.json").read_text(encoding="utf-8"))
 
 
 def test_manifest_responses_follow_canonical_schema() -> None:

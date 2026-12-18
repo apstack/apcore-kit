@@ -51,7 +51,7 @@ class _SimpleModule:
 
 
 def test_official_layer_error_codes_runtime() -> None:
-    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text())
+    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text(encoding="utf-8"))
     case = next(c for c in fixture["cases"] if c["layer_id"] == "runtime")
 
     registry, authority = ErrorCodeRegistry.with_authority()
@@ -66,7 +66,7 @@ def test_official_layer_error_codes_runtime() -> None:
 
 @pytest.mark.asyncio
 async def test_managed_reloader_conformance_fixture() -> None:
-    fixture = json.loads((CONFORMANCE_RUNTIME / "managed_reloader.json").read_text())
+    fixture = json.loads((CONFORMANCE_RUNTIME / "managed_reloader.json").read_text(encoding="utf-8"))
 
     for case in fixture["cases"]:
         scenario = case["scenario"]

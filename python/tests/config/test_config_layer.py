@@ -28,7 +28,7 @@ CONFORMANCE_CONFIG = REPO_ROOT / "conformance" / "config"
 
 
 def test_official_layer_error_codes_config() -> None:
-    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text())
+    fixture = json.loads((CONFORMANCE_CONFIG / "official_layer_error_codes.json").read_text(encoding="utf-8"))
     case = next(c for c in fixture["cases"] if c["layer_id"] == "config")
 
     registry, authority = ErrorCodeRegistry.with_authority()
@@ -50,7 +50,7 @@ def test_mcp_pipeline_convergence_fixture() -> None:
     for name in ("compile_pipeline_config", "build_strategy_from_config", "PipelineCompileOptions"):
         assert not hasattr(kit_config, name)
 
-    fixture = json.loads((CONFORMANCE_CONFIG / "mcp_pipeline_convergence.json").read_text())
+    fixture = json.loads((CONFORMANCE_CONFIG / "mcp_pipeline_convergence.json").read_text(encoding="utf-8"))
     assert fixture["cases"]
     for case in fixture["cases"]:
         pipeline_cfg = case["input"]["pipeline_config"]

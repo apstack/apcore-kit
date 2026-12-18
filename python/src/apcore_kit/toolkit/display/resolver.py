@@ -124,7 +124,7 @@ class DisplayResolver:
 
         for f in files:
             try:
-                with f.open() as fh:
+                with f.open(encoding="utf-8") as fh:
                     data = yaml.safe_load(fh)
                 result.update(self._parse_binding_data(data or {}))
             except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:

@@ -364,7 +364,7 @@ def _resolve_ref(node: Any, doc: dict[str, Any], schemas_dir: Path | None = None
         if file_part:
             if schemas_dir is None:
                 break
-            current = json.loads((schemas_dir / file_part).read_text())
+            current = json.loads((schemas_dir / file_part).read_text(encoding="utf-8"))
             node = current
         target: Any = current
         for part in pointer.lstrip("/").split("/"):
@@ -405,7 +405,7 @@ def test_framework_key_surface_is_derived_from_the_canonical_schema() -> None:
     could not guard — the nested closedness those schemas actually declare
     (sync finding A-D-020).
     """
-    fixture = json.loads(fixture_path("config_key_governance.json").read_text())
+    fixture = json.loads(fixture_path("config_key_governance.json").read_text(encoding="utf-8"))
 
     def _find_allowed(node: object) -> list[str] | None:
         if isinstance(node, dict):
@@ -472,7 +472,7 @@ def test_every_section_the_schema_closes_is_enforced() -> None:
     strict becomes a rejection the canonical schema does not back.
     """
     schemas = schemas_dir()
-    config_schema = json.loads((schemas / "apcore-config.schema.json").read_text())
+    config_schema = json.loads((schemas / "apcore-config.schema.json").read_text(encoding="utf-8"))
     open_sections = []
     for section in _FRAMEWORK_SECTION_KEYS:
         node = _resolve_ref(config_schema["properties"][section], config_schema, schemas_dir=schemas)
@@ -511,7 +511,7 @@ def test_legacy_default_table_mirrors_defaults_schema_exactly() -> None:
     and undefined/None in both peers over the same call (sync finding A-D-021).
     """
     schemas = schemas_dir()
-    canonical = _schema_defaults(json.loads((schemas / "defaults.schema.json").read_text()))
+    canonical = _schema_defaults(json.loads((schemas / "defaults.schema.json").read_text(encoding="utf-8")))
 
     def _leaves(node: Any, prefix: str = "") -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -547,7 +547,7 @@ def test_sys_modules_namespace_supplies_every_declared_default() -> None:
     namespace default cannot express distinctly from absence.
     """
     schemas = schemas_dir()
-    declared = _schema_defaults(json.loads((schemas / "sys-modules.schema.json").read_text()))
+    declared = _schema_defaults(json.loads((schemas / "sys-modules.schema.json").read_text(encoding="utf-8")))
     expected = {k: v for k, v in declared.items() if v is not None}
     assert len(expected) >= 13, f"the schema's default set looks wrong: {expected}"
 

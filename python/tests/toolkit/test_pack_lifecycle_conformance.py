@@ -133,7 +133,7 @@ def test_shared_root_preserves_every_leased_digest_after_reopening(tmp_path) -> 
     assert result["lease_count"] == 1
     with pytest.raises(PackError):
         manager.acquire_lease("pair", ["demo/first"])
-    assert json.loads((tmp_path / "index.json").read_text())["leases"]["pair"] == [first, second]
+    assert json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["leases"]["pair"] == [first, second]
 
     reopened = PackManager(
         list(_SOURCES), lease_root=tmp_path,

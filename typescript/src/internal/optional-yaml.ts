@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { ConfigError } from '../config/errors.js';
+import { ConfigError } from './config-error.js';
 
 const requireFromKit = createRequire(import.meta.url);
 

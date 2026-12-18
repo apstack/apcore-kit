@@ -96,7 +96,7 @@ class TestRelativeFileRef:
             {"properties": {"err": {"$ref": "./common/error.schema.yaml#/definitions/ErrorDetail"}}},
         )
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         result = resolver.resolve(schema, current_file=main_file)
         assert result["properties"]["err"] == {
             "type": "object",
@@ -110,7 +110,7 @@ class TestRelativeFileRef:
             {"properties": {"x": {"$ref": "./other.schema.yaml"}}},
         )
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         result = resolver.resolve(schema, current_file=main_file)
         assert result["properties"]["x"] == {"type": "object", "description": "Other"}
 
@@ -120,7 +120,7 @@ class TestRelativeFileRef:
             {"properties": {"x": {"$ref": "./missing.schema.yaml"}}},
         )
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         with pytest.raises(SchemaNotFoundError):
             resolver.resolve(schema, current_file=main_file)
 
@@ -187,7 +187,7 @@ class TestNestedRef:
             {"properties": {"val": {"$ref": "./b.schema.yaml#/Mid"}}},
         )
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(file_a.read_text())
+        schema = yaml.safe_load(file_a.read_text(encoding="utf-8"))
         result = resolver.resolve(schema, current_file=file_a)
         assert result["properties"]["val"] == {"type": "boolean"}
 
@@ -204,7 +204,7 @@ class TestNestedRef:
         }
         file_main = write_yaml(tmp_path / "main.schema.yaml", schema)
         resolver = FileRefResolver(tmp_path)
-        loaded = yaml.safe_load(file_main.read_text())
+        loaded = yaml.safe_load(file_main.read_text(encoding="utf-8"))
         result = resolver.resolve(loaded, current_file=file_main)
         assert result["properties"]["w"] == {"type": "integer"}
 
@@ -218,7 +218,7 @@ class TestCircularRef:
         write_yaml(tmp_path / "b.schema.yaml", {"Y": {"$ref": "./a.schema.yaml#/X"}})
         file_a = tmp_path / "a.schema.yaml"
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(file_a.read_text())
+        schema = yaml.safe_load(file_a.read_text(encoding="utf-8"))
         with pytest.raises(SchemaCircularRefError):
             resolver.resolve(schema, current_file=file_a)
 
@@ -237,7 +237,7 @@ class TestCircularRef:
         write_yaml(tmp_path / "c.schema.yaml", {"Z": {"$ref": "./a.schema.yaml#/X"}})
         file_a = tmp_path / "a.schema.yaml"
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(file_a.read_text())
+        schema = yaml.safe_load(file_a.read_text(encoding="utf-8"))
         with pytest.raises(SchemaCircularRefError):
             resolver.resolve(schema, current_file=file_a)
 
@@ -252,7 +252,7 @@ class TestCircularRef:
         write_yaml(tmp_path / "a.schema.yaml", {"S": {"$ref": "./b.schema.yaml#/T"}})
         file_a = tmp_path / "a.schema.yaml"
         resolver = FileRefResolver(tmp_path, max_depth=3)
-        schema = yaml.safe_load(file_a.read_text())
+        schema = yaml.safe_load(file_a.read_text(encoding="utf-8"))
         with pytest.raises(SchemaMaxDepthExceededError) as excinfo:
             resolver.resolve(schema, current_file=file_a)
         assert excinfo.value.code == "SCHEMA_MAX_DEPTH_EXCEEDED"
@@ -274,7 +274,7 @@ class TestCircularRef:
         write_yaml(tmp_path / "b.schema.yaml", {"Y": {"$ref": "./a.schema.yaml#/X"}})
         file_a = tmp_path / "a.schema.yaml"
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(file_a.read_text())
+        schema = yaml.safe_load(file_a.read_text(encoding="utf-8"))
         with pytest.raises(SchemaCircularRefError) as excinfo:
             resolver.resolve(schema, current_file=file_a)
         assert excinfo.value.code == "SCHEMA_CIRCULAR_REF"
@@ -321,7 +321,7 @@ class TestFileCache:
             },
         )
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(file_main.read_text())
+        schema = yaml.safe_load(file_main.read_text(encoding="utf-8"))
         resolver.resolve(schema, current_file=file_main)
         shared_path = (tmp_path / "shared.schema.yaml").resolve()
         assert shared_path in resolver._file_cache
@@ -351,7 +351,7 @@ class TestJsonPointer:
             {"x": {"$ref": "./doc.schema.yaml"}},
         )
         resolver = FileRefResolver(tmp_path)
-        schema = yaml.safe_load(file_main.read_text())
+        schema = yaml.safe_load(file_main.read_text(encoding="utf-8"))
         result = resolver.resolve(schema, current_file=file_main)
         assert result["x"] == {"type": "object", "description": "Whole doc"}
 
@@ -425,7 +425,7 @@ class TestPathTraversalContainment:
             {"properties": {"x": {"$ref": "../secret.yaml"}}},
         )
         resolver = FileRefResolver(schemas_dir)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         with pytest.raises(SchemaNotFoundError, match="outside schemas directory"):
             resolver.resolve(schema, current_file=main_file)
 
@@ -439,7 +439,7 @@ class TestPathTraversalContainment:
             {"properties": {"x": {"$ref": "../outside.yaml#/foo"}}},
         )
         resolver = FileRefResolver(schemas_dir)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         with pytest.raises(SchemaNotFoundError, match="outside schemas directory"):
             resolver.resolve(schema, current_file=main_file)
 
@@ -450,7 +450,7 @@ class TestPathTraversalContainment:
             {"properties": {"x": {"$ref": "../../../etc/passwd"}}},
         )
         resolver = FileRefResolver(schemas_dir)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         # The guard must fire before any attempt to read the outside file:
         # _load_file would otherwise raise SchemaNotFoundError on the resolved
         # path, so we assert the containment message specifically.
@@ -468,7 +468,7 @@ class TestPathTraversalContainment:
             {"properties": {"e": {"$ref": "./common/error.schema.yaml#/definitions/E"}}},
         )
         resolver = FileRefResolver(schemas_dir)
-        schema = yaml.safe_load(main_file.read_text())
+        schema = yaml.safe_load(main_file.read_text(encoding="utf-8"))
         result = resolver.resolve(schema, current_file=main_file)
         assert result["properties"]["e"] == {"type": "object"}
 

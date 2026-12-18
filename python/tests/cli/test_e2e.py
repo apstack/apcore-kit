@@ -401,7 +401,7 @@ class TestRealAuditLog:
         result = runner.invoke(real_cli, ["math.add", "--a", "5", "--b", "10"])
         assert result.exit_code == 0
 
-        entries = log_path.read_text().strip().split("\n")
+        entries = log_path.read_text(encoding="utf-8").strip().split("\n")
         entry = json.loads(entries[0])
         assert entry["module_id"] == "math.add"
         assert entry["status"] == "success"

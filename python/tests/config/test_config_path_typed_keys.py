@@ -159,7 +159,7 @@ def _project_path_markers(document: dict[str, Any]) -> set[str]:
 def _schema(name: str) -> dict[str, Any]:
     path = schemas_dir() / name
     assert path.is_file(), f"canonical schema {name} not found at {path}"
-    return json.loads(path.read_text())  # type: ignore[no-any-return]
+    return json.loads(path.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
 
 
 # ---------------------------------------------------------------------------

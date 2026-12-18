@@ -265,7 +265,7 @@ def test_strict_jsonl_exit_and_audit_follow_completion(audit_log: Path, generic:
     result = CliRunner().invoke(cli, [*args, "--strict-stream"])
     expected_chunks = [{"value": 1}, {"value": 2}] if value == 2 else [{"value": 1}]
     assert [json.loads(line) for line in result.stdout.splitlines()] == expected_chunks
-    records = [json.loads(line) for line in audit_log.read_text().splitlines()]
+    records = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
     assert len(records) == 1
     if value == 2:
         assert result.exit_code == 0, result.output
@@ -296,7 +296,7 @@ def test_stream_preserves_emitted_lines_and_reports_invalid_final_output(audit_l
     result = CliRunner().invoke(cli, [*args, "--stream"])
     assert result.exit_code == EXIT_SCHEMA_VALIDATION_ERROR, result.output
     assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}]
-    assert json.loads(audit_log.read_text())["status"] == "error"
+    assert json.loads(audit_log.read_text(encoding="utf-8"))["status"] == "error"
     assert module.entries == 1
 
 
@@ -323,5 +323,5 @@ def test_ignored_after_observer_preserves_successful_strict_stream(audit_log: Pa
     assert result.exit_code == 0, result.output
     assert [json.loads(line) for line in result.stdout.splitlines()] == [{"value": 1}, {"value": 2}]
     assert result.stderr == ""
-    assert json.loads(audit_log.read_text())["status"] == "success"
+    assert json.loads(audit_log.read_text(encoding="utf-8"))["status"] == "success"
     assert module.entries == 1

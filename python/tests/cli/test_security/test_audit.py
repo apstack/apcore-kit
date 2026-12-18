@@ -17,7 +17,7 @@ class TestAuditLogger:
         log_path = tmp_path / "audit.jsonl"
         logger = AuditLogger(path=log_path)
         logger.log_execution("math.add", {"a": 5}, "success", 0, 42)
-        lines = log_path.read_text().strip().split("\n")
+        lines = log_path.read_text(encoding="utf-8").strip().split("\n")
         entry = json.loads(lines[0])
         assert entry["module_id"] == "math.add"
         assert entry["status"] == "success"
@@ -28,7 +28,7 @@ class TestAuditLogger:
         log_path = tmp_path / "audit.jsonl"
         logger = AuditLogger(path=log_path)
         logger.log_execution("math.add", {}, "error", 1, 100)
-        entry = json.loads(log_path.read_text().strip())
+        entry = json.loads(log_path.read_text(encoding="utf-8").strip())
         assert entry["status"] == "error"
         assert entry["exit_code"] == 1
 
@@ -42,7 +42,7 @@ class TestAuditLogger:
         logger = AuditLogger(path=log_path)
         logger.log_execution("mod", {"a": 1}, "success", 0, 10)
         logger.log_execution("mod", {"a": 1}, "success", 0, 10)
-        lines = log_path.read_text().strip().split("\n")
+        lines = log_path.read_text(encoding="utf-8").strip().split("\n")
         hash1 = json.loads(lines[0])["input_hash"]
         hash2 = json.loads(lines[1])["input_hash"]
         # Each invocation uses a random salt — same input must NOT produce the same hash
@@ -106,7 +106,7 @@ class TestAuditLogger:
         log_path = tmp_path / "audit.jsonl"
         logger = AuditLogger(path=log_path)
         logger.log_execution("math.add", {"a": 1}, "success", 0, 42)
-        entry = json.loads(log_path.read_text().strip())
+        entry = json.loads(log_path.read_text(encoding="utf-8").strip())
         expected_keys = {
             "timestamp",
             "user",
@@ -187,7 +187,7 @@ def test_new_audit_file_is_owner_only_at_open(tmp_path):
 
     assert len(modes_at_open) == 1
     assert modes_at_open[0] & 0o077 == 0
-    assert json.loads(log_path.read_text())["module_id"] == "test.mod"
+    assert json.loads(log_path.read_text(encoding="utf-8"))["module_id"] == "test.mod"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
@@ -208,4 +208,4 @@ def test_existing_audit_file_is_owner_only_before_serializing_record(tmp_path):
         logger.log_execution("test.mod", {}, "success", 0, 0)
 
     assert modes_at_serialization == [0o600]
-    assert json.loads(log_path.read_text())["module_id"] == "test.mod"
+    assert json.loads(log_path.read_text(encoding="utf-8"))["module_id"] == "test.mod"

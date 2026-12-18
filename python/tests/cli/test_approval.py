@@ -579,7 +579,7 @@ def test_cli_factory_requires_an_acknowledged_audit_write(tmp_path, monkeypatch)
     runner = CliRunner()
     executed = runner.invoke(cli, ["review", "apply"])
     assert executed.exit_code == 0, (executed.output, executed.exception)
-    records = [json.loads(row) for row in governed_log.read_text().splitlines()]
+    records = [json.loads(row) for row in governed_log.read_text(encoding="utf-8").splitlines()]
     assert [record["phase"] for record in records] == ["intent", "outcome"]
     assert records[1]["execution_state"] == "executed"
 

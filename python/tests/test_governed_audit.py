@@ -45,7 +45,7 @@ def test_governed_audit_acknowledges_and_drops_host_payloads(tmp_path) -> None:
     ack = asyncio.run(sink.record(_record()))
 
     assert ack.acknowledged is True
-    row = json.loads(path.read_text().strip())
+    row = json.loads(path.read_text(encoding="utf-8").strip())
     assert row["module_id"] == "flowvane.test"
     assert "redacted_inputs" not in row
     assert "redacted_output" not in row
