@@ -59,7 +59,7 @@ unprefixed (`apcore-cli math add`). The only root-level extras are the meta flag
 | `man <command>` | Generate a roff man page (**Rust only**, root level). Python and TypeScript use `--help --man` |
 
 The group name and visibility are configurable for embedded hosts; see
-[Built-in Command Group](features/builtin-group.md).
+[Built-in Command Group](reference.md).
 
 ## Module execution options
 
@@ -301,6 +301,6 @@ apcore Registry + Executor (unchanged)
 ## See also
 
 - [CLI quickstart](getting-started.md) — run and inspect real modules.
-- [Config Resolver](features/config-resolver.md) — full precedence and key reference.
-- [Output Formatter](features/output-formatter.md) — format guarantees per SDK.
-- [Approval Gate](features/approval-gate.md) — prompt, bypass, and timeout rules.
+- [Config Resolver](reference.md) — full precedence and key reference.
+- [Output Formatter](../layers/toolkit-formatting.md) — format guarantees per SDK.
+- [Approval Gate](reference.md) — prompt, bypass, and timeout rules.

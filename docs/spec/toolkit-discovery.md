@@ -226,6 +226,6 @@ retired Core `Registry.discover` API.
 
 - [Binding Loader Specification](./toolkit-bindings.md)
 - [Runtime Specification](./runtime.md)
-- [Toolkit Binding Loader feature](../toolkit/features/binding-loader.md)
-- [ScannedModule & BaseScanner](../toolkit/features/scanning.md)
+- [Toolkit Binding Loader feature](../layers/toolkit-bindings.md)
+- [ScannedModule & BaseScanner](../layers/toolkit-scanning.md)
 - Core PROTOCOL_SPEC §2 (canonical IDs and reserved words)

@@ -190,15 +190,15 @@ delivery.
 | I want to… | Read |
 | --- | --- |
 | Serve and call an agent in five minutes | [A2A quickstart](getting-started.md) |
-| Understand skills and card visibility | [Adapters](features/adapters.md) |
-| Stream progress to callers | [Streaming](features/streaming.md) |
-| Send webhook updates | [Push Notifications](features/push-notifications.md) |
-| Protect the agent | [Auth](features/auth.md) |
-| Serve an OpenAPI document | [OpenAPI Backend](features/openapi-backend.md) |
-| Deploy and observe | [Ops](features/ops.md) |
-| Read the design record | [Technical Design](spec/tech-design.md), [SRS](spec/srs.md) |
+| Understand skills and card visibility | [Adapters](index.md) |
+| Stream progress to callers | [Streaming](index.md) |
+| Send webhook updates | [Push Notifications](index.md) |
+| Protect the agent | [Auth](index.md) |
+| Serve an OpenAPI document | [OpenAPI Backend](../layers/toolkit-openapi.md) |
+| Deploy and observe | [Ops](index.md) |
+| Read the design record | [Technical Design](index.md), [SRS](index.md) |
 
-The full feature list is in the [Feature Map](features/overview.md).
+The full feature list is in the [Feature Map](index.md).
 
 ## Related
 

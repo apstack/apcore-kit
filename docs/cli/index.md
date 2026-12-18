@@ -172,7 +172,7 @@ commands of your own, or reuse a registry you already built.
     ```
 
     To render results in the host, use the embedded result options in
-    [Core Dispatcher](features/core-dispatcher.md#embedded-module-results).
+    [Core Dispatcher](reference.md).
 
 ## What you get
 
@@ -198,12 +198,12 @@ commands of your own, or reuse a registry you already built.
 | --- | --- |
 | Run and inspect modules in five minutes | [CLI quickstart](getting-started.md) |
 | Look up a flag, exit code, or env var | [CLI reference](reference.md) |
-| Understand how commands are generated | [Core Dispatcher](features/core-dispatcher.md), [Schema Parser](features/schema-parser.md) |
-| Control which modules appear | [Exposure Filtering](features/exposure-filtering.md) |
-| Configure approval behaviour | [Approval Gate](features/approval-gate.md) |
-| Harden a deployment | [Security Manager](features/security.md), [ACL Governance](features/acl-governance.md) |
-| Embed the CLI in my product | [Built-in Command Group](features/builtin-group.md) |
-| Read the design record | [Technical Design](tech-design.md), [SRS](srs.md) |
+| Understand how commands are generated | [Core Dispatcher](reference.md), [Schema Parser](reference.md) |
+| Control which modules appear | [Exposure Filtering](reference.md) |
+| Configure approval behaviour | [Approval Gate](reference.md) |
+| Harden a deployment | [Security Manager](reference.md), [ACL Governance](../spec/acl-rule-engine.md) |
+| Embed the CLI in my product | [Built-in Command Group](reference.md) |
+| Read the design record | [Technical Design](index.md), [SRS](index.md) |
 
 ## Related
 

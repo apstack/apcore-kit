@@ -113,7 +113,7 @@ Each skill's ID is the module ID the Toolkit derives, already in apcore's ID
 alphabet — `operationId: listPets` under `prefix: petstore` becomes `petstore.list_pets` — so write
 ACL rules against that form, not against the `operationId` as the document spells it.
 
-See [OpenAPI Backend](features/openapi-backend.md) for the full feature, including how module IDs
+See [OpenAPI Backend](../layers/toolkit-openapi.md) for the full feature, including how module IDs
 are derived, which operations are skipped, and what happens to operations your document does not
 document.
 
@@ -742,8 +742,8 @@ Get the underlying app object and mount it into your existing web framework.
 ## What's Next?
 
 - **Explorer UI**: Enable `explorer=True` to get an interactive browser UI at `/explorer` for testing your agent
-- **Push Notifications**: Enable webhook-based task updates with the [push notification configuration](features/push-notifications.md)
+- **Push Notifications**: Enable webhook-based task updates with the [push notification configuration](index.md)
 - **Multi-Agent Workflows**: Use `A2AClient` to orchestrate multiple agents in complex pipelines
 - **Custom Storage**: Implement the `TaskStore` protocol for Redis/PostgreSQL persistence
-- **Detailed Design**: See the [Technical Design](spec/tech-design.md) for an architecture deep-dive.
-- **Feature Specs**: See the [Feature Specs Overview](features/overview.md) for implementation details.
+- **Detailed Design**: See the [Technical Design](index.md) for an architecture deep-dive.
+- **Feature Specs**: See the [Feature Specs Overview](index.md) for implementation details.

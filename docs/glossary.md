@@ -21,18 +21,18 @@ surface *tells* the caller and which gate the pipeline opens. Defined by Core:
 **`apcli`** — The reserved command group that holds the CLI's built-in commands
 (`list`, `describe`, `validate`, `exec`, `init`, `health`, `usage`, `enable`, `disable`,
 `reload`, `config`, `completion`, `describe-pipeline`). Business modules never live
-under it. See [Built-in Command Group](cli/features/builtin-group.md).
+under it. See [Built-in Command Group](cli/reference.md).
 
 **Agent Card** — The A2A discovery document served at
 `/.well-known/agent-card.json` (with `/.well-known/agent.json` as an alias for 0.3
 clients). It lists the agent's name, capabilities, security schemes, and skills. See
-[Adapters](a2a/features/adapters.md).
+[Adapters](a2a/index.md).
 
 ## B
 
 **Binding** — A declaration that maps a module ID to real code: a decorator, a class
 attribute pair, or a `.binding.yaml` file. Bindings are how a directory of plain files
-becomes a registry. See [Binding Loader](toolkit/features/binding-loader.md).
+becomes a registry. See [Binding Loader](layers/toolkit-bindings.md).
 
 ## C
 
@@ -51,7 +51,7 @@ derivation, Agent Cards, formatting, error mapping, and more. See
 **Display overlay** — The sparse `metadata["display"]` block that overrides
 surface-facing names, descriptions, guidance, and tags per surface
 (`display.mcp.alias`, `display.a2a.description`, `display.cli.group`, …) without
-changing the module ID. See [Display Overlay](toolkit/features/display-overlay.md).
+changing the module ID. See [Display Overlay](layers/toolkit-display-overlay.md).
 
 ## E
 
@@ -61,13 +61,13 @@ Surfaces call the executor; they never bypass it.
 
 **Explorer** — The browser UI shipped with the MCP and A2A adapters for browsing
 schemas and invoking tools or skills by hand. Enabled with `--explorer` or
-`explorer: true`. See [MCP Explorer](mcp/features/explorer-ui.md) and
-[A2A Explorer](a2a/features/explorer.md).
+`explorer: true`. See [MCP Explorer](mcp/index.md) and
+[A2A Explorer](a2a/index.md).
 
 **Extension (MCP)** — A namespaced, optional capability advertised during
 initialization. The MCP surface uses `org.apstack/management` to describe the
 `system.*` management surface. See
-[System Management Extension](mcp/features/system-management-extension.md).
+[System Management Extension](spec/system-modules.md).
 
 ## M
 
@@ -78,15 +78,15 @@ annotations, and an `execute()` body. The unit every surface projects.
 
 **Multi-round input** — An opt-in MCP mode where a tool call can request more input
 from the client before dispatch. Recorded as a pending operation and finalized on the
-next round. See [MCP Server Factory](mcp/features/mcp-server-factory.md#multi-round-input).
+next round. See [MCP Server Factory](mcp/index.md).
 
 ## O
 
 **OpenAPI backend** — A mode where the adapter reads an OpenAPI 3.0/3.1 document and
 turns each operation into a module whose execution proxies HTTP, so no apcore project
 is needed. Available in MCP and A2A. See
-[MCP OpenAPI Backend](mcp/features/openapi-backend.md) and
-[A2A OpenAPI Backend](a2a/features/openapi-backend.md).
+[MCP OpenAPI Backend](layers/toolkit-openapi.md) and
+[A2A OpenAPI Backend](layers/toolkit-openapi.md).
 
 ## R
 
@@ -97,15 +97,15 @@ projects. Changes to the registry can be reflected at runtime by the registry li
 
 **`ScannedModule`** — The Toolkit's portable description of a discovered capability
 (ID, description, schemas, annotations, tags, target). Scanners produce it; writers
-consume it. See [ScannedModule & BaseScanner](toolkit/features/scanning.md).
+consume it. See [ScannedModule & BaseScanner](layers/toolkit-scanning.md).
 
 **Skill** — The A2A unit of capability. One apcore module projects to one skill, with
-the module ID as the skill `id`. See [Adapters](a2a/features/adapters.md).
+the module ID as the skill `id`. See [Adapters](a2a/index.md).
 
 **Standalone mode** — CLI usage where `create_cli()` owns the process, the registry,
 and argument parsing. The opposite of **embedded mode**, where a host application
 pre-populates the registry and mounts the CLI. See
-[Built-in Command Group](cli/features/builtin-group.md).
+[Built-in Command Group](cli/reference.md).
 
 **Surface** — A protocol-specific projection of the registry: MCP, A2A, or CLI. Also
 called an **adapter**. The Toolkit is not a surface — it has no transport.
@@ -114,7 +114,7 @@ called an **adapter**. The Toolkit is not a surface — it has no transport.
 
 **Task** — The A2A unit of work. A message creates a task that moves through
 `submitted`, `working`, `completed`, `failed`, `canceled`, or `input-required`, and can
-emit status and artifact updates while it runs. See [Streaming](a2a/features/streaming.md).
+emit status and artifact updates while it runs. See [Streaming](a2a/index.md).
 
 **Tool** — The MCP unit of capability, described by an `inputSchema` and optional
 output schema and annotations. One apcore module projects to one tool.

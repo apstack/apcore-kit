@@ -40,12 +40,39 @@ references:
   - title: Toolkit Bindings
     source: docs/spec/toolkit-bindings.md
     path: layers/toolkit-bindings.md
+  - title: Toolkit Scanning and Discovery
+    source: docs/layers/toolkit-scanning.md
+    path: layers/toolkit-scanning.md
+  - title: Toolkit Formatting
+    source: docs/layers/toolkit-formatting.md
+    path: layers/toolkit-formatting.md
+  - title: Display Overlay
+    source: docs/layers/toolkit-display-overlay.md
+    path: layers/toolkit-display-overlay.md
+  - title: OpenAPI Scanner and Extraction
+    source: docs/layers/toolkit-openapi.md
+    path: layers/toolkit-openapi.md
+  - title: Output Writers and HTTP Proxy
+    source: docs/layers/toolkit-writers.md
+    path: layers/toolkit-writers.md
+  - title: Device Authorization
+    source: docs/layers/toolkit-device-auth.md
+    path: layers/toolkit-device-auth.md
   - title: Packs Overview
     source: docs/packs/index.md
     path: layers/packs.md
+  - title: App Composition
+    source: docs/layers/app.md
+    path: layers/app.md
+  - title: Core Re-Export
+    source: docs/layers/core.md
+    path: layers/core.md
   - title: MCP Surface
     source: docs/mcp/index.md
     path: surfaces/mcp.md
+  - title: MCP OpenAI Converter and Strict Schemas
+    source: docs/surfaces/mcp-openai.md
+    path: surfaces/mcp-openai.md
   - title: MCP Quickstart
     source: docs/mcp/getting-started.md
     path: surfaces/mcp-quickstart.md

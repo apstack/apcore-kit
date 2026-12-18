@@ -98,7 +98,7 @@ constraints as the same call made from application code.
 
 `metadata.display` is the **display overlay**: a sparse block of per-surface naming
 and wording that lets one module present differently to each caller without changing
-its identity. See [Display Overlay](toolkit/features/display-overlay.md).
+its identity. See [Display Overlay](layers/toolkit-display-overlay.md).
 
 ## Two ways in, one way through
 
@@ -116,8 +116,8 @@ OpenAPI 3.0/3.1 doc ──▶ ScannedModule list ──▶ Registry ──▶ Ex
   document into modules whose `execute()` proxies HTTP, so no apcore project is
   required on the far side. This is opt-in because an OpenAPI document describes
   *shape*, not *consequences* — review the safety notes in
-  [MCP OpenAPI Backend](mcp/features/openapi-backend.md) and
-  [A2A OpenAPI Backend](a2a/features/openapi-backend.md) before exposing write
+  [MCP OpenAPI Backend](layers/toolkit-openapi.md) and
+  [A2A OpenAPI Backend](layers/toolkit-openapi.md) before exposing write
   operations.
 
 ## Three languages, one contract

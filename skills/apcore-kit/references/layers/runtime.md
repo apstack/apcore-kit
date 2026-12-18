@@ -237,5 +237,5 @@ tracing middleware and tracing keys are retired (see the
 - [Configuration and Config Bus Specification](https://apcore-kit.apstack.org/spec/config/)
 - [Event System Specification](https://apcore-kit.apstack.org/spec/events/)
 - [Kit 0.3 Architecture §4.3 runtime](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/#43-runtime-managed-execution-resilience-and-reload-layer)
-- [MCP Async Task Bridge](https://apcore-kit.apstack.org/mcp/features/async-task-bridge/)
+- [MCP Async Task Bridge](https://apcore-kit.apstack.org/spec/runtime/)
 - Core PROTOCOL_SPEC §5.6 (Module Interface) and §5.9 (Inter-module Communication)

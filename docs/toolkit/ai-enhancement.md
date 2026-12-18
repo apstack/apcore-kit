@@ -11,7 +11,7 @@ This document specifies how the Toolkit fills metadata gaps that static analysis
 The toolkit's primary mission is to make existing code "AI-Perceivable". While static analysis (regex, AST, type hints) is efficient, it often fails to:
 
 - Generate meaningful `description` and `documentation` for legacy code with no docstrings.
-- Create effective guidance for complex error handling paths. (The scanner stores raw guidance in `metadata.ai_guidance`; `DisplayResolver` later resolves it into `metadata["display"]["guidance"]` for surface-specific consumption — see [Display Overlay](features/display-overlay.md).)
+- Create effective guidance for complex error handling paths. (The scanner stores raw guidance in `metadata.ai_guidance`; `DisplayResolver` later resolves it into `metadata["display"]["guidance"]` for surface-specific consumption — see [Display Overlay](../layers/toolkit-display-overlay.md).)
 - Infer `input_schema` for functions using `*args` or `**kwargs`.
 - Determine behavioral `annotations` (e.g., is this function destructive?) from code logic.
 

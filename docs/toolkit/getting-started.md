@@ -324,9 +324,9 @@ See the [AI Enhancement Guide](ai-enhancement.md) for the full `Enhancer` protoc
 
 ## Next Steps
 
-- **[Features Overview](features/overview.md)** — Deep dive into all toolkit capabilities.
+- **[Features Overview](index.md)** — Deep dive into all toolkit capabilities.
 - **[AI Enhancement Guide](ai-enhancement.md)** — Enhancer protocol, built-in AIEnhancer, and apcore-refinery.
-- **[Changelog](changelog.md)** — What changed in each release.
+- **[Changelog](../changelog.md)** — What changed in each release.
 - **[apcore documentation](https://apcore.apstack.org/)** — The runtime and protocol the Toolkit describes.
 - **[Cross-SDK Conformance](reference/conformance.md)** — The fixtures every SDK must satisfy.
 - **[Troubleshooting](../troubleshooting.md)** — Common install and import errors.

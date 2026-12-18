@@ -297,7 +297,7 @@ Add a `.mcp.json` or equivalent in your project root:
 ## Next steps
 
 - [Configuration](configuration.md) — every CLI flag and Config Bus key.
-- [Feature Map](features/overview.md) — the components behind the server.
-- [Approval Handler](features/approval-handler.md) — human-in-the-loop for sensitive tools.
-- [JWT Authenticator](features/jwt-authenticator.md) — remote access bridged to apcore identity.
+- [Feature Map](index.md) — the components behind the server.
+- [Approval Handler](index.md) — human-in-the-loop for sensitive tools.
+- [JWT Authenticator](index.md) — remote access bridged to apcore identity.
 - [Troubleshooting](../troubleshooting.md) — clients that connect but see no tools.

@@ -210,7 +210,7 @@ sandbox:
 | `APCORE_CLI_LOGGING_LEVEL` | CLI-specific log level. Overrides `APCORE_LOGGING_LEVEL`. | *(unset)* |
 | `APCORE_LOGGING_LEVEL` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | `WARNING` |
 
-For the full configuration reference, see the [Config Resolver spec](features/config-resolver.md).
+For the full configuration reference, see the [Config Resolver spec](reference.md).
 
 ---
 
@@ -276,7 +276,7 @@ Without a summary, the CLI falls back to the first sentence of the description.
 ## Next steps
 
 - [CLI reference](reference.md) — every flag, environment variable, and exit code
-- [Exposure Filtering](features/exposure-filtering.md) — hide modules from the command tree
-- [Approval Gate](features/approval-gate.md) — prompts, bypasses, and timeouts
-- [Config Resolver](features/config-resolver.md) — the 4-tier configuration model
+- [Exposure Filtering](reference.md) — hide modules from the command tree
+- [Approval Gate](reference.md) — prompts, bypasses, and timeouts
+- [Config Resolver](reference.md) — the 4-tier configuration model
 - [Troubleshooting](../troubleshooting.md) — when a command exits with an unexpected code

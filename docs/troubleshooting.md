@@ -78,7 +78,7 @@ problem usually appears.
        `APCORE_EXTENSIONS_ROOT`, which beats `apcore.yaml`, which beats `./extensions`.
     2. Does the module appear at all? `apcore-cli apcli list`.
     3. Is it filtered out of the command tree? See
-       [Exposure Filtering](cli/features/exposure-filtering.md); hidden modules remain
+       [Exposure Filtering](cli/reference.md); hidden modules remain
        callable through `apcore-cli apcli exec <module_id>`.
     4. Is it disabled at runtime? `apcore-cli apcli health <module_id>`.
 
@@ -101,7 +101,7 @@ problem usually appears.
     If an ACL is attached with `default_effect: deny` and no matching rule, callers are
     denied — and A2A also removes those skills from the public Agent Card. Add an
     explicit allow rule for the module IDs you intend to expose. See
-    [ACL Builder](mcp/features/acl-builder.md).
+    [ACL Builder](spec/acl-rule-engine.md).
 
 ## Schema validation and input
 
@@ -156,7 +156,7 @@ problem usually appears.
 
     Approval needs an elicitation-capable client. If the client cannot elicit, the
     bridge cannot ask, and the call fails closed. Use
-    [Approval Handler (Phase B)](mcp/features/approval-phase-b.md) for out-of-band
+    [Approval Handler (Phase B)](mcp/configuration.md) for out-of-band
     decisions.
 
 ## MCP
@@ -200,7 +200,7 @@ problem usually appears.
 
     The public card subtracts skills an anonymous caller may not invoke and skills that
     require approval. Those skills still exist; they are simply not advertised. See
-    [Adapters](a2a/features/adapters.md).
+    [Adapters](a2a/index.md).
 
 ??? question "Streaming stops early"
 
@@ -238,7 +238,7 @@ problem usually appears.
     `csv` and `jsonl` are byte-equivalent across SDKs and guarded by conformance
     fixtures; `table` and terminal-width wrapping are presentation-local and may differ.
     For pipeline-stable output, pin `--format json`, `csv`, or `jsonl`. See
-    [Output Formatter](cli/features/output-formatter.md).
+    [Output Formatter](layers/toolkit-formatting.md).
 
 ## Documentation and contribution
 

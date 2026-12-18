@@ -176,7 +176,7 @@ commands of your own, or reuse a registry you already built.
     ```
 
     To render results in the host, use the embedded result options in
-    [Core Dispatcher](https://apcore-kit.apstack.org/cli/features/core-dispatcher/#embedded-module-results).
+    [Core Dispatcher](https://apcore-kit.apstack.org/cli/reference/).
 
 ## What you get
 
@@ -202,12 +202,12 @@ commands of your own, or reuse a registry you already built.
 | --- | --- |
 | Run and inspect modules in five minutes | [CLI quickstart](https://apcore-kit.apstack.org/cli/getting-started/) |
 | Look up a flag, exit code, or env var | [CLI reference](https://apcore-kit.apstack.org/cli/reference/) |
-| Understand how commands are generated | [Core Dispatcher](https://apcore-kit.apstack.org/cli/features/core-dispatcher/), [Schema Parser](https://apcore-kit.apstack.org/cli/features/schema-parser/) |
-| Control which modules appear | [Exposure Filtering](https://apcore-kit.apstack.org/cli/features/exposure-filtering/) |
-| Configure approval behaviour | [Approval Gate](https://apcore-kit.apstack.org/cli/features/approval-gate/) |
-| Harden a deployment | [Security Manager](https://apcore-kit.apstack.org/cli/features/security/), [ACL Governance](https://apcore-kit.apstack.org/cli/features/acl-governance/) |
-| Embed the CLI in my product | [Built-in Command Group](https://apcore-kit.apstack.org/cli/features/builtin-group/) |
-| Read the design record | [Technical Design](https://apcore-kit.apstack.org/cli/tech-design/), [SRS](https://apcore-kit.apstack.org/cli/srs/) |
+| Understand how commands are generated | [Core Dispatcher](https://apcore-kit.apstack.org/cli/reference/), [Schema Parser](https://apcore-kit.apstack.org/cli/reference/) |
+| Control which modules appear | [Exposure Filtering](https://apcore-kit.apstack.org/cli/reference/) |
+| Configure approval behaviour | [Approval Gate](https://apcore-kit.apstack.org/cli/reference/) |
+| Harden a deployment | [Security Manager](https://apcore-kit.apstack.org/cli/reference/), [ACL Governance](https://apcore-kit.apstack.org/spec/acl-rule-engine/) |
+| Embed the CLI in my product | [Built-in Command Group](https://apcore-kit.apstack.org/cli/reference/) |
+| Read the design record | [Technical Design](https://apcore-kit.apstack.org/cli/), [SRS](https://apcore-kit.apstack.org/cli/) |
 
 ## Related
 

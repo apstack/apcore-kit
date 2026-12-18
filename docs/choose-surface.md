@@ -118,14 +118,14 @@ wrappers, or rendering identical bytes in several languages.
   [Adapter Development](https://apcore.apstack.org/guides/adapter-development/).
 - **OpenAPI backend only** — you have no apcore project, just an API document. MCP and
   A2A can both proxy it. Read the safety warning in
-  [MCP OpenAPI Backend](mcp/features/openapi-backend.md#security-considerations) first: a scanned
+  [MCP OpenAPI Backend](layers/toolkit-openapi.md) first: a scanned
   write operation is advertised like a read operation, and approval is never inferred.
 
 !!! warning "The CLI does not proxy OpenAPI yet"
     `apcli openapi scan` and `apcli openapi generate` turn an OpenAPI document into
     binding artifacts, but those artifacts are **not** executable commands yet. Use the
     MCP or A2A OpenAPI backend when you need a callable proxy today. See
-    [CLI OpenAPI Import](cli/features/openapi-import.md).
+    [CLI OpenAPI Import](layers/toolkit-openapi.md).
 
 ## Next steps
 

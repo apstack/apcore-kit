@@ -194,15 +194,15 @@ delivery.
 | I want to… | Read |
 | --- | --- |
 | Serve and call an agent in five minutes | [A2A quickstart](https://apcore-kit.apstack.org/a2a/getting-started/) |
-| Understand skills and card visibility | [Adapters](https://apcore-kit.apstack.org/a2a/features/adapters/) |
-| Stream progress to callers | [Streaming](https://apcore-kit.apstack.org/a2a/features/streaming/) |
-| Send webhook updates | [Push Notifications](https://apcore-kit.apstack.org/a2a/features/push-notifications/) |
-| Protect the agent | [Auth](https://apcore-kit.apstack.org/a2a/features/auth/) |
-| Serve an OpenAPI document | [OpenAPI Backend](https://apcore-kit.apstack.org/a2a/features/openapi-backend/) |
-| Deploy and observe | [Ops](https://apcore-kit.apstack.org/a2a/features/ops/) |
-| Read the design record | [Technical Design](https://apcore-kit.apstack.org/a2a/spec/tech-design/), [SRS](https://apcore-kit.apstack.org/a2a/spec/srs/) |
+| Understand skills and card visibility | [Adapters](https://apcore-kit.apstack.org/a2a/) |
+| Stream progress to callers | [Streaming](https://apcore-kit.apstack.org/a2a/) |
+| Send webhook updates | [Push Notifications](https://apcore-kit.apstack.org/a2a/) |
+| Protect the agent | [Auth](https://apcore-kit.apstack.org/a2a/) |
+| Serve an OpenAPI document | [OpenAPI Backend](https://apcore-kit.apstack.org/layers/toolkit-openapi/) |
+| Deploy and observe | [Ops](https://apcore-kit.apstack.org/a2a/) |
+| Read the design record | [Technical Design](https://apcore-kit.apstack.org/a2a/), [SRS](https://apcore-kit.apstack.org/a2a/) |
 
-The full feature list is in the [Feature Map](https://apcore-kit.apstack.org/a2a/features/overview/).
+The full feature list is in the [Feature Map](https://apcore-kit.apstack.org/a2a/).
 
 ## Related
 

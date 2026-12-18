@@ -207,6 +207,6 @@ These functions illustrate the proposed API. Pass your trusted public key and a 
 ## Related
 
 - [Toolkit Scope & Boundaries](../toolkit/scope.md) — Why stateless metadata stays in `toolkit` while stateful pack distribution lives in `packs`.
-- [Binding Loader](../toolkit/features/binding-loader.md) — Parses `.binding.yaml` files loaded from pack snapshots.
-- [Surface Formatting](../toolkit/features/formatting.md) — Generates one `SKILL.md` body per module for CLI skill sync.
+- [Binding Loader](../layers/toolkit-bindings.md) — Parses `.binding.yaml` files loaded from pack snapshots.
+- [Surface Formatting](../layers/toolkit-formatting.md) — Generates one `SKILL.md` body per module for CLI skill sync.
 - [Cross-SDK Conformance](../toolkit/reference/conformance.md) — Shared fixture conventions across Python, TypeScript, and Rust.

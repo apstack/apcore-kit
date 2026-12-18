@@ -16,15 +16,15 @@ The CLI launches an MCP server from an extensions directory, an OpenAPI document
     section are part of that package; the `mcp.acl` pattern-array closure is described in
     the Config Bus table. Module IDs emitted by the OpenAPI scanner are already in apcore's
     canonical alphabet — see
-    [OpenAPI Backend § `module_id` → tool name](features/openapi-backend.md#module_id-tool-name).
+    [OpenAPI Backend § `module_id` → tool name](../layers/toolkit-openapi.md).
     Check [Packages and imports](../reference/packages.md) for the current version pairing.
 
-In Python and TypeScript, use an extensions directory, an OpenAPI document, or both. When combining them, pass `--openapi-prefix` to separate the module IDs. A duplicate ID stops startup. See [OpenAPI backend collisions](features/openapi-backend.md#id-collisions-are-a-startup-failure). The Rust CLI requires `--from-openapi` or `mcp.openapi.spec` in the Config Bus. An embedded host can supply its own `Registry` or `Executor` as the sole backend. Combining that explicit backend with either CLI source is a configuration error.
+In Python and TypeScript, use an extensions directory, an OpenAPI document, or both. When combining them, pass `--openapi-prefix` to separate the module IDs. A duplicate ID stops startup. See [OpenAPI backend collisions](../layers/toolkit-openapi.md). The Rust CLI requires `--from-openapi` or `mcp.openapi.spec` in the Config Bus. An embedded host can supply its own `Registry` or `Executor` as the sole backend. Combining that explicit backend with either CLI source is a configuration error.
 
 | Argument | Default | Description |
 |---|---|---|
 | `--extensions-dir` | — | Path to apcore extensions directory for Python and TypeScript. The standalone Rust CLI rejects this flag. |
-| `--from-openapi` | — | Spec URL or path — serve an OpenAPI 3.0/3.1 API as MCP tools instead of (or alongside) an extensions directory. See [OpenAPI Backend](features/openapi-backend.md) |
+| `--from-openapi` | — | Spec URL or path — serve an OpenAPI 3.0/3.1 API as MCP tools instead of (or alongside) an extensions directory. See [OpenAPI Backend](../layers/toolkit-openapi.md) |
 | `--openapi-base-url` | from document | Base URL for proxied requests; defaults to the document's `servers[0].url` |
 | `--openapi-prefix` | — | Prepended to every derived module ID. **Required** when `--from-openapi` is combined with another backend source |
 | `--openapi-include` / `--openapi-exclude` | — | Scanner filters on the derived module IDs |
@@ -88,8 +88,8 @@ uppercase the key and prefix it with `APCORE_MCP_`.
 | `explorer_prefix` | `/explorer` | Mount path for the Explorer |
 | `require_auth` | `true` | Require authentication on HTTP transports |
 | `middleware` | `[]` | Declarative middleware list; each entry is `{type: ..., ...kwargs}` |
-| `acl` | `null` | Declarative ACL — `{default_effect: "deny"\|"allow", rules: [...]}`; `null` means allow all. **apcore 0.29.0 closes the shape of every `callers` / `targets` array** — see [ACL Builder](features/acl-builder.md#pattern-array-shape-closure-apcore-0290) |
-| `openapi` | `null` | OpenAPI backend — `{spec, base_url, prefix, include, exclude, include_deprecated, timeout, headers, acknowledge_unapproved_writes}`. `spec` is **path-typed**: a URL is used verbatim, a relative path resolves against `Config.project_root`, and a set-but-empty value is discarded — apcore's own §9.2.1 protections do not cover the `mcp` namespace. See see [OpenAPI Backend](features/openapi-backend.md#config-bus-mcpopenapi) |
+| `acl` | `null` | Declarative ACL — `{default_effect: "deny"\|"allow", rules: [...]}`; `null` means allow all. **apcore 0.29.0 closes the shape of every `callers` / `targets` array** — see [ACL Builder](../spec/acl-rule-engine.md) |
+| `openapi` | `null` | OpenAPI backend — `{spec, base_url, prefix, include, exclude, include_deprecated, timeout, headers, acknowledge_unapproved_writes}`. `spec` is **path-typed**: a URL is used verbatim, a relative path resolves against `Config.project_root`, and a set-but-empty value is discarded — apcore's own §9.2.1 protections do not cover the `mcp` namespace. See see [OpenAPI Backend](../layers/toolkit-openapi.md) |
 | `output_format` | — | **Not a Config Bus key in any SDK.** No language reads `mcp.output_format` / `APCORE_MCP_OUTPUT_FORMAT`; set the built-in format (`json`, `csv`, `jsonl`) programmatically (`output_format=` / `outputFormat` / `APCoreMCPBuilder::output_format`) or with the CLI's `--output-format` |
 
 MCP serves capability calls through the fixed governed pipeline. A supplied executor owns its authorizer and pipeline configuration. Startup rejects a declared `mcp.pipeline`, `pipeline`, `middleware`, or `mcp.middleware` key with `CONFIG_INVALID`. Configure the execution and audit providers at assembly. See the [Core 0.35 & Kit 0.3 Migration Guide](../migration/core-0.35-kit-0.3.md).
@@ -567,7 +567,7 @@ ID. Once approved, send the original business arguments again with the private t
 
 `InMemoryApprovalStore` holds approvals for the lifetime of the process. Use a shared durable
 store when requests can be handled by multiple instances or must survive restarts. See the
-[Phase B approval contract](features/approval-phase-b.md) for the wire and storage behavior.
+[Phase B approval contract](configuration.md) for the wire and storage behavior.
 
 ## Tool Explorer
 

@@ -12,7 +12,7 @@
 > `apcore-kit/toolkit`.
 > **Implementation:** `toolkit/binding_loader` in Python, TypeScript, and Rust, plus the
 > pure-data `BindingLoader` described in
-> [Binding Loader](https://apcore-kit.apstack.org/toolkit/features/binding-loader/).
+> [Binding Loader](https://apcore-kit.apstack.org/layers/toolkit-bindings/).
 
 ## 1. Normative Statement
 
@@ -109,7 +109,7 @@ schemas, imports the target, and registers the module.
 
 The pure-data contract, field mapping, strict/loose modes, pattern matching, and
 per-language error shapes are specified in
-[Binding Loader](https://apcore-kit.apstack.org/toolkit/features/binding-loader/).
+[Binding Loader](https://apcore-kit.apstack.org/layers/toolkit-bindings/).
 
 ## 4. Target Resolution
 
@@ -251,6 +251,6 @@ All codes are registered through Core's official error-code layer by `apcore-kit
 
 - [Toolkit Discovery Specification](https://apcore-kit.apstack.org/spec/toolkit-discovery/)
 - [Runtime Specification](https://apcore-kit.apstack.org/spec/runtime/)
-- [Binding Loader feature](https://apcore-kit.apstack.org/toolkit/features/binding-loader/)
-- [Schema Utilities](https://apcore-kit.apstack.org/toolkit/features/pydantic/)
+- [Binding Loader feature](https://apcore-kit.apstack.org/layers/toolkit-bindings/)
+- [Schema Utilities](https://apcore-kit.apstack.org/layers/toolkit-bindings/)
 - Core PROTOCOL_SPEC §2 (canonical IDs), §4 (schemas), §9.2 (config precedence)

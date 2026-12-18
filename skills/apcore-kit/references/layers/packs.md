@@ -207,6 +207,6 @@ These functions illustrate the proposed API. Pass your trusted public key and a 
 ## Related
 
 - [Toolkit Scope & Boundaries](https://apcore-kit.apstack.org/toolkit/scope/) — Why stateless metadata stays in `toolkit` while stateful pack distribution lives in `packs`.
-- [Binding Loader](https://apcore-kit.apstack.org/toolkit/features/binding-loader/) — Parses `.binding.yaml` files loaded from pack snapshots.
-- [Surface Formatting](https://apcore-kit.apstack.org/toolkit/features/formatting/) — Generates one `SKILL.md` body per module for CLI skill sync.
+- [Binding Loader](https://apcore-kit.apstack.org/layers/toolkit-bindings/) — Parses `.binding.yaml` files loaded from pack snapshots.
+- [Surface Formatting](https://apcore-kit.apstack.org/layers/toolkit-formatting/) — Generates one `SKILL.md` body per module for CLI skill sync.
 - [Cross-SDK Conformance](https://apcore-kit.apstack.org/toolkit/reference/conformance/) — Shared fixture conventions across Python, TypeScript, and Rust.

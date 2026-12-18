@@ -206,13 +206,13 @@ For Rust OpenAPI backends, replace the arguments with
 | --- | --- |
 | Serve modules to Claude Desktop in five minutes | [MCP quickstart](https://apcore-kit.apstack.org/mcp/getting-started/) |
 | Configure transports, auth, exposure | [Configuration](https://apcore-kit.apstack.org/mcp/configuration/) |
-| Understand the request pipeline | [Execution Router](https://apcore-kit.apstack.org/mcp/features/execution-router/) |
-| Add approval or JWT auth | [Approval Handler](https://apcore-kit.apstack.org/mcp/features/approval-handler/), [JWT Authenticator](https://apcore-kit.apstack.org/mcp/features/jwt-authenticator/) |
-| Serve an OpenAPI document | [OpenAPI Backend](https://apcore-kit.apstack.org/mcp/features/openapi-backend/) |
-| Export OpenAI tool definitions | [OpenAI Converter](https://apcore-kit.apstack.org/mcp/features/openai-converter/) |
-| Read the design record | [Technical Design](https://apcore-kit.apstack.org/mcp/tech-design-apcore-mcp/), [SRS](https://apcore-kit.apstack.org/mcp/srs-apcore-mcp/) |
+| Understand the request pipeline | [Execution Router](https://apcore-kit.apstack.org/mcp/) |
+| Add approval or JWT auth | [Approval Handler](https://apcore-kit.apstack.org/mcp/), [JWT Authenticator](https://apcore-kit.apstack.org/mcp/) |
+| Serve an OpenAPI document | [OpenAPI Backend](https://apcore-kit.apstack.org/layers/toolkit-openapi/) |
+| Export OpenAI tool definitions | [OpenAI Converter](https://apcore-kit.apstack.org/surfaces/mcp-openai/) |
+| Read the design record | [Technical Design](https://apcore-kit.apstack.org/mcp/), [SRS](https://apcore-kit.apstack.org/mcp/) |
 
-The full feature list is in the [Feature Map](https://apcore-kit.apstack.org/mcp/features/overview/).
+The full feature list is in the [Feature Map](https://apcore-kit.apstack.org/mcp/).
 
 ## Related
 

@@ -113,7 +113,7 @@ Each skill's ID is the module ID the Toolkit derives, already in apcore's ID
 alphabet — `operationId: listPets` under `prefix: petstore` becomes `petstore.list_pets` — so write
 ACL rules against that form, not against the `operationId` as the document spells it.
 
-See [OpenAPI Backend](https://apcore-kit.apstack.org/a2a/features/openapi-backend/) for the full feature, including how module IDs
+See [OpenAPI Backend](https://apcore-kit.apstack.org/layers/toolkit-openapi/) for the full feature, including how module IDs
 are derived, which operations are skipped, and what happens to operations your document does not
 document.
 
@@ -742,8 +742,8 @@ Get the underlying app object and mount it into your existing web framework.
 ## What's Next?
 
 - **Explorer UI**: Enable `explorer=True` to get an interactive browser UI at `/explorer` for testing your agent
-- **Push Notifications**: Enable webhook-based task updates with the [push notification configuration](https://apcore-kit.apstack.org/a2a/features/push-notifications/)
+- **Push Notifications**: Enable webhook-based task updates with the [push notification configuration](https://apcore-kit.apstack.org/a2a/)
 - **Multi-Agent Workflows**: Use `A2AClient` to orchestrate multiple agents in complex pipelines
 - **Custom Storage**: Implement the `TaskStore` protocol for Redis/PostgreSQL persistence
-- **Detailed Design**: See the [Technical Design](https://apcore-kit.apstack.org/a2a/spec/tech-design/) for an architecture deep-dive.
-- **Feature Specs**: See the [Feature Specs Overview](https://apcore-kit.apstack.org/a2a/features/overview/) for implementation details.
+- **Detailed Design**: See the [Technical Design](https://apcore-kit.apstack.org/a2a/) for an architecture deep-dive.
+- **Feature Specs**: See the [Feature Specs Overview](https://apcore-kit.apstack.org/a2a/) for implementation details.

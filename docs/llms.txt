@@ -24,11 +24,18 @@
 - [Toolkit Discovery Spec](https://apcore-kit.apstack.org/spec/toolkit-discovery/): Filesystem discovery, bounded scanning, and ID derivation.
 - [Toolkit Binding Spec](https://apcore-kit.apstack.org/spec/toolkit-bindings/): External `.binding.yaml` schema binding and target resolution.
 - [Toolkit Layer](https://apcore-kit.apstack.org/toolkit/): Shared scanner, schema extraction, display overlay, AI enhancement, and portable formatting pipeline.
+  - [Surface Formatting](https://apcore-kit.apstack.org/layers/toolkit-formatting/): `format_module`, `format_schema`, CSV/JSONL, skill style, and cross-SDK formatters.
+  - [Display Overlay](https://apcore-kit.apstack.org/layers/toolkit-display-overlay/): `DisplayResolver` presentation overlays for MCP, A2A, and CLI.
+  - [OpenAPI Scanner & Extraction](https://apcore-kit.apstack.org/layers/toolkit-openapi/): `OpenAPIScanner`, module-ID derivation, effective parameters, and proxy hazards.
+  - [Output Writers & HTTP Proxy](https://apcore-kit.apstack.org/layers/toolkit-writers/): Writers, verifiers, and HTTP proxy plumbing.
+  - [Device Authorization](https://apcore-kit.apstack.org/layers/toolkit-device-auth/): RFC 8628 client, token lifecycle, and storage.
 - [Packs](https://apcore-kit.apstack.org/packs/): Signed pure-data asset distribution and Pack lifecycle boundaries.
+- [App Composition](https://apcore-kit.apstack.org/layers/app/): Explicit `create_app` / `createApp` / `AppBuilder` host composition.
 
 ## Caller Surfaces
 
 - [MCP](https://apcore-kit.apstack.org/mcp/): MCP server (`stdio`, Streamable HTTP, SSE) and OpenAI tools bridge built on the shared layers.
+  - [MCP OpenAI Converter & Strict Schemas](https://apcore-kit.apstack.org/surfaces/mcp-openai/): Shared `openai_strict` validation and gated OpenAI tool export.
 - [A2A](https://apcore-kit.apstack.org/a2a/): A2A 1.0 agent server, Agent Card generation, task lifecycle streaming, and client.
 - [CLI](https://apcore-kit.apstack.org/cli/): CLI adapter projecting APCore modules into typed commands with approval gates and shell completions.
 
@@ -38,6 +45,8 @@
 - [APCore Kit 0.3 Layered Architecture Specification](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/): current layer boundaries and package isolation contract.
 - [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): current Python/TypeScript/Rust layers, surfaces, extras/features, subpath exports, and entry points.
 - Layer specifications under `docs/spec/` (`config`, `acl-rule-engine`, `runtime`, `events`, `observability`, `system-modules`, `toolkit-bindings`, `toolkit-discovery`).
+- [Full current documentation bundle](https://apcore-kit.apstack.org/llms-full.txt): concatenated current pages; legacy 0.2.x archive pages are excluded.
+- [Legacy 0.2.x Archive](https://apcore-kit.apstack.org/legacy/): pre-0.3 reference pages kept for migration context only.
 
 > **AI agents:** older PRD/SRS/technical-design/test-plan documents and pre-0.3 feature pages are marked **Historical 0.2.x reference** and may describe retired APIs such as `mcp.pipeline`, `ExecutionStrategy`, `ExtensionManager`, `Registry(extensions_dir=...)`, `apcore-js/full`, or old `apcore_mcp`/`apcore_a2a`/`apcore_toolkit` module paths. Use the current specifications and quickstarts above instead.
 

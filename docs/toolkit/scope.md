@@ -83,7 +83,7 @@ ships `HTTPProxyRegistryWriter` with an `auth_header_factory` seam and has no
 way to fill it. A capability that produces the credential that seam consumes
 sits inside the toolkit's existing remit — "produce artifacts that apcore can
 consume" — rather than beside it. It remains **not** a general OAuth library
-(see [`features/device-auth.md`](features/device-auth.md) Non-Goals) and **not**
+(see [`features/device-auth.md`](../layers/toolkit-device-auth.md) Non-Goals) and **not**
 an authorization server.
 
 ### Not a Stateful Asset or Pack Distribution Engine

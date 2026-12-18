@@ -43,11 +43,11 @@ The A2A Explorer asks for the bearer token again after a reload. Copied curl com
 | TypeScript | `@modelcontextprotocol/server 2.4.0` and `@modelcontextprotocol/sdk 1.32.2` for legacy API compatibility | `@a2a-js/sdk 1.3.0` |
 | Rust | `rmcp 3.12.1` on the current protocol path | `a2a-lf 0.4.3` for A2A 1.0 types |
 
-MCP stdio and Streamable HTTP accept the `2026-07-28` revision without an initialization handshake. Clients using earlier revisions still negotiate with `initialize`. Hosts can enable [multi-round input](../mcp/features/mcp-server-factory.md#multi-round-input) for published tools and resources. The adapter collects input and then dispatches through Core's usual validation, ACL, and approval. APCore's durable approval workflow remains available.
+MCP stdio and Streamable HTTP accept the `2026-07-28` revision without an initialization handshake. Clients using earlier revisions still negotiate with `initialize`. Hosts can enable [multi-round input](../mcp/index.md) for published tools and resources. The adapter collects input and then dispatches through Core's usual validation, ACL, and approval. APCore's durable approval workflow remains available.
 
 Python A2A applications can advertise `extensions` and enable `validate_required_extensions` on `serve`, `async_serve`, or the server factory. TypeScript exposes `validateInputModes` and a configurable `pushNotificationStore`. Rust servers support A2A 1.0 JSON-RPC task streaming and subscriptions to active tasks. Rust clients can use `A2AClient::new(url).with_v1_json_rpc()` and `subscribe_to_task(task_id)`. Rust hosts can enable A2A 1.0 webhook delivery with `PushNotificationPolicy` or the CLI flag `--push-notification-origin`.
 
-In Python A2A 0.1.0, a typed Core pending approval produces `TASK_STATE_INPUT_REQUIRED`. The A2A response has no public approval ID or scoped resume credential, so clients cannot complete that approval through the A2A task response. Use the [MCP scoped approval workflow](../mcp/features/approval-phase-b.md) when clients need to poll and resume an approval.
+In Python A2A 0.1.0, a typed Core pending approval produces `TASK_STATE_INPUT_REQUIRED`. The A2A response has no public approval ID or scoped resume credential, so clients cannot complete that approval through the A2A task response. Use the [MCP scoped approval workflow](../mcp/configuration.md) when clients need to poll and resume an approval.
 
 - [Toolkit](../toolkit/index.md)
 - [MCP](../mcp/index.md)

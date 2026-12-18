@@ -210,7 +210,7 @@ sandbox:
 | `APCORE_CLI_LOGGING_LEVEL` | CLI-specific log level. Overrides `APCORE_LOGGING_LEVEL`. | *(unset)* |
 | `APCORE_LOGGING_LEVEL` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | `WARNING` |
 
-For the full configuration reference, see the [Config Resolver spec](https://apcore-kit.apstack.org/cli/features/config-resolver/).
+For the full configuration reference, see the [Config Resolver spec](https://apcore-kit.apstack.org/cli/reference/).
 
 ---
 
@@ -276,7 +276,7 @@ Without a summary, the CLI falls back to the first sentence of the description.
 ## Next steps
 
 - [CLI reference](https://apcore-kit.apstack.org/cli/reference/) — every flag, environment variable, and exit code
-- [Exposure Filtering](https://apcore-kit.apstack.org/cli/features/exposure-filtering/) — hide modules from the command tree
-- [Approval Gate](https://apcore-kit.apstack.org/cli/features/approval-gate/) — prompts, bypasses, and timeouts
-- [Config Resolver](https://apcore-kit.apstack.org/cli/features/config-resolver/) — the 4-tier configuration model
+- [Exposure Filtering](https://apcore-kit.apstack.org/cli/reference/) — hide modules from the command tree
+- [Approval Gate](https://apcore-kit.apstack.org/cli/reference/) — prompts, bypasses, and timeouts
+- [Config Resolver](https://apcore-kit.apstack.org/cli/reference/) — the 4-tier configuration model
 - [Troubleshooting](https://apcore-kit.apstack.org/troubleshooting/) — when a command exits with an unexpected code

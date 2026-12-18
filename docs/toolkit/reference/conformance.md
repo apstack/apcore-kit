@@ -29,8 +29,8 @@ contract should add a fixture here rather than rely on three independently
 maintained examples.
 
 The effective OpenAPI contract covers the
-[scanner](../features/openapi-scanner.md#effective-parameter-scanning) and
-its [proxy diagnostics](../features/output-writers.md#effective-proxy-diagnostics).
+[scanner](../../layers/toolkit-openapi.md) and
+its [proxy diagnostics](../../layers/toolkit-writers.md).
 The CLI SDKs exercise those toolkit APIs with the shared
 [document cases](https://github.com/apstack/apcore-kit/blob/main/conformance/cli/fixtures/openapi_effective_documents.json)
 and [diagnostic JSON cases](https://github.com/apstack/apcore-kit/blob/main/conformance/cli/fixtures/openapi_effective_hazards.json)

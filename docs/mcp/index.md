@@ -202,13 +202,13 @@ For Rust OpenAPI backends, replace the arguments with
 | --- | --- |
 | Serve modules to Claude Desktop in five minutes | [MCP quickstart](getting-started.md) |
 | Configure transports, auth, exposure | [Configuration](configuration.md) |
-| Understand the request pipeline | [Execution Router](features/execution-router.md) |
-| Add approval or JWT auth | [Approval Handler](features/approval-handler.md), [JWT Authenticator](features/jwt-authenticator.md) |
-| Serve an OpenAPI document | [OpenAPI Backend](features/openapi-backend.md) |
-| Export OpenAI tool definitions | [OpenAI Converter](features/openai-converter.md) |
-| Read the design record | [Technical Design](tech-design-apcore-mcp.md), [SRS](srs-apcore-mcp.md) |
+| Understand the request pipeline | [Execution Router](index.md) |
+| Add approval or JWT auth | [Approval Handler](index.md), [JWT Authenticator](index.md) |
+| Serve an OpenAPI document | [OpenAPI Backend](../layers/toolkit-openapi.md) |
+| Export OpenAI tool definitions | [OpenAI Converter](../surfaces/mcp-openai.md) |
+| Read the design record | [Technical Design](index.md), [SRS](index.md) |
 
-The full feature list is in the [Feature Map](features/overview.md).
+The full feature list is in the [Feature Map](index.md).
 
 ## Related
 

@@ -237,5 +237,5 @@ tracing middleware and tracing keys are retired (see the
 - [Configuration and Config Bus Specification](./config.md)
 - [Event System Specification](./events.md)
 - [Kit 0.3 Architecture §4.3 runtime](0.3-layer-architecture.md#43-runtime-managed-execution-resilience-and-reload-layer)
-- [MCP Async Task Bridge](../mcp/features/async-task-bridge.md)
+- [MCP Async Task Bridge](runtime.md)
 - Core PROTOCOL_SPEC §5.6 (Module Interface) and §5.9 (Inter-module Communication)
