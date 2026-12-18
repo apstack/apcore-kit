@@ -53,18 +53,13 @@ pub(crate) fn resolve_physical_path(input: &Path) -> PathBuf {
                 for part in &resolved {
                     candidate.push(part);
                 }
-                let is_link = std::fs::symlink_metadata(&candidate)
-                    .is_ok_and(|meta| meta.file_type().is_symlink());
-                if !is_link {
+                let Ok(target) = std::fs::read_link(&candidate) else {
                     continue;
-                }
+                };
                 symlinks += 1;
                 if symlinks > MAX_SYMLINKS {
                     return raw;
                 }
-                let Ok(target) = std::fs::read_link(&candidate) else {
-                    continue;
-                };
                 resolved.pop();
                 if target.is_absolute() {
                     let (new_root, target_queue) = split_path(&target);

@@ -87,8 +87,20 @@ fn layout_path(root: &Path, fx: &Value, spec: &str) -> PathBuf {
 }
 
 fn canonical_dir(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .unwrap_or_else(|e| panic!("canonicalize {}: {e}", path.display()))
+    let canonical = path
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("canonicalize {}: {e}", path.display()));
+    #[cfg(windows)]
+    {
+        let text = canonical.to_string_lossy();
+        if let Some(stripped) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+        if let Some(stripped) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{stripped}"));
+        }
+    }
+    canonical
 }
 
 fn write_fs_entry(root: &Path, fx: &Value, relative: &str, content: &str) {
