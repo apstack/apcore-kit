@@ -1,6 +1,6 @@
 # apcore-kit Agent Skill references
 
-Generated snapshot for the `apcore-kit` skill (apcore-kit 0.3.0) from canonical documentation. Do not edit these files by hand; update `docs/` and run `scripts/gen_agent_assets.py`.
+Generated snapshot for the `apcore-kit` skill (apcore-kit 0.3.1) from canonical documentation. Do not edit these files by hand; update `docs/` and run `scripts/gen_agent_assets.py`.
 
 Start with [SKILL.md](../SKILL.md). Load only the reference pages needed for the task.
 
