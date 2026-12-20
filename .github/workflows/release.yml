@@ -544,6 +544,47 @@ jobs:
           path: dist/receipt.json
           if-no-files-found: error
 
+  github-release:
+    needs: [artifacts, verify]
+    if: needs.verify.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Record verified releases on GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAGS: ${{ needs.artifacts.outputs.tags }}
+          RELEASE_VERSIONS: ${{ needs.artifacts.outputs.versions }}
+        run: |
+          for sdk in python rust typescript; do
+            tag=$(jq -r --arg sdk "$sdk" '.[$sdk] // empty' <<< "$RELEASE_TAGS")
+            version=$(jq -r --arg sdk "$sdk" '.[$sdk] // empty' <<< "$RELEASE_VERSIONS")
+            if [[ -z "$tag" || -z "$version" ]]; then
+              continue
+            fi
+            if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+              if [[ "$draft" == "true" ]]; then
+                echo "A draft release already exists for $tag" >&2
+                exit 1
+              fi
+              echo "::notice::GitHub release already exists for $tag"
+              continue
+            fi
+            case "$sdk" in
+              python) label="Python" ;;
+              rust) label="Rust" ;;
+              typescript) label="TypeScript" ;;
+            esac
+            release_flags=()
+            if [[ "$version" == *-rc.* ]]; then
+              release_flags+=(--prerelease --latest=false)
+            fi
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag "${release_flags[@]}" \
+              --title "apcore-kit ($label) v$version" --generate-notes
+          done
+
 
   promote-npm:
     needs: [artifacts, cutover-receipt]
