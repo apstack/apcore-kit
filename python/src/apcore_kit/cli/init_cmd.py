@@ -16,7 +16,7 @@ from apcore_kit.cli.exit import exit_with
 # should treat occurrences inside the template literals below as expected.
 _DECORATOR_TEMPLATE = '''"""Module: {module_id}"""
 
-from apcore import module
+from apcore.decorator import module
 
 
 @module(id="{module_id}", description="{description}")

@@ -88,7 +88,7 @@ Generates a single source file at `{dir}/{module_id_with_underscores}.{ext}` usi
 
 **Python** (`.py`):
 ```python
-from apcore import module
+from apcore.decorator import module
 
 @module(id="{module_id}", description="{description}")
 def {func_name}() -> dict:

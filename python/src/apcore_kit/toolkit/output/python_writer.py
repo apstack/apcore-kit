@@ -158,7 +158,7 @@ class PythonWriter:
             "",
             "from __future__ import annotations",
             "",
-            "from apcore import module",
+            "from apcore.decorator import module",
             "",
             "",
             *decorator_lines,

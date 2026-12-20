@@ -72,7 +72,7 @@ class TestPythonWriterDryRun:
 
     def test_generated_code_has_imports(self, sample_module: ScannedModule) -> None:
         code = self.writer._generate_code(sample_module, "2026-01-01")
-        assert "from apcore import module" in code
+        assert "from apcore.decorator import module" in code
         assert "@module(" in code
         assert "id='users.get_user'" in code
         assert "from myapp.views import get_user as _original" in code

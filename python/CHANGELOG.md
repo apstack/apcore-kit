@@ -1,5 +1,10 @@
 # Python SDK changelog
 
+## [0.3.1] - 2026-12-20
+
+- Import the `module` decorator from `apcore.decorator` in `apcore_kit.cli.init_cmd`, `PythonWriter`, and the corresponding unit test, matching the narrow `apcore` 0.35.0 public surface where `apcore.module` refers to the submodule instead of the decorator function.
+- Update the A2A quickstart, skill snapshot, CLI init-command docs, and CLI SRS (`AC-1`) to use `from apcore.decorator import module`.
+
 ## [0.3.0] - 2026-12-18
 
 - Import host layers from `apcore_kit.config`, `apcore_kit.runtime`, and `apcore_kit.ops`; Core keeps the pure-memory contract and governed executor.

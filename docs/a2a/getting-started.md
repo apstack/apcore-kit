@@ -187,7 +187,8 @@ If you don't have existing modules, here's the fastest way to create one:
 === "Python"
 
     ```python
-    from apcore import Registry, module
+    from apcore import Registry
+    from apcore.decorator import module
     from apcore_kit.a2a import serve
 
     registry = Registry()
