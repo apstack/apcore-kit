@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -58,16 +58,20 @@ it.each([
   if (mode !== "invalid") verifyReaped(run.stderr);
 }, 10_000);
 
-it("forwards cancellation and waits for cleanup before returning", async () => {
-  const proc = spawn(process.execPath, [...nodeArgs, launcher, "greet", "--name", "Ada", "--mode", "wait"], {
-    env, timeout: 8_000,
+it.each(["ipc", ...(process.platform === "win32" ? [] : ["SIGINT"])])("forwards %s cancellation and waits for cleanup before returning", async (method) => {
+  const proc = fork(launcher, ["greet", "--name", "Ada", "--mode", "wait"], {
+    execArgv: nodeArgs, stdio: ["ignore", "pipe", "pipe", "ipc"], env, timeout: 8_000,
   });
+  let cancelled = false;
   let stdout = "";
   let stderr = "";
-  proc.stdout.on("data", chunk => { stdout += chunk; });
-  proc.stderr.on("data", chunk => {
+  proc.stdout!.on("data", chunk => { stdout += chunk; });
+  proc.stderr!.on("data", chunk => {
     stderr += chunk;
-    if (!proc.killed && /worker \d+ started/.test(stderr)) proc.kill("SIGINT");
+    if (cancelled || !/worker \d+ started/.test(stderr)) return;
+    cancelled = true;
+    if (method === "ipc") proc.send("cancel");
+    else proc.kill("SIGINT");
   });
   const [status] = await once(proc, "close");
   expect(status, stderr).toBe(130);

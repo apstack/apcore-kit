@@ -10,7 +10,10 @@ EXAMPLE_TIMEOUT_MS=1000 node typescript/examples/cli/isolated/run.mjs greet --na
 node typescript/examples/cli/isolated/run.mjs greet --name Ada --mode wait
 ```
 
-Press Ctrl+C during the last command to observe cooperative cleanup. The
+Press Ctrl+C during the last command to observe cooperative cleanup. A Node
+parent that starts the launcher with `fork` can send `child.send("cancel")`
+on any platform. On Windows, use that message for programmatic cancellation
+because `child.kill("SIGINT")` terminates the process immediately. The
 launcher always writes one JSON outcome to stdout. The first command prints
 
 ```json
