@@ -178,7 +178,8 @@ def check_typescript_layer(layer: str, violations: list[str]) -> None:
         violations.append(f"[typescript] missing layer directory: {layer_dir}")
         return
 
-    forbidden = FORBIDDEN_LAYERS[layer]
+    # Only the Node build entry may depend on the schema compiler.
+    forbidden = set(FORBIDDEN_LAYERS) if layer == "schema" else FORBIDDEN_LAYERS[layer] | {"schema"}
     import_re = re.compile(r"""(?:from|import)\s+["']([^"']+)["']""")
     for path in sorted(layer_dir.rglob("*.ts")):
         text = path.read_text(encoding="utf-8")
@@ -375,6 +376,7 @@ def main() -> int:
         check_python_layer(layer, violations)
         check_typescript_layer(layer, violations)
         check_rust_layer(layer, violations)
+    check_typescript_layer("schema", violations)
     check_rust_cargo_features(violations)
     check_assets(violations)
     check_downstream_tokens(Path("scripts/check-layer-dag.py"), Path(__file__).read_text(encoding="utf-8"), violations)

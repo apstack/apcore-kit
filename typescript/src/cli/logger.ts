@@ -1,3 +1,4 @@
+import { writeError } from "./embedded-scope.js";
 /**
  * Simple structured logger respecting logging.level config.
  */
@@ -23,17 +24,17 @@ function shouldLog(level: LogLevel): boolean {
 }
 
 export function debug(message: string): void {
-  if (shouldLog("DEBUG")) process.stderr.write(`DEBUG: ${message}\n`);
+  if (shouldLog("DEBUG")) writeError(`DEBUG: ${message}\n`);
 }
 
 export function info(message: string): void {
-  if (shouldLog("INFO")) process.stderr.write(`INFO: ${message}\n`);
+  if (shouldLog("INFO")) writeError(`INFO: ${message}\n`);
 }
 
 export function warn(message: string): void {
-  if (shouldLog("WARNING")) process.stderr.write(`WARNING: ${message}\n`);
+  if (shouldLog("WARNING")) writeError(`WARNING: ${message}\n`);
 }
 
 export function error(message: string): void {
-  if (shouldLog("ERROR")) process.stderr.write(`ERROR: ${message}\n`);
+  if (shouldLog("ERROR")) writeError(`ERROR: ${message}\n`);
 }

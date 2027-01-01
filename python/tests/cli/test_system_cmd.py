@@ -107,6 +107,10 @@ class TestProbeAndHelpers:
 
 
 class TestFormatters:
+    def test_health_summary_filtered_rows_keep_tally(self, capsys):
+        _format_health_summary_tty({"summary": {"total_modules": 2, "healthy": 2}, "modules": []})
+        assert "2 healthy" in capsys.readouterr().out
+
     def test_health_summary_empty(self, capsys):
         _format_health_summary_tty({"summary": {}, "modules": []})
         out = capsys.readouterr().out
@@ -175,6 +179,43 @@ class TestFormatters:
 
 
 class TestHealthCommand:
+    def test_health_detail_through_governed_ops(self):
+        from apcore.audit import InMemoryAuditSink
+        from apcore.authorizer import AllowAllAuthorizer
+        from apcore_kit.app import create_app
+
+        app = create_app(
+            authorizer=AllowAllAuthorizer(),
+            audit_sink=InMemoryAuditSink(),
+            enable_sys_modules=True,
+            enable_metrics=True,
+        )
+        try:
+            target = "system.health.summary"
+            app.metrics_collector.record_call(target, status="error")
+            app.metrics_collector.record_error(target, "ONE")
+            app.metrics_collector.record_error(target, "TWO")
+            cli = _build_apcli_with(register_health_command, app.executor)
+            result = CliRunner().invoke(cli, ["health", target, "--format", "json"])
+            assert result.exit_code == 0, result.output
+            detail = json.loads(result.stdout)
+            assert detail["module_id"] == target
+            assert detail["status"] == "error"
+            assert detail["total_calls"] == detail["error_count"] == detail["error_rate"] == 1
+            assert app.call(target, {})["summary"]["error"] == 1
+        finally:
+            app.close()
+
+    def test_health_detail_truncates_recent_errors_locally(self):
+        response = {"recent_errors": [{"code": "ONE"}, {"code": "TWO"}]}
+        ex = _make_executor(return_value=response)
+        cli = _build_apcli_with(register_health_command, ex)
+        result = CliRunner().invoke(cli, ["health", "foo", "--errors", "1", "--format", "json"])
+        assert result.exit_code == 0
+        assert ex.call.call_args.args[1] == {"module_id": "foo"}
+        assert json.loads(result.stdout)["recent_errors"] == [{"code": "ONE"}]
+        assert len(response["recent_errors"]) == 2
+
     def test_summary_json(self):
         ex = _make_executor(return_value={"summary": {"total_modules": 0}, "modules": []})
         cli = _build_apcli_with(register_health_command, ex)
@@ -565,3 +606,33 @@ class TestHealthSummaryFourTiers:
             self._payload({"total_modules": 0, "healthy": 0, "degraded": 0, "error": 0, "unknown": 0})
         )
         assert "no data" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("threshold", ["0.1oops", "NaN", "inf", "1.1", "-0.1", "0_1"])
+def test_invalid_health_threshold_never_dispatches(threshold):
+    executor = _make_executor()
+    group = _build_apcli_with(register_health_command, executor)
+    result = CliRunner().invoke(group, ["health", "--threshold", threshold])
+    assert result.exit_code == 2
+    executor.call.assert_not_called()
+
+
+def test_health_tty_reads_legacy_counts_and_does_not_invent_latency(capsys):
+    _format_health_summary_tty({"total_modules": 4, "healthy": 3, "disabled": 1, "modules": []})
+    _format_health_module_tty({"module_id": "test.echo", "error_calls": 2, "total_calls": 4})
+    text = capsys.readouterr().out
+    assert "4 modules" in text and "3 healthy, 1 disabled" in text
+    assert "2 errors" in text and "ms p99" not in text
+    _format_health_module_tty({"error_count": 0, "error_calls": 2})
+    assert "0 errors" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rate", ["0", "1", "1e-2"])
+def test_health_forwards_threshold_and_preserves_legacy_json(rate):
+    response = {"total_modules": 1, "disabled": 1, "modules": []}
+    executor = _make_executor(return_value=response)
+    group = _build_apcli_with(register_health_command, executor)
+    result = CliRunner().invoke(group, ["health", "--threshold", rate, "--all", "--format", "json"])
+    assert result.exit_code == 0
+    assert executor.call.call_args.args[1] == {"error_rate_threshold": float(rate), "include_healthy": True}
+    assert json.loads(result.output) == response

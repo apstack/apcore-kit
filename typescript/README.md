@@ -6,8 +6,10 @@ require **Node.js 20.10 or later**.
 
 ## Install
 
+Kit 0.4.0 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md) for upgrade notes.
+
 ```sh
-npm install apcore-kit
+npm install apcore-kit@^0.4.0 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
 npm exec -- apcore-cli --help
 ```
 
@@ -58,10 +60,12 @@ It prints `Hello from APCore Kit`. The Kit re-exports Core, so no direct
 | --- | --- |
 | Portable Core runtime | `apcore-kit/core` |
 | Toolkit | `apcore-kit` or `apcore-kit/toolkit` |
+| Node build-time schema compiler | `apcore-kit/schema` |
 | Browser or Worker Toolkit | `apcore-kit/toolkit/browser` |
 | MCP server | `apcore-kit/mcp` |
 | A2A server and client | `apcore-kit/a2a` |
-| Embedded CLI | `apcore-kit/cli` |
+| CLI with host assembly | `apcore-kit/cli` |
+| [Embedded CLI](https://apcore-kit.apstack.org/cli/embedded/) with an existing Registry and Executor | `apcore-kit/cli/embedded` |
 
 Use the explicit browser entry in browser and Worker bundles. Keep the server
 and CLI adapters on the server. Core's former Node-only passthroughs
@@ -88,3 +92,31 @@ pnpm test
 [Getting started](https://apcore-kit.apstack.org/getting-started/)
 | [Examples](https://github.com/apstack/apcore-kit/tree/main/typescript/examples)
 | [Changelog](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md)
+
+## Compile standalone schema validators
+
+Kit 0.4.0 adds the `./schema` export. Use a local tarball to test a checkout.
+
+The Node-only `apcore-kit/schema` entry builds preflight checks for trusted, static
+JSON Schema catalogs. Install its optional build peers in the project that runs the compiler.
+
+```sh
+npm install --save-dev "ajv@^8.17.1" esbuild@0.28.2
+```
+
+```js
+import { compileValidators, verifyArtifacts } from "apcore-kit/schema";
+
+const build = await compileValidators({
+  schemas: { quantity: { type: "integer", minimum: 1 } },
+  minify: true,
+});
+verifyArtifacts(build.files, build.manifestDigest);
+await build.writeTo("./generated", { runtimeOnly: true });
+const { validate } = await import("./generated/validators.mjs");
+console.log(validate("quantity", 3)); // true
+```
+
+Deploy the generated ES modules together with `THIRD_PARTY_NOTICES.txt`. Keep authoritative validation in Core.
+See the [compiler guide](https://apcore-kit.apstack.org/layers/schema-compiler/) for async
+groups, incremental builds, compatibility and limits.

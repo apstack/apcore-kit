@@ -710,6 +710,7 @@ impl AppBuilder {
         let sys_modules = if should_register_sys_modules {
             let initial_config = EXECUTOR_SETTING_KEYS
                 .iter()
+                .chain(["project.version"].iter())
                 .filter_map(|&key| config.get(key).map(|value| (key.to_owned(), value.clone())))
                 .collect();
             let mut options = RegisterSysModulesOptions {

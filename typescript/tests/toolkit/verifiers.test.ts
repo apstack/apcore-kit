@@ -14,10 +14,23 @@ import type { Verifier, VerifyResult } from '../../src/toolkit/output/types.js';
 
 // W20: JSONVerifier should distinguish FS read errors from JSON parse errors
 describe('JSONVerifier', () => {
+  it.each(['NaN', 'Infinity', '-Infinity', '1e999', '"\xff"'])('rejects invalid file token %s', token => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jv-'));
+    try {
+      const file = path.join(dir, 'test.json');
+      fs.writeFileSync(file, '{"items":[' + token + ']}', 'latin1');
+      for (const schema of [undefined, { type: 'object' }]) {
+        expect(new JSONVerifier(schema).verify(file, 'mod').ok).toBe(false);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('returns ok:true for valid JSON file', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jv-'));
     const f = path.join(tmpDir, 'test.json');
-    fs.writeFileSync(f, '{"ok":true}');
+    fs.writeFileSync(f, '{"ok":true,"items":[1e1,"NaN","\ufffd"]}');
     const result = new JSONVerifier().verify(f, 'mod');
     expect(result.ok).toBe(true);
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -292,5 +305,42 @@ describe('runVerifierChain', () => {
     const result = runVerifierChain([v], '/path', 'mod');
     expect(result.ok).toBe(false);
     expect((result as { cause?: unknown }).cause).toBe(err);
+  });
+});
+
+describe('JSONVerifier schema contract', () => {
+  it('takes a private JSON snapshot and rejects invalid keyword data', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jv-schema-'));
+    try {
+      const file = path.join(dir, 'test.json');
+      fs.writeFileSync(file, '{}');
+      const schema = { type: 'object', description: undefined };
+      const verifier = new JSONVerifier(schema);
+      schema.type = 'string';
+      expect(verifier.verify(file, 'mod').ok).toBe(true);
+      expect(new JSONVerifier({ examples: [undefined] }).verify(file, 'mod').ok).toBe(false);
+      expect(new JSONVerifier({ examples: [Infinity] }).verify(file, 'mod').ok).toBe(false);
+      const cyclic: Record<string, unknown> = {};
+      cyclic.not = cyclic;
+      expect(new JSONVerifier(cyclic).verify(file, 'mod').ok).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  const fixture = JSON.parse(fs.readFileSync(
+    path.resolve(__dirname, '../../../conformance/mcp/fixtures/schema_validator_cache.json'), 'utf8',
+  )) as { test_cases: { id: string; schema: Record<string, unknown>; value: object; valid: boolean }[] };
+  it.each(fixture.test_cases)('$id', ({ schema, value, valid }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jv-schema-'));
+    try {
+      const file = path.join(dir, 'test.json');
+      fs.writeFileSync(file, JSON.stringify(value));
+      const original = structuredClone(schema);
+      const verifier = new JSONVerifier(schema);
+      expect(verifier.verify(file, 'mod').ok).toBe(valid);
+      expect(schema).toEqual(original);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

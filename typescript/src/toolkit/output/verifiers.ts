@@ -1,7 +1,9 @@
 import { readFileSync, openSync, readSync, closeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { loadYamlParser } from "../../internal/optional-yaml.js";
-import type { default as AjvType } from 'ajv';
+import type { ValidateFunction } from 'ajv';
+import { canonicalJsonValue } from '../../internal/canonical-json.js';
+import { compileOutputSchema, hasFiniteJsonNumbers, outputSchemaDialect } from '../../internal/output-schema.js';
 import { ConfigError } from '../../config/errors.js';
 import type { Verifier, VerifyResult } from './types.js';
 
@@ -21,8 +23,11 @@ function loadTypeScript(): typeof import('typescript') | null {
   }
 }
 
-function loadAjv(): typeof import('ajv').default {
+function loadAjv(schema: Record<string, unknown>): typeof import('ajv').default {
   try {
+    const dialect = outputSchemaDialect(schema.$schema);
+    if (dialect === 'draft2020') return (_require('ajv/dist/2020.js') as typeof import('ajv/dist/2020.js')).default;
+    if (dialect === 'draft2019') return (_require('ajv/dist/2019.js') as typeof import('ajv/dist/2019.js')).default;
     return (_require('ajv') as typeof import('ajv')).default;
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw cause;
@@ -141,17 +146,17 @@ export class MagicBytesVerifier implements Verifier {
 }
 
 export class JSONVerifier implements Verifier {
-  private readonly _ajv: AjvType | null = null;
-  private readonly _schema: Record<string, unknown> | null = null;
+  private readonly validate?: ValidateFunction;
+  private readonly schemaError?: VerifyResult;
 
   constructor(schema?: Record<string, unknown>) {
-    if (schema != null) {
-      // `strict: false` keeps v6-compatible permissive behaviour for
-      // schemas that may include vendor extensions or unknown keywords;
-      // tightening the schema is the schema author's responsibility.
-      const Ajv = loadAjv();
-      this._ajv = new Ajv({ strict: false });
-      this._schema = schema;
+    if (schema == null) return;
+    try {
+      const snapshot = canonicalJsonValue(schema, true) as Record<string, unknown>;
+      this.validate = compileOutputSchema(snapshot, loadAjv(snapshot));
+    } catch (cause) {
+      if (cause instanceof ConfigError) throw cause;
+      this.schemaError = { ok: false, error: 'Invalid or unsupported JSON schema', cause };
     }
   }
 
@@ -159,23 +164,30 @@ export class JSONVerifier implements Verifier {
     if (!path) return { ok: true };
     let content: string;
     try {
-      content = readFileSync(path, 'utf-8');
+      content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
     } catch (err) {
       return { ok: false, error: `Read error: ${(err as Error).message}`, cause: err };
     }
     let data: unknown;
     try {
       data = JSON.parse(content);
+      if (!hasFiniteJsonNumbers(data)) throw new SyntaxError('Non-finite JSON number');
     } catch (err) {
       return { ok: false, error: `JSON parse error: ${(err as Error).message}`, cause: err };
     }
-    if (this._ajv && this._schema) {
-      const valid = this._ajv.validate(this._schema, data);
-      if (!valid) {
-        return { ok: false, error: this._ajv.errorsText() };
+    if (this.schemaError) return this.schemaError;
+    if (this.validate) {
+      try {
+        if (!this.validate(data)) {
+          const issue = this.validate.errors?.[0];
+          return { ok: false, error: `JSON schema validation failed at ${issue?.instancePath ?? ""} (${issue?.keyword ?? "unknown"})` };
+        }
+      } catch (cause) {
+        return { ok: false, error: 'JSON schema validation failed', cause };
+      } finally {
+        this.validate.errors = null;
       }
     }
     return { ok: true };
   }
 }
-

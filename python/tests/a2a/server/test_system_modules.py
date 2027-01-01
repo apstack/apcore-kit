@@ -57,6 +57,13 @@ def test_sys_modules_true_actually_registers_the_system_modules(registry_with_a_
     assert registered, "sys_modules=True must register apcore's system.* modules"
     assert "system.health.summary" in registered
     assert "system.manifest.full" in registered
+    assert not any(mid.startswith("system.control.") for mid in registered)
+    executor.call("math.add", {"a": 1, "b": 2})
+    detail = executor.call("system.health.module", {"module_id": "math.add"})
+    assert (detail["total_calls"], detail["error_count"], detail["status"]) == (1, 0, "healthy")
+    summary = executor.call("system.health.summary", {"include_healthy": False})
+    assert summary["summary"]["healthy"] == 2
+    assert all(row["status"] != "healthy" for row in summary["modules"])
 
 
 def test_sys_modules_false_registers_nothing(registry_with_a_user_module):

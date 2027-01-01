@@ -109,6 +109,7 @@ nav:
     - Scope & Boundaries: toolkit/scope.md
     - Discovery & Scanning: layers/toolkit-scanning.md
     - Discovery Specification: spec/toolkit-discovery.md
+    - Schema Compiler (TypeScript): layers/schema-compiler.md
     - Bindings & Schema Loading: layers/toolkit-bindings.md
     - Binding Loader Specification: spec/toolkit-bindings.md
     - Surface Formatting: layers/toolkit-formatting.md
@@ -135,6 +136,7 @@ nav:
   - CLI:
     - Overview: cli/index.md
     - Quickstart: cli/getting-started.md
+    - Embedded Node CLI: cli/embedded.md
     - Command Reference: cli/reference.md
 - Reference:
   - Cross-SDK Conformance: toolkit/reference/conformance.md

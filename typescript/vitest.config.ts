@@ -27,7 +27,7 @@ export default defineConfig({
           replacement: entry(`core/${name}`),
         }),
       ),
-      ...["config", "runtime", "ops", "toolkit", "app", "mcp", "a2a", "cli"].map((surface) => ({
+      ...["config", "runtime", "ops", "schema", "toolkit", "app", "mcp", "a2a", "cli"].map((surface) => ({
         find: new RegExp(`^apcore-kit/${surface}$`),
         replacement: entry(surface),
       })),

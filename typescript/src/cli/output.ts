@@ -1,3 +1,4 @@
+import { writeOutput } from "./embedded-scope.js";
 /**
  * TTY-adaptive output formatting (table/json/csv/yaml/jsonl/markdown/skill).
  *
@@ -175,13 +176,13 @@ export async function formatModuleList(
 ): Promise<void> {
   if (format === "table") {
     if (modules.length === 0 && filterTags && filterTags.length > 0) {
-      process.stdout.write(
+      writeOutput(
         `No modules found matching tags: ${filterTags.join(", ")}.\n`,
       );
       return;
     }
     if (modules.length === 0) {
-      process.stdout.write("No modules found.\n");
+      writeOutput("No modules found.\n");
       return;
     }
 
@@ -199,7 +200,7 @@ export async function formatModuleList(
       }
       return base;
     });
-    process.stdout.write(formatModuleTable(headers, rows, terminalColumns()));
+    writeOutput(formatModuleTable(headers, rows, terminalColumns()));
   } else if (format === "json" || format === "csv" || format === "yaml" || format === "jsonl") {
     // CLI JSON output preserves the `id` field name for backward
     // compatibility with downstream scripts (jq pipelines etc.).
@@ -224,19 +225,19 @@ export async function formatModuleList(
       return entry;
     });
     if (format === "json") {
-      process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      writeOutput(JSON.stringify(result, null, 2) + "\n");
     } else if (format === "csv") {
       // Delegate to apcore-toolkit for byte-equivalent cross-SDK output.
-      if (result.length > 0) process.stdout.write(formatCsv(result));
+      if (result.length > 0) writeOutput(formatCsv(result));
     } else if (format === "yaml") {
-      process.stdout.write(loadYamlParser("apcore-kit/cli").dump(result, { lineWidth: -1 }));
+      writeOutput(loadYamlParser("apcore-kit/cli").dump(result, { lineWidth: -1 }));
     } else if (format === "jsonl") {
-      if (result.length > 0) process.stdout.write(formatJsonl(result));
+      if (result.length > 0) writeOutput(formatJsonl(result));
     }
   } else if (format === "markdown" || format === "skill") {
     const toolkit = await import("../internal/surface-format/surface.js");
     const scanned = modules.map(descriptorToScanned);
-    process.stdout.write(
+    writeOutput(
       (toolkit.formatModules(scanned, { style: format, display: true }) as string) + "\n",
     );
   }
@@ -271,28 +272,28 @@ export async function formatModuleDetail(
   format: string,
 ): Promise<void> {
   if (format === "table") {
-    process.stdout.write(`\nModule: ${moduleDef.moduleId}\n`);
+    writeOutput(`\nModule: ${moduleDef.moduleId}\n`);
     const { description } = getCliDescriptions(moduleDef);
     const lines = wrapTerminalText(description, terminalColumns() - 2);
-    process.stdout.write("\nDescription:\n" + lines.map((line) => line ? "  " + line : "").join("\n") + "\n");
+    writeOutput("\nDescription:\n" + lines.map((line) => line ? "  " + line : "").join("\n") + "\n");
 
     if (moduleDef.inputSchema && Object.keys(moduleDef.inputSchema).length > 0) {
-      process.stdout.write("\nInput Schema:\n");
-      process.stdout.write(JSON.stringify(moduleDef.inputSchema, null, 2) + "\n");
+      writeOutput("\nInput Schema:\n");
+      writeOutput(JSON.stringify(moduleDef.inputSchema, null, 2) + "\n");
     }
 
     if (moduleDef.outputSchema && Object.keys(moduleDef.outputSchema).length > 0) {
-      process.stdout.write("\nOutput Schema:\n");
-      process.stdout.write(JSON.stringify(moduleDef.outputSchema, null, 2) + "\n");
+      writeOutput("\nOutput Schema:\n");
+      writeOutput(JSON.stringify(moduleDef.outputSchema, null, 2) + "\n");
     }
 
     const annDict = annotationsToDict(
       moduleDef.annotations,
     );
     if (annDict) {
-      process.stdout.write("\nAnnotations:\n");
+      writeOutput("\nAnnotations:\n");
       for (const [k, v] of Object.entries(annDict)) {
-        process.stdout.write(`  ${k}: ${v}\n`);
+        writeOutput(`  ${k}: ${v}\n`);
       }
     }
 
@@ -306,16 +307,16 @@ export async function formatModuleDetail(
         }
       }
       if (Object.keys(xFields).length > 0) {
-        process.stdout.write("\nExtension Metadata:\n");
+        writeOutput("\nExtension Metadata:\n");
         for (const [k, v] of Object.entries(xFields)) {
-          process.stdout.write(`  ${k}: ${v}\n`);
+          writeOutput(`  ${k}: ${v}\n`);
         }
       }
     }
 
     const tags = moduleDef.tags ?? [];
     if (tags.length > 0) {
-      process.stdout.write(`\nTags: ${tags.join(", ")}\n`);
+      writeOutput(`\nTags: ${tags.join(", ")}\n`);
     }
   } else if (format === "json" || format === "csv" || format === "yaml" || format === "jsonl") {
     // CLI JSON output preserves the `id` field name for backward
@@ -350,17 +351,17 @@ export async function formatModuleDetail(
     }
 
     if (format === "json") {
-      process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      writeOutput(JSON.stringify(result, null, 2) + "\n");
     } else if (format === "csv") {
-      process.stdout.write(formatCsv([result]));
+      writeOutput(formatCsv([result]));
     } else if (format === "yaml") {
-      process.stdout.write(loadYamlParser("apcore-kit/cli").dump(result, { lineWidth: -1 }));
+      writeOutput(loadYamlParser("apcore-kit/cli").dump(result, { lineWidth: -1 }));
     } else if (format === "jsonl") {
-      process.stdout.write(formatJsonl([result]));
+      writeOutput(formatJsonl([result]));
     }
   } else if (format === "markdown" || format === "skill") {
     const toolkit = await import("../internal/surface-format/surface.js");
-    process.stdout.write(
+    writeOutput(
       (toolkit.formatModule(descriptorToScanned(moduleDef), { style: format, display: true }) as string) + "\n",
     );
   }
@@ -374,7 +375,7 @@ export async function formatModuleDetail(
  * Select fields from a result using dot-path notation.
  * E.g., fields="status,data.count" selects those paths.
  */
-function selectFields(result: Record<string, unknown>, fields: string): Record<string, unknown> {
+export function selectFields(result: Record<string, unknown>, fields: string): Record<string, unknown> {
   const selected: Record<string, unknown> = {};
   for (const f of fields.split(",")) {
     const key = f.trim();
@@ -426,20 +427,20 @@ export function formatExecResult(
     // prior heterogeneous-keys data-loss bug at this site).
     const rows = toRowsForTabular(effective_result);
     if (rows !== null) {
-      process.stdout.write(formatCsv(rows));
+      writeOutput(formatCsv(rows));
     } else {
-      process.stdout.write(JSON.stringify(effective_result) + "\n");
+      writeOutput(JSON.stringify(effective_result) + "\n");
     }
   } else if (effective === "yaml") {
     // Use js-yaml to produce spec-conformant output for values containing
     // special YAML characters (':', leading '-', '@', '#', CR/LF, etc.).
-    process.stdout.write(loadYamlParser("apcore-kit/cli").dump(effective_result, { lineWidth: -1 }));
+    writeOutput(loadYamlParser("apcore-kit/cli").dump(effective_result, { lineWidth: -1 }));
   } else if (effective === "jsonl") {
     const rows = toRowsForTabular(effective_result);
     if (rows !== null) {
-      process.stdout.write(formatJsonl(rows));
+      writeOutput(formatJsonl(rows));
     } else {
-      process.stdout.write(JSON.stringify(effective_result) + "\n");
+      writeOutput(JSON.stringify(effective_result) + "\n");
     }
   } else if (
     effective === "table" &&
@@ -450,13 +451,13 @@ export function formatExecResult(
     const entries = Object.entries(effective_result as Record<string, unknown>);
     const headers = ["Key", "Value"];
     const rows = entries.map(([k, v]) => [String(k), String(v)]);
-    process.stdout.write(formatTable(headers, rows));
+    writeOutput(formatTable(headers, rows));
   } else if (typeof effective_result === "object") {
-    process.stdout.write(JSON.stringify(effective_result, null, 2) + "\n");
+    writeOutput(JSON.stringify(effective_result, null, 2) + "\n");
   } else if (typeof effective_result === "string") {
-    process.stdout.write(effective_result + "\n");
+    writeOutput(effective_result + "\n");
   } else {
-    process.stdout.write(String(effective_result) + "\n");
+    writeOutput(String(effective_result) + "\n");
   }
 }
 
@@ -513,7 +514,7 @@ export function formatPreflightResult(result: PreflightResult, format?: string):
         return entry;
       }),
     };
-    process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+    writeOutput(JSON.stringify(payload, null, 2) + "\n");
   } else {
     // TTY table format
     for (const c of result.checks) {
@@ -537,15 +538,15 @@ export function formatPreflightResult(result: PreflightResult, format?: string):
       } else if (!c.passed) {
         status += " Skipped";
       }
-      process.stdout.write(status + "\n");
+      writeOutput(status + "\n");
       for (const w of c.warnings ?? []) {
-        process.stdout.write(`    Warning: ${w}\n`);
+        writeOutput(`    Warning: ${w}\n`);
       }
     }
     const errors = result.checks.filter((c) => !c.passed).length;
     const warnings = result.checks.reduce((sum, c) => sum + (c.warnings?.length ?? 0), 0);
     const tag = result.valid ? "PASS" : "FAIL";
-    process.stdout.write(`\nResult: ${tag} (${errors} error(s), ${warnings} warning(s))\n`);
+    writeOutput(`\nResult: ${tag} (${errors} error(s), ${warnings} warning(s))\n`);
   }
 }
 

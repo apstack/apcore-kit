@@ -37,6 +37,9 @@ references:
   - title: Toolkit Discovery
     source: docs/spec/toolkit-discovery.md
     path: layers/toolkit-discovery.md
+  - title: TypeScript Schema Compiler
+    source: docs/layers/schema-compiler.md
+    path: layers/schema-compiler.md
   - title: Toolkit Bindings
     source: docs/spec/toolkit-bindings.md
     path: layers/toolkit-bindings.md
@@ -88,3 +91,6 @@ references:
   - title: CLI Quickstart
     source: docs/cli/getting-started.md
     path: surfaces/cli-quickstart.md
+  - title: Embedded Node CLI
+    source: docs/cli/embedded.md
+    path: surfaces/cli-embedded.md

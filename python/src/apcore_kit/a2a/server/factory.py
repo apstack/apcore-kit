@@ -654,7 +654,7 @@ class A2AServerFactory:
         if sys_modules and hasattr(executor, "add_outcome_observer"):
             try:
                 from apcore_kit.config import Config
-                from apcore_kit.ops import register_sys_modules
+                from apcore_kit.ops import MetricsCollector, MetricsObserver, register_sys_modules
 
                 # `sys_modules` is a TOP-LEVEL section of apcore's config
                 # (apcore config.py DEFAULTS), and `register_sys_modules` reads
@@ -665,9 +665,8 @@ class A2AServerFactory:
                 # (apcore-a2a#5). Any operator settings found under either
                 # spelling are carried through, top-level winning — apcore's own
                 # `Registry` exposes no `config`, so this reads a host-supplied
-                # one and is `{}` in the ordinary case. `sys_modules.events` has
-                # no route in through this binding, so `sys_modules=True` alone
-                # registers the six read modules and no `system.control.*`.
+                # one and is `{}` in the ordinary case. A2A opts into read modules
+                # by default. The host must explicitly enable control modules.
                 registry_cfg: dict[str, Any] = getattr(registry, "config", {}) or {}
                 nested_sys: dict[str, Any] = registry_cfg.get("apcore", {}).get("sys_modules", {})
                 sys_data: dict[str, Any] = {
@@ -678,7 +677,16 @@ class A2AServerFactory:
                         "enabled": True,
                     },
                 }
-                register_sys_modules(registry, config=Config(data=sys_data))
+                config = Config(data=sys_data)
+                collector = MetricsCollector()
+                registered_ids = register_sys_modules(
+                    registry,
+                    config=config,
+                    include_control=config.get("sys_modules.control.enabled", False) is True,
+                    metrics_collector=collector,
+                )
+                if "system.health.module" in registered_ids or "system.health.summary" in registered_ids:
+                    executor.add_outcome_observer(MetricsObserver(collector))
             except Exception:
                 logger.warning("register_sys_modules failed — continuing without sys modules", exc_info=True)
             else:

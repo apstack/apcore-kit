@@ -1,5 +1,5 @@
 ---
-description: "Map of the APCore Kit 0.3 host layers: core re-export, config, runtime, ops, toolkit, packs, and explicit app composition, including shared seams and dependency direction."
+description: "Map of the APCore Kit 0.4 host layers: core re-export, config, runtime, ops, toolkit, packs, and explicit app composition, including shared seams and dependency direction."
 ---
 
 # Host Layers

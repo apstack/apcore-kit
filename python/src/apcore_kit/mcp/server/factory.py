@@ -25,10 +25,9 @@ from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.models import InitializationOptions
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
-from referencing import Registry, Resource
-from referencing.jsonschema import DRAFT7, DRAFT201909, DRAFT202012
 
 import apcore_kit.mcp.markdown as _markdown
+from apcore_kit.mcp._schema_validators import validate_input, validator_for
 from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX, MCPArtifactStore
 from apcore_kit.mcp.auth.middleware import _REQUEST_IDENTITY_KEY, auth_identity_var
@@ -200,46 +199,6 @@ def _parse_finite_json_float(value: str) -> float:
     return number
 
 
-def _select_output_validator(schema: dict[str, Any]) -> Any:
-    validator = jsonschema.validators.validator_for(
-        schema, default=jsonschema.Draft202012Validator if "$schema" not in schema else None
-    )
-    supported = (jsonschema.Draft7Validator, jsonschema.Draft201909Validator, jsonschema.Draft202012Validator)
-    if validator not in supported:
-        raise ValueError("Unsupported output schema dialect")
-    return validator
-
-
-def _validate_local_schema_references(schema: dict[str, Any]) -> None:
-    """Check references and one supported draft over genuine schema positions."""
-    validator = _select_output_validator(schema)
-    specification = {
-        jsonschema.Draft7Validator: DRAFT7,
-        jsonschema.Draft201909Validator: DRAFT201909,
-        jsonschema.Draft202012Validator: DRAFT202012,
-    }[validator]
-    root = Resource.from_contents(schema, default_specification=specification)
-    resolver = Registry().resolver_with_root(root)
-    pending = [(root, resolver)]
-    seen: set[int] = set()
-    while pending:
-        resource, context = pending.pop()
-        if id(resource.contents) in seen:
-            continue
-        seen.add(id(resource.contents))
-        if isinstance(resource.contents, dict):
-            if "$schema" in resource.contents and _select_output_validator(resource.contents) is not validator:
-                raise ValueError("Mixed output schema dialects are unsupported")
-            for keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
-                reference = resource.contents.get(keyword)
-                if keyword in validator.VALIDATORS and isinstance(reference, str):
-                    resolved = context.lookup(reference)
-                    target = Resource.from_contents(resolved.contents, default_specification=specification)
-                    pending.append((target, resolved.resolver))
-        for child in resource.subresources():
-            pending.append((child, context.in_subresource(child)))
-
-
 def _build_call_result(
     content: list[mcp_types.TextContent],
     is_error: bool,
@@ -273,11 +232,7 @@ def _build_call_result(
             try:
                 if structured is None:
                     raise ValueError("Structured object output is required")
-                validator = _select_output_validator(output_schema)
-                validator.check_schema(output_schema)
-                _validate_local_schema_references(output_schema)
-                # An explicit registry resolves local resources without fetching URLs.
-                validator(output_schema, registry=Registry()).validate(structured)
+                validator_for(output_schema, "output").validate(structured)
             except Exception:
                 # Validation messages can quote output values, including secrets.
                 return mcp_types.CallToolResult(
@@ -760,7 +715,7 @@ class MCPServerFactory:
                         raise MCPError(code=mcp_types.INVALID_PARAMS, message="Send the approval credential in MCP request metadata")
             if published is not None:
                 try:
-                    jsonschema.validate(instance=arguments, schema=published.input_schema)
+                    validate_input(published.input_schema, arguments)
                 except jsonschema.ValidationError as error:
                     message = mcp_types.TextContent(type="text", text=f"Input validation error: {error.message}")
                     return _build_call_result([message], True, None)

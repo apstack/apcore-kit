@@ -9,6 +9,8 @@ from __future__ import annotations
 import ast
 import json
 import logging
+import math
+from copy import deepcopy
 from typing import Any
 
 from apcore_kit.toolkit.output.types import Verifier, VerifyResult
@@ -22,7 +24,7 @@ class YAMLVerifier:
     def verify(self, path: str, _module_id: str) -> VerifyResult:
         if not path:
             return VerifyResult(ok=True)
-        import yaml
+        import yaml  # type: ignore[import-untyped]
 
         try:
             with open(path, encoding="utf-8") as f:
@@ -120,6 +122,13 @@ class MagicBytesVerifier:
         return VerifyResult(ok=True)
 
 
+def _finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON number")
+    return value
+
+
 class JSONVerifier:
     """Verify that a file contains valid JSON, with optional schema validation.
 
@@ -129,24 +138,33 @@ class JSONVerifier:
     """
 
     def __init__(self, schema: dict[str, Any] | None = None) -> None:
-        self._schema = schema
+        self._schema = deepcopy(schema)
+        self._validator: Any = None
 
     def verify(self, path: str, _module_id: str) -> VerifyResult:
         if not path:
             return VerifyResult(ok=True)
         try:
             with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+                data = json.load(f, parse_constant=_finite_json_float, parse_float=_finite_json_float)
         except (OSError, UnicodeDecodeError) as exc:
             return VerifyResult(ok=False, error=f"Cannot read file: {exc}")
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             return VerifyResult(ok=False, error=f"Invalid JSON: {exc}")
 
         if self._schema is not None:
             try:
-                import jsonschema
+                import jsonschema  # type: ignore[import-untyped]
 
-                jsonschema.validate(data, self._schema)
+                from apcore_kit._schema_validation import prepare_output_validator
+
+                if self._validator is None:
+                    snapshot = json.loads(json.dumps(self._schema, allow_nan=False))
+                    self._validator = prepare_output_validator(snapshot)
+                try:
+                    self._validator.validate(data)
+                except jsonschema.ValidationError as exc:
+                    return VerifyResult(ok=False, error=f"JSON schema validation failed ({exc.validator})")
             except ImportError:
                 return VerifyResult(
                     ok=False,
@@ -155,8 +173,8 @@ class JSONVerifier:
                         "Run pip install 'apcore-kit[json-schema]' and try again."
                     ),
                 )
-            except Exception as exc:
-                return VerifyResult(ok=False, error=f"JSON schema validation failed: {exc}")
+            except Exception:
+                return VerifyResult(ok=False, error="Invalid or unsupported JSON schema")
 
         return VerifyResult(ok=True)
 

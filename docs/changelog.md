@@ -6,6 +6,33 @@
 - [Rust](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md)
 - [TypeScript](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md)
 
+## [0.4.0] - 2027-01-01
+
+APCore Kit 0.4.0 targets Core 0.35.x across Python, TypeScript and Rust.
+
+- **Health migration.** Upgrade readers before producers. Read project metadata from
+  `project`, aggregate counts from `summary` and failed calls from `error_count`.
+  A module without observations reports `unknown`. Check enablement separately.
+  The CLI table reads both response shapes. JSON preserves the host response.
+- Count failed calls once, independently of error events. A2A connects Health to
+  the serving executor when it registers system modules. The system module flag
+  enables read modules by default. Control modules require explicit host enablement.
+- Apply schema defaults before JSON input and explicit CLI flags. Omitted optional
+  booleans without defaults stay absent. Nullable booleans preserve a declared
+  `null`. A default at a `$ref` site takes precedence over the referenced default.
+  The last explicit positive or negative flag wins.
+- Run `apcore-mcp --version` to check the installed SDK version. Pass a value
+  to `--version` to set the server version.
+- Validate MCP structured output and Toolkit JSON files with shared local schema
+  rules. Reject unresolved external references and respect dialect-specific keywords.
+- Add the TypeScript [schema compiler](layers/schema-compiler.md)
+  and [embedded CLI](cli/embedded.md) with command mappings, isolated requests, `runCli`
+  and host-routed Health output. Add schema-aware file verification in Rust
+  through `JSONVerifier::with_schema`.
+
+See the [Health migration guide](reference/packages.md#health-response-migration)
+and [CLI input precedence](cli/reference.md#module-execution-options).
+
 ## [0.3.0] - 2026-12-18
 
 - Target the paired **APCore 0.35 / APCore Kit 0.3** generation across Python,

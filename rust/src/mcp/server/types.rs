@@ -70,7 +70,7 @@ impl TextContent {
 }
 
 fn matches_output_schema(value: &Value, schema: &Value) -> bool {
-    super::schema_references::matches_local_schema(value, schema, false)
+    crate::schema_validation::matches_local_schema(value, schema, false)
 }
 
 /// Result of a `call_tool` invocation.

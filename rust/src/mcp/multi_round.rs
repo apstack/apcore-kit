@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 pub use rmcp::model::{InputRequest, InputRequests, InputResponses};
 
 use crate::mcp::auth::middleware::AUTH_IDENTITY;
-use crate::mcp::server::schema_references::matches_local_schema;
+use crate::schema_validation::matches_local_schema;
 
 const MAX_PENDING: usize = 1024;
 const MAX_ROUNDS: u8 = 10;

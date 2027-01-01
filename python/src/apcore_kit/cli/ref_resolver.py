@@ -73,7 +73,10 @@ def _resolve_node(
         # the same $def don't see a stale "already visited" entry.
         visited.add(ref_path)
         try:
-            return _resolve_node(defs[key], defs, visited, depth + 1, max_depth, module_id)
+            resolved = _resolve_node(copy.deepcopy(defs[key]), defs, visited, depth + 1, max_depth, module_id)
+            if "default" in node:
+                resolved["default"] = node["default"]
+            return resolved
         finally:
             visited.discard(ref_path)
 
@@ -145,9 +148,10 @@ def _resolve_node(
                     branch_types.extend(branch_type if isinstance(branch_type, list) and branch_type else [branch_type])
                 non_null = next((t for t in branch_types if isinstance(t, str) and t != "null"), None)
                 if non_null is not None:
-                    if all(t in ("object", "array", "null") for t in branch_types):
-                        # JSON container flags can represent an explicit null. Keep
-                        # the inferred union for decoding and local validation.
+                    if all(t in ("object", "array", "null") for t in branch_types) or (
+                        "null" in branch_types and all(t in (non_null, "null") for t in branch_types)
+                    ):
+                        # Preserve null for local validation. Click maps the non-null type to the flag.
                         types = list(dict.fromkeys(branch_types))
                         merged["type"] = types if len(types) > 1 else types[0]
                     else:

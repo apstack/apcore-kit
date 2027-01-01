@@ -1,5 +1,19 @@
 # Rust SDK changelog
 
+## [0.4.0] - 2027-01-01
+
+- Report the package version for `apcore-mcp --version` and retain `--version <value>` for the server version.
+- **Migration required.** Update Health JSON readers before upgrading producers. The CLI table accepts legacy responses and omits missing latency measurements. Invalid health thresholds fail before dispatch.
+- Preserve nullable boolean defaults and defaults declared beside `$ref`.
+- Repeated positive and negative boolean flags use the last explicit value. Declare a schema default of `false` for handlers that require the key when the flag is omitted.
+- Preserve JSON input when a scalar or boolean flag is omitted. An absent boolean without a schema default stays absent.
+- Share validation behavior across MCP structured output and Toolkit JSON verification. Reject unresolved external references and honor dialect-specific keywords.
+- Add `JSONVerifier::with_schema` for optional file validation.
+- Align health responses with the canonical schemas. Migrate `error_calls` to `error_count`, `project_name` to `project.name` and flat counters to `summary`. Zero calls give `unknown`. Read enablement separately.
+- Count failed calls once even when no error code is available. Keep independent error events out of the Health error rate.
+- Connect A2A Health to executor outcomes. Enabling system modules alone registers read modules and leaves control modules opt-in.
+- Limit recent errors in CLI output without changing the error count or sending an extra input to the executor.
+
 ## [0.3.0] - 2026-12-18
 
 - Import host layers from `apcore_kit::config`, `apcore_kit::runtime`, and `apcore_kit::ops`; Core keeps the pure-memory contract and governed executor.

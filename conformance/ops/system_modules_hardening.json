@@ -370,7 +370,7 @@
     },
     {
       "id": "health_summary_project_name_agrees_with_manifest_full",
-      "description": "D-110, the other half. In the SAME configuration `system.health.summary` reports the same project_name. A case pinning only `manifest.full` would leave the contradiction the decision removed unpinned \u2014 an SDK could satisfy it and still have its two system modules disagree.",
+      "description": "D-110, the other half. In the SAME configuration `system.health.summary` reports the same name in project.name as manifest.full returns in project_name. A case pinning only `manifest.full` would leave the contradiction the decision removed unpinned \u2014 an SDK could satisfy it and still have its two system modules disagree.",
       "action": {
         "module": "system.health.summary",
         "input": {},

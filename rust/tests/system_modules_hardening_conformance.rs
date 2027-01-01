@@ -514,7 +514,7 @@ async fn system_modules_hardening_kit_cases() {
     )
     .await
     .expect("health");
-    assert_eq!(out["project_name"], c["expected"]["project_name"]);
+    assert_eq!(out["project"]["name"], c["expected"]["project_name"]);
 
     let c = case(&fx, "system_modules_declare_open_world_false");
     let registry = Arc::new(Registry::new());
@@ -534,5 +534,66 @@ async fn system_modules_hardening_kit_cases() {
             c["expected"]["every_value"].as_bool().unwrap(),
             "{id}"
         );
+    }
+}
+
+#[tokio::test]
+async fn measured_health_and_filtered_summary_contract() {
+    let root = std::path::Path::new(env!("APCORE_KIT_FIXTURE_ROOT"));
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(root.join(name)).unwrap()).unwrap()
+    };
+    let fx = read("conformance/ops/health_contract.json");
+    let registry = Arc::new(Registry::new());
+    let metrics = Arc::new(MetricsCollector::new());
+    let state = Arc::new(ToggleState::new());
+    for row in fx["observations"].as_array().unwrap() {
+        let id = row["module_id"].as_str().unwrap();
+        registry
+            .register_module(id, Box::new(SampleModule))
+            .unwrap();
+        if row["disabled"] == true {
+            state.disable(id, "paused");
+        }
+        for i in 0..row["calls"].as_u64().unwrap() {
+            let failed = i < row["errors"].as_u64().unwrap();
+            metrics.record_call(
+                id,
+                if failed { "error" } else { "success" },
+                None,
+                (failed && row["omit_error_code"] != true).then_some("PROBE"),
+            );
+        }
+        if let Some(codes) = row["error_events"].as_array() {
+            for code in codes {
+                metrics.record_error(id, code.as_str().unwrap());
+            }
+        }
+    }
+    let detail = Arc::new(HealthModule::new(
+        Arc::clone(&registry),
+        Some(metrics),
+        Some(state),
+    ));
+    let summary = HealthSummaryModule::new(Arc::clone(&detail), registry)
+        .with_project_name(fx["project"]["name"].as_str().unwrap())
+        .with_project_version(fx["project"]["version"].as_str().map(str::to_owned));
+    let detail_schema = read("schemas/sys-health-module.schema.json");
+    let summary_schema = read("schemas/sys-health-summary.schema.json");
+    assert_eq!(detail.output_schema(), detail_schema);
+    assert_eq!(summary.output_schema(), summary_schema);
+    let ctx = Context::anonymous();
+    for expected in fx["details"].as_array().unwrap() {
+        let actual = detail
+            .execute(json!({"module_id":expected["module_id"]}), &ctx)
+            .await
+            .unwrap();
+        apcore::executor::validate_against_schema(&actual, &detail_schema, "Output").unwrap();
+        assert_eq!(actual, *expected);
+    }
+    for case in fx["test_cases"].as_array().unwrap() {
+        let actual = summary.execute(case["input"].clone(), &ctx).await.unwrap();
+        apcore::executor::validate_against_schema(&actual, &summary_schema, "Output").unwrap();
+        assert_eq!(actual, case["expected"]);
     }
 }

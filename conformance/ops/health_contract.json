@@ -1,0 +1,45 @@
+{
+  "profile": "health",
+  "description": "Record failed calls before successful ones. Independent error events and toggle status do not change measured health. Validate every result against its canonical schema.",
+  "project": {"name": "store", "version": "2.1.0"},
+  "observations": [
+    {"module_id": "store.idle", "calls": 0, "errors": 0, "error_events": ["E1"]},
+    {"module_id": "store.good", "calls": 2, "errors": 0, "disabled": true, "error_events": ["E1", "E2", "E3"]},
+    {"module_id": "store.edge", "calls": 100, "errors": 1, "omit_error_code": true},
+    {"module_id": "store.bad", "calls": 10, "errors": 1}
+  ],
+  "details": [
+    {"module_id": "store.idle", "status": "unknown", "error_rate": 0.0, "total_calls": 0, "error_count": 0, "avg_latency_ms": 0.0},
+    {"module_id": "store.good", "status": "healthy", "error_rate": 0.0, "total_calls": 2, "error_count": 0, "avg_latency_ms": 0.0},
+    {"module_id": "store.edge", "status": "degraded", "error_rate": 0.01, "total_calls": 100, "error_count": 1, "avg_latency_ms": 0.0},
+    {"module_id": "store.bad", "status": "error", "error_rate": 0.1, "total_calls": 10, "error_count": 1, "avg_latency_ms": 0.0}
+  ],
+  "test_cases": [
+    {
+      "id": "sorted_full_summary",
+      "input": {},
+      "expected": {
+        "project": {"name": "store", "version": "2.1.0"},
+        "summary": {"total_modules": 4, "healthy": 1, "degraded": 1, "error": 1, "unknown": 1},
+        "modules": [
+          {"module_id": "store.bad", "status": "error", "error_rate": 0.1},
+          {"module_id": "store.edge", "status": "degraded", "error_rate": 0.01},
+          {"module_id": "store.good", "status": "healthy", "error_rate": 0.0},
+          {"module_id": "store.idle", "status": "unknown", "error_rate": 0.0}
+        ]
+      }
+    },
+    {
+      "id": "filtered_rows_preserve_totals_and_fixed_error_boundary",
+      "input": {"error_rate_threshold": 0.25, "include_healthy": false},
+      "expected": {
+        "project": {"name": "store", "version": "2.1.0"},
+        "summary": {"total_modules": 4, "healthy": 2, "degraded": 0, "error": 1, "unknown": 1},
+        "modules": [
+          {"module_id": "store.bad", "status": "error", "error_rate": 0.1},
+          {"module_id": "store.idle", "status": "unknown", "error_rate": 0.0}
+        ]
+      }
+    }
+  ]
+}

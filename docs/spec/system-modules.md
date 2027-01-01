@@ -279,6 +279,29 @@ All three control modules declare `requires_approval = true`.
 
 See the [Kit architecture specification](0.3-layer-architecture.md#44-ops-control-plane-and-observability-export-layer) for layer ownership and the [migration guide](../migration/core-0.35-kit-0.3.md#replacing-core-system-module-facade) for host assembly and façade replacements.
 
+## Health module output contract {#health-module-output-contract}
+
+`system.health.module` accepts only a nonempty `module_id`. The CLI MUST apply `health <id> --errors N` to the optional `recent_errors` array when rendering the result. The default limit is 10. A limit of zero shows no entries. The CLI MUST NOT send `error_limit` to the executor or change the reported error count.
+
+`system.health.module` MUST emit `module_id`, `status`, `total_calls`, `error_count` and `error_rate` according to `sys-health-module.schema.json`. A module without recorded calls MUST report `unknown` and a zero error rate. Otherwise the rate is the error count divided by the total call count. A rate of at least 0.10 MUST produce `error`. Below that boundary, a positive rate at or above the healthy threshold MUST produce `degraded`. All other observed modules report `healthy`. Enablement MUST remain independent of the measured health status.
+
+The metrics collector MUST count each call with status `error` exactly once, including calls recorded without an error code. The standard outcome observer classifies an outcome as a failed call when the module outcome differs from `ok` or an error code is present. Recording an error event separately increments the Prometheus error counter and MUST NOT change the number of failed calls.
+
+`system.health.summary` MUST conform to `sys-health-summary.schema.json`. It returns `project` with the name and nullable version, `summary` with the total and four status counts, and `modules` ordered by ID. Summary entries contain `module_id`, `status` and `error_rate`. The `error_rate_threshold` option overrides the default 0.01 for the summary only. It MUST NOT move the fixed error boundary. Setting `include_healthy` to false MUST hide only healthy rows and MUST preserve aggregate counts. The shared examples are in `conformance/ops/health_contract.json`.
+
+### Migrating health consumers {#migrating-health-consumers}
+
+Kit 0.4.0 changes the Health wire shape used by 0.3.x. Upgrade readers first. During a rolling upgrade, readers can detect a corrected summary by the presence of a nested `summary` object. Use the same feature check when rolling back a producer.
+
+| Earlier response | Corrected response or host action |
+| --- | --- |
+| `project_name` | Read `project.name`. Treat a null `project.version` as unspecified. |
+| Flat `total_modules`, `healthy`, `degraded`, `error` | Read the counts under `summary`. Include `summary.unknown` for modules with no calls. |
+| `overall_status` | Derive a display value from the aggregate counts. A dashboard can prioritize errors, then degraded modules, then healthy modules, and show unknown when no calls were measured. |
+| `disabled` or a disabled count | Inspect the host's `ToggleState` separately. Health status alone cannot determine whether dispatch is enabled. |
+| Full details in each summary row | Request `system.health.module` for the specific ID to read call totals and latency. |
+| `error_calls` in module detail | Read `error_count`. When reporting calls manually, set status to `error` for each failed call. |
+
 ## Usage module output contract {#usage-module-output-contract}
 
 ### Period filtering {#period-filtering}

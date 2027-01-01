@@ -80,3 +80,18 @@ pnpm --dir typescript exec node --import tsx examples/cli/create-cli.ts math add
 pnpm --dir typescript exec node --import tsx examples/cli/create-cli.ts apcli list --format table
 pnpm --dir typescript exec node --import tsx examples/cli/create-cli.ts math add --help
 ```
+
+## Branded CLI examples
+
+Build the SDK first with `pnpm --dir typescript build`. These examples use the public
+embedded entry and the same Core instance for registration and execution.
+
+```sh
+node typescript/examples/cli/greet.mjs greet --name Alice --json
+node typescript/examples/cli/analyze.mjs file analyze README.md --json
+node typescript/examples/cli/analyze.mjs file:analyze README.md --no-lines
+node typescript/examples/cli/analyze.mjs file analyze --help --json
+```
+
+See the [host options](../../../docs/cli/embedded.md) and
+[isolated worker example](isolated/README.md) for output and cancellation.

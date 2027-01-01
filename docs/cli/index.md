@@ -28,6 +28,8 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 
 ---
 
+For an existing Node host, see [Build a branded CLI](embedded.md) for command mappings, JSON output, cancellation and minimal installation.
+
 ## Install
 
 === "Python"
@@ -42,7 +44,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
 === "TypeScript"
 
     ```bash
-    npm install apcore-kit
+    npm install apcore-kit@^0.4.0 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
     ```
 
     Requires Node.js 20.10+ and Core 0.35.0. Run it with `npm exec -- apcore-cli …` or
@@ -55,7 +57,7 @@ protocol — use [MCP](../mcp/index.md) or [A2A](../a2a/index.md). See
     ```
 
     Requires Rust 1.88+. For library embedding, add the crate with
-    `apcore-kit = { version = "0.3", features = ["cli"] }` instead.
+    `apcore-kit = { version = "0.4", features = ["cli"] }` instead.
 
 ## First run
 

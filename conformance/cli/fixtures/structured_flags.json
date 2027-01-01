@@ -3,6 +3,7 @@
   "schema": {
     "type": "object",
     "properties": {
+      "use_cache": { "type": "boolean" },
       "filters": { "type": "object" },
       "labels": { "type": "array", "items": { "type": "string" } },
       "note": { "type": "string", "x-cli-positional": 1 },
@@ -17,6 +18,114 @@
     "required": ["filters", "labels"]
   },
   "test_cases": [
+    {
+      "id": "nullable_boolean_defaults",
+      "schema": {"type": "object", "properties": {"polish": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "default": null}, "preview": {"type": ["null", "boolean"]}, "keep": {"oneOf": [{"type": "null"}, {"type": "boolean"}], "default": true}}},
+      "args": [],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"polish": null, "keep": true}}
+    },
+    {
+      "id": "nullable_boolean_flags_override_document",
+      "schema": {"type": "object", "properties": {"polish": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "default": null}, "preview": {"type": ["null", "boolean"]}, "keep": {"oneOf": [{"type": "null"}, {"type": "boolean"}], "default": true}}},
+      "document": {"polish": true, "keep": null, "preview": false},
+      "args": ["--no-polish", "--preview"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"polish": false, "preview": true, "keep": null}}
+    },
+    {
+      "id": "boolean_reference_site_defaults",
+      "schema": {"type": "object", "$defs": {"switch": {"type": "boolean", "default": true}}, "properties": {"enabled": {"$ref": "#/$defs/switch", "default": false}, "keep": {"$ref": "#/$defs/switch"}}},
+      "args": [],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"enabled": false, "keep": true}}
+    },
+    {
+      "id": "independent_boolean_spellings",
+      "schema": {"type": "object", "properties": {"useCache": {"type": "boolean"}, "use_cache": {"type": "boolean"}}},
+      "args": ["--useCache", "--no-use-cache"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"useCache": true, "use_cache": false}}
+    },
+    {
+      "id": "boolean_document_precedence",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"useCache": {"type": "boolean", "default": true}, "preview": {"type": "boolean", "default": false}, "enabled": {"type": "boolean"}, "hidden": {"type": "boolean"}}},
+      "document": {"useCache": false, "preview": true, "enabled": false, "hidden": true},
+      "args": ["--enabled", "--no-hidden"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"useCache": false, "preview": true, "enabled": true, "hidden": false}}
+    },
+    {
+      "id": "declared_defaults_only",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"useCache": {"type": "boolean", "default": true}, "preview": {"type": "boolean", "default": false}, "optional": {"type": "boolean"}}},
+      "args": [],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"useCache": true, "preview": false}}
+    },
+    {
+      "id": "override_declared_defaults",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"useCache": {"type": "boolean", "default": true}, "preview": {"type": "boolean", "default": false}, "optional": {"type": "boolean"}}},
+      "args": ["--no-useCache", "--preview"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"useCache": false, "preview": true}}
+    },
+    {
+      "id": "negative_last",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+      "args": ["--enabled", "--no-enabled"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"enabled": false}}
+    },
+    {
+      "id": "positive_last",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+      "args": ["--no-enabled", "--enabled"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"enabled": true}}
+    },
+    {
+      "id": "repeated_positive",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+      "args": ["--enabled", "--enabled"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"enabled": true}}
+    },
+    {
+      "id": "repeated_negative",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+      "args": ["--no-enabled", "--no-enabled"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"enabled": false}}
+    },
+    {
+      "id": "missing_required_boolean",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"confirm": {"type": "boolean"}}, "required": ["confirm"]},
+      "args": [],
+      "expected": {"exit_code": 45, "calls": 0}
+    },
+    {
+      "id": "required_explicit_false",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"confirm": {"type": "boolean"}}, "required": ["confirm"]},
+      "args": ["--no-confirm"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"confirm": false}}
+    },
+    {
+      "id": "literal_no_prefix",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"no_cache": {"type": "boolean"}}},
+      "args": ["--no-cache"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"no_cache": true}}
+    },
+    {
+      "id": "negate_no_prefix",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"no_cache": {"type": "boolean"}}},
+      "args": ["--no-no-cache"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"no_cache": false}}
+    },
+    {
+      "id": "mixed_case_scalar",
+      "schema": {"type": "object", "additionalProperties": false, "properties": {"buildName": {"type": "string"}, "build-count": {"type": "integer"}}},
+      "args": ["--buildName", "a", "--build-count", "0"],
+      "expected": {"exit_code": 0, "calls": 1, "input": {"buildName": "a", "build-count": 0}}
+    },
+    {
+      "id": "explicit_negative_boolean",
+      "args": ["--filters", "{}", "--labels", "[]", "--no-use-cache"],
+      "expected": { "exit_code": 0, "calls": 1, "input": { "filters": {}, "labels": [], "use_cache": false } }
+    },
+    {
+      "id": "explicit_positive_boolean",
+      "args": ["--filters", "{}", "--labels", "[]", "--use-cache"],
+      "expected": { "exit_code": 0, "calls": 1, "input": { "filters": {}, "labels": [], "use_cache": true } }
+    },
     {
       "id": "objects_and_arrays",
       "args": ["--filters", "{\"active\":true,\"limit\":3}", "--labels", "[\"a\",\"b\"]", "--note", "{\"literal\":true}"],

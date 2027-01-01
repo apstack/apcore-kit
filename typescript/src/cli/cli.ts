@@ -15,7 +15,7 @@ import { getDisplay } from "./display-helpers.js";
 import { ExposureFilter } from "./exposure.js";
 import { warn } from "./logger.js";
 import { getReservedGroupNames } from "./builtin-group.js";
-import { EXIT_CODES } from "./errors.js";
+import { EXIT_CODES, InvalidCliInputError } from "./errors.js";
 
 // v0.10.0 alignment (2026-05-18, resolves "D9-W2 Known gap"): the CLI's
 // Registry, Executor, and ModuleDescriptor shim interfaces now match
@@ -557,19 +557,19 @@ export class GroupedModuleGroup extends LazyModuleGroup {
         // Auto-grouped (e.g. `apcli.foo` → group=`apcli`).
         assertNotReserved("auto-group", group, moduleId);
       }
-      if (group === null) {
+      const topLevel = group === null || !/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/.test(group);
+      if (topLevel) {
+        if (group !== null) warn(`Module '${moduleId}': group name '${group}' is not shell-safe — treating as top-level.`);
         assertNotReserved("top-level", cmd, moduleId);
-        this.topLevelModules.set(cmd, [moduleId, cached]);
-      } else if (!/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/.test(group)) {
-        warn(
-          `Module '${moduleId}': group name '${group}' is not shell-safe — treating as top-level.`,
-        );
+        const conflict = this.topLevelModules.get(cmd) ?? this.groupMap.get(cmd)?.values().next().value;
+        if (conflict) throw new InvalidCliInputError(`Command conflict '${cmd}' between ${moduleId} and ${conflict[0]}`);
         this.topLevelModules.set(cmd, [moduleId, cached]);
       } else {
-        if (!this.groupMap.has(group)) {
-          this.groupMap.set(group, new Map());
-        }
-        this.groupMap.get(group)!.set(cmd, [moduleId, cached]);
+        const members = this.groupMap.get(group) ?? new Map<string, [string, ModuleDescriptor]>();
+        const conflict = this.topLevelModules.get(group) ?? members.get(cmd);
+        if (conflict) throw new InvalidCliInputError(`Command conflict '${group} ${cmd}' between ${moduleId} and ${conflict[0]}`);
+        members.set(cmd, [moduleId, cached]);
+        this.groupMap.set(group, members);
       }
     }
     this.groupMapBuilt = true;

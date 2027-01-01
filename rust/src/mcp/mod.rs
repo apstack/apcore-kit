@@ -26,7 +26,7 @@ pub mod cli;
 pub mod config;
 #[cfg(test)]
 #[path = "../../tests/mcp/common/mod.rs"]
-mod conformance_fixtures;
+pub(crate) mod conformance_fixtures;
 pub mod constants;
 pub mod converters;
 pub mod explorer;

@@ -28,6 +28,7 @@ use crate::mcp::server::types::{
 
 fn attach_artifact_links(
     store: &MCPArtifactStore,
+    validator: &SchemaValidator,
     result: &mut CallToolResult,
     schema: Option<&Value>,
 ) {
@@ -39,7 +40,6 @@ fn attach_artifact_links(
     };
     let _ = AUTH_IDENTITY.try_with(|identity| {
         let mut emitted = HashSet::new();
-        let validator = SchemaValidator::new();
         for (name, definition) in artifact_fields(schema, "x-mcp-artifact") {
             let value = &values[name];
             let reference = match definition {
@@ -964,11 +964,15 @@ impl MCPServerFactory {
             .collect();
         let output_schemas = Arc::new(output_schemas);
         let router_clone = Arc::clone(&router);
-        let artifact_store = self.artifact_store.clone();
+        // Keep Core's bounded artifact validator cache for this handler's lifetime.
+        let artifacts = self
+            .artifact_store
+            .clone()
+            .map(|store| (store, Arc::new(SchemaValidator::new())));
         server.call_tool_handler = Some(Arc::new(move |name, arguments, extra| {
             let router = Arc::clone(&router_clone);
             let output_schemas = Arc::clone(&output_schemas);
-            let artifact_store = artifact_store.clone();
+            let artifacts = artifacts.clone();
             Box::pin(async move {
                 let structured = extra
                     .as_ref()
@@ -1050,8 +1054,8 @@ impl MCPServerFactory {
                 if structured {
                     let schema = schema.select(output_schemas.get(&name));
                     let mut result = result.with_structured_content(schema);
-                    if let Some(store) = artifact_store.as_deref() {
-                        attach_artifact_links(store, &mut result, schema);
+                    if let Some((store, validator)) = artifacts {
+                        attach_artifact_links(&store, &validator, &mut result, schema);
                     }
                     result
                 } else {

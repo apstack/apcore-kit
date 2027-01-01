@@ -60,6 +60,14 @@ fn health_command() -> Command {
             Arg::new("threshold")
                 .long("threshold")
                 .value_name("RATE")
+                .value_parser(|value: &str| {
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| (0.0..=1.0).contains(v))
+                        .map(|_| value.to_owned())
+                        .ok_or("Expected a number between 0 and 1.")
+                })
                 .default_value("0.01")
                 .help("Error rate threshold (default: 0.01)."),
         )
@@ -73,6 +81,7 @@ fn health_command() -> Command {
             Arg::new("errors")
                 .long("errors")
                 .value_name("N")
+                .value_parser(clap::value_parser!(usize))
                 .default_value("10")
                 .help("Max recent errors (module detail only)."),
         )
@@ -365,15 +374,21 @@ pub fn dispatch_health(matches: &clap::ArgMatches, executor: &apcore::Executor) 
     let fmt = crate::cli::output::resolve_format(format);
 
     let result = if let Some(mid) = module_id {
-        let errors: i64 = matches
-            .get_one::<String>("errors")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(10);
+        let errors = matches.get_one::<usize>("errors").copied().unwrap_or(10);
         call_system_module(
             executor,
             "system.health.module",
-            serde_json::json!({"module_id": mid, "error_limit": errors}),
+            serde_json::json!({"module_id": mid}),
         )
+        .map(|mut detail| {
+            if let Some(recent) = detail
+                .get_mut("recent_errors")
+                .and_then(Value::as_array_mut)
+            {
+                recent.truncate(errors);
+            }
+            detail
+        })
     } else {
         let threshold: f64 = matches
             .get_one::<String>("threshold")
@@ -663,17 +678,16 @@ fn format_health_summary_tty(result: &Value) {
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let summary = result.get("summary").cloned().unwrap_or(Value::Null);
-
-    if modules.is_empty() {
-        println!("No modules found.");
-        return;
-    }
+    let summary = result.get("summary").unwrap_or(result);
 
     let total = summary
         .get("total_modules")
         .and_then(|v| v.as_u64())
         .unwrap_or(modules.len() as u64);
+    if modules.is_empty() && total == 0 {
+        println!("No modules found.");
+        return;
+    }
 
     println!("Health Overview ({total} modules)\n");
     println!(
@@ -705,7 +719,7 @@ fn format_health_summary_tty(result: &Value) {
         println!("  {mid:<28} {status:<12} {rate:<12} {top_str}");
     }
 
-    println!("\nSummary: {}", health_summary_line(&summary));
+    println!("\nSummary: {}", health_summary_line(summary));
 }
 
 /// Build the one-line health tally rendered under the overview table.
@@ -713,16 +727,10 @@ fn format_health_summary_tty(result: &Value) {
 /// Extracted from `format_health_summary_tty` so the tier coverage is
 /// assertable without capturing stdout.
 ///
-/// The tiers are healthy / degraded / error / **unknown** — four, not three.
-/// `unknown` means "no calls recorded yet", which is the state every module in
-/// a fresh project is in, so omitting it made this line contradict the table
-/// printed directly above it: the rows listed modules while the total read
-/// "no data". apcore >= 0.28.0 declares the four-tier set canonically in
-/// `sys-health-summary.schema.json` (§6.6); the SDKs have emitted `unknown`
-/// all along.
+/// Older hosts reported disabled modules separately.
 fn health_summary_line(summary: &Value) -> String {
     let mut parts = Vec::new();
-    for key in ["healthy", "degraded", "error", "unknown"] {
+    for key in ["healthy", "degraded", "error", "unknown", "disabled"] {
         if let Some(count) = summary.get(key).and_then(|v| v.as_u64()) {
             if count > 0 {
                 parts.push(format!("{count} {key}"));
@@ -734,6 +742,14 @@ fn health_summary_line(summary: &Value) -> String {
     } else {
         parts.join(", ")
     }
+}
+
+fn health_error_count(result: &Value) -> u64 {
+    result
+        .get("error_count")
+        .or_else(|| result.get("error_calls"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
 }
 
 fn format_health_module_tty(result: &Value) {
@@ -749,30 +765,29 @@ fn format_health_module_tty(result: &Value) {
         .get("total_calls")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
-    let errors = result
-        .get("error_count")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
+    let errors = health_error_count(result);
     let rate = result
         .get("error_rate")
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
-    let avg = result
-        .get("avg_latency_ms")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let p99 = result
-        .get("p99_latency_ms")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-
     println!("Module: {mid}");
     println!("Status: {status}");
     println!(
         "Calls: {total} total | {errors} errors | {:.1}% error rate",
         rate * 100.0
     );
-    println!("Latency: {avg:.0}ms avg | {p99:.0}ms p99");
+    let latency = [("avg_latency_ms", "avg"), ("p99_latency_ms", "p99")]
+        .into_iter()
+        .filter_map(|(key, label)| {
+            result
+                .get(key)?
+                .as_f64()
+                .map(|v| format!("{v:.0}ms {label}"))
+        })
+        .collect::<Vec<_>>();
+    if !latency.is_empty() {
+        println!("Latency: {}", latency.join(" | "));
+    }
 
     if let Some(recent) = result.get("recent_errors").and_then(|v| v.as_array()) {
         if !recent.is_empty() {
@@ -857,6 +872,33 @@ fn format_usage_summary_tty(result: &Value) {
 #[cfg(test)]
 mod tests {
     // -----------------------------------------------------------------------
+    #[test]
+    fn legacy_health_fields() {
+        assert_eq!(
+            health_summary_line(&serde_json::json!({"healthy":3,"disabled":1})),
+            "3 healthy, 1 disabled"
+        );
+        assert_eq!(health_error_count(&serde_json::json!({"error_calls":2})), 2);
+        assert_eq!(
+            health_error_count(&serde_json::json!({"error_count":0,"error_calls":2})),
+            0
+        );
+    }
+
+    #[test]
+    fn threshold_accepts_only_rates() {
+        for rate in ["0.1oops", "NaN", "inf", "1.1", "-0.1", "0_1"] {
+            assert!(health_command()
+                .try_get_matches_from(["health", "--threshold", rate])
+                .is_err());
+        }
+        for rate in ["0", "1", "1e-2"] {
+            assert!(health_command()
+                .try_get_matches_from(["health", "--threshold", rate])
+                .is_ok());
+        }
+    }
+
     // health_summary_line — four-tier coverage
     // -----------------------------------------------------------------------
 

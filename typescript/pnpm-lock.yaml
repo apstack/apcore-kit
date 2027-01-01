@@ -75,6 +75,9 @@ importers:
       apdev-js:
         specifier: ^0.2.7
         version: 0.2.7(typescript@5.9.3)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: ^9.0.0
         version: 9.39.4

@@ -1,3 +1,4 @@
+import { embeddedScope } from "./embedded-scope.js";
 /**
  * Process-exit indirection for embedded hosts.
  *
@@ -34,8 +35,8 @@ export type ExitHandler = (code: number) => void;
 export class CliExit extends Error {
   readonly code: number;
 
-  constructor(code: number) {
-    super(`CLI exit with code ${code}`);
+  constructor(code: number, diagnostic?: string) {
+    super(diagnostic ?? `CLI exit with code ${code}`);
     this.name = "CliExit";
     this.code = code;
   }
@@ -66,8 +67,10 @@ export function getExitHandler(): ExitHandler {
  * caller continue past a failed command.
  */
 export function exitWith(code: number): never {
-  exitHandler(code);
-  throw new CliExit(code);
+  const scope = embeddedScope.getStore();
+  if (scope) scope.exit?.(code);
+  else exitHandler(code);
+  throw new CliExit(code, scope?.diagnostic);
 }
 
 /** Finish pending preflight output before invoking an exit handler. */

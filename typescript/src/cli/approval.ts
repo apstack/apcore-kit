@@ -1,3 +1,4 @@
+import { writeError } from "./embedded-scope.js";
 /**
  * Interactive approval prompts with timeout.
  *
@@ -122,7 +123,7 @@ export class CliApprovalHandler {
       return { status: "approved", approved_by: "env_auto_approve" };
     }
     if (envVal !== "" && envVal !== "1") {
-      process.stderr.write(
+      writeError(
         `Warning: APCORE_CLI_AUTO_APPROVE is set to '${envVal}', expected '1'. Ignoring.\n`,
       );
     }
@@ -136,7 +137,7 @@ export class CliApprovalHandler {
     const extra = (annotations?.extra as Record<string, unknown>) ?? {};
     const message = (extra.approval_message as string) ?? `Module '${moduleId}' requires approval to execute.`;
 
-    process.stderr.write(message + "\n");
+    writeError(message + "\n");
     try {
       await promptWithTimeout({ moduleId } as unknown as ModuleDescriptor, this.timeout);
       return { status: "approved", approved_by: "tty_user" };
@@ -203,7 +204,7 @@ export async function checkApproval(
     return;
   }
   if (envVal !== "" && envVal !== "1") {
-    process.stderr.write(
+    writeError(
       `Warning: APCORE_CLI_AUTO_APPROVE is set to '${envVal}', expected '1'. Ignoring.\n`,
     );
   }
@@ -239,7 +240,7 @@ async function promptWithTimeout(
       : undefined) ??
     `Module '${moduleId}' requires approval to execute.`;
 
-  process.stderr.write(message + "\n");
+  writeError(message + "\n");
 
   const rl = readline.createInterface({
     input: process.stdin,

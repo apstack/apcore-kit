@@ -46,9 +46,14 @@ def _command(schema: dict[str, Any]) -> tuple[click.Command, _CaptureModule]:
 
 
 @pytest.mark.parametrize("case", _FIXTURE["test_cases"], ids=lambda case: case["id"])
-def test_shared_structured_flag_contract(case: dict[str, Any]) -> None:
-    command, module = _command(_FIXTURE["schema"])
-    result = CliRunner().invoke(command, case["args"])
+def test_shared_structured_flag_contract(case: dict[str, Any], tmp_path: Path) -> None:
+    command, module = _command(case.get("schema", _FIXTURE["schema"]))
+    args = case["args"]
+    if "document" in case:
+        path = tmp_path / "input.json"
+        path.write_text(json.dumps(case["document"]), encoding="utf-8")
+        args = ["--input", str(path), *args]
+    result = CliRunner().invoke(command, args)
     expected = case["expected"]
     assert result.exit_code == expected["exit_code"], result.output
     assert len(module.calls) == expected["calls"]
@@ -56,6 +61,31 @@ def test_shared_structured_flag_contract(case: dict[str, Any]) -> None:
         assert module.calls == [expected["input"]]
     else:
         assert result.stderr
+
+
+def test_embedded_local_validation_preserves_nullable_defaults() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "label": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+            "polish": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "default": None},
+        },
+    }
+    module = _CaptureModule(schema)
+    registry = Registry()
+    registry.register("test.embedded", module)
+    descriptor = registry.get_definition("test.embedded")
+    assert descriptor is not None
+
+    class EmbeddedExecutor:
+        def call(self, module_id, inputs, *args, **kwargs):
+            return module.execute(inputs, None)
+
+    command = build_module_command(descriptor, EmbeddedExecutor(), host_config=False)
+    for args, expected in [([], None), (["--no-polish"], False), (["--polish"], True)]:
+        result = CliRunner().invoke(command, args)
+        assert result.exit_code == 0, result.output
+        assert module.calls[-1] == {"label": None, "polish": expected}
 
 
 @pytest.mark.skipif(version("apcore") == "0.33.0", reason="Core 0.33.0 loses root references inside unions")
@@ -174,3 +204,11 @@ def test_nullable_and_enum_container_flags_use_the_schema_validator() -> None:
         {"filters": {}, "labels": ["allowed"]},
         {"filters": None, "labels": ["allowed"]},
     ]
+
+
+def test_omitted_boolean_has_no_implicit_default_in_help() -> None:
+    command, _ = _command({"type": "object", "properties": {"enabled": {"type": "boolean"}}})
+    result = CliRunner().invoke(command, ["--help"])
+    assert result.exit_code == 0
+    assert "--no-enabled" in result.output
+    assert "default: no-enabled" not in result.output

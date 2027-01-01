@@ -77,6 +77,17 @@ fn stdio_lifecycle_diagnostics_never_use_stdout() {
 }
 
 #[test]
+fn standalone_version_reports_the_package_without_starting_a_server() {
+    let output = Command::new(CLI_BINARY).arg("--version").output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        concat!("apcore-mcp ", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
 fn help_exits_zero() {
     let output = Command::new(CLI_BINARY)
         .arg("--help")

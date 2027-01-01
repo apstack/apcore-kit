@@ -55,6 +55,7 @@ from apcore_kit.cli.ref_resolver import (
 )
 from apcore_kit.cli.schema_parser import (
     build_positionals,
+    extract_scalar_defaults,
     extract_structured_flags,
     merge_positionals,
     reconvert_enum_values,
@@ -787,10 +788,11 @@ def build_module_command(
                 sandbox=sandbox_flag, trace=trace_flag, stream=stream_flag, dry_run=dry_run
             )
             # Decode property and document inputs with the same byte limit.
+            defaults = extract_scalar_defaults(kwargs, schema_options, resolved_schema)
             merge_positionals(kwargs, positionals)
             input_limit = resolve_input_limit(large_input, max_input_bytes, host_config=host_config)
             structured, structured_defaults = extract_structured_flags(kwargs, schema_options, input_limit)
-            merged = {**structured_defaults, **_merge_module_input(stdin_input, kwargs, input_limit), **structured}
+            merged = {**defaults, **structured_defaults, **_merge_module_input(stdin_input, kwargs, input_limit), **structured}
 
             # 2. Reconvert enum values to original types
             merged = reconvert_enum_values(merged, schema_options)
@@ -1172,35 +1174,7 @@ def build_module_command(
         )
     )
 
-    # Guard: schema property names must not collide with built-in option names.
-    _reserved = {
-        "input",
-        "yes",
-        "large_input",
-        "max_input_bytes",
-        "format",
-        "fields",
-        "sandbox",
-        "all_options",
-        "dry_run",
-        "trace",
-        "stream",
-        "strict_stream",
-        "strategy",
-        "approval_timeout",
-        "approval_token",
-    }
-    for opt in schema_options:
-        if opt.name in _reserved:
-            click.echo(
-                f"Error: Module '{module_id}' schema property '{opt.name}' conflicts "
-                f"with a reserved CLI option name. Rename the property.",
-                err=True,
-            )
-            (exit or exit_with)(EXIT_INVALID_INPUT)
-            raise SystemExit(EXIT_INVALID_INPUT)
-
-    # Add schema-generated options
+    # schema_to_click_options has already rejected reserved names and aliases.
     cmd.params.extend(schema_options)
     cmd.params.extend(argument for argument, _ in positionals)
 

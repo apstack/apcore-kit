@@ -1,4 +1,5 @@
 const PEERS = {
+  schema: ["ajv", "esbuild"],
   mcp: [
     "@modelcontextprotocol/sdk", "@modelcontextprotocol/node", "@modelcontextprotocol/server",
     "ajv", "express", "js-yaml", "jsonwebtoken", "mcp-embedded-ui",

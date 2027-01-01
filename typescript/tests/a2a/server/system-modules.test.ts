@@ -63,11 +63,20 @@ describe("apcore system.* modules", () => {
   it("actually registers them when sysModules is true", async () => {
     // The bug this pins: the flag was a silent no-op in every deployment.
     const registry = registryWithAUserModule();
-    await create(registry, new Executor({ registry }), { sysModules: true });
+    const executor = new Executor({ registry, authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink() });
+    await create(registry, executor, { sysModules: true });
     const ids = systemIds(registry);
     expect(ids.length).toBeGreaterThan(0);
     expect(ids).toContain("system.health.summary");
     expect(ids).toContain("system.manifest.full");
+    expect(ids.some(id => id.startsWith("system.control."))).toBe(false);
+    await executor.call("math.add", { a: 1, b: 2 });
+    expect(await executor.call("system.health.module", { module_id: "math.add" })).toMatchObject({
+      total_calls: 1, error_count: 0, status: "healthy",
+    });
+    const summary = await executor.call("system.health.summary", { include_healthy: false });
+    expect(summary.summary).toMatchObject({ healthy: 2 });
+    expect(summary.modules).not.toContainEqual(expect.objectContaining({ status: "healthy" }));
   });
 
   it("registers nothing when sysModules is false", async () => {

@@ -50,7 +50,7 @@ transport. See [Choose your surface](../choose-surface.md) and the
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.3", features = ["toolkit"] }
+    apcore-kit = { version = "0.4", features = ["toolkit"] }
     ```
 
     Requires Rust 1.88+ and Core 0.35.0. The base crate enables no optional layers
@@ -198,6 +198,52 @@ Fastify, Hono) should implement `BaseScanner` against their native route registr
 
 ---
 
+## Verify JSON output files
+
+Kit 0.4.0 adds `JSONVerifier::with_schema` in Rust and aligns schema-aware verification across the three SDKs.
+
+`JSONVerifier` checks JSON syntax by default. Pass an object schema to verify a
+file against the same local JSON Schema rules used for
+[MCP structured output](../mcp/configuration.md#structured-output-validation).
+The examples accept `{"count": 3}` and reject `{"count": "3"}`. The verifier
+does not modify the file.
+
+=== "Python"
+
+    Install `apcore-kit[toolkit,json-schema]` to enable schema checks.
+
+    ```python
+    from apcore_kit.toolkit import JSONVerifier
+
+    schema = {"type": "object", "required": ["count"], "properties": {"count": {"type": "integer"}}}
+    result = JSONVerifier(schema).verify("report.json", "report.build")
+    ```
+
+=== "TypeScript"
+
+    Install the optional `ajv` 8 peer for schema checks. This file verifier
+    runs in Node.js.
+
+    ```typescript
+    import { JSONVerifier } from "apcore-kit/toolkit";
+
+    const schema = { type: "object", required: ["count"], properties: { count: { type: "integer" } } };
+    const result = new JSONVerifier(schema).verify("report.json", "report.build");
+    ```
+
+=== "Rust"
+
+    The `toolkit` feature includes schema checks. Use `JSONVerifier::new()` for
+    syntax checks or `JSONVerifier::with_schema` to obtain a schema-aware verifier.
+
+    ```rust
+    use apcore_kit::toolkit::{JSONVerifier, Verifier};
+    use serde_json::json;
+
+    let schema = json!({"type": "object", "required": ["count"], "properties": {"count": {"type": "integer"}}});
+    let result = JSONVerifier::with_schema(schema).verify("report.json", "report.build");
+    ```
+
 ## Byte-equivalent formats
 
 `format_csv` and `format_jsonl` emit identical bytes in Python, TypeScript, and Rust. All
@@ -282,7 +328,7 @@ program.
 
 ## Version compatibility
 
-APCore Kit `0.3.0` accepts Core `0.35.0` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
+APCore Kit `0.4.0` accepts Core `>=0.35.0,<0.36` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
 ships inside that package. See [Packages and imports](../reference/packages.md) and
 [Upgrade to the unified SDK](../migration/unified-sdk.md).
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+
+import pytest
 import yaml
 
 from apcore_kit.toolkit.output.types import Verifier, VerifyResult
@@ -178,6 +180,31 @@ class TestMagicBytesVerifier:
 # JSONVerifier
 # ---------------------------------------------------------------------------
 class TestJSONVerifier:
+    @pytest.mark.parametrize("token", [b"NaN", b"Infinity", b"-Infinity", b"1e999", b'"\xff"'])
+    def test_invalid_json_file_values(self, tmp_path, token):
+        path = tmp_path / "value.json"
+        path.write_bytes(b'{"items":[' + token + b"]}")
+        for schema in (None, {"type": "object"}):
+            assert not JSONVerifier(schema).verify(str(path), "m").ok
+
+    def test_valid_json_file_values(self, tmp_path):
+        path = tmp_path / "value.json"
+        path.write_text('{"items":[1e1,"NaN","\ufffd"]}', encoding="utf-8")
+        assert JSONVerifier().verify(str(path), "m").ok
+
+    def test_schema_snapshot_is_private_and_reused(self, tmp_path, monkeypatch):
+        from apcore_kit import _schema_validation
+
+        f = tmp_path / "file.json"
+        f.write_text("{}", encoding="utf-8")
+        schema = {"type": "object"}
+        verifier = JSONVerifier(schema)
+        schema["type"] = "string"
+        assert verifier.verify(str(f), "m").ok
+        monkeypatch.setattr(_schema_validation, "prepare_output_validator", lambda _: pytest.fail("recompiled"))
+        f.write_text("[]", encoding="utf-8")
+        assert not verifier.verify(str(f), "m").ok
+
     def test_valid_json(self, tmp_path):
         f = tmp_path / "data.json"
         f.write_text(json.dumps({"a": 1}), encoding="utf-8")
@@ -448,3 +475,14 @@ class TestVerifierIOErrors:
         assert r.ok is False
         assert r.error is not None
         assert "mapping" in r.error.lower()
+
+
+def test_output_schema_contract(tmp_path):
+    from tests._paths import shared_fixtures
+
+    fixture = shared_fixtures("mcp") / "schema_validator_cache.json"
+    path = tmp_path / "value.json"
+    for case in json.loads(fixture.read_text(encoding="utf-8"))["test_cases"]:
+        path.write_text(json.dumps(case["value"]), encoding="utf-8")
+        result = JSONVerifier(case["schema"]).verify(str(path), "mod")
+        assert result.ok is case["valid"], case["id"]

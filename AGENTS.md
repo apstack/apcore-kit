@@ -22,23 +22,23 @@ Before designing or modifying architecture, dependencies, packaging, error codes
 - [`apcore` 0.35 Core Contracts Specification](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-core-contracts.md) (local sibling checkout: `../apcore/docs/spec/0.35-core-contracts.md`) — Authoritative Core contracts for P0-1 two-phase authorization & final-snapshot approval binding (§2), P0-2 audit side-effect & recovery semantics (§3), Registry generation leases & conditional replacement (§4), `CancelReason` & `Clock` (§5), and provisional pure-memory `perception/` stability rules (§6).
 - [`apcore` 0.35 Migration Ledger](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-migration-ledger.md) (local sibling checkout: `../apcore/docs/spec/0.35-migration-ledger.md`) — Authoritative Core symbol dispositions (§4), trusted `ErrorCodeRegistry` layer registration rules (§5), 19-schema disposition (§6), 104+1 fixture & 6 Phase 1 fixture gates (§7), protocol destination map (§8), and `1.0.0` freeze gates (§9).
 
-## Current Baseline (0.3.0) vs Previous Generation (0.2.1)
+## Current Baseline (0.4.0) vs Previous Generation (0.2.1)
 
-Maintain strict separation between **shipped 0.3.0 code** and previous `0.2.1` reference pages:
+Maintain strict separation between **current 0.4.0 code** and previous `0.2.1` reference pages:
 
 | Track | `apcore-kit` Version | `apcore` / `apcore-js` Requirement | Status |
 | --- | --- | --- | --- |
-| **Current Stable 0.3** | `0.3.0` | `>=0.35.0,<0.36` / `^0.35.0` / `>=0.35.0, <0.36.0` | Live code in `python/`, `typescript/`, `rust/` and current documentation |
+| **Current Kit** | `0.4.0` | `>=0.35.0,<0.36` / `^0.35.0` / `>=0.35.0, <0.36.0` | Live code in `python/`, `typescript/`, `rust/` and current documentation |
 | **Previous Baseline** | `0.2.1` | `>=0.34.1,<0.35` / `^0.34.1` | Historical `0.2.1` surface feature pages |
 | **Core 1.0 Freeze** | `0.3.x+` / follow-on | `>=1.0,<2` | Gated on at least two paired `0.35.x` / `0.3.x` release candidate cycles passing all validation host archetypes and cross-SDK conformance gates (C-1..C-5) |
 
-- **Do NOT prematurely rewrite** existing `0.2.1` surface feature pages (`docs/mcp/features/*`, `docs/a2a/features/*`, `docs/cli/features/*`, `docs/toolkit/features/*`) with `0.3.0` APIs unless the corresponding code and tests land in the same change.
-- When documenting `0.3.0` behavior on `0.2.1` reference pages, link to `docs/spec/0.3-layer-architecture.md` and `docs/migration/core-0.35-kit-0.3.md`.
+- **Do NOT prematurely rewrite** existing `0.2.1` surface feature pages (`docs/mcp/features/*`, `docs/a2a/features/*`, `docs/cli/features/*`, `docs/toolkit/features/*`) with current APIs unless the corresponding code and tests land in the same change.
+- When documenting current behavior on `0.2.1` reference pages, link to `docs/spec/0.3-layer-architecture.md` and `docs/migration/core-0.35-kit-0.3.md`.
 - Preserve `docs/packs/` and `conformance/packs/` verbatim unless explicitly executing a Packs delivery task.
 
 ### Documentation Authority and Legacy Pages
 
-- **Current authoritative documentation:** `README.md`, `docs/getting-started.md`, `docs/concepts.md`, `docs/choose-surface.md`, `docs/reference/packages.md`, `docs/spec/*.md` (current 0.3 specifications), `docs/migration/core-0.35-kit-0.3.md`, and each surface's `index.md`, `getting-started.md`, and `configuration.md`.
+- **Current authoritative documentation:** `README.md`, `docs/getting-started.md`, `docs/concepts.md`, `docs/choose-surface.md`, `docs/reference/packages.md`, `docs/spec/*.md` (current specifications), `docs/migration/core-0.35-kit-0.3.md`, and each surface's `index.md`, `getting-started.md`, and `configuration.md`.
 - **Historical 0.2.x reference:** PRD/SRS/technical-design/test-plan documents under `docs/mcp/`, `docs/cli/`, and `docs/a2a/spec/`, plus pre-0.3 feature pages, are retained for migration context only and carry a **Historical 0.2.x reference** banner. Do not treat their retired APIs (`mcp.pipeline`, `ExecutionStrategy`, `PipelineEngine`, `ExtensionManager`, declarative middleware, `Registry(extensions_dir=...)`, `apcore-js/full`, or old `apcore_mcp`/`apcore_a2a`/`apcore_toolkit` module paths) as current Kit APIs.
 - **When updating docs:** keep quickstarts and `docs/spec/` aligned with the shipped code and tests; add a legacy banner instead of silently leaving contradictory old APIs in current pages.
 
@@ -55,7 +55,7 @@ Maintain strict separation between **shipped 0.3.0 code** and previous `0.2.1` r
 - Opt-in pure-memory `perception/` trio: `ErrorHistory`, `UsageCollector`, and `ThresholdAlertObserver` (zero `StorageBackend`, zero `UsageExporter`, zero Prometheus, zero `MetricsCollector`, zero `EventEmitter`). Their snapshot projection types (`ErrorEntry`, `UsageSummary`, `AlertEvent`) are **provisional** in `0.35` until Gate C-5 validation before `1.0.0` freeze.
 - Experimental / non-normative in Core 0.35: Profile L0, Core Wire Envelope / `KernelCapabilities`, `ResourceRequirements` / `SandboxEnforcer`, `concurrency: exclusive` / `stream_backpressure`, and `AuditSigner` hash-chain.
 
-### Owned by `apcore-kit` (Target 0.3.0 Layers)
+### Owned by `apcore-kit` (0.4.0 Layer Ownership)
 
 | Layer | Responsibility |
 | --- | --- |
@@ -77,7 +77,7 @@ Maintain strict separation between **shipped 0.3.0 code** and previous `0.2.1` r
 5. **Mandatory Remote Governance & Audit Recovery Propagation**: Remote, network, multi-tenant, or gateway-exposed surfaces (`mcp` over HTTP or remote-gateway stdio, `a2a`, HTTP/REST) MUST enforce fail-closed governance with verified host identity on every assembly path and MUST reject an injected prebuilt `Executor` whose governed posture cannot be verified. Surfaces MUST propagate Core's 9-field single-use final-snapshot approval binding (`ExecutionPolicy` + live/registry OR-merge + `Authorizer`, including `version_slot`), Step 8 atomic lease acquisition and mutation re-entry rules, and full structured audit recovery fields (`audit_id`, `attempt_id`, `trace_id`, `idempotency_key`, `execution_state`, `executed`, `audit_status`, `module_outcome`, `module_error_code`, effective `retryable`) while preserving successful `fail_open` results.
 6. **Transport-Only vs Host-Assembly Separation**: `mcp`, `a2a`, and `cli` MUST support dispatching against a pure in-memory `Registry` / `Executor` without requiring `config`, filesystem discovery, or `ops`; `mcp` MUST gate its OpenAI converter entry point independently of transport-only startup; host-assembly helpers opt into `config`/`toolkit`/`ops` explicitly.
 7. **Anti-Bloat & Strict Install Isolation**:
-   - In `0.3.0`, retire the 60+ Python forwarding stubs for non-Core modules, retire `core-*` passthrough extras/features (`core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-observability`, `core-sys-modules`, `core-full`), and remove Rust's `notify-types = "=2.1.0"` pin.
+   - Since `0.3.0`, retire the 60+ Python forwarding stubs for non-Core modules, retire `core-*` passthrough extras/features (`core-config`, `core-discovery`, `core-events`, `core-events-file`, `core-observability`, `core-sys-modules`, `core-full`), and remove Rust's `notify-types = "=2.1.0"` pin.
    - Python base `dependencies` MUST contain only `apcore`; Rust `default = []` MUST gate direct authoring/YAML deps (`serde_yaml_ng`, `syn`, `ureq`, `walkdir`) behind `config`/`toolkit` features; TypeScript MUST enforce **Option B** (single package with verified optional `peerDependencies`, preserving non-retired Kit subpaths including Node-only `./packs` and all 3 `bin` entries, single-copy `apcore-js` identity protection, zero undeclared hoisted imports, deterministic missing-peer diagnostics, and npm/pnpm/Yarn tarball CI checks).
    - Never add external webhook subscribers, OS file-watching auto-reload, self-rolled OTLP tracing SDKs, disk-writing `overrides`, or dynamic directory reflection magic into `apcore-kit`.
 

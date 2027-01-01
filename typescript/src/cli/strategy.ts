@@ -2,6 +2,7 @@
  * Pipeline strategy commands — describe-pipeline (FE-11 F8).
  */
 
+import { writeOutput } from "./embedded-scope.js";
 import { Command, Option } from "commander";
 import type { Executor, StrategyInfo } from "./cli.js";
 import { resolveFormat } from "./output.js";
@@ -154,17 +155,17 @@ export function registerPipelineCommand(cli: Command, executor: Executor): void 
               };
             }),
           };
-          process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+          writeOutput(JSON.stringify(payload, null, 2) + "\n");
         } else {
-          process.stdout.write(`${header}\n\n`);
-          process.stdout.write(`  ${"#".padEnd(4)} ${"Step".padEnd(28)} ${"Pure".padEnd(6)} ${"Removable".padEnd(11)} Timeout\n`);
-          process.stdout.write(`  ${"-".repeat(4)} ${"-".repeat(28)} ${"-".repeat(6)} ${"-".repeat(11)} ${"-".repeat(8)}\n`);
+          writeOutput(`${header}\n\n`);
+          writeOutput(`  ${"#".padEnd(4)} ${"Step".padEnd(28)} ${"Pure".padEnd(6)} ${"Removable".padEnd(11)} Timeout\n`);
+          writeOutput(`  ${"-".repeat(4)} ${"-".repeat(28)} ${"-".repeat(6)} ${"-".repeat(11)} ${"-".repeat(8)}\n`);
           for (let i = 0; i < info.stepNames.length; i++) {
             const stepMeta = strategySteps[i];
             const pure = stepMeta?.pure ? "yes" : "no";
             const removable = stepMeta?.removable !== false ? "yes" : "no";
             const timeout = stepMeta?.timeoutMs ? `${stepMeta.timeoutMs}ms` : "\u2014";
-            process.stdout.write(`  ${String(i + 1).padEnd(4)} ${info.stepNames[i].padEnd(28)} ${pure.padEnd(6)} ${removable.padEnd(11)} ${timeout}\n`);
+            writeOutput(`  ${String(i + 1).padEnd(4)} ${info.stepNames[i].padEnd(28)} ${pure.padEnd(6)} ${removable.padEnd(11)} ${timeout}\n`);
           }
         }
         return;
@@ -190,15 +191,15 @@ export function registerPipelineCommand(cli: Command, executor: Executor): void 
             removable: !nonRemovable.has(s),
           })),
         };
-        process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+        writeOutput(JSON.stringify(payload, null, 2) + "\n");
       } else {
-        process.stdout.write(`Pipeline: ${opts.strategy} (${steps.length} steps)\n\n`);
-        process.stdout.write(`  ${"#".padEnd(4)} ${"Step".padEnd(28)} ${"Pure".padEnd(6)} ${"Removable".padEnd(11)} Timeout\n`);
-        process.stdout.write(`  ${"-".repeat(4)} ${"-".repeat(28)} ${"-".repeat(6)} ${"-".repeat(11)} ${"-".repeat(8)}\n`);
+        writeOutput(`Pipeline: ${opts.strategy} (${steps.length} steps)\n\n`);
+        writeOutput(`  ${"#".padEnd(4)} ${"Step".padEnd(28)} ${"Pure".padEnd(6)} ${"Removable".padEnd(11)} Timeout\n`);
+        writeOutput(`  ${"-".repeat(4)} ${"-".repeat(28)} ${"-".repeat(6)} ${"-".repeat(11)} ${"-".repeat(8)}\n`);
         for (let i = 0; i < steps.length; i++) {
           const pure = pureSteps.has(steps[i]) ? "yes" : "no";
           const removable = nonRemovable.has(steps[i]) ? "no" : "yes";
-          process.stdout.write(`  ${String(i + 1).padEnd(4)} ${steps[i].padEnd(28)} ${pure.padEnd(6)} ${removable.padEnd(11)} \u2014\n`);
+          writeOutput(`  ${String(i + 1).padEnd(4)} ${steps[i].padEnd(28)} ${pure.padEnd(6)} ${removable.padEnd(11)} \u2014\n`);
         }
       }
     });

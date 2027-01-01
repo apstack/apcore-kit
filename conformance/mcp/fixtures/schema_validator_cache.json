@@ -1,0 +1,228 @@
+{
+  "contract_version": "1.0",
+  "description": "Apply these steps in order to one advertised output slot. Replace the complete schema each time and validate fresh data, including after a failed preparation.",
+  "test_cases": [
+    {
+      "id": "local_integer",
+      "schema": {"type":"object","$defs":{"item":{"type":"integer"}},"properties":{"count":{"$ref":"#/$defs/item"}}},
+      "value": {"count":1},
+      "valid": true
+    },
+    {
+      "id": "reordered_copy_new_value",
+      "schema": {"properties":{"count":{"$ref":"#/$defs/item"}},"$defs":{"item":{"type":"integer"}},"type":"object"},
+      "value": {"count":"1"},
+      "valid": false
+    },
+    {
+      "id": "changed_definition",
+      "schema": {"type":"object","$defs":{"item":{"type":"string"}},"properties":{"count":{"$ref":"#/$defs/item"}}},
+      "value": {"count":"1"},
+      "valid": true
+    },
+    {
+      "id": "unused_external_reference",
+      "schema": {"type":"object","$defs":{"unused":{"$ref":"https://example.invalid/remote"}}},
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "missing_local_reference",
+      "schema": {"type":"object","properties":{"count":{"$ref":"#/$defs/item"}}},
+      "value": {"count":1},
+      "valid": false
+    },
+    {
+      "id": "restored_schema_after_failure",
+      "schema": {"type":"object","$defs":{"item":{"type":"integer"}},"properties":{"count":{"$ref":"#/$defs/item"}}},
+      "value": {"count":2},
+      "valid": true
+    },
+    {
+      "id": "draft7_ref_sibling_ignored",
+      "schema": {"$schema":"http://json-schema.org/draft-07/schema#","type":"object","definitions":{"item":{"type":"integer"}},"properties":{"count":{"$ref":"#/definitions/item","minimum":2}}},
+      "value": {"count":1},
+      "valid": true
+    },
+    {
+      "id": "draft2020_ref_sibling_enforced",
+      "schema": {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","definitions":{"item":{"type":"integer"}},"properties":{"count":{"$ref":"#/definitions/item","minimum":2}}},
+      "value": {"count":1},
+      "valid": false
+    },
+    {
+      "id": "format_is_annotation_on_output",
+      "schema": {"type":"object","properties":{"contact":{"type":"string","format":"email"}}},
+      "value": {"contact":"invalid"},
+      "valid": true
+    },
+    {
+      "id": "draft2019_unevaluated_enforced",
+      "schema": {"type":"object","$schema":"https://json-schema.org/draft/2019-09/schema","unevaluatedProperties":false},
+      "value": {"extra":1},
+      "valid": false
+    },
+    {
+      "id": "default_unevaluated_enforced",
+      "schema": {"type":"object","unevaluatedProperties":false},
+      "value": {"extra":1},
+      "valid": false
+    },
+    {
+      "id": "explicit_draft2020",
+      "schema": {"type":"object","$schema":"https://json-schema.org/draft/2020-12/schema"},
+      "value": {"name":"Ada"},
+      "valid": true
+    },
+    {
+      "id": "unsupported_dialect",
+      "schema": {"type":"object","$schema":"https://example.invalid/draft"},
+      "value": {"name":"Ada"},
+      "valid": false
+    },
+    {
+      "id": "constructor_is_not_required_by_inheritance",
+      "schema": {"type":"object","required":["constructor"]},
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "constructor_optional",
+      "schema": {"type":"object","properties":{"constructor":{"type":"string"}}},
+      "value": {},
+      "valid": true
+    },
+    {
+      "id": "decimal_multiple",
+      "schema": {"type":"object","properties":{"n":{"multipleOf":0.1}}},
+      "value": {"n":0.3},
+      "valid": true
+    },
+    {
+      "id": "near_miss",
+      "schema": {"type":"object","properties":{"n":{"multipleOf":0.1}}},
+      "value": {"n":0.30000000000000004},
+      "valid": false
+    },
+    {
+      "id": "negative_fraction",
+      "schema": {"type":"object","properties":{"n":{"multipleOf":0.1}}},
+      "value": {"n":-0.31},
+      "valid": false
+    },
+    {
+      "id": "nullable_is_annotation",
+      "schema": {"type":"object","properties":{"n":{"type":"string","nullable":true}}},
+      "value": {"n":null},
+      "valid": false
+    },
+    {
+      "id": "nullable_explicit_union",
+      "schema": {"type":"object","properties":{"n":{"type":["string","null"],"nullable":false}}},
+      "value": {"n":null},
+      "valid": true
+    },
+    {
+      "id": "nullable_literal",
+      "schema": {"type":"object","properties":{"data":{"const":{"nullable":true}}}},
+      "value": {"data":{"nullable":true}},
+      "valid": true
+    },
+    {
+      "id": "untriggered_dependency",
+      "schema": {"type":"object","properties":{"name":{"type":"string"},"flag":{"type":"boolean"}},"dependentSchemas":{"flag":{"properties":{"x":{"type":"number"}}}},"unevaluatedProperties":false},
+      "value": {"name":"A"},
+      "valid": true
+    },
+    {
+      "id": "unique_json_keys",
+      "schema": {"type":"object","properties":{"items":{"type":"array","uniqueItems":true}}},
+      "value": {"items":[{"constructor":{}},{"constructor":{}}]},
+      "valid": false
+    },
+    {
+      "id": "distinct_json_keys",
+      "schema": {"type":"object","properties":{"items":{"type":"array","uniqueItems":true}}},
+      "value": {"items":[{"toString":0},{"toString":1}]},
+      "valid": true
+    },
+    {
+      "id": "unique_string_prototype",
+      "schema": {"type":"object","properties":{"items":{"type":"array","items":{"type":"string"},"uniqueItems":true}}},
+      "value": {"items":["__proto__","__proto__"]},
+      "valid": false
+    },
+    {
+      "id": "nested_decimal_dialect",
+      "schema": {"type":"object","properties":{"amount":{"$schema":"https://json-schema.org/draft/2020-12/schema","multipleOf":0.1}}},
+      "value": {"amount":0.3},
+      "valid": true
+    },
+    {
+      "id": "literal_proto_property_rejects_wrong_type",
+      "schema": {"type":"object","properties":{"__proto__":{"type":"integer"}}},
+      "value": {"__proto__":"wrong"},
+      "valid": false
+    },
+    {
+      "id": "literal_proto_property_allowed_in_closed_object",
+      "schema": {"type":"object","properties":{"__proto__":{"type":"integer"}},"required":["__proto__"],"additionalProperties":false},
+      "value": {"__proto__":1},
+      "valid": true
+    },
+    {
+      "id": "literal_proto_property_evaluated",
+      "schema": {"type":"object","properties":{"__proto__":{"type":"integer"}},"unevaluatedProperties":false},
+      "value": {"__proto__":1},
+      "valid": true
+    },
+    {
+      "id": "literal_proto_property_preserves_existing_pattern",
+      "schema": {"type":"object","properties":{"__proto__":{"type":"integer"}},"patternProperties":{"^__proto__$":{"minimum":2}}},
+      "value": {"__proto__":1},
+      "valid": false
+    },
+    {
+      "id": "nested_proto_schema_pointer",
+      "schema": {"type":"object","properties":{"a/b~c":{"properties":{"__proto__":{"type":"integer"},"alias":{"$ref":"#/properties/a~1b~0c/properties/__proto__"}}}}},
+      "value": {"a/b~c":{"__proto__":1,"alias":2}},
+      "valid": true
+    },
+    {
+      "id": "unanchored_proto_pattern",
+      "schema": {"type":"object","patternProperties":{"__proto__":{"type":"integer"}}},
+      "value": {"prefix__proto__":"wrong"},
+      "valid": false
+    },
+    {
+      "id": "draft7_proto_dependency_list",
+      "schema": {"$schema":"http://json-schema.org/draft-07/schema#","type":"object","dependencies":{"__proto__":["name"]}},
+      "value": {"__proto__":1},
+      "valid": false
+    },
+    {
+      "id": "draft7_proto_dependency_schema",
+      "schema": {"$schema":"http://json-schema.org/draft-07/schema#","type":"object","dependencies":{"__proto__":{"required":["name"]}}},
+      "value": {"__proto__":1,"name":"ok"},
+      "valid": true
+    },
+    {
+      "id": "declared_pattern_key",
+      "schema": {"type":"object","patternProperties":{"^__proto__$":{"type":"string"}},"unevaluatedProperties":false},
+      "value": {"__proto__":"ok"},
+      "valid": true
+    },
+    {
+      "id": "triggered_dependency_with_unknown_key",
+      "schema": {"type":"object","properties":{"name":{"type":"string"}},"dependentSchemas":{"name":{"properties":{"detail":true}}},"unevaluatedProperties":false},
+      "value": {"name":"A","constructor":"unexpected"},
+      "valid": false
+    },
+    {
+      "id": "nullable_legacy_pointer",
+      "schema": {"type":"object","definitions":{"item":{"type":"string","nullable":true}},"properties":{"value":{"$ref":"#/definitions/item"}}},
+      "value": {"value":null},
+      "valid": false
+    }
+  ]
+}

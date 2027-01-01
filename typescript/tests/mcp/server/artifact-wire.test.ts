@@ -24,6 +24,21 @@ it("supports Core reads while preserving resource URI reads", async () => {
   expect(store.read("apcore-artifact://" + id, owner)).toEqual({ blob: "AQID", mimeType: "image/png" });
 });
 
+it("rechecks the artifact owner and current limits after warming the schema cache", () => {
+  const owner = createIdentity("owner", "agent");
+  const guest = createIdentity("guest", "agent");
+  const store = new MCPArtifactStore();
+  const id = store.put(new Uint8Array([1, 2]), { name: "preview.png", mimeType: "image/png", owner });
+  const output = { preview: { id, media_type: "image/png", size_bytes: 2 } };
+  const field = { type: "object", "x-mcp-artifact": true, "x-artifact-ref": true, "x-max-bytes": 2 };
+  const schema = { type: "object", properties: { preview: field } };
+  const declaration = { schema, isCurrent: () => true };
+  expect(projectArtifactLinks(store, output, schema, owner, declaration)).toHaveLength(1);
+  expect(projectArtifactLinks(store, output, schema, guest, declaration)).toEqual([]);
+  field["x-max-bytes"] = 1;
+  expect(projectArtifactLinks(store, output, schema, owner, declaration)).toEqual([]);
+});
+
 it("keeps valid links when validation of another declaration throws", () => {
   const owner = createIdentity("owner", "agent");
   const store = new MCPArtifactStore();

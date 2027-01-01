@@ -11,7 +11,7 @@ This page provides a detailed reference for all configuration options available 
 The CLI launches an MCP server from an extensions directory, an OpenAPI document, or both.
 
 !!! note "Versions in this reference"
-    `apcore-kit` `0.3.0` provides the MCP adapter with Core `0.35.0` and the matching
+    `apcore-kit` `0.4.0` provides the MCP adapter with Core `0.35.0` and the matching
     Toolkit in each language. The `--from-openapi` flags and the `mcp.openapi` Config Bus
     section are part of that package; the `mcp.acl` pattern-array closure is described in
     the Config Bus table. Module IDs emitted by the OpenAPI scanner are already in apcore's
@@ -34,7 +34,7 @@ In Python and TypeScript, use an extensions directory, an OpenAPI document, or b
 | `--host` | `127.0.0.1` | Host for HTTP-based transports |
 | `--port` | `8000` | Port for HTTP-based transports (1-65535) |
 | `--name` | `apcore-mcp` | MCP server name (appears in client UI) |
-| `--version` | package version | MCP server version string |
+| `--version <value>` | package version | MCP server version string |
 | `--log-level` | `INFO` | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `--explorer` | off | Enable the browser-based Tool Explorer UI (HTTP only) |
 | `--explorer-prefix` | `/explorer` | Mount path for the Explorer UI |
@@ -375,6 +375,23 @@ an explicit `strict` argument. Set `strict` to false for permissive conversion.
     // The method on APCoreMCP takes the two flags positionally instead:
     //   mcp.to_openai_tools(embed_annotations, strict)
     ```
+
+## Structured output validation
+
+An advertised output schema defaults to JSON Schema Draft 2020-12. A root
+`$schema` declaration can also select Draft 7 or 2019-09. Keep references
+within the same document and use one dialect throughout. Unresolved references,
+even in unused definitions, fail validation. No remote schema is fetched.
+
+Output validation treats `format` as an annotation, preserves values without
+coercion and compares decimal multiples without rounding a near miss to the
+nearest multiple. Use `"type": ["string", "null"]` to allow a null string value.
+The OpenAPI `nullable` annotation does not change a JSON Schema type.
+
+Each in-memory validator cache retains up to 128 entries. A change to the
+schema, its local definitions or the validation policy selects a different
+validator. Schemas larger than 64 KiB in compact UTF-8 form still undergo
+validation and bypass storage. Each response is checked independently.
 
 ## Output Formatting
 

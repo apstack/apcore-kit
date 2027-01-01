@@ -22,5 +22,4 @@ pub use self::listener::RegistryListener;
 pub use self::server::{MCPServer, MCPServerConfig, RegistryOrExecutor, TransportKind};
 pub use self::session::{McpSession, OutboundSink, SessionError, SessionRegistry};
 
-pub(crate) mod schema_references;
 mod stateless;

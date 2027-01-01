@@ -41,6 +41,7 @@ RESERVED_PROPERTY_NAMES: frozenset[str] = frozenset(
         "dry_run",
         "trace",
         "stream",
+        "strict_stream",
         "strategy",
         "approval_timeout",
         "approval_token",
@@ -161,7 +162,7 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
             )
 
     for prop_name, prop_schema in properties.items():
-        if prop_name in RESERVED_PROPERTY_NAMES:
+        if prop_name.replace("-", "_") in RESERVED_PROPERTY_NAMES:
             # Cross-SDK parity: align with neighbour flag-collision behaviour
             # (sys.exit(48)) and TS / Rust schema_parser. Audit D11-NEW-005
             # (2026-05-08). Spec: docs/features/schema-parser.md Contract:
@@ -215,13 +216,12 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
 
         if click_type is _BOOLEAN_FLAG:
             # Boolean flag pair
-            default_val = prop_schema.get("default", False)
             flag_base = prop_name.replace("_", "-")
             option = click.Option(
                 [f"--{flag_base}/--no-{flag_base}"],
-                default=default_val,
+                default=default,
                 help=help_text,
-                show_default=True,
+                show_default="default" in prop_schema,
             )
         elif _is_structured_option(prop_schema):
             # Keep native schema defaults intact and let the module callback
@@ -276,6 +276,8 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
                 help=help_text,
             )
 
+        # Click normalizes dashes and case. The executor needs the original JSON key.
+        option.name = prop_name
         options.append(option)
 
     return options
@@ -305,6 +307,26 @@ def build_positionals(schema: dict, options: list[click.Option]) -> list[tuple[c
     if sorted(indexed) != list(range(1, len(indexed) + 1)):
         raise ValueError("x-cli-positional indices must be consecutive starting at 1.")
     return [indexed[index] for index in sorted(indexed)]
+
+
+def extract_scalar_defaults(
+    values: dict[str, Any], options: list[click.Option], schema: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep Click's implicit False out of module input and let JSON override defaults."""
+    context = click.get_current_context()
+    defaults = {}
+    for option in options:
+        name = option.name
+        if name is None or option.type is click.UNPROCESSED:
+            continue
+        source = context.get_parameter_source(name)
+        if source in (ParameterSource.DEFAULT, ParameterSource.DEFAULT_MAP):
+            value = values.pop(name, None)
+            if source == ParameterSource.DEFAULT_MAP:
+                defaults[name] = value
+            elif "default" in schema.get("properties", {}).get(name, {}):
+                defaults[name] = deepcopy(schema["properties"][name]["default"])
+    return defaults
 
 
 def merge_positionals(values: dict[str, Any], positionals: list[tuple[click.Argument, click.Option]]) -> None:

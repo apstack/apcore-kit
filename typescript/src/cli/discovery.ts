@@ -1,3 +1,4 @@
+import { writeError, writeOutput } from "./embedded-scope.js";
 /**
  * Discovery commands — list, describe, exec, validate (FE-04, FE-11, FE-13).
  *
@@ -41,7 +42,7 @@ const TAG_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
 function validateTag(tag: string): void {
   if (!TAG_PATTERN.test(tag)) {
-    process.stderr.write(
+    writeError(
       `Error: Invalid tag format: '${tag}'. Tags must match [a-z][a-z0-9_-]*.\n`,
     );
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
@@ -186,7 +187,7 @@ export function registerListCommand(
       if (opts.sort === "calls" || opts.sort === "errors" || opts.sort === "latency") {
         const { used } = sortModulesByUsage(modules, opts.sort, { reverse: !opts.reverse });
         if (!used) {
-          process.stderr.write(
+          writeError(
             `note: no usage data available for --sort ${opts.sort}; sorted by id. ` +
             "Run some modules first to populate ~/.apcore-cli/audit.jsonl.\n",
           );
@@ -237,7 +238,7 @@ export function registerDescribeCommand(
 
       const moduleDef = registry.getDefinition(moduleId);
       if (!moduleDef) {
-        process.stderr.write(
+        writeError(
           `Error: Module '${moduleId}' not found.\n`,
         );
         exitWith(EXIT_CODES.MODULE_NOT_FOUND);
@@ -368,7 +369,7 @@ export function registerExecCommand(
             formatPreflightResult(preflight, opts.format);
             preflightExit = preflightExitCode(preflight);
           } else {
-            process.stdout.write(JSON.stringify({ valid: true }) + "\n");
+            writeOutput(JSON.stringify({ valid: true }) + "\n");
           }
           return;
         }
@@ -457,14 +458,14 @@ export function registerValidateCommand(
 
       const moduleDef = registry.getDefinition(moduleId);
       if (!moduleDef) {
-        process.stderr.write(`Error: Module '${moduleId}' not found.\n`);
+        writeError(`Error: Module '${moduleId}' not found.\n`);
         exitWith(EXIT_CODES.MODULE_NOT_FOUND);
       }
 
       const merged = opts.input ? await collectInput(opts.input, {}, false, hostConfig) : {};
 
       if (!executor.validate) {
-        process.stderr.write("Error: Executor does not support validate.\n");
+        writeError("Error: Executor does not support validate.\n");
         exitWith(EXIT_CODES.MODULE_EXECUTE_ERROR);
       }
 
@@ -486,7 +487,7 @@ export function registerValidateCommand(
         } catch {
           // Ignore audit failures during error handling
         }
-        process.stderr.write(`Error: ${err instanceof Error ? err.message : err}\n`);
+        writeError(`Error: ${err instanceof Error ? err.message : err}\n`);
         exitWith(exitCode);
       }
       await exitAfterPreflight(preflightExit);

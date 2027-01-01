@@ -869,7 +869,10 @@ fn test_reconvert_preserves_non_enum_keys() {
 
 #[test]
 fn test_reserved_property_name_rejected() {
-    for reserved in RESERVED_PROPERTY_NAMES {
+    for reserved in RESERVED_PROPERTY_NAMES
+        .iter()
+        .flat_map(|name| [name.to_string(), name.replace('_', "-")])
+    {
         let schema_str = format!(r#"{{"properties": {{"{reserved}": {{"type": "string"}}}}}}"#);
         let schema: Value = serde_json::from_str(&schema_str).unwrap();
         let result = schema_to_clap_args(&schema, None);

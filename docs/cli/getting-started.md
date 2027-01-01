@@ -4,14 +4,14 @@ description: "CLI quickstart: install the CLI surface and its apcore-cli command
 
 # CLI quickstart
 
-This walkthrough uses the Python SDK and its example modules. The same steps work with
+This walkthrough uses Kit 0.4.0, the Python SDK and its example modules. The same steps work with
 TypeScript and Rust — the command name and flags are identical; only the install and the
 example entry point differ.
 
 | Language | Install | Example modules |
 | --- | --- | --- |
 | Python | `pip install 'apcore-kit[cli,config,toolkit]'` | `python/examples/cli/extensions` |
-| TypeScript | `npm install apcore-kit`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
+| TypeScript | `npm install apcore-kit@^0.4.0 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
 | Rust | `cargo install apcore-kit --locked --features cli-host --bin apcore-cli` | `rust/examples/cli/extensions` |
 
 See [Packages and imports](../reference/packages.md) for every entry point.

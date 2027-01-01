@@ -11,6 +11,7 @@
  * `apcli init` (FE-14 §4.10).
  */
 
+import { writeError, writeOutput } from "./embedded-scope.js";
 import { Command, Option } from "commander";
 import { exitWith } from "./exit.js";
 import {
@@ -211,11 +212,11 @@ function registerListSubcommand(
       };
 
       if (fmt === "json") {
-        process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+        writeOutput(JSON.stringify(payload, null, 2) + "\n");
         return;
       }
       if (fmt === "yaml") {
-        process.stdout.write(loadYamlParser("apcore-kit/cli").dump(payload, { lineWidth: -1 }));
+        writeOutput(loadYamlParser("apcore-kit/cli").dump(payload, { lineWidth: -1 }));
         return;
       }
       if (fmt === "csv" || fmt === "jsonl") {
@@ -223,17 +224,17 @@ function registerListSubcommand(
         // failure (FE-14 §4.4).
         if (rules.length === 0) return;
         const rows = rules.map(ruleToRow);
-        process.stdout.write(fmt === "csv" ? formatCsv(rows) : formatJsonl(rows));
+        writeOutput(fmt === "csv" ? formatCsv(rows) : formatJsonl(rows));
         return;
       }
 
       // table
       if (!acl) {
-        process.stdout.write("No ACL configured.\n");
+        writeOutput("No ACL configured.\n");
         return;
       }
       const plural = rules.length === 1 ? "rule" : "rules";
-      process.stdout.write(
+      writeOutput(
         `Default effect: ${acl.defaultEffect}   ` +
           `(source: ${source ?? "unknown"}, ${rules.length} ${plural})\n\n`,
       );
@@ -246,7 +247,7 @@ function registerListSubcommand(
         conditionKeys(r.conditions),
         r.description ?? "",
       ]);
-      process.stdout.write(
+      writeOutput(
         formatBoxTable(
           ["#", "Effect", "Approval", "Callers", "Targets", "Conditions", "Description"],
           rows,
@@ -313,7 +314,7 @@ function registerCheckSubcommand(aclGroup: Command, acl: ACL | null): void {
       },
     ) => {
       if (!acl) {
-        process.stderr.write(`Error: ${NO_ACL_MESSAGE}\n`);
+        writeError(`Error: ${NO_ACL_MESSAGE}\n`);
         exitWith(EXIT_CODES.ACL_RULE_ERROR);
       }
 
@@ -322,13 +323,13 @@ function registerCheckSubcommand(aclGroup: Command, acl: ACL | null): void {
         try {
           const parsed: unknown = JSON.parse(opts.input);
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-            process.stderr.write("Error: --input JSON must be an object.\n");
+            writeError("Error: --input JSON must be an object.\n");
             exitWith(EXIT_CODES.INVALID_CLI_INPUT);
           }
           args = parsed as Record<string, unknown>;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          process.stderr.write(`Error: --input is not valid JSON: ${msg}\n`);
+          writeError(`Error: --input is not valid JSON: ${msg}\n`);
           exitWith(EXIT_CODES.INVALID_CLI_INPUT);
         }
       }
@@ -349,7 +350,7 @@ function registerCheckSubcommand(aclGroup: Command, acl: ACL | null): void {
 
       const fmt = resolveFormat(opts.format);
       if (fmt === "json" || fmt !== "table") {
-        process.stdout.write(
+        writeOutput(
           JSON.stringify(
             {
               target,
@@ -370,7 +371,7 @@ function registerCheckSubcommand(aclGroup: Command, acl: ACL | null): void {
           const desc = acl.rules[idx].description;
           ruleNote = desc ? `(rule #${idx}: "${desc}")` : `(rule #${idx})`;
         }
-        process.stdout.write(
+        writeOutput(
           `Target:   ${target}\n` +
             `Caller:   ${caller}\n` +
             `Decision: ${decision.access.toUpperCase()}  ${ruleNote}\n` +
@@ -383,7 +384,7 @@ function registerCheckSubcommand(aclGroup: Command, acl: ACL | null): void {
       // independent axes, and conflating "needs a human" with "denied" would
       // make this exit code unusable for scripted policy checks (FE-14 §4.5).
       if (decision.access === "deny") {
-        process.stderr.write(`Access denied: ${caller} -> ${target}\n`);
+        writeError(`Access denied: ${caller} -> ${target}\n`);
         exitWith(EXIT_CODES.ACL_DENIED);
       }
       exitWith(EXIT_CODES.SUCCESS);
@@ -417,7 +418,7 @@ function registerValidateSubcommand(aclGroup: Command, acl: ACL | null): void {
     )
     .action((opts: { format?: string }) => {
       if (!acl) {
-        process.stderr.write(`Error: ${NO_ACL_MESSAGE}\n`);
+        writeError(`Error: ${NO_ACL_MESSAGE}\n`);
         exitWith(EXIT_CODES.ACL_RULE_ERROR);
       }
 
@@ -425,7 +426,7 @@ function registerValidateSubcommand(aclGroup: Command, acl: ACL | null): void {
       const fmt = resolveFormat(opts.format);
 
       if (fmt === "json" || fmt !== "table") {
-        process.stdout.write(
+        writeOutput(
           JSON.stringify(
             { count: findings.length, findings: findings.map(findingToWire) },
             null,
@@ -433,10 +434,10 @@ function registerValidateSubcommand(aclGroup: Command, acl: ACL | null): void {
           ) + "\n",
         );
       } else if (findings.length === 0) {
-        process.stdout.write("0 findings\n");
+        writeOutput("0 findings\n");
       } else {
         const plural = findings.length === 1 ? "finding" : "findings";
-        process.stdout.write(`${findings.length} ${plural}:\n\n`);
+        writeOutput(`${findings.length} ${plural}:\n\n`);
         const rows = findings.map((f) => [
           String(f.ruleIndex),
           f.conditionPath,
@@ -445,14 +446,14 @@ function registerValidateSubcommand(aclGroup: Command, acl: ACL | null): void {
           f.syncResolvable ? "yes" : "no",
           f.asyncResolvable ? "yes" : "no",
         ]);
-        process.stdout.write(
+        writeOutput(
           formatBoxTable(
             ["Rule", "Path", "Key", "Effect", "Sync", "Async"],
             rows,
             [true, false, false, false, true, true],
           ),
         );
-        process.stdout.write(
+        writeOutput(
           "\nA finding on a `deny` rule is the consequential one: that rule now denies\n" +
             "every call it matches.\n",
         );
@@ -512,7 +513,7 @@ function registerStatusSubcommand(
     )
     .action((opts: { strict: boolean; format?: string }) => {
       if (typeof executor.governanceState !== "function") {
-        process.stderr.write(
+        writeError(
           "Error: this executor does not expose governanceState(); " +
             "upgrade apcore-js to >= 0.29.0.\n",
         );
@@ -528,7 +529,7 @@ function registerStatusSubcommand(
           payload[wire] = state[field];
         }
         payload.acl_source = acl ? source : null;
-        process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+        writeOutput(JSON.stringify(payload, null, 2) + "\n");
       } else {
         const lines: string[] = [];
         for (const [label, field] of STATUS_ROWS) {
@@ -543,11 +544,11 @@ function registerStatusSubcommand(
           "Unprotected control surface:".padEnd(30) +
             (state.unprotectedControlSurface ? "YES" : "NO"),
         );
-        process.stdout.write(lines.join("\n") + "\n");
+        writeOutput(lines.join("\n") + "\n");
       }
 
       if (opts.strict && state.unprotectedControlSurface) {
-        process.stderr.write("Unprotected control surface.\n");
+        writeError("Unprotected control surface.\n");
         exitWith(EXIT_CODES.ACL_RULE_ERROR);
       }
       exitWith(EXIT_CODES.SUCCESS);

@@ -1,3 +1,4 @@
+import { embeddedScope } from "./embedded-scope.js";
 import { createReadStream } from "node:fs";
 import { InvalidArgumentError } from "commander";
 import { InvalidCliInputError } from "./errors.js";
@@ -34,6 +35,13 @@ export async function resolveInputLimit(
 
 export async function readInputText(source: string, label: string, limit: number | undefined): Promise<string> {
   const fromStdin = source === "-";
+  const injected = fromStdin ? embeddedScope.getStore()?.stdin : undefined;
+  if (injected !== undefined) {
+    if (limit !== undefined && Buffer.byteLength(injected) > limit) {
+      throw new InvalidCliInputError(`${label} input exceeds the ${limit} byte limit.`);
+    }
+    return injected;
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   try {

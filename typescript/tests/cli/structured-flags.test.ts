@@ -11,6 +11,8 @@ import { buildModuleCommand } from "../../src/cli/main.js";
 interface FixtureCase {
   id: string;
   args: string[];
+  schema?: typeof fixture.schema;
+  document?: Record<string, unknown>;
   expected: { exit_code: number; calls: number; input?: Record<string, unknown> };
 }
 
@@ -87,8 +89,19 @@ describe("structured generated flags", () => {
     await expect(invoke([value], schema)).rejects.toMatchObject({ code: "commander.invalidArgument" });
   });
 
-  it.each(fixture.test_cases)("$id", async ({ args, expected }) => {
-    const result = await invoke(args);
+  it.each(fixture.test_cases)("$id", async ({ args, expected, schema, document }) => {
+    const directory = document && mkdtempSync(join(tmpdir(), "apcore-cli-input-"));
+    let result;
+    try {
+      if (directory) {
+        const file = join(directory, "input.json");
+        writeFileSync(file, JSON.stringify(document));
+        args = ["--input", file, ...args];
+      }
+      result = await invoke(args, schema);
+    } finally {
+      if (directory) rmSync(directory, { recursive: true, force: true });
+    }
     expect(result.exitCode).toBe(expected.exit_code);
     expect(result.inputs).toHaveLength(expected.calls);
     if (expected.input) expect(result.inputs[0]).toEqual(expected.input);

@@ -5,11 +5,13 @@ and MCP, A2A, and CLI adapters. It requires **Python 3.11 or later**.
 
 ## Install
 
+Kit 0.4.0 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/python/CHANGELOG.md) for upgrade notes.
+
 ```sh
 python -m pip install apcore-kit
 ```
 
-This installs Core and the Toolkit. Add only the adapters you need, or install
+The base package re-exports Core. Add `[toolkit]` for authoring tools. Add only the adapters you need, or install
 all three with the following command. If you do not already have an
 `extensions/` directory, create an empty one to try the CLI:
 

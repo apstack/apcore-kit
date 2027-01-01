@@ -19,7 +19,7 @@ function check(source) {
 }
 
 if (process.argv[3] === "--full") {
-  for (const profile of ["mcp", "a2a", "cli"]) {
+  for (const profile of ["mcp", "a2a", "cli", "schema"]) {
     check(`
       import assert from 'node:assert/strict';
       const url = import.meta.resolve('apcore-kit/${profile}');
@@ -37,7 +37,7 @@ if (process.argv[3] === "--full") {
     import * as kit from 'apcore-kit/core';
     for (const name of ['Registry', 'Executor', 'ModuleError']) assert.equal(kit[name], host[name]);
     await import('apcore-kit/mcp/openai');
-    for (const entry of ['mcp', 'a2a', 'cli', 'cli/embedded']) {
+    for (const entry of ['mcp', 'a2a', 'cli', 'cli/embedded', 'schema']) {
       await assert.rejects(import('apcore-kit/' + entry), (error) => {
         const peer = /requires '([^']+)'/.exec(error.message)?.[1];
         return !!peer && error.message.includes('apcore-kit/' + entry) &&
@@ -90,7 +90,7 @@ if (process.argv[3] === "--full") {
     check(`
       import assert from 'node:assert/strict';
       import 'apcore-js';
-      for (const entry of ['core', 'core/perception', 'toolkit/browser', 'app', 'mcp', 'a2a', 'cli']) {
+      for (const entry of ['core', 'core/perception', 'toolkit/browser', 'app', 'mcp', 'a2a', 'cli', 'schema']) {
         await assert.rejects(import('apcore-kit/' + entry), /resolve different copies of apcore-js/);
       }
     `);

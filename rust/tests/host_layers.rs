@@ -2668,6 +2668,16 @@ fn p99_falls_back_to_the_largest_finite_bucket() {
 }
 
 #[test]
+fn metrics_count_cancelled_and_unknown_outcomes_as_failed_calls() {
+    let collector = Arc::new(MetricsCollector::new());
+    let metrics = MetricsObserver::new(Arc::clone(&collector));
+    for outcome in ["cancelled", "unknown"] {
+        metrics.observe(&json!({ "module_id": "probe.fail", "module_outcome": outcome }));
+    }
+    assert_eq!(collector.get_call_counts("probe.fail"), (2, 2));
+}
+
+#[test]
 fn metrics_escape_prometheus_label_values() {
     let metrics = MetricsCollector::new();
     metrics.record_call("quote\"back\\slash\nnewline", "success", None, None);
@@ -2796,4 +2806,74 @@ async fn app_bound_entry_confirms_and_resumes_required_audit_approval() {
         .unwrap();
     assert_eq!(resumed.status, InvocationStatus::Succeeded);
     assert_eq!(resumed.output, Some(json!({"executed": true})));
+}
+
+#[tokio::test]
+async fn health_project_metadata_through_governed_executor() {
+    let mut config = Config::default();
+    config.set("project.name", json!("store")).unwrap();
+    config.set("project.version", json!("2.1.0")).unwrap();
+    let app = AppBuilder::new()
+        .with_config(Arc::new(config))
+        .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
+        .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
+        .with_sys_modules(true)
+        .build()
+        .unwrap();
+    let report = app
+        .executor
+        .call("system.health.summary", json!({}), None, None)
+        .await
+        .unwrap();
+    assert_eq!(report["project"], json!({"name":"store","version":"2.1.0"}));
+    assert_eq!(report.as_object().unwrap().len(), 3);
+}
+
+#[cfg(feature = "cli-host")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn health_detail_through_governed_ops_cli() {
+    use apcore_kit::cli::system_cmd::{dispatch_health, register_health_command};
+
+    // Keep the real CLI process exit isolated from the rest of the test suite.
+    const CHILD: &str = "KIT_HEALTH_DETAIL_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let app = AppBuilder::new()
+            .with_authorizer(Arc::new(apcore::authorizer::AllowAllAuthorizer))
+            .with_audit_sink(Arc::new(apcore::InMemoryAuditSink::default()))
+            .with_sys_modules(true)
+            .with_metrics(true)
+            .build()
+            .unwrap();
+        let target = "system.health.summary";
+        let metrics = app.metrics.as_ref().unwrap();
+        metrics.record_call(target, "error", None, None);
+        metrics.record_error(target, "ONE");
+        metrics.record_error(target, "TWO");
+        let matches = register_health_command(clap::Command::new("apcli"))
+            .try_get_matches_from(["apcli", "health", target, "--format", "json"])
+            .unwrap();
+        dispatch_health(matches.subcommand_matches("health").unwrap(), &app.executor);
+        unreachable!();
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "health_detail_through_governed_ops_cli",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let response: Value = serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap();
+    assert_eq!(response["module_id"], "system.health.summary");
+    assert_eq!(response["status"], "error");
+    assert_eq!(response["total_calls"], 1);
+    assert_eq!(response["error_count"], 1);
+    assert_eq!(response["error_rate"], 1.0);
 }

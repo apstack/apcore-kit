@@ -8,6 +8,11 @@ import { CircularRefError, MaxDepthExceededError, UnresolvableRefError } from ".
 
 type StructuredOptionType = "object" | "array" | "null";
 
+export function isNullableBoolean(type: unknown): boolean {
+  return Array.isArray(type) && type.includes("boolean") && type.includes("null") &&
+    type.every(kind => kind === "boolean" || kind === "null");
+}
+
 export function structuredOptionTypes(schemaType: unknown): StructuredOptionType[] | undefined {
   const types: unknown[] = Array.isArray(schemaType) ? schemaType : [schemaType];
   if (!types.every((type): type is StructuredOptionType =>
@@ -92,7 +97,11 @@ function resolveNode(
 
     const newVisited = new Set(visited);
     newVisited.add(refPath);
-    return resolveNode(defs[key], defs, newVisited, depth + 1, maxDepth, moduleId);
+    const resolved = resolveNode(defs[key], defs, newVisited, depth + 1, maxDepth, moduleId);
+    if (Object.hasOwn(obj, "default")) {
+      return { ...(resolved as Record<string, unknown>), default: obj.default };
+    }
+    return resolved;
   }
 
   // Handle allOf
@@ -212,8 +221,8 @@ function resolveNode(
       }
       // Retain the JSON shape for CLI decoding. Core validates the original schema.
       const types = structuredOptionTypes(branchTypes);
-      if (merged.type === undefined && types) {
-        merged.type = [...new Set(types)];
+      if (merged.type === undefined && (types || isNullableBoolean(branchTypes))) {
+        merged.type = [...new Set(branchTypes)];
       }
       return merged;
     }

@@ -1,3 +1,4 @@
+import { writeError, writeOutput } from "./embedded-scope.js";
 /**
  * Commander program assembly and module dispatch.
  *
@@ -13,14 +14,14 @@ import { Argument, Command, Option } from "commander";
 import { VERSION } from "../version.js";
 import { EXIT_CODES, MaxDepthExceededError, CircularRefError, UnresolvableRefError, SchemaValidationError, ModuleExecutionError, InvalidCliInputError } from "./errors.js";
 import { exitAfterPreflight, exitWith } from "./exit.js";
-import { emitAuditDiagnostic, reportModuleError, resolveModuleError } from "./error-output.js";
+import { emitAuditDiagnostic, failureDocument, reportModuleError, resolveModuleError } from "./error-output.js";
 import type { ErrorStream } from "./error-output.js";
 import { resolveRefs } from "./ref-resolver.js";
 import { decodeStructuredFlag, getPositionalOptions, schemaToCliOptions } from "./schema-parser.js";
 import { parseMaxInputBytes, readInputText, resolveInputLimit } from "./input-limits.js";
 import { checkApproval, GovernedCliApprovalHandler, withCliApproval } from "./approval.js";
 import { getAnnotation } from "./annotations.js";
-import { formatExecResult, formatPreflightResult, preflightExitCode as preflightExitCodeFor, resolveFormat } from "./output.js";
+import { selectFields, formatExecResult, formatPreflightResult, preflightExitCode as preflightExitCodeFor, resolveFormat } from "./output.js";
 import { setLogLevel, warn as logWarn } from "./logger.js";
 import { registerInitCommand } from "./init-cmd.js";
 import { getCliDescriptions, getCliDisplay } from "./display-helpers.js";
@@ -117,7 +118,7 @@ export function resolveIntOption(
     if (Number.isFinite(parsed) && parsed > 0) {
       return parsed;
     }
-    process.stderr.write(
+    writeError(
       `Warning: invalid integer env value '${envValue}'; using default ${defaultValue}.\n`,
     );
   }
@@ -328,6 +329,9 @@ export interface ModuleResultOptions {
 export interface ModuleDispatchOptions extends ModuleResultOptions {
   /** Read standalone defaults and allow CLI-owned subprocess dispatch. */
   hostConfig?: boolean;
+  flagNames?: Readonly<Record<string, string>>;
+  captureFailure?: (failure: ModuleErrorContext, document: Record<string, unknown>) => void;
+  defaults?: (moduleId: string) => Record<string, unknown>;
 }
 
 /** Options for createCli. Result options apply to the built-in exec command. */
@@ -443,6 +447,11 @@ export function buildCliProgram(
   allOptions = false,
   host?: CliHost,
   standalone = false,
+  projection?: {
+    builtins: boolean;
+    singleRequest: boolean;
+    register: (root: Command, exposure: ExposureFilter, dispatch: ModuleDispatchOptions) => void;
+  },
 ): Command {
   // Normalise overloaded first argument.
   let registry: Registry | undefined;
@@ -486,7 +495,7 @@ export function buildCliProgram(
     resultOptions = { printResult, onResult, onError, exitCodes, exit, errorStream, extraInput, hostConfig: host !== undefined };
   }
 
-  verboseHelp = allOptions;
+  if (!projection) verboseHelp = allOptions;
   // Register Config Bus namespace (apcore >= 0.15.0)
   host?.registerConfigNamespace();
 
@@ -513,7 +522,7 @@ export function buildCliProgram(
 
   // Validate parameter combination: app is mutually exclusive with registry/executor.
   if (app && (registry || executor)) {
-    process.stderr.write("Error: app is mutually exclusive with registry/executor\n");
+    writeError("Error: app is mutually exclusive with registry/executor\n");
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
   }
 
@@ -525,7 +534,7 @@ export function buildCliProgram(
 
   // Validate parameter combination: executor without registry is invalid.
   if (executor && !registry) {
-    process.stderr.write("Error: executor requires registry — pass both or neither\n");
+    writeError("Error: executor requires registry — pass both or neither\n");
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
   }
 
@@ -615,7 +624,7 @@ export function buildCliProgram(
     }
   } catch (e) {
     // ApcliGroup name validation failure or conflict — exit 2.
-    process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+    writeError(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
   }
 
@@ -623,12 +632,12 @@ export function buildCliProgram(
   // and `listCommands` filter against the live (possibly renamed) name. Reset
   // to the default afterwards is the createCli caller's responsibility — in
   // practice processes invoke createCli once at startup, so this is fine.
-  setReservedGroupNames(new Set([apcliCfg.name]));
+  if (!projection) setReservedGroupNames(new Set([apcliCfg.name]));
 
   // Construct the apcli sub-group. Hidden when visibility resolves to "none".
   // Group name resolves from `apcliCfg.name` so downstream branded CLIs
   // that overrode `builtinGroupName` see their custom namespace.
-  const apcliGroup = program
+  const apcliGroup = projection?.builtins === false ? undefined : program
     .command(apcliCfg.name, { hidden: !apcliCfg.isGroupVisible() })
     .description("Built-in commands");
 
@@ -648,7 +657,7 @@ export function buildCliProgram(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`Error: invalid 'expose' option — ${msg}\n`);
+    writeError(`Error: invalid 'expose' option — ${msg}\n`);
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
   }
 
@@ -671,11 +680,11 @@ export function buildCliProgram(
     });
   }
   if (executorInjected && executor?.isGoverned && cliAcl) {
-    process.stderr.write("Error: configure ACL on the supplied governed executor before creating the CLI\n");
+    writeError("Error: configure ACL on the supplied governed executor before creating the CLI\n");
     exitWith(EXIT_CODES.ACL_RULE_ERROR);
   }
   if (cliAcl && executor && !executor.isGoverned) {
-    process.stderr.write("Error: configure ACL on the supplied executor before creating the CLI\n");
+    writeError("Error: configure ACL on the supplied executor before creating the CLI\n");
     exitWith(EXIT_CODES.ACL_RULE_ERROR);
   }
   if (cliAcl && executor?.isGoverned) {
@@ -692,7 +701,7 @@ export function buildCliProgram(
     if (executor) (program as unknown as Record<string, unknown>)._executor = executor;
   }
 
-  _registerApcliSubcommands(
+  if (apcliGroup) _registerApcliSubcommands(
     apcliGroup,
     apcliCfg,
     registry,
@@ -704,7 +713,8 @@ export function buildCliProgram(
     host,
   );
 
-  if ((standalone || !host) && registry && executor) {
+  if (projection && resultOptions) projection.register(program, exposureFilter, resultOptions);
+  else if ((standalone || !host) && registry && executor) {
     const modules = new GroupedModuleGroup(registry, executor, undefined, exposureFilter, host ? undefined : 1, resultOptions);
     for (const name of modules.listCommands()) {
       const command = modules.getCommand(name);
@@ -716,13 +726,13 @@ export function buildCliProgram(
   program.addHelpText("after", [
     "",
     "Use --help --all-options to show all options (including built-in options).",
-    "Use --help --man to display a formatted man page.",
+    ...(projection?.singleRequest ? [] : ["Use --help --man to display a formatted man page."]),
   ].join("\n"));
 
   // Register --help --man support (stays at root — spec §4.1).
   // The man page reflects the host app's version when supplied; otherwise
   // falls back to the SDK version so the manpage still has a stamp.
-  configureManHelp(program, resolvedProgName, appVersion ?? VERSION);
+  if (!projection?.singleRequest) configureManHelp(program, resolvedProgName, appVersion ?? VERSION);
 
   // Register extra commands (F11) — validate no name collisions with live
   // Commander tree (root + apcli group subcommands). FE-13 moved the old
@@ -734,18 +744,18 @@ export function buildCliProgram(
     // static default. When a downstream branded CLI renames the group via
     // `builtinGroupName`, an extraCommands entry that shadows the renamed
     // group is the same kind of collision and is rejected here.
-    const _reservedForExtra: ReadonlySet<string> = new Set([apcliCfg.name]);
+    const _reservedForExtra: ReadonlySet<string> = new Set(apcliGroup ? [apcliCfg.name] : []);
     for (const cmd of extraCommands) {
       const cmdName = cmd.name();
       if (_reservedForExtra.has(cmdName)) {
-        process.stderr.write(
+        writeError(
           `Error: extraCommands name '${cmdName}' is reserved\n`,
         );
         exitWith(EXIT_CODES.INVALID_CLI_INPUT);
       }
       const existing = program.commands.find((c) => c.name() === cmdName);
       if (existing) {
-        process.stderr.write(
+        writeError(
           `Error: extraCommands name '${cmdName}' collides with an existing command\n`,
         );
         exitWith(EXIT_CODES.INVALID_CLI_INPUT);
@@ -821,7 +831,7 @@ function _registerApcliSubcommands(
   // erroring fallback below surfaces the gap with a clear message + exit code
   // whenever list/describe actions actually reach into registry methods.
   const emitUnwiredError = (): never => {
-    process.stderr.write(
+    writeError(
       "Error: no module registry wired. In standalone mode, pass " +
         "--extensions-dir <path> to enable module discovery.\n",
     );
@@ -857,10 +867,8 @@ function _registerApcliSubcommands(
     );
   }
 
-  // The six system subcommands register atomically: either all appear (the
-  // executor's registry exposes `system.health.summary`) or none do. Partial
-  // registration is a cross-SDK parity bug (apcore-cli usability-enhancements.md
-  // §register_system_commands). Mirrors apcore-cli-python `_system_modules_available`;
+  // The host CLI registers all six system commands together. Embedded health
+  // only needs the supplied executor and the host's output writers.
   // the registry-lookup probe is used instead of `executor.validate` because
   // `validate` is async in TS and cannot be awaited during synchronous registration.
   const _SYSTEM_COMMANDS = new Set(["health", "usage", "enable", "disable", "reload", "config"]);
@@ -891,9 +899,8 @@ function _registerApcliSubcommands(
     }
     if (!shouldRegister) continue;
 
-    // System-module gating (spec parity): skip the six system subcommands
-    // atomically when system modules are not available on the executor.
-    if (_SYSTEM_COMMANDS.has(entry.name) && (!host || !systemModulesAvailable)) continue;
+    if (_SYSTEM_COMMANDS.has(entry.name) && !systemModulesAvailable) continue;
+    if (!host && _SYSTEM_COMMANDS.has(entry.name) && entry.name !== "health") continue;
     if (!host && entry.name === "init") continue;
 
     // Executor-required entry but no executor wired. Silent skip for ordinary
@@ -962,16 +969,16 @@ export function buildModuleCommand(
       resolvedSchema = resolveRefs(inputSchema, 32, moduleId);
     } catch (err) {
       if (err instanceof MaxDepthExceededError || err instanceof CircularRefError) {
-        process.stderr.write(`Error: ${(err as Error).message}\n`);
+        writeError(`Error: ${(err as Error).message}\n`);
         exitWith(EXIT_CODES.SCHEMA_CIRCULAR_REF);
       }
       if (err instanceof UnresolvableRefError) {
-        process.stderr.write(`Error: ${(err as Error).message}\n`);
+        writeError(`Error: ${(err as Error).message}\n`);
         exitWith(EXIT_CODES.SCHEMA_VALIDATION_ERROR);
       }
       resolvedSchema = inputSchema; // unexpected error: fall through to raw schema
     }
-    schemaOptions = schemaToCliOptions(resolvedSchema, helpTextMaxLength);
+    schemaOptions = schemaToCliOptions(resolvedSchema, helpTextMaxLength, resultOptions.flagNames);
   }
 
   const cmd = new Command(effectiveCmdName)
@@ -990,8 +997,8 @@ export function buildModuleCommand(
   // module's schema option. Schema attribute names cannot contain hyphens.
   const maxInputBytesKey = "--max-input-bytes";
   maxInputBytesOpt.attributeName = () => maxInputBytesKey;
-  const formatOpt = new Option("--format <format>", "Output format: json, table, csv, yaml, jsonl.")
-    .choices(["json", "table", "csv", "yaml", "jsonl"]);
+  const formats = resultOptions.captureFailure ? ["json"] : ["json", "table", "csv", "yaml", "jsonl"];
+  const formatOpt = new Option("--format <format>", `Output format: ${formats.join(", ")}.`).choices(formats);
   const fieldsOpt = new Option("--fields <fields>", "Comma-separated dot-paths to select from the result (e.g., 'status,data.count').");
   // --sandbox is always hidden (not yet implemented)
   const sandboxOpt = new Option("--sandbox", "Run module in an isolated subprocess with restricted filesystem and env access").default(false).hideHelp();
@@ -1033,11 +1040,13 @@ export function buildModuleCommand(
   cmd.addOption(maxInputBytesOpt);
   cmd.addOption(formatOpt);
   cmd.addOption(fieldsOpt);
-  cmd.addOption(sandboxOpt);
-  cmd.addOption(dryRunOpt);
-  cmd.addOption(traceOpt);
-  cmd.addOption(streamOpt);
-  cmd.addOption(strictStreamOpt);
+  if (!resultOptions.captureFailure) {
+    cmd.addOption(sandboxOpt);
+    cmd.addOption(dryRunOpt);
+    cmd.addOption(traceOpt);
+    cmd.addOption(streamOpt);
+    cmd.addOption(strictStreamOpt);
+  }
   cmd.addOption(strategyOpt);
   cmd.addOption(approvalTimeoutOpt);
   cmd.addOption(approvalTokenOpt);
@@ -1047,7 +1056,7 @@ export function buildModuleCommand(
   if (!verbose) {
     footerParts.push("Use --all-options to show all options (including built-in options).");
   }
-  if (docsUrl) {
+  if (!resultOptions.captureFailure && docsUrl) {
     // Use the canonical module path, not the command name: hosts that nest a
     // module under a group pass `cmdName` as the leaf (`add`), which would
     // drop the `series.asset` prefix from the documentation link.
@@ -1060,15 +1069,16 @@ export function buildModuleCommand(
   // Commander gives each flag its camelCase option key. Preserve the
   // original schema property name separately for the module input.
   const schemaFlags: [OptionConfig, string][] = [];
+  const properties = resolvedSchema.properties as Record<string, Record<string, unknown>>;
   for (const opt of schemaOptions) {
-    const flagBase = opt.name.replace(/_/g, "-");
+    const flagBase = opt.flags.split(/[ ,]/, 1)[0].slice(2);
     const option = new Option(opt.isBooleanFlag ? `--${flagBase}` : opt.flags, opt.description);
     if (opt.structuredArrayItemType) {
       option.argParser((value: string, previous: string[] = []) => {
         previous.push(value);
         return previous;
       });
-    } else {
+    } else if (!opt.isBooleanFlag || Object.hasOwn(properties[opt.name], "default")) {
       option.default(opt.defaultValue);
     }
     // Commander strips "no-" from the key by default. Keep it on declarations
@@ -1079,11 +1089,23 @@ export function buildModuleCommand(
       option.attributeName = () => `no${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}`;
     }
     if (opt.parseArg) option.argParser(opt.parseArg);
+    const key = option.attributeName();
+    const collides = cmd.options.some(existing => existing.attributeName() === key);
+    const schemaCollision = schemaFlags.some(([, existing]) => existing === key);
+    if (!hostConfig && (["help", "version", "json", "identity-id", "identity-type", "role", "log-level", "all-options", "man"].includes(flagBase) ||
+        (collides && !schemaCollision))) {
+      throw new InvalidCliInputError(`Flag conflict for '${moduleId}.${opt.name}' (--${flagBase}). Provide a different flag name.`);
+    }
+    // Distinct spellings such as --useCache and --use-cache share a Commander key.
+    // Use the unique long flag for the second option and its negative counterpart.
+    if (collides) option.attributeName = () => `--${flagBase}`;
     cmd.addOption(option);
     schemaFlags.push([opt, option.attributeName()]);
     if (opt.isBooleanFlag) {
       // Commander needs a separate negative option for the same attribute.
-      cmd.addOption(new Option(`--no-${flagBase}`).hideHelp());
+      const negative = new Option(`--no-${flagBase}`).hideHelp();
+      negative.attributeName = option.attributeName.bind(option);
+      cmd.addOption(negative);
     }
   }
 
@@ -1092,7 +1114,7 @@ export function buildModuleCommand(
     positionals = getPositionalOptions(resolvedSchema, schemaFlags);
   } catch (error) {
     if (!(error instanceof SchemaValidationError)) throw error;
-    process.stderr.write(`Error: Module '${moduleId}' schema error: ${error.message}\n`);
+    writeError(`Error: Module '${moduleId}' schema error: ${error.message}\n`);
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
   }
   for (const [positional] of positionals) {
@@ -1111,7 +1133,7 @@ export function buildModuleCommand(
     const autoApprove = options.yes as boolean;
     const largeInput = options.largeInput as boolean;
     const maxInputBytes = options[maxInputBytesKey] as string | undefined;
-    const outputFormat = options.format as string | undefined;
+    const outputFormat = !hostConfig && cmd.optsWithGlobals().json ? "json" : options.format as string | undefined;
     const outputFields = options.fields as string | undefined;
     const sandboxEnabled = options.sandbox as boolean;
     const dryRun = options.dryRun as boolean;
@@ -1143,16 +1165,15 @@ export function buildModuleCommand(
       const inputLimit = await resolveInputLimit(largeInput, maxInputBytes, hostConfig);
       const schemaKwargs: Record<string, unknown> = {};
       const structuredFlags: Record<string, unknown> = {};
-      const structuredDefaults: Record<string, unknown> = {};
+      const schemaDefaults: Record<string, unknown> = {};
       for (const [opt, key] of schemaFlags) {
         const value = options[key];
-        if (opt.parseStructuredArg) {
-          if ((typeof value === "string" || Array.isArray(value)) && cmd.getOptionValueSource(key) === "cli") {
-            structuredFlags[opt.name] = await decodeStructuredFlag(opt, value, inputLimit);
-          } else if (opt.defaultValue !== undefined && opt.defaultValue !== null) {
-            structuredDefaults[opt.name] = opt.defaultValue;
-          }
-        } else if (Object.hasOwn(options, key)) {
+        if (cmd.getOptionValueSource(key) !== "cli") {
+          const property = properties[opt.name];
+          if (Object.hasOwn(property, "default")) schemaDefaults[opt.name] = structuredClone(property.default);
+        } else if (opt.parseStructuredArg) {
+          structuredFlags[opt.name] = await decodeStructuredFlag(opt, value as string | string[], inputLimit);
+        } else {
           schemaKwargs[opt.name] = value;
         }
       }
@@ -1165,7 +1186,12 @@ export function buildModuleCommand(
         }
         schemaKwargs[positional.name] = value;
       }
-      merged = { ...structuredDefaults, ...await mergeModuleInput(stdinFlag, schemaKwargs, inputLimit), ...structuredFlags };
+      merged = {
+        ...schemaDefaults,
+        ...resultOptions.defaults?.(moduleId),
+        ...await mergeModuleInput(stdinFlag, schemaKwargs, inputLimit),
+        ...structuredFlags,
+      };
 
       // 2. Reconvert enum values
       const reconverted = reconvertEnumValues(merged, schemaOptions);
@@ -1201,12 +1227,12 @@ export function buildModuleCommand(
             "approval_gate", "middleware_before", "input_validation", "execute",
             "output_validation", "middleware_after", "return_result",
           ];
-          process.stderr.write("\nPipeline preview (dry-run):\n");
+          writeError("\nPipeline preview (dry-run):\n");
           for (const s of allSteps) {
             if (pureSteps.has(s)) {
-              process.stderr.write(`  \u2713 ${s.padEnd(24)} (pure \u2014 would execute)\n`);
+              writeError(`  \u2713 ${s.padEnd(24)} (pure \u2014 would execute)\n`);
             } else {
-              process.stderr.write(`  \u25cb ${s.padEnd(24)} (impure \u2014 skipped in dry-run)\n`);
+              writeError(`  \u25cb ${s.padEnd(24)} (impure \u2014 skipped in dry-run)\n`);
             }
           }
         }
@@ -1258,11 +1284,11 @@ export function buildModuleCommand(
       if (streamFlag) {
         // Streaming always outputs JSONL; --format table is ignored (spec §3.6.2)
         if (resolveFormat(outputFormat) === "table") {
-          process.stderr.write("Warning: Streaming mode always outputs JSONL; --format table is ignored.\n");
+          writeError("Warning: Streaming mode always outputs JSONL; --format table is ignored.\n");
         }
         const isStreaming = getAnnotation(moduleDef.annotations, "streaming", false) === true;
         if (!isStreaming) {
-          process.stderr.write(
+          writeError(
             `Warning: Module '${moduleId}' does not declare streaming support. Falling back to standard execution.\n`,
           );
         }
@@ -1273,8 +1299,7 @@ export function buildModuleCommand(
           const durationMs = Math.round(performance.now() - startTime);
 
           // Audit log (success)
-          const { getAuditLogger } = await import("./security/audit.js");
-          const auditLogger = hostConfig ? getAuditLogger() : null;
+          const auditLogger = hostConfig ? (await import("./security/audit.js")).getAuditLogger() : null;
           if (auditLogger) {
             auditLogger.logExecution(moduleId, merged, "success", 0, durationMs);
           }
@@ -1312,21 +1337,21 @@ export function buildModuleCommand(
           } else {
             output = { result, _trace: traceData };
           }
-          process.stdout.write(JSON.stringify(output, null, 2) + "\n");
+          writeOutput(JSON.stringify(output, null, 2) + "\n");
         } else if (traceToStderr) {
           if (printResult) formatExecResult(result, outputFormat, outputFields);
           // Print trace to stderr
           const stepCount = trace.steps.length;
-          process.stderr.write(
+          writeError(
             `\nPipeline Trace (strategy: ${trace.strategyName}, ` +
             `${stepCount} steps, ${trace.totalDurationMs.toFixed(1)}ms)\n`,
           );
           for (const s of trace.steps) {
             if (s.skipped) {
               const reason = s.skipReason ?? "n/a";
-              process.stderr.write(`  \u25cb ${s.name.padEnd(24)} ${"\u2014".padStart(8)}  skipped (${reason})\n`);
+              writeError(`  \u25cb ${s.name.padEnd(24)} ${"\u2014".padStart(8)}  skipped (${reason})\n`);
             } else {
-              process.stderr.write(`  \u2713 ${s.name.padEnd(24)} ${(s.durationMs.toFixed(1) + "ms").padStart(8)}\n`);
+              writeError(`  \u2713 ${s.name.padEnd(24)} ${(s.durationMs.toFixed(1) + "ms").padStart(8)}\n`);
             }
           }
         }
@@ -1348,7 +1373,7 @@ export function buildModuleCommand(
         const [res] = await invoke(() => callCliWithTrace(executor, moduleId, merged, strategyName, context));
         result = res;
         if (strategyName !== "standard" && process.stderr.isTTY) {
-          process.stderr.write(`Warning: Using '${strategyName}' strategy.\n`);
+          writeError(`Warning: Using '${strategyName}' strategy.\n`);
         }
         // FE-14 §6.2 — bypassing a *configured* ACL is a materially different
         // event from running with no rules at all, and is reported even when
@@ -1365,12 +1390,15 @@ export function buildModuleCommand(
 
       // 6. Format and print result first (canonical order: format → audit)
       if (printResult) formatExecResult(result, outputFormat, outputFields);
-      if (onResult) await onResult(result, moduleId);
+      if (onResult) {
+        const selected = resultOptions.captureFailure && outputFields && result && typeof result === "object" && !Array.isArray(result)
+          ? selectFields(result as Record<string, unknown>, outputFields) : result;
+        await onResult(selected, moduleId);
+      }
 
       // 7. Audit log (success) — called AFTER format so formatter exceptions
       //    suppress the success entry (matches Python canonical ordering).
-      const { getAuditLogger } = await import("./security/audit.js");
-      const auditLogger = hostConfig ? getAuditLogger() : null;
+      const auditLogger = hostConfig ? (await import("./security/audit.js")).getAuditLogger() : null;
       if (auditLogger) {
         auditLogger.logExecution(moduleId, merged, "success", 0, durationMs);
       }
@@ -1382,8 +1410,7 @@ export function buildModuleCommand(
 
       // Audit log (error) with real elapsed duration_ms
       try {
-        const { getAuditLogger } = await import("./security/audit.js");
-        const auditLogger = hostConfig ? getAuditLogger() : null;
+        const auditLogger = hostConfig ? (await import("./security/audit.js")).getAuditLogger() : null;
         if (auditLogger) {
           auditLogger.logExecution(moduleId, merged, "error", failure.exitCode, durationMs);
         }
@@ -1391,6 +1418,10 @@ export function buildModuleCommand(
         // Ignore audit failures during error handling
       }
 
+      if (resultOptions.captureFailure) {
+        resultOptions.captureFailure(failure, failureDocument(failure, audit));
+        return;
+      }
       await reportModuleError(failure, strictStreamFlag ? { ...resultOptions, errorStream: "stderr" } : resultOptions, outputFormat, audit);
     } finally {
       invocation?.close();
@@ -1426,7 +1457,7 @@ export async function collectInput(
     return await readModuleInput(stdinFlag, cliKwargs, largeInput, undefined, hostConfig);
   } catch (error) {
     if (!(error instanceof InvalidCliInputError)) throw error;
-    process.stderr.write(`Error: ${error.message}\n`);
+    writeError(`Error: ${error.message}\n`);
     exitWith(EXIT_CODES.INVALID_CLI_INPUT);
   }
 }

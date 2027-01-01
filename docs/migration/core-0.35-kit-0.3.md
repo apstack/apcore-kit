@@ -6,6 +6,8 @@ description: "Migration guide from APCore 0.34.x + APCore Kit 0.2.x to APCore 0.
 
 This guide explains how to migrate applications, libraries, and framework adapters from **`apcore 0.34.x` + `apcore-kit 0.2.x`** to **`apcore 0.35.0` + `apcore-kit 0.3.0`**.
 
+For an upgrade from Kit 0.3.x to 0.4.0, see the [Health response migration](../reference/packages.md#health-response-migration) and [CLI input precedence](../cli/reference.md#module-execution-options). The Core range remains `>=0.35.0,<0.36`.
+
 For the normative target architecture, acyclic consumer-to-dependency DAG, Option B npm install isolation contract, and schema/fixture ledger, see the [APCore Kit 0.3 Layered Architecture Specification](../spec/0.3-layer-architecture.md) and the sibling [`apcore` 0.35 Core Contracts](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-core-contracts.md) and [`apcore` 0.35 Migration Ledger](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-migration-ledger.md).
 
 ---
@@ -21,7 +23,7 @@ APStack applies the governance exit to the `0.35.0` / `0.3.0` implementation. Th
 | Stage | Python (PyPI / PEP 440) | TypeScript (npm) | Rust (crates.io) |
 | --- | --- | --- | --- |
 | **Current Baseline (`0.2.1`)** | `apcore-kit==0.2.1`<br>`apcore>=0.34.1,<0.35` | `apcore-kit@0.2.1`<br>`apcore-js: ^0.34.1` | `apcore-kit = "0.2.1"`<br>`apcore = ">=0.34.1, <0.35"` |
-| **Paired Release (`0.3.0`)** | `apcore-kit==0.3.0`<br>`apcore>=0.35.0,<0.36` | `apcore-kit@0.3.0` (`latest`)<br>`apcore-js: ^0.35.0` | `apcore-kit = "0.3.0"`<br>`apcore = ">=0.35.0, <0.36.0"` |
+| **Paired Release (`0.3.0`)** | `apcore-kit==0.3.0`<br>`apcore>=0.35.0,<0.36` | `apcore-kit@0.3.0`<br>`apcore-js: ^0.35.0` | `apcore-kit = "0.3.0"`<br>`apcore = ">=0.35.0, <0.36.0"` |
 | **Core `1.0.0` Freeze** | `apcore>=1.0,<2` | `apcore-js: ^1.0.0` | `apcore = ">=1.0.0, <2.0.0"` |
 
 #### Installing Pinned Paired Releases & Rolling Back

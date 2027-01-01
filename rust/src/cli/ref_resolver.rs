@@ -165,9 +165,9 @@ fn merge_anyof(branches: Vec<Value>) -> Value {
     Value::Object(result)
 }
 
-// Keep the type information needed to decode JSON-valued options. The
+// Keep the type information needed to decode JSON-valued options and boolean flags. The
 // dispatcher still validates against the original choice and its constraints.
-fn nullable_container_type(branches: &[Value]) -> Option<Value> {
+fn nullable_option_type(branches: &[Value]) -> Option<Value> {
     let mut kinds = Vec::new();
     for branch in branches {
         let kind = branch.get("type")?;
@@ -176,7 +176,7 @@ fn nullable_container_type(branches: &[Value]) -> Option<Value> {
             _ => std::slice::from_ref(kind),
         };
         for kind in branch_kinds {
-            if !matches!(kind.as_str(), Some("array" | "object" | "null")) {
+            if !matches!(kind.as_str(), Some("array" | "object" | "boolean" | "null")) {
                 return None;
             }
             if !kinds.contains(kind) {
@@ -184,7 +184,10 @@ fn nullable_container_type(branches: &[Value]) -> Option<Value> {
             }
         }
     }
-    if kinds.len() > 1 && kinds.iter().any(|kind| kind == "null") {
+    if kinds.len() > 1
+        && kinds.iter().any(|kind| kind == "null")
+        && (!kinds.iter().any(|kind| kind == "boolean") || kinds.len() == 2)
+    {
         Some(Value::Array(kinds))
     } else {
         None
@@ -330,7 +333,7 @@ fn resolve_node(
                 resolved_branches.push(resolved_sub);
             }
 
-            let container_type = nullable_container_type(&resolved_branches);
+            let option_type = nullable_option_type(&resolved_branches);
             let merged = merge_anyof(resolved_branches);
             let merged_map = match merged {
                 Value::Object(m) => m,
@@ -377,8 +380,8 @@ fn resolve_node(
                     result_map.insert(k.clone(), v.clone());
                 }
             }
-            if let Some(container_type) = container_type {
-                result_map.entry("type").or_insert(container_type);
+            if let Some(option_type) = option_type {
+                result_map.entry("type").or_insert(option_type);
             }
             return Ok(Value::Object(result_map));
         }

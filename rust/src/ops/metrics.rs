@@ -123,18 +123,17 @@ impl MetricsCollector {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total: u64 = st
-            .calls
-            .iter()
-            .filter(|((m, _), _)| m == module_id)
-            .map(|(_, c)| *c)
-            .sum();
-        let errors: u64 = st
-            .errors
-            .iter()
-            .filter(|((m, _), _)| m == module_id)
-            .map(|(_, c)| *c)
-            .sum();
+        // A call can have zero or many independently reported error events.
+        let mut total = 0;
+        let mut errors = 0;
+        for ((id, status), count) in &st.calls {
+            if id == module_id {
+                total += count;
+                if status == "error" {
+                    errors += count;
+                }
+            }
+        }
         (total, errors)
     }
 
@@ -263,12 +262,12 @@ impl OutcomeObserver for MetricsObserver {
         let module_outcome = redacted_outcome
             .get("module_outcome")
             .and_then(Value::as_str);
-        if module_outcome == Some("error") || error_code.is_some() {
+        if module_outcome != Some("ok") || error_code.is_some() {
             self.collector.record_call(
                 module_id,
                 "error",
                 duration_secs,
-                Some(error_code.unwrap_or("MODULE_ERROR")),
+                Some(error_code.unwrap_or("MODULE_EXECUTE_ERROR")),
             );
         } else {
             self.collector

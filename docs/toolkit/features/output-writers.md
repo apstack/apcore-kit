@@ -4,6 +4,13 @@ description: "Writers exporting ScannedModule metadata: YAMLWriter for .binding.
 
 # Output Writers
 
+!!! note "Historical 0.2.x reference"
+    This page describes the earlier writer contracts. In Kit 0.4.0, all three
+    SDKs support [optional JSON Schema verification](../index.md#verify-json-output-files),
+    including Rust's `JSONVerifier::with_schema`. See the
+    [layered architecture](../../spec/0.3-layer-architecture.md) and
+    [migration guide](../../migration/core-0.35-kit-0.3.md) for current APIs.
+
 The Toolkit provides several ways to export the `ScannedModule` metadata into formats used by the `apcore` ecosystem.
 
 ## `YAMLWriter`

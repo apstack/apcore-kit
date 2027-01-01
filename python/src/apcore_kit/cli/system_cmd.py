@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from typing import Any, NoReturn
 
@@ -89,10 +90,10 @@ def _system_modules_available(executor: Any) -> bool:
 
 def _format_health_summary_tty(result: dict[str, Any]) -> None:
     """Render health summary as a TTY table."""
-    summary = result.get("summary", {})
+    summary = result.get("summary", result)
     modules = result.get("modules", [])
 
-    if not modules:
+    if not modules and not summary.get("total_modules"):
         click.echo("No modules found.")
         return
 
@@ -105,15 +106,9 @@ def _format_health_summary_tty(result: dict[str, Any]) -> None:
         rate = f"{m.get('error_rate', 0) * 100:.1f}%"
         click.echo(f"  {m['module_id']:<28} {m['status']:<12} {rate:<12} {top_str}")
 
-    # The health tiers are healthy / degraded / error / unknown — four, not
-    # three. `unknown` means "no calls recorded yet", which is the state every
-    # module in a fresh project is in, so omitting it made the summary line
-    # contradict the table right above it: the rows listed modules while the
-    # total read "no data". apcore >= 0.28.0 declares the four-tier set
-    # canonically in sys-health-summary.schema.json (§6.6); the SDKs have
-    # emitted `unknown` all along.
+    # Older hosts reported disabled modules separately.
     parts = []
-    for key in ("healthy", "degraded", "error", "unknown"):
+    for key in ("healthy", "degraded", "error", "unknown", "disabled"):
         count = summary.get(key, 0)
         if count:
             parts.append(f"{count} {key}")
@@ -125,12 +120,16 @@ def _format_health_module_tty(result: dict[str, Any]) -> None:
     click.echo(f"Module: {result.get('module_id', '?')}")
     click.echo(f"Status: {result.get('status', 'unknown')}")
     total = result.get("total_calls", 0)
-    errors = result.get("error_count", 0)
+    errors = result.get("error_count", result.get("error_calls", 0))
     rate = result.get("error_rate", 0)
-    avg = result.get("avg_latency_ms", 0)
-    p99 = result.get("p99_latency_ms", 0)
     click.echo(f"Calls: {total:,} total | {errors:,} errors | {rate * 100:.1f}% error rate")
-    click.echo(f"Latency: {avg:.0f}ms avg | {p99:.0f}ms p99")
+    latency = [
+        f"{result[key]:.0f}ms {label}"
+        for key, label in (("avg_latency_ms", "avg"), ("p99_latency_ms", "p99"))
+        if result.get(key) is not None
+    ]
+    if latency:
+        click.echo("Latency: " + " | ".join(latency))
 
     recent = result.get("recent_errors", [])
     if recent:
@@ -170,14 +169,22 @@ def _format_usage_summary_tty(result: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _health_threshold(value: str) -> float:
+    if re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value):
+        rate = float(value)
+        if 0 <= rate <= 1:
+            return rate
+    raise click.BadParameter("Expected a number between 0 and 1.")
+
+
 def register_health_command(apcli_group: click.Group, executor: Any) -> None:
     """Register the ``health`` subcommand on the given group."""
 
     @apcli_group.command("health")
     @click.argument("module_id", required=False)
-    @click.option("--threshold", type=float, default=0.01, help="Error rate threshold (default: 0.01).")
+    @click.option("--threshold", type=_health_threshold, default="0.01", help="Error rate threshold (default: 0.01).")
     @click.option("--all", "include_all", is_flag=True, default=False, help="Include healthy modules.")
-    @click.option("--errors", type=int, default=10, help="Max recent errors (module detail only).")
+    @click.option("--errors", type=click.IntRange(min=0), default=10, help="Max recent errors (module detail only).")
     @click.option(
         "--format", "output_format", type=click.Choice(["table", "json", "csv", "yaml", "jsonl"]), default=None
     )
@@ -195,8 +202,10 @@ def register_health_command(apcli_group: click.Group, executor: Any) -> None:
                 result = _call_system_module(
                     executor,
                     "system.health.module",
-                    {"module_id": module_id, "error_limit": errors},
+                    {"module_id": module_id},
                 )
+                if isinstance(result.get("recent_errors"), list):
+                    result = {**result, "recent_errors": result["recent_errors"][:errors]}
                 if fmt == "json" or not sys.stdout.isatty():
                     click.echo(json.dumps(result, indent=2, default=str))
                 else:

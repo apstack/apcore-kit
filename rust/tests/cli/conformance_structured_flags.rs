@@ -22,6 +22,8 @@ struct Fixture {
 
 #[derive(Deserialize)]
 struct Case {
+    schema: Option<Value>,
+    document: Option<Value>,
     id: String,
     args: Vec<String>,
     expected: Expected,
@@ -165,8 +167,21 @@ async fn generated_commands_decode_structured_flags_from_shared_fixture() {
         panic!("read fixture {}: {error}", path.display());
     });
     let fixture: Fixture = serde_json::from_slice(&source).expect("parse structured flag fixture");
-    for case in fixture.test_cases {
-        run_case(&fixture.schema, &case.args, &case.id, &case.expected).await;
+    let dir = tempfile::tempdir().unwrap();
+    for mut case in fixture.test_cases {
+        if let Some(document) = case.document {
+            let file = dir.path().join("input.json");
+            std::fs::write(&file, document.to_string()).unwrap();
+            case.args
+                .splice(..0, ["--input".to_string(), file.display().to_string()]);
+        }
+        run_case(
+            case.schema.as_ref().unwrap_or(&fixture.schema),
+            &case.args,
+            &case.id,
+            &case.expected,
+        )
+        .await;
     }
 }
 

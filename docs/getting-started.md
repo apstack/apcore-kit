@@ -55,9 +55,10 @@ module in five minutes if you do not have one yet.
 
 ## Install APCore Kit
 
-The Kit depends on Core, so one package is enough. You only add Core to your own
-manifest when your code imports it directly. In that case, use overlapping ranges and
-check that the resolver picks one Core.
+These examples target Kit 0.4.0 and Core 0.35.x. For upgrades, see the
+[Health response migration](reference/packages.md#health-response-migration) and
+[CLI input precedence](cli/reference.md#module-execution-options). Install one
+compatible copy of Core. TypeScript declares Core as a required peer.
 
 === "Python"
 

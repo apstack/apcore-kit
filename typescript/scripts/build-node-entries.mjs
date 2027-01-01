@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
-const optional = new Map([["./mcp", "mcp"], ["./a2a", "a2a"], ["./cli", "cli"]]);
+const optional = new Map([["./schema", "schema"], ["./mcp", "mcp"], ["./a2a", "a2a"], ["./cli", "cli"]]);
 const entries = Object.entries(manifest.exports).flatMap(([name, conditions]) => {
   const node = typeof conditions.node === "string" ? conditions.node : conditions.node?.import;
   if (!node) return [];

@@ -4,6 +4,7 @@
  * Protocol spec: Shell integration
  */
 
+import { embeddedScope, writeError, writeOutput } from "./embedded-scope.js";
 import { spawnSync } from "node:child_process";
 import { exitWith } from "./exit.js";
 import { Command, Help, Option } from "commander";
@@ -360,7 +361,7 @@ export function configureManHelp(
 
       // If stdout is a TTY, render through a pager; otherwise output raw roff
       // (allows piping/redirection like `reach --help --man > reach.1`)
-      if (process.stdout.isTTY) {
+      if (!embeddedScope.getStore() && process.stdout.isTTY) {
         // Try mandoc first (available on macOS/BSD), then groff, then fall back to raw output
         const pagers: Array<{ cmd: string; args: string[] }> = [
           { cmd: "mandoc", args: ["-a"] },
@@ -386,10 +387,10 @@ export function configureManHelp(
           }
         }
         if (!rendered) {
-          process.stdout.write(roff);
+          writeOutput(roff);
         }
       } else {
-        process.stdout.write(roff);
+        writeOutput(roff);
       }
       exitWith(0);
     }
@@ -426,7 +427,7 @@ export function registerCompletionCommand(host: Command): void {
     .action((shell: string) => {
       const validShells = ["bash", "zsh", "fish"];
       if (!validShells.includes(shell)) {
-        process.stderr.write(
+        writeError(
           `Error: Unknown shell '${shell}'. Expected: bash, zsh, or fish.\n`,
         );
         exitWith(EXIT_CODES.INVALID_CLI_INPUT);
@@ -439,7 +440,7 @@ export function registerCompletionCommand(host: Command): void {
         zsh: () => generateZshCompletion(resolved, root),
         fish: () => generateFishCompletion(resolved, root),
       };
-      process.stdout.write(generators[shell]());
+      writeOutput(generators[shell]());
     });
   host.addCommand(completionCmd);
 }

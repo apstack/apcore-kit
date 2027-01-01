@@ -25,6 +25,7 @@ import { validateDrainHookPair } from "../internal/drain-hooks.js";
 import type { AuditStore } from "./audit.js";
 import { SysModuleRegistrationError } from "./errors.js";
 import { auditPayloadExtras, extractActorId } from "./identity.js";
+import { HEALTH_MODULE_SCHEMA, HEALTH_SUMMARY_SCHEMA } from "./health-schemas.js";
 import type { MetricsCollector } from "./metrics.js";
 import { ToggleFeatureModule, ToggleState, type OpsEventEmitterLike } from "./toggle.js";
 import { UpdateConfigModule, type ConfigStoreLike } from "./update-config.js";
@@ -76,8 +77,8 @@ export interface ReloaderLike {
 const DEFAULT_HEALTHY_THRESHOLD = 0.01;
 const ERROR_THRESHOLD = 0.10;
 
-function classifyHealth(errorRate: number, disabled: boolean, healthyThreshold: number): string {
-  if (disabled) return "disabled";
+function classifyHealth(errorRate: number, total: number, healthyThreshold: number) {
+  if (total === 0) return "unknown";
   if (errorRate >= ERROR_THRESHOLD) return "error";
   if (errorRate > 0 && errorRate >= healthyThreshold) return "degraded";
   return "healthy";
@@ -92,15 +93,11 @@ export class HealthModule {
     additionalProperties: false,
     properties: { module_id: { type: "string", minLength: 1 } },
   };
-  readonly outputSchema = {
-    type: "object",
-    required: ["module_id", "status", "error_rate", "total_calls", "error_calls"],
-  };
+  readonly outputSchema = structuredClone(HEALTH_MODULE_SCHEMA);
   readonly annotations = createAnnotations({ readonly: true, idempotent: true, openWorld: false });
 
   private readonly _registry: Registry;
   private readonly _metrics: MetricsCollector | null;
-  private readonly _toggleState: ToggleState | null;
 
   constructor(
     registry: Registry,
@@ -108,7 +105,6 @@ export class HealthModule {
   ) {
     this._registry = registry;
     this._metrics = options.metricsCollector ?? null;
-    this._toggleState = options.toggleState ?? null;
   }
 
   execute(inputs: Record<string, unknown>): Record<string, unknown> {
@@ -122,17 +118,16 @@ export class HealthModule {
     if (!this._registry.get(moduleId)) {
       throw new ModuleNotFoundError(moduleId);
     }
-    const disabled = this._toggleState?.isDisabled(moduleId) ?? false;
     const { total, errors } = this._metrics?.getCallCounts(moduleId) ?? { total: 0, errors: 0 };
     const avgLatencyMs = this._metrics?.getAvgLatencyMs(moduleId) ?? 0;
     const errorRate = total > 0 ? errors / total : 0;
-    const status = classifyHealth(errorRate, disabled, healthyThreshold);
+    const status = classifyHealth(errorRate, total, healthyThreshold);
     return {
       module_id: moduleId,
       status,
       error_rate: errorRate,
       total_calls: total,
-      error_calls: errors,
+      error_count: errors,
       avg_latency_ms: avgLatencyMs,
     };
   }
@@ -148,17 +143,14 @@ export class HealthSummaryModule {
       include_healthy: { type: "boolean" },
     },
   };
-  readonly outputSchema = {
-    type: "object",
-    required: ["overall_status", "project_name", "total_modules", "healthy", "degraded", "error", "disabled", "modules"],
-  };
+  readonly outputSchema = structuredClone(HEALTH_SUMMARY_SCHEMA);
   readonly annotations = createAnnotations({ readonly: true, idempotent: true, openWorld: false });
 
   private readonly _health: HealthModule;
   private readonly _registry: Registry;
   private readonly _projectName: string;
 
-  constructor(health: HealthModule, registry: Registry, projectName = "apcore") {
+  constructor(health: HealthModule, registry: Registry, projectName = "apcore", private readonly projectVersion: string | null = null) {
     this._health = health;
     this._registry = registry;
     this._projectName = projectName || "apcore";
@@ -166,20 +158,17 @@ export class HealthSummaryModule {
 
   execute(inputs: Record<string, unknown> = {}): Record<string, unknown> {
     const ids = [...this._registry.list()].sort();
-    const counts = { healthy: 0, degraded: 0, error: 0, disabled: 0 };
+    const counts = { healthy: 0, degraded: 0, error: 0, unknown: 0 };
     const threshold = typeof inputs.error_rate_threshold === "number" ? inputs.error_rate_threshold : DEFAULT_HEALTHY_THRESHOLD;
     const modules = ids.map((mid) => {
       const info = this._health.report(mid, threshold);
       const st = info.status as keyof typeof counts;
       counts[st]++;
-      return info;
+      return { module_id: mid, status: st, error_rate: info.error_rate };
     }).filter((info) => inputs.include_healthy !== false || info.status !== "healthy");
-    const overallStatus = counts.error > 0 ? "error" : counts.degraded > 0 ? "degraded" : "healthy";
     return {
-      overall_status: overallStatus,
-      project_name: this._projectName,
-      total_modules: ids.length,
-      ...counts,
+      project: { name: this._projectName, version: this.projectVersion },
+      summary: { total_modules: ids.length, ...counts },
       modules,
     };
   }
@@ -729,13 +718,17 @@ function buildSysModules(
 ): Array<{ readonly moduleId: string }> {
   const state = options.toggleState ?? new ToggleState();
   let projectName = "apcore";
+  let projectVersion: string | null = null;
   if (options.config) {
     if (typeof (options.config as ConfigStoreLike).get === "function") {
       const name = (options.config as ConfigStoreLike).get("project.name", null);
       if (typeof name === "string" && name) projectName = name;
+      const version = (options.config as ConfigStoreLike).get("project.version", null);
+      if (typeof version === "string") projectVersion = version;
     } else {
       const proj = (options.config as Record<string, unknown>).project as Record<string, unknown> | undefined;
       if (typeof proj?.name === "string" && proj.name) projectName = proj.name;
+      if (typeof proj?.version === "string") projectVersion = proj.version;
     }
   }
   const sensitiveKeys = extractTsSensitiveKeys(options.config, options.sensitiveKeys);
@@ -746,7 +739,7 @@ function buildSysModules(
   const usageCollector = options.usageCollector ?? new UsageCollector();
   const modules: Array<{ readonly moduleId: string }> = [
     health,
-    new HealthSummaryModule(health, registry, projectName),
+    new HealthSummaryModule(health, registry, projectName, projectVersion),
     new ManifestModule(registry, options.authorizer),
     new ManifestFullModule(registry, options.authorizer, projectName),
     new ManifestSearchModule(registry, options.authorizer),

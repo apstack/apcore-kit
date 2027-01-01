@@ -2,6 +2,8 @@
 
 The first unified Python, Rust, and TypeScript SDKs shipped as `apcore-surfaces` `0.1.0` with Core `0.34.1`. The package was renamed to `apcore-kit` in `0.2.0`; see [Rename to APCore Kit](rename-to-apcore-kit.md) for the package and import changes. Toolkit, MCP, A2A, and CLI still share one package per language, and each language package keeps its own release version.
 
+For Kit 0.4.0, review the [Health response migration](../reference/packages.md#health-response-migration) and [CLI input precedence](../cli/reference.md#module-execution-options).
+
 See [Install and use APCore Kit](../getting-started.md) for Core dependencies, imports, and command usage in each language.
 
 | Component | Python import | Rust import | TypeScript import |
@@ -20,7 +22,7 @@ cargo add apcore-kit --features a2a,openapi
 npm install apcore-kit
 ```
 
-Python installs Toolkit in the base environment. Use the `mcp`, `a2a`, and `cli` extras for the adapters. Add `openapi` for OpenAPI proxy support where an adapter exposes it, or use `all` to enable all bundled capabilities. Rust uses features to enable the relevant adapters and executable targets. The Node package installs the JavaScript runtime dependencies, while the browser Toolkit export provides the runtime-neutral API for bundlers.
+The Python base package re-exports Core. Use the `toolkit` extra for authoring tools. Use the `mcp`, `a2a`, and `cli` extras for the adapters. Add `openapi` for OpenAPI proxy support where an adapter exposes it, or use `all` to enable all bundled capabilities. Rust uses features to enable the relevant adapters and executable targets. The Node package uses a required Core peer and surface-specific optional peers. The browser Toolkit export provides the runtime-neutral API for bundlers.
 
 To preserve the old Rust Toolkit defaults, enable `http-proxy` and `device-auth`. The base unified crate leaves both features off. Enable `prometheus-server` when the application hosts a metrics server through Toolkit.
 

@@ -112,7 +112,8 @@ class MetricsCollector:
         """Return `(total_calls, error_calls)` for *module_id*."""
         with self._lock:
             total = sum(v for (mid, _), v in self._calls.items() if mid == module_id)
-            errors = sum(v for (mid, _), v in self._errors.items() if mid == module_id)
+            # A call can have zero or many independently reported error events.
+            errors = self._calls.get((module_id, "error"), 0)
             return total, errors
 
     def get_avg_latency_ms(self, module_id: str) -> float:

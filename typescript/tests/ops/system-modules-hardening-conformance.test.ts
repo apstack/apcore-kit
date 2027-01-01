@@ -138,7 +138,7 @@ describe("system_modules_hardening.json Kit cases", () => {
     const registry = new Registry();
     const health = new HealthModule(registry);
     const out = new HealthSummaryModule(health, registry).execute();
-    expect(out.project_name).toBe(tc.expected.project_name);
+    expect(out.project).toEqual({name:tc.expected.project_name, version:null});
   });
 
   it("system_modules_declare_open_world_false", async () => {
@@ -289,4 +289,38 @@ describe("system_modules_hardening.json Kit cases", () => {
     const registryWithHealth = new HealthSummaryModule(health, registry);
     expect(registryWithHealth.execute(tc.action.input)).toMatchObject({ modules: [{ module_id: name, status: tc.expected.module_status }] });
   });
+});
+
+it("checks measured health and filtered summaries against both canonical schemas", async () => {
+  const fx = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../conformance/ops/health_contract.json"), "utf8"));
+  const registry = new Registry();
+  const metricsCollector = new MetricsCollector();
+  const toggleState = new ToggleState();
+  for (const row of fx.observations) {
+    await registry.register(row.module_id, module(row.module_id));
+    if (row.disabled) toggleState.disable(row.module_id);
+    for (let i = 0; i < row.calls; i++) {
+      metricsCollector.recordCall(row.module_id, i < row.errors
+        ? { status: "error", errorCode: row.omit_error_code ? undefined : "PROBE" }
+        : { status: "success" });
+    }
+    for (const code of row.error_events ?? []) metricsCollector.recordError(row.module_id, code);
+  }
+  const detail = new HealthModule(registry, {metricsCollector, toggleState});
+  const summary = new HealthSummaryModule(detail, registry, fx.project.name, fx.project.version);
+  const ajv = new Ajv2020({strict:false});
+  expect(detail.outputSchema).toEqual(schema("sys-health-module"));
+  expect(summary.outputSchema).toEqual(schema("sys-health-summary"));
+  const checkDetail = ajv.compile(detail.outputSchema);
+  const checkSummary = ajv.compile(summary.outputSchema);
+  for (const expected of fx.details) {
+    const actual = detail.execute({module_id:expected.module_id});
+    expect(checkDetail(actual)).toBe(true);
+    expect(actual).toEqual(expected);
+  }
+  for (const tc of fx.test_cases) {
+    const actual = summary.execute(tc.input);
+    expect(checkSummary(actual)).toBe(true);
+    expect(actual).toEqual(tc.expected);
+  }
 });

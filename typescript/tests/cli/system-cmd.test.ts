@@ -170,7 +170,45 @@ describe("per-subcommand behavioral parity", () => {
     await apcliGroup.parseAsync(["health", "foo", "--format", "json"], { from: "user" });
     const moduleCall = state.calls.find((c) => c.moduleId === "system.health.module");
     expect(moduleCall).toBeDefined();
-    expect(moduleCall!.input).toMatchObject({ module_id: "foo", error_limit: 10 });
+    expect(moduleCall!.input).toEqual({ module_id: "foo" });
+  });
+
+  it("limits recent errors locally without changing the module response", async () => {
+    const { registerHealthCommand } = await import("../../src/cli/system-cmd.js");
+    const response = { recent_errors: [{ code: "ONE" }, { code: "TWO" }] };
+    const { executor } = makeExecutor({ responses: { "system.health.module": response } });
+    const group = new Command("apcli");
+    registerHealthCommand(group, executor);
+    await group.parseAsync(["health", "foo", "--errors", "1", "--format", "json"], { from: "user" });
+    expect(JSON.parse(stdoutSpy.mock.calls.flat().join("")).recent_errors).toEqual([{ code: "ONE" }]);
+    expect(response.recent_errors).toHaveLength(2);
+  });
+
+  it("runs health detail through the governed Ops executor", async () => {
+    const { registerHealthCommand } = await import("../../src/cli/system-cmd.js");
+    const { createApp } = await import("apcore-kit/app");
+    const { AllowAllAuthorizer, InMemoryAuditSink } = await import("apcore-js");
+    const app = await createApp({
+      authorizer: new AllowAllAuthorizer(), auditSink: new InMemoryAuditSink(),
+      registerSysModules: true, enableMetrics: true,
+    });
+    try {
+      const target = "system.health.summary";
+      const metrics = app.metricsCollector;
+      if (!metrics) throw new Error("Expected metrics to be enabled");
+      metrics.recordCall(target, { status: "error" });
+      metrics.recordError(target, "ONE");
+      metrics.recordError(target, "TWO");
+      const group = new Command("apcli");
+      registerHealthCommand(group, app.executor);
+      await group.parseAsync(["health", target, "--format", "json"], { from: "user" });
+      expect(JSON.parse(stdoutSpy.mock.calls.flat().join(""))).toMatchObject({
+        module_id: target, status: "error", total_calls: 1, error_count: 1, error_rate: 1,
+      });
+      await expect(app.executor.call(target, {})).resolves.toMatchObject({ summary: { error: 1 } });
+    } finally {
+      await app.close();
+    }
   });
 
   it("usage (no module arg) calls system.usage.summary with period", async () => {
@@ -504,13 +542,13 @@ describe("health summary covers all four tiers", () => {
    * set canonically in `sys-health-summary.schema.json`; the SDKs emitted
    * `unknown` all along.
    */
-  async function renderHealth(summary: Record<string, number>): Promise<string> {
+  async function renderHealth(summary: Record<string, number>, filtered = false): Promise<string> {
     const { registerHealthCommand } = await import("../../src/cli/system-cmd.js");
     const { executor } = makeExecutor({
       responses: {
         "system.health.summary": {
           summary,
-          modules: [
+          modules: filtered ? [] : [
             { module_id: "probe.echo", status: "unknown", error_rate: 0, top_error: null },
           ],
         },
@@ -522,10 +560,14 @@ describe("health summary covers all four tiers", () => {
 
     const apcliGroup = new Command("apcli");
     registerHealthCommand(apcliGroup, executor);
-    await apcliGroup.parseAsync(["health", "--all"], { from: "user" });
+    await apcliGroup.parseAsync(filtered ? ["health"] : ["health", "--all"], { from: "user" });
 
     return stdoutSpy.mock.calls.map((c) => String(c[0])).join("");
   }
+
+  it("keeps the tally when all visible rows are filtered out", async () => {
+    expect(await renderHealth({ total_modules: 2, healthy: 2 }, true)).toContain("2 healthy");
+  });
 
   it("reports an unknown-only project instead of 'no data'", async () => {
     const out = await renderHealth({
@@ -565,5 +607,53 @@ describe("health summary covers all four tiers", () => {
     });
 
     expect(out).toContain("no data");
+  });
+});
+
+describe("health migration", () => {
+  it.each(["0", "1", "1e-2"])("forwards threshold %s and preserves legacy JSON", async rate => {
+    const { registerHealthCommand } = await import("../../src/cli/system-cmd.js");
+    const response = { total_modules: 1, disabled: 1, modules: [] };
+    const { executor, state } = makeExecutor({ responses: { "system.health.summary": response } });
+    const group = new Command();
+    registerHealthCommand(group, executor);
+    await group.parseAsync(["health", "--threshold", rate, "--all", "--format", "json"], { from: "user" });
+    expect(state.calls[0].input).toEqual({ error_rate_threshold: Number(rate), include_healthy: true });
+    expect(JSON.parse(stdoutSpy.mock.calls.flat().join(""))).toEqual(response);
+  });
+
+  it.each(["0.1oops", "NaN", "inf", "1.1", "-0.1", "0_1"])("rejects %s before dispatch", async rate => {
+    const { registerHealthCommand } = await import("../../src/cli/system-cmd.js");
+    const { executor, state } = makeExecutor();
+    const group = new Command();
+    registerHealthCommand(group, executor);
+    group.commands[0].exitOverride();
+    await expect(group.parseAsync(["health", "--threshold", rate], { from: "user" })).rejects.toMatchObject({
+      code: "commander.invalidArgument",
+    });
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it("reads legacy tallies, honors zero errors and does not invent p99", async () => {
+    const { registerHealthCommand } = await import("../../src/cli/system-cmd.js");
+    const detail: Record<string, unknown> = { module_id: "test.echo", total_calls: 4, error_calls: 2 };
+    const { executor } = makeExecutor({ responses: {
+      "system.health.summary": { total_modules: 4, healthy: 3, disabled: 1, modules: [] },
+      "system.health.module": detail,
+    } });
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    const render = async (args: string[]) => {
+      stdoutSpy.mockClear();
+      const group = new Command();
+      registerHealthCommand(group, executor);
+      await group.parseAsync(["health", ...args], { from: "user" });
+      return stdoutSpy.mock.calls.map(([text]) => text).join("");
+    };
+    expect(await render([])).toContain("3 healthy, 1 disabled");
+    const text = await render(["test.echo"]);
+    expect(text).toContain("2 errors");
+    expect(text).not.toContain("ms p99");
+    detail.error_count = 0;
+    expect(await render(["test.echo"])).toContain("0 errors");
   });
 });

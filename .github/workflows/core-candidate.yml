@@ -211,10 +211,20 @@ jobs:
           ref: ${{ needs.verify-source.outputs.example_sha }}
           path: core-source
           persist-credentials: false
+      - name: Select schema fixtures from the Core package revision
+        if: needs.verify-source.outputs.example_sha != needs.verify-source.outputs.head_sha
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: apstack/apcore
+          ref: ${{ needs.verify-source.outputs.head_sha }}
+          path: core-fixtures
+          sparse-checkout: conformance/fixtures
+          persist-credentials: false
       - name: Test with the selected Core tarball
         shell: bash
         env:
           CORE_DIGEST: ${{ inputs.npm_sha256 }}
+          FIXTURE_SOURCE: ${{ needs.verify-source.outputs.example_sha == needs.verify-source.outputs.head_sha && 'core-source' || 'core-fixtures' }}
         run: |
           shopt -s nullglob
           tarballs=("$RUNNER_TEMP"/apcore-npm/apcore-js-[0-9]*.tgz)
@@ -236,6 +246,9 @@ jobs:
           pnpm --dir typescript install --no-frozen-lockfile
           pnpm --dir typescript build
           pnpm --dir typescript test
+          pnpm --dir typescript test:schema-aot
+          APCORE_CORE_ROOT="$PWD/$FIXTURE_SOURCE" AOT_RELEASE_CHECK=1 CHROME_BIN="$(command -v google-chrome)" \
+            pnpm --dir typescript verify:schema-aot
           pnpm --dir typescript pack --pack-destination "$RUNNER_TEMP/kit-npm"
           kit_tarballs=("$RUNNER_TEMP"/kit-npm/apcore-kit-*.tgz)
           [[ ${#kit_tarballs[@]} == 1 ]]

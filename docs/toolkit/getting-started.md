@@ -46,14 +46,14 @@ package and import names.
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.3", features = ["toolkit"] }
+    apcore-kit = { version = "0.4", features = ["toolkit"] }
     ```
 
     Enable `http-proxy` to use `HTTPProxyRegistryWriter`:
 
     ```toml
     [dependencies]
-    apcore-kit = { version = "0.3", features = ["http-proxy"] }
+    apcore-kit = { version = "0.4", features = ["http-proxy"] }
     ```
 
 ---

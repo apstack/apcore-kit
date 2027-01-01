@@ -327,7 +327,7 @@ export class A2AServerFactory {
     if (opts.sysModules && supportsObservers) {
       try {
         const { Config } = await import("../../config/index.js");
-        const { registerSysModules } = await import("../../ops/index.js");
+        const { MetricsCollector, MetricsObserver, registerSysModules } = await import("../../ops/index.js");
         // `sys_modules` is a TOP-LEVEL section of apcore's config, and
         // `registerSysModules` reads `config.get('sys_modules.enabled')` in
         // legacy mode. Nesting it under `apcore:` — as this did — meant the
@@ -336,9 +336,7 @@ export class A2AServerFactory {
         // settings found under either spelling are carried through, top-level
         // winning — apcore's own `Registry` exposes no `config`, so this reads a
         // host-supplied one and is `{}` in the ordinary case.
-        // `sys_modules.events` has no route in through this binding, so
-        // `sysModules: true` alone registers the six read modules and no
-        // `system.control.*`.
+        // A2A opts into read modules by default. The host must explicitly enable controls.
         const registryCfg = ((registry as unknown as { config?: Record<string, unknown> }).config ??
           {}) as Record<string, unknown>;
         const apcoreCfg = (registryCfg.apcore ?? {}) as Record<string, unknown>;
@@ -348,8 +346,16 @@ export class A2AServerFactory {
           ...registryCfg,
           sys_modules: { ...nestedSys, ...topSys, enabled: true },
         };
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await registerSysModules(registry as any, { config: new Config(sysData) });
+        const config = new Config(sysData);
+        const metricsCollector = new MetricsCollector();
+        const registered = await registerSysModules(registry as any, {
+          config,
+          includeControl: config.get<boolean>("sys_modules.control.enabled", false) === true,
+          metricsCollector,
+        });
+        if (opts.observeExecutions !== false && registered.some(id => id.startsWith("system.health."))) {
+          (executor as Executor).addOutcomeObserver(new MetricsObserver(metricsCollector));
+        }
       } catch (e) {
         // Continue without sys modules — but say so. A bare `catch {}` here is
         // the same defect apcore-a2a#5 was made of: an outcome nobody can

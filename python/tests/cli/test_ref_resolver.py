@@ -428,7 +428,7 @@ class TestOptionalTypeRecovery:
                 "properties": {"name": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
             }
         )
-        assert result["properties"]["name"]["type"] == "string"
+        assert result["properties"]["name"]["type"] == ["string", "null"]
 
     def test_optional_list_form_type_recovers_string(self):
         result = resolve_refs(
@@ -437,4 +437,4 @@ class TestOptionalTypeRecovery:
                 "properties": {"name": {"anyOf": [{"type": ["string", "null"]}, {"type": "null"}]}},
             }
         )
-        assert result["properties"]["name"]["type"] == "string"
+        assert result["properties"]["name"]["type"] == ["string", "null"]

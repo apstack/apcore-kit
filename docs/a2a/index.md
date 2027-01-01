@@ -169,6 +169,9 @@ delivery.
 - **OpenAPI backends** — point the adapter at an OpenAPI 3.0/3.1 document and each
   operation becomes a skill proxied over HTTP.
 - **Explorer and ops** — a browser UI for testing skills, plus `/health` and `/metrics`.
+  When A2A registers system modules, Health counts outcomes from its executor.
+  The system module flag enables read modules by default. Control modules require
+  an explicit host choice. The public Agent Card excludes all system modules.
 - **Pluggable storage** — swap the in-memory task store for Redis or PostgreSQL through the
   `TaskStore` protocol.
 

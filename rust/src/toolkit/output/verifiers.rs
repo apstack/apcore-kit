@@ -82,15 +82,20 @@ impl Verifier for YAMLVerifier {
 }
 
 /// Verify that a file contains valid JSON, with optional schema validation.
-pub struct JSONVerifier {
-    // Schema validation is omitted (would require jsonschema crate).
-    // Only checks that the file is valid JSON.
-}
+pub struct JSONVerifier {}
+
+struct SchemaVerifier(serde_json::Value);
 
 impl JSONVerifier {
-    /// Create a new JSONVerifier.
+    /// Check JSON syntax only.
     pub fn new() -> Self {
         Self {}
+    }
+
+    /// Check JSON syntax and validate with a local Draft 7, 2019-09 or
+    /// 2020-12 schema. An absent dialect selects Draft 2020-12.
+    pub fn with_schema(schema: serde_json::Value) -> impl Verifier {
+        SchemaVerifier(schema)
     }
 }
 
@@ -102,18 +107,34 @@ impl Default for JSONVerifier {
 
 impl Verifier for JSONVerifier {
     fn verify(&self, path: &str, _module_id: &str) -> VerifyResult {
-        if path.is_empty() {
-            return VerifyResult::ok();
-        }
-        let content = match fs::read_to_string(path) {
-            Ok(c) => c,
-            Err(e) => return VerifyResult::fail(format!("Cannot read file: {e}")),
-        };
+        verify_json(path, None)
+    }
+}
 
-        match serde_json::from_str::<serde_json::Value>(&content) {
-            Ok(_) => VerifyResult::ok(),
-            Err(e) => VerifyResult::fail(format!("Invalid JSON: {e}")),
+impl Verifier for SchemaVerifier {
+    fn verify(&self, path: &str, _module_id: &str) -> VerifyResult {
+        verify_json(path, Some(&self.0))
+    }
+}
+
+fn verify_json(path: &str, schema: Option<&serde_json::Value>) -> VerifyResult {
+    if path.is_empty() {
+        return VerifyResult::ok();
+    }
+    let content = match fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(e) => return VerifyResult::fail(format!("Cannot read file: {e}")),
+    };
+    match serde_json::from_str::<serde_json::Value>(&content) {
+        Ok(data)
+            if schema.is_some_and(|s| {
+                !crate::schema_validation::matches_local_schema(&data, s, false)
+            }) =>
+        {
+            VerifyResult::fail("JSON schema validation failed".to_string())
         }
+        Ok(_) => VerifyResult::ok(),
+        Err(e) => VerifyResult::fail(format!("Invalid JSON: {e}")),
     }
 }
 
@@ -243,6 +264,41 @@ mod tests {
     #[test]
     fn test_yaml_verifier_empty_path_passes() {
         assert!(YAMLVerifier.verify("", "mod").ok);
+    }
+
+    #[test]
+    fn test_json_verifier_schema_contract() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("APCORE_KIT_FIXTURE_ROOT"),
+            "/conformance/mcp/fixtures/schema_validator_cache.json"
+        )))
+        .unwrap();
+        for case in fixture["test_cases"].as_array().unwrap() {
+            let mut file = NamedTempFile::new().unwrap();
+            writeln!(file, "{}", case["value"]).unwrap();
+            let verifier = JSONVerifier::with_schema(case["schema"].clone());
+            let result = verifier.verify(file.path().to_str().unwrap(), "mod");
+            assert_eq!(result.ok, case["valid"], "{}", case["id"]);
+        }
+    }
+
+    #[test]
+    fn test_json_verifier_file_values() {
+        let mut file = NamedTempFile::new().unwrap();
+        write!(file, "{{\"items\":[1e1,\"NaN\",\"\u{fffd}\"]}}").unwrap();
+        let path = file.path().to_str().unwrap();
+        assert!(JSONVerifier::new().verify(path, "mod").ok);
+        let tokens: &[&[u8]] = &[b"NaN", b"Infinity", b"-Infinity", b"1e999", b"\"\xff\""];
+        for token in tokens {
+            let mut file = NamedTempFile::new().unwrap();
+            file.write_all(b"{\"items\":[").unwrap();
+            file.write_all(token).unwrap();
+            file.write_all(b"]}").unwrap();
+            let path = file.path().to_str().unwrap();
+            assert!(!JSONVerifier::new().verify(path, "mod").ok);
+            let checked = JSONVerifier::with_schema(serde_json::json!({"type":"object"}));
+            assert!(!checked.verify(path, "mod").ok);
+        }
     }
 
     #[test]

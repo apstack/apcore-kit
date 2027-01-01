@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths: &paths
       - 'typescript/**'
+      - 'schemas/**'
       - 'conformance/**'
       - 'assets/**'
       - 'scripts/release.py'
@@ -37,7 +38,8 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: '10.30.1'
-      - uses: ./.github/actions/core-candidate
+      - id: core
+        uses: ./.github/actions/core-candidate
         with:
           sdk: typescript
           core-sha: ${{ vars.APCORE_CORE_CONFORMANCE_REF }}
@@ -53,6 +55,22 @@ jobs:
           JS
           pnpm --dir typescript install --no-frozen-lockfile
       - run: pnpm --dir typescript typecheck
+      - run: pnpm --dir typescript test:schema-aot
+      - name: Fetch matching Core schema fixtures
+        if: runner.os == 'Linux'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: apstack/apcore
+          ref: ${{ steps.core.outputs.candidate-sha }}
+          path: core-fixtures
+          sparse-checkout: conformance/fixtures
+          persist-credentials: false
+      - name: Verify generated validators in Node, Chrome and a worker
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          APCORE_CORE_ROOT="$PWD/core-fixtures" AOT_RELEASE_CHECK=1 CHROME_BIN="$(command -v google-chrome)" \
+            pnpm --dir typescript verify:schema-aot
       - run: pnpm --dir typescript build
       - name: Run the embedded CLI example
         if: runner.os == 'Linux'
@@ -73,6 +91,7 @@ jobs:
         run: |
           temporary=$(mktemp -d)
           pnpm --dir typescript pack --pack-destination "$temporary"
+          node typescript/scripts/schema-install-matrix.mjs "$temporary"/apcore-kit-*.tgz "$KIT_CORE_NPM_TARBALL"
           cd "$temporary"
           npm init -y
           peer_specs=$(node "$GITHUB_WORKSPACE/typescript/scripts/packaged-peer-specs.mjs" "$GITHUB_WORKSPACE/typescript/package.json" --types)
@@ -84,7 +103,7 @@ jobs:
           const packages = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages;
           assert.deepEqual(Object.keys(packages).filter(path => path.endsWith('/apcore-js')), ['node_modules/apcore-js']);
           assert.ok(Object.keys(packages).every(path => !path.endsWith('/keytar')));
-          for (const path of ['', '/toolkit', '/toolkit/browser', '/mcp', '/a2a', '/cli', '/cli/embedded']) {
+          for (const path of ['', '/toolkit', '/toolkit/browser', '/schema', '/mcp', '/a2a', '/cli', '/cli/embedded']) {
             await import(`apcore-kit${path}`);
           }
           JS
@@ -122,5 +141,5 @@ jobs:
         working-directory: ${{ steps.packed.outputs.consumer }}
         shell: bash
         run: |
-          node --input-type=module -e 'for (const path of ["", "/toolkit", "/toolkit/browser", "/mcp", "/a2a", "/cli", "/cli/embedded"]) await import(`apcore-kit${path}`)'
+          node --input-type=module -e 'for (const path of ["", "/toolkit", "/toolkit/browser", "/schema", "/mcp", "/a2a", "/cli", "/cli/embedded"]) await import(`apcore-kit${path}`)'
           for command in apcore-mcp apcore-a2a apcore-cli; do ./node_modules/.bin/"$command" --help; done

@@ -410,6 +410,11 @@ fn load_http_governance(args: &CliArgs) -> Result<apcore::GovernedConfig, CliErr
 /// JWT authentication, builds the [`APCoreMCP`](crate::mcp::APCoreMCP) instance,
 /// and starts the server. Returns `CliError` on failure.
 pub async fn run() -> Result<(), CliError> {
+    // Preserve --version <value> for the server's advertised version.
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("apcore-mcp {}", crate::mcp::VERSION);
+        return Ok(());
+    }
     let args = CliArgs::parse();
 
     crate::mcp::stdio::scope(args.transport == Transport::Stdio, run_with_args(args))

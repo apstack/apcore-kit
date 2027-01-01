@@ -21,6 +21,9 @@ from apcore.registry import Registry
 from apcore_kit.app import create_app
 from apcore_kit.config import Config
 from apcore_kit.ops import (
+    HealthModule,
+    HealthSummaryModule,
+    ToggleState,
     InMemoryAuditStore,
     MetricsCollector,
     SysModuleRegistrationError,
@@ -308,7 +311,9 @@ def test_project_name_and_open_world_declarations() -> None:
     ):
         case = CASES[case_id]
         module = registry.get(case["action"]["module"])
-        assert module.execute(case["action"]["input"])["project_name"] == case["expected"]["project_name"]
+        output = module.execute(case["action"]["input"])
+        name = output["project"]["name"] if case_id.startswith("health") else output["project_name"]
+        assert name == case["expected"]["project_name"]
 
     expected = CASES["system_modules_declare_open_world_false"]["expected"]
     assert len(module_ids) >= expected["at_least"]
@@ -334,3 +339,33 @@ def test_health_error_rate_threshold(case_id: str) -> None:
     report = registry.get(action["module"]).execute(action["input"])
     (entry,) = (entry for entry in report["modules"] if entry["module_id"] == module_id)
     assert entry["status"] == case["expected"]["module_status"]
+
+
+def test_health_contract() -> None:
+    fixture = load_fixture("health_contract.json")
+    registry, metrics, state = Registry(), MetricsCollector(), ToggleState()
+    for row in fixture["observations"]:
+        mid = row["module_id"]
+        registry.register(mid, _Module())
+        if row.get("disabled"):
+            state.disable(mid)
+        for i in range(row["calls"]):
+            failed = i < row["errors"]
+            code = "PROBE" if failed and not row.get("omit_error_code") else None
+            metrics.record_call(mid, status="error" if failed else "success", error_code=code)
+        for event in row.get("error_events", []):
+            metrics.record_error(mid, event)
+    detail = HealthModule(registry, metrics_collector=metrics, toggle_state=state)
+    project = fixture["project"]
+    summary = HealthSummaryModule(detail, registry, project["name"], project_version=project["version"])
+    for name, module in [("module", detail), ("summary", summary)]:
+        schema = json.loads((schemas_dir() / f"sys-health-{name}.schema.json").read_text(encoding="utf-8"))
+        assert module.output_schema == schema
+    for expected in fixture["details"]:
+        actual = detail.execute({"module_id": expected["module_id"]})
+        Draft202012Validator(detail.output_schema).validate(actual)
+        assert actual == expected
+    for case in fixture["test_cases"]:
+        actual = summary.execute(case["input"])
+        Draft202012Validator(summary.output_schema).validate(actual)
+        assert actual == case["expected"]

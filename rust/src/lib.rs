@@ -49,6 +49,8 @@ pub mod ops;
 pub mod runtime;
 #[cfg(any(feature = "a2a", feature = "mcp", feature = "toolkit"))]
 mod schema_projection;
+#[cfg(any(feature = "mcp", feature = "toolkit"))]
+mod schema_validation;
 #[cfg(any(feature = "toolkit", feature = "cli"))]
 #[cfg_attr(not(feature = "toolkit"), allow(dead_code))]
 mod surface_format;

@@ -1,3 +1,4 @@
+import { writeError } from "./embedded-scope.js";
 /**
  * JSON Schema -> Commander options mapping.
  *
@@ -11,7 +12,7 @@ import { EXIT_CODES, InvalidCliInputError, SchemaValidationError } from "./error
 import { exitWith } from "./exit.js";
 import { readInputText } from "./input-limits.js";
 import { warn as logWarn } from "./logger.js";
-import { structuredOptionTypes } from "./ref-resolver.js";
+import { isNullableBoolean, structuredOptionTypes } from "./ref-resolver.js";
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -26,7 +27,7 @@ type TypeResult = "string" | "int" | "float" | typeof BOOLEAN_FLAG | "file";
  * Map JSON Schema type to a type identifier.
  */
 export function mapType(propName: string, propSchema: Record<string, unknown>): TypeResult {
-  const schemaType = propSchema.type as string | undefined;
+  const schemaType = isNullableBoolean(propSchema.type) ? "boolean" : propSchema.type as string | undefined;
 
   // Check file convention
   if (
@@ -189,6 +190,7 @@ const RESERVED_NAMES = new Set([
 export function schemaToCliOptions(
   schema: Record<string, unknown>,
   maxHelpLength = 1000,
+  names: Readonly<Record<string, string>> = {},
 ): OptionConfig[] {
   const properties = (schema.properties ?? {}) as Record<
     string,
@@ -212,15 +214,16 @@ export function schemaToCliOptions(
   }
 
   for (const [propName, propSchema] of Object.entries(properties)) {
-    const flagName = "--" + propName.replace(/_/g, "-");
+    const flagBase = Object.hasOwn(names, propName) ? names[propName] : propName.replace(/_/g, "-");
+    const flagName = "--" + flagBase;
 
     // Reserved name check (must precede collision check to match Python/Rust).
     // Exit 48 (SCHEMA_CIRCULAR_REF — the protocol-spec slot for schema-validity
     // errors) for cross-SDK parity with Python sys.exit(48) and Rust
     // SchemaParserError::ReservedPropertyName → CliError::SchemaParserFailure.
     // Audit D11-NEW-005 (2026-05-08).
-    if (RESERVED_NAMES.has(propName)) {
-      process.stderr.write(
+    if (RESERVED_NAMES.has(flagBase.replace(/-/g, "_"))) {
+      writeError(
         `Error: Module schema property '${propName}' conflicts with a reserved CLI option name. Rename the property.\n`,
       );
       exitWith(EXIT_CODES.SCHEMA_CIRCULAR_REF);
@@ -230,7 +233,7 @@ export function schemaToCliOptions(
     // Contract: schema_to_click_options Errors), matching Python sys.exit(48)
     // at schema_parser.py:116. Audit D11-NEW-004 (2026-05-08).
     if (flagName in flagNames) {
-      process.stderr.write(
+      writeError(
         `Error: Flag name collision: properties '${propName}' and '${flagNames[flagName]}' both map to '${flagName}'.\n`,
       );
       exitWith(EXIT_CODES.SCHEMA_CIRCULAR_REF);
@@ -262,7 +265,6 @@ export function schemaToCliOptions(
       });
     } else if (typeResult === BOOLEAN_FLAG) {
       // Boolean flag pair: --flag/--no-flag
-      const flagBase = propName.replace(/_/g, "-");
       // Cross-SDK parity (D11-005): Rust schema_parser.rs:272 also tracks
       // the auto-generated `--no-<flag>` name in the collision map so a
       // schema pairing a boolean ``force`` with a non-boolean ``no_force``
@@ -270,7 +272,7 @@ export function schemaToCliOptions(
       // silently shadows the negation flag.
       const noFlag = `--no-${flagBase}`;
       if (noFlag in flagNames) {
-        process.stderr.write(
+        writeError(
           `Error: Flag name collision: boolean property '${propName}' auto-generates '${noFlag}' which is already used by property '${flagNames[noFlag]}'.\n`,
         );
         // Audit D11-NEW-004 (2026-05-08): exit 48 per spec, matching
@@ -278,12 +280,11 @@ export function schemaToCliOptions(
         exitWith(EXIT_CODES.SCHEMA_CIRCULAR_REF);
       }
       flagNames[noFlag] = propName;
-      const defaultVal = (propSchema.default as boolean) ?? false;
       options.push({
         name: propName,
         flags: `--${flagBase}, --no-${flagBase}`,
         description: helpText,
-        defaultValue: defaultVal,
+        defaultValue,
         required: isRequired,
         isBooleanFlag: true,
       });
@@ -329,14 +330,14 @@ export function schemaToCliOptions(
       let parseArg: ((value: string) => unknown) | undefined;
       if (typeResult === "int") {
         parseArg = (v: string) => {
-          const n = parseInt(v, 10);
-          if (isNaN(n)) throw new Error(`Invalid integer: ${v}`);
+          const n = Number(v);
+          if (!INTEGER_ARGUMENT.test(v) || !Number.isSafeInteger(n)) throw new InvalidArgumentError(`Invalid integer: ${v}`);
           return n;
         };
       } else if (typeResult === "float") {
         parseArg = (v: string) => {
-          const n = parseFloat(v);
-          if (isNaN(n)) throw new Error(`Invalid number: ${v}`);
+          const n = Number(v);
+          if (!NUMBER_ARGUMENT.test(v) || !Number.isFinite(n)) throw new InvalidArgumentError(`Invalid number: ${v}`);
           return n;
         };
       }

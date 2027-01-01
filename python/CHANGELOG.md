@@ -1,5 +1,19 @@
 # Python SDK changelog
 
+## [0.4.0] - 2027-01-01
+
+- **Migration required.** Update Health JSON readers before upgrading producers. The CLI table accepts legacy responses and omits missing latency measurements. Invalid health thresholds fail before dispatch.
+- Preserve nullable boolean defaults and defaults declared beside `$ref`.
+- Repeated positive and negative boolean flags use the last explicit value. Declare a schema default of `false` for handlers that require the key when the flag is omitted.
+- Preserve the exact case and hyphens of schema property names in generated CLI commands.
+- Preserve JSON input when a scalar or boolean flag is omitted. An absent boolean without a schema default stays absent.
+- Share validation behavior across MCP structured output and Toolkit JSON verification. Reject unresolved external references and honor dialect-specific keywords.
+- Align health responses with the canonical schemas. Migrate `error_calls` to `error_count`, `project_name` to `project.name` and flat counters to `summary`. Zero calls give `unknown`. Read enablement separately.
+- Count failed calls once even when no error code is available. Keep independent error events out of the Health error rate.
+- Connect A2A Health to executor outcomes. Enabling system modules alone registers read modules and leaves control modules opt-in.
+- Limit recent errors in CLI output without changing the error count or sending an extra input to the executor.
+- Preserve nullable scalar types during embedded CLI validation so explicit null defaults survive local checks.
+
 ## [0.3.1] - 2026-12-20
 
 - Import the `module` decorator from `apcore.decorator` in `apcore_kit.cli.init_cmd`, `PythonWriter`, and the corresponding unit test, matching the narrow `apcore` 0.35.0 public surface where `apcore.module` refers to the submodule instead of the decorator function.

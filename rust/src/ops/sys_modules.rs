@@ -126,7 +126,6 @@ pub struct OpsLifecycleReloadResult {
 pub struct HealthModule {
     registry: Arc<Registry>,
     metrics: Option<Arc<MetricsCollector>>,
-    toggle_state: Option<Arc<ToggleState>>,
 }
 
 impl std::fmt::Debug for HealthModule {
@@ -140,13 +139,9 @@ impl HealthModule {
     pub fn new(
         registry: Arc<Registry>,
         metrics: Option<Arc<MetricsCollector>>,
-        toggle_state: Option<Arc<ToggleState>>,
+        _toggle_state: Option<Arc<ToggleState>>,
     ) -> Self {
-        Self {
-            registry,
-            metrics,
-            toggle_state,
-        }
+        Self { registry, metrics }
     }
 
     fn compute_health(
@@ -160,10 +155,6 @@ impl HealthModule {
                 format!("Module '{module_id}' not found"),
             ));
         }
-        let disabled = self
-            .toggle_state
-            .as_ref()
-            .is_some_and(|s| s.is_disabled(module_id));
         let (total, errors) = self
             .metrics
             .as_ref()
@@ -178,8 +169,8 @@ impl HealthModule {
         } else {
             0.0
         };
-        let status = if disabled {
-            "disabled"
+        let status = if total == 0 {
+            "unknown"
         } else if error_rate >= ERROR_THRESHOLD {
             "error"
         } else if error_rate > 0.0 && error_rate >= healthy_threshold {
@@ -192,7 +183,7 @@ impl HealthModule {
             "status": status,
             "error_rate": error_rate,
             "total_calls": total,
-            "error_calls": errors,
+            "error_count": errors,
             "avg_latency_ms": avg_lat,
         }))
     }
@@ -213,10 +204,11 @@ impl Module for HealthModule {
     }
 
     fn output_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "required": ["module_id", "status", "error_rate", "total_calls", "error_calls"]
-        })
+        serde_json::from_str(include_str!(concat!(
+            env!("APCORE_KIT_FIXTURE_ROOT"),
+            "/schemas/sys-health-module.schema.json"
+        )))
+        .expect("valid embedded health schema")
     }
 
     fn description(&self) -> &'static str {
@@ -251,6 +243,7 @@ pub struct HealthSummaryModule {
     health: Arc<HealthModule>,
     registry: Arc<Registry>,
     project_name: String,
+    project_version: Option<String>,
 }
 
 impl std::fmt::Debug for HealthSummaryModule {
@@ -267,7 +260,14 @@ impl HealthSummaryModule {
             health,
             registry,
             project_name: "apcore".to_string(),
+            project_version: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_project_version(mut self, version: Option<String>) -> Self {
+        self.project_version = version;
+        self
     }
 
     #[must_use]
@@ -290,10 +290,11 @@ impl Module for HealthSummaryModule {
     }
 
     fn output_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "required": ["overall_status", "project_name", "total_modules", "healthy", "degraded", "error", "disabled", "modules"]
-        })
+        serde_json::from_str(include_str!(concat!(
+            env!("APCORE_KIT_FIXTURE_ROOT"),
+            "/schemas/sys-health-summary.schema.json"
+        )))
+        .expect("valid embedded health schema")
     }
 
     fn description(&self) -> &'static str {
@@ -316,35 +317,28 @@ impl Module for HealthSummaryModule {
             .as_f64()
             .unwrap_or(DEFAULT_HEALTHY_THRESHOLD);
         let include_healthy = inputs["include_healthy"].as_bool().unwrap_or(true);
-        let (mut healthy, mut degraded, mut error, mut disabled) = (0usize, 0usize, 0usize, 0usize);
+        let (mut healthy, mut degraded, mut error, mut unknown) = (0usize, 0usize, 0usize, 0usize);
         let mut modules = Vec::with_capacity(ids.len());
         for mid in &ids {
             let info = self.health.compute_health(mid, threshold)?;
             match info.get("status").and_then(Value::as_str) {
-                Some("disabled") => disabled += 1,
+                Some("unknown") => unknown += 1,
                 Some("error") => error += 1,
                 Some("degraded") => degraded += 1,
                 _ => healthy += 1,
             }
             if include_healthy || info["status"] != "healthy" {
-                modules.push(info);
+                modules.push(json!({
+                    "module_id": mid, "status": info["status"], "error_rate": info["error_rate"]
+                }));
             }
         }
-        let overall = if error > 0 {
-            "error"
-        } else if degraded > 0 {
-            "degraded"
-        } else {
-            "healthy"
-        };
         Ok(json!({
-            "overall_status": overall,
-            "project_name": self.project_name,
-            "total_modules": ids.len(),
-            "healthy": healthy,
-            "degraded": degraded,
-            "error": error,
-            "disabled": disabled,
+            "project": { "name": self.project_name, "version": self.project_version },
+            "summary": {
+                "total_modules": ids.len(), "healthy": healthy, "degraded": degraded,
+                "error": error, "unknown": unknown
+            },
             "modules": modules,
         }))
     }
@@ -1085,6 +1079,11 @@ pub fn register_sys_modules(
                 .map(ToString::to_string)
         })
         .unwrap_or_else(|| "apcore".to_string());
+    let project_version = options
+        .initial_config
+        .get("project.version")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let health_for_summary = Arc::new(HealthModule::new(
         Arc::clone(registry),
         options.metrics_collector.clone(),
@@ -1107,7 +1106,8 @@ pub fn register_sys_modules(
             "system.health.summary",
             Box::new(
                 HealthSummaryModule::new(health_for_summary, Arc::clone(registry))
-                    .with_project_name(project_name.clone()),
+                    .with_project_name(project_name.clone())
+                    .with_project_version(project_version),
             ),
         ),
         (

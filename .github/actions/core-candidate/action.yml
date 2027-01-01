@@ -10,6 +10,10 @@ inputs:
   token:
     description: Token with read access to the Core workflow artifacts
     required: true
+outputs:
+  candidate-sha:
+    description: Exact Core revision used to build the downloaded artifacts
+    value: ${{ steps.run.outputs.sha }}
 runs:
   using: composite
   steps:
@@ -81,6 +85,7 @@ runs:
           exit 1
         fi
         printf 'id=%s\nartifact=%s\n' "$run" "$artifact" >> "$GITHUB_OUTPUT"
+        printf 'sha=%s\n' "$candidate_sha" >> "$GITHUB_OUTPUT"
         printf 'Core candidate %s from run %s\n' "$candidate_sha" "$run"
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:

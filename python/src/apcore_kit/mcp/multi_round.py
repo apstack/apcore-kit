@@ -14,13 +14,14 @@ from hashlib import sha256
 from types import MappingProxyType
 from typing import Any
 
-import jsonschema
 from apcore import Identity
 from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.validation import validate_sampling_tools, validate_tool_use_result_messages, wants_sampling_tools
 from mcp.shared.exceptions import MCPError
 from mcp.shared.message import ServerMessageMetadata
+
+from apcore_kit.mcp._schema_validators import validator_for
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ def _response_types(request: types.InputRequest, ctx: ServerRequestContext) -> t
 def _valid_answer(request: types.InputRequest, response: types.InputResponse) -> bool:
     if isinstance(request, types.ElicitRequest) and isinstance(request.params, types.ElicitRequestFormParams):
         if isinstance(response, types.ElicitResult) and response.action == "accept":
-            return jsonschema.Draft202012Validator(request.params.requested_schema).is_valid(response.content or {})
+            return bool(validator_for(request.params.requested_schema, "form").is_valid(response.content or {}))
     return True
 
 

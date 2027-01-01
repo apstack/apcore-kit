@@ -300,3 +300,22 @@ it("records governed execution duration in the Kit App usage and metrics collect
     await app.shutdown();
   }
 });
+
+it("reports the configured health project through the governed executor", async () => {
+  const config = new Config();
+  config.set("project.name", "store");
+  config.set("project.version", "2.1.0");
+  const app = await createApp({
+    config,
+    authorizer: new AllowAllAuthorizer(),
+    auditSink: new InMemoryAuditSink(),
+    registerSysModules: true,
+  });
+  try {
+    const result = await app.executor.call("system.health.summary", {});
+    expect(result.project).toEqual({ name: "store", version: "2.1.0" });
+    expect(Object.keys(result).sort()).toEqual(["modules", "project", "summary"]);
+  } finally {
+    await app.close();
+  }
+});

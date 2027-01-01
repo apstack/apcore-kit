@@ -190,7 +190,7 @@ describe("schemaToCliOptions()", () => {
     });
     expect(opts[0].flags).toBe("--debug, --no-debug");
     expect(opts[0].isBooleanFlag).toBe(true);
-    expect(opts[0].defaultValue).toBe(false);
+    expect(opts[0].defaultValue).toBeUndefined();
   });
 
   it("uses boolean default from schema", () => {
@@ -292,7 +292,7 @@ describe("schemaToCliOptions()", () => {
 
   it.each([
     "fields", "all_options", "trace", "stream", "strict_stream", "strict-stream", "strategy",
-    "approval_timeout", "approval_token", "large_input",
+    "approval_timeout", "approval_token", "large_input", "dry-run", "approval-token",
   ])("exits 48 for '%s' reserved name", (propName) => {
     const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
       throw new Error("exit");

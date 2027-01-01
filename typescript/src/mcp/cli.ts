@@ -74,6 +74,11 @@ function fail(message: string, exitCode: number = 1): never {
 }
 
 export async function main(): Promise<void> {
+  // Preserve --version <value> for the server's advertised version.
+  if (process.argv.length === 3 && process.argv[2] === "--version") {
+    console.log(`apcore-mcp ${VERSION}`);
+    process.exit(0);
+  }
   let parsed;
   try {
     parsed = parseArgs({

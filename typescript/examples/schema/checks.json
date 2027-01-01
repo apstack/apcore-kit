@@ -1,0 +1,4 @@
+{
+  "quantity": { "type": "integer", "minimum": 1 },
+  "label": { "type": "string", "minLength": 1 }
+}

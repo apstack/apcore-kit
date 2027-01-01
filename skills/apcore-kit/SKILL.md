@@ -1,7 +1,7 @@
 ---
 name: apcore-kit
 description: >
-  Build, integrate, or review host and application runtimes with apcore-kit 0.3
+  Build, integrate, or review host and application runtimes with apcore-kit 0.4
   across Python, TypeScript, and Rust. Use for the unified SDK's shared layers
   (core re-export, config and YAML ACL, runtime, ops, toolkit, packs, app) and
   callable surfaces (MCP, A2A, CLI), shared seams such as openai_strict and
@@ -10,7 +10,7 @@ description: >
 license: Apache-2.0
 ---
 
-# APCore Kit 0.3 — Unified SDK, Layers, and Shared Seams
+# APCore Kit 0.4 — Unified SDK, Layers, and Shared Seams
 
 `apcore-kit` is one package per language that contains the entire Kit: the Core
 re-export, shared host layers, and caller-facing surfaces. It is not a collection of
@@ -29,7 +29,7 @@ apcore (Core)
        ├─ toolkit         shared metadata/authoring layer (may use config)
        │    ├─ discovery, scanners, OpenAPI extraction, writers, formatters
        │    └─ BindingLoader, SchemaLoader/FileRefResolver, shared openai_strict
-       ├─ packs           signed pure-data assets (Python/TS; Rust 0.3 deferred)
+       ├─ packs           signed pure-data assets (Python/TS; Rust deferred)
        ├─ app             explicit host composition: config + runtime + ops + toolkit
        └─ surfaces        mcp · a2a · cli (thin projections over Core + optional layers)
 ```
@@ -43,7 +43,7 @@ apcore (Core)
 | `runtime` | `AsyncTaskManager`, `EventEmitter`, `CircuitBreakerGuard`, `OuterRetryDriver`, `ManagedReloader` | Shared by `ops`, `app`, and host assemblies; does not depend on `config` or `toolkit` |
 | `ops` | `system.*` modules, `MetricsCollector` / Prometheus renderer, `ContextLogger`, usage export | May use `config`/`runtime`; never imports `toolkit` or surfaces |
 | `toolkit` | Scanners, discovery, OpenAPI extraction, display overlay, writers, bindings, schema loading, byte-identical formatters, shared `openai_strict`, device auth | Shared metadata/authoring layer consumed by `app` and all surfaces; may use `config`; never imports `runtime`, `ops`, `packs`, `app`, or surfaces |
-| `packs` | Signed pure-data asset distribution and lifecycle | Python/TS opt-in; Rust defers Packs in 0.3; toolkit integration is metadata-only (`ScannedModule`) |
+| `packs` | Signed pure-data asset distribution and lifecycle | Python/TS opt-in; Rust defers Packs; toolkit integration is metadata-only (`ScannedModule`) |
 | `app` | `create_app` / `createApp` / `AppBuilder` host composition | Composes `config`, `runtime`, `ops`, `toolkit`; zero-arg assembly does no implicit ACL discovery, config reads, or system-module registration |
 
 ### Caller surfaces
@@ -98,8 +98,12 @@ Shared implementation seams to preserve:
 
 ## Package and version facts
 
-- Current pairing: `apcore-kit` **0.3.x** with `apcore` **0.35.x**
+- Current pairing: `apcore-kit` **0.4.x** with `apcore` **0.35.x**
   (`apcore>=0.35.0,<0.36`).
+- Upgrade Health readers before producers. Read counts under `summary`, metadata
+  under `project` and detail errors from `error_count`. No calls means `unknown`.
+- Generated CLI commands preserve JSON input on omission. A boolean without a
+  default stays absent. Explicit flags override JSON and the last flag wins.
 - One package name per language: `apcore-kit` on PyPI, npm, and crates.io.
 - Core is re-exported as the exact same runtime objects:
   - Python `apcore_kit.core`
@@ -135,13 +139,13 @@ cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi 
 - **TypeScript**: base `dependencies` is empty; `apcore-js` is a required peer and the
   rest are optional peers. Root `.` re-exports the Toolkit. Published subpaths include
   `./core`, `./core/context-keys`, `./core/perception`, `./config`, `./runtime`,
-  `./ops`, `./toolkit`, `./toolkit/browser`, `./packs` (Node-only), `./app`, `./mcp`,
+  `./ops`, `./toolkit`, `./toolkit/browser`, `./schema` (Node-only), `./packs` (Node-only), `./app`, `./mcp`,
   `./mcp/openai`, `./a2a`, `./cli`, and `./cli/embedded`. Browser/worker code must use
   `apcore-kit/core` and `apcore-kit/toolkit/browser`, never Node-only surfaces.
 - **Rust**: `default = []`; feature-gated modules are `config`, `runtime`, `ops`,
   `toolkit`, `app`, surfaces `mcp`/`mcp-host`/`mcp-openai`, `a2a`/`a2a-host`,
   `cli`/`cli-host`, shared features `openapi`, `http-proxy`, `device-auth`,
-  `prometheus-server`, and `all`. `packs` is deferred in Rust 0.3 (no Cargo feature).
+  `prometheus-server`, and `all`. `packs` is deferred in Rust (no Cargo feature).
   `mcp-host` includes `mcp`, `config`, `runtime`, `ops`, `toolkit`, `http-proxy`, and
   `device-auth`; `a2a-host` includes `a2a`, `config`, `ops`, `toolkit`; `cli-host`
   includes `cli`, `config`, `toolkit`, `http-proxy`, `device-auth`; `app` includes
@@ -178,7 +182,7 @@ cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi 
 - Duplicating `openai_strict`, `format_module`, proxy plumbing, or discovery logic in
   a surface instead of using the shared Toolkit seam.
 - Pulling Node-only TypeScript surface entries into browser/worker bundles or
-  expecting `packs` in Rust 0.3.
+  expecting `packs` in Rust.
 - Editing generated reference snapshots by hand instead of `docs/` and running
   `scripts/gen_agent_assets.py`.
 

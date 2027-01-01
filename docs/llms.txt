@@ -4,6 +4,7 @@
 
 ## Start Here
 
+- [0.4.0 changes](https://apcore-kit.apstack.org/changelog/#040-2027-01-01): Health migration, CLI defaults and schema validation.
 - [Install and first run](https://apcore-kit.apstack.org/getting-started/): Install `apcore-kit` in Python, TypeScript, or Rust and verify the commands.
 - [How APCore Kit works](https://apcore-kit.apstack.org/concepts/): Current layered model, shared layers, and why governance stays in Core.
 - [Choose your surface](https://apcore-kit.apstack.org/choose-surface/): MCP for AI clients, A2A for agents, CLI for terminals, Toolkit for adapter authors.
@@ -41,7 +42,7 @@
 
 ## Authoritative Current Documentation
 
-- [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/): current version pairing, import mappings, governance, and migration steps.
+- [Core 0.35 & Kit 0.3 Migration Guide](https://apcore-kit.apstack.org/migration/core-0.35-kit-0.3/): the 0.3 bridge, import mappings, governance, and migration steps.
 - [APCore Kit 0.3 Layered Architecture Specification](https://apcore-kit.apstack.org/spec/0.3-layer-architecture/): current layer boundaries and package isolation contract.
 - [Packages and imports](https://apcore-kit.apstack.org/reference/packages/): current Python/TypeScript/Rust layers, surfaces, extras/features, subpath exports, and entry points.
 - Layer specifications under `docs/spec/` (`config`, `acl-rule-engine`, `runtime`, `events`, `observability`, `system-modules`, `toolkit-bindings`, `toolkit-discovery`).
@@ -59,7 +60,7 @@
 
 ## Agent Skills
 
-- [APCore Kit Agent Skill](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit/SKILL.md): installable Agent Skills entry point for building with apcore-kit 0.3.
+- [APCore Kit Agent Skill](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit/SKILL.md): installable Agent Skills entry point for building with apcore-kit 0.4.
 - [APCore Kit Skill References](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit/references/index.md): generated offline snapshot map of canonical docs.
 - [Agent Skills Discovery Index](https://apcore-kit.apstack.org/.well-known/agent-skills/index.json): well-known discovery index (schema 0.2.0) with archive URL and SHA-256 digest.
 - [APCore Kit Skill Archive](https://apcore-kit.apstack.org/.well-known/agent-skills/apcore-kit.tar.gz): `SKILL.md` and `references/` packaged at the archive root.

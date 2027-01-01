@@ -20,6 +20,7 @@ from apcore_kit.config.errors import ConfigError
 from apcore.module import ModuleAnnotations
 from apcore.schema.annotations import governance_union
 from apcore.utils.pattern import match_glob
+from apcore_kit.ops._health_schemas import HEALTH_MODULE_SCHEMA, HEALTH_SUMMARY_SCHEMA
 from apcore_kit.ops.audit import AuditEntry, AuditStore
 from apcore_kit.ops.errors import SysModuleRegistrationError
 from apcore_kit.ops.identity import _actor_id, audit_payload_extras
@@ -155,18 +156,7 @@ class HealthModule:
         "additionalProperties": False,
         "properties": {"module_id": {"type": "string", "minLength": 1}},
     }
-    output_schema: dict[str, Any] = {
-        "type": "object",
-        "required": ["module_id", "status", "error_rate", "total_calls", "error_calls"],
-        "properties": {
-            "module_id": {"type": "string"},
-            "status": {"type": "string", "enum": ["healthy", "degraded", "error", "disabled"]},
-            "error_rate": {"type": "number"},
-            "total_calls": {"type": "integer"},
-            "error_calls": {"type": "integer"},
-            "avg_latency_ms": {"type": "number"},
-        },
-    }
+    output_schema: dict[str, Any] = HEALTH_MODULE_SCHEMA
     annotations = ModuleAnnotations(readonly=True, idempotent=True, open_world=False)
 
     def __init__(
@@ -178,7 +168,7 @@ class HealthModule:
     ) -> None:
         self._registry = registry
         self._metrics = metrics_collector
-        self._toggle_state = toggle_state
+        # Retain the constructor argument for compatibility. Availability is separate from health.
 
     def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
         return self._report(inputs.get("module_id"), _DEFAULT_HEALTHY_THRESHOLD)
@@ -189,12 +179,11 @@ class HealthModule:
         if self._registry.get(module_id) is None:
             raise ModuleNotFoundError(module_id)
 
-        disabled = self._toggle_state is not None and self._toggle_state.is_disabled(module_id)
         total, errors = self._metrics.get_call_counts(module_id) if self._metrics else (0, 0)
         avg_lat = self._metrics.get_avg_latency_ms(module_id) if self._metrics else 0.0
         error_rate = (errors / total) if total > 0 else 0.0
-        if disabled:
-            status = "disabled"
+        if total == 0:
+            status = "unknown"
         elif error_rate == 0.0 or error_rate < min(healthy_threshold, _ERROR_THRESHOLD):
             status = "healthy"
         elif error_rate < _ERROR_THRESHOLD:
@@ -206,7 +195,7 @@ class HealthModule:
             "status": status,
             "error_rate": error_rate,
             "total_calls": total,
-            "error_calls": errors,
+            "error_count": errors,
             "avg_latency_ms": avg_lat,
         }
 
@@ -224,19 +213,7 @@ class HealthSummaryModule:
             "include_healthy": {"type": "boolean"},
         },
     }
-    output_schema: dict[str, Any] = {
-        "type": "object",
-        "required": [
-            "overall_status", "project", "total_modules", "healthy", "degraded", "error", "disabled", "modules",
-        ],
-        "properties": {
-            "project": {
-                "type": "object",
-                "required": ["name", "version"],
-                "properties": {"name": {"type": "string"}, "version": {"type": ["string", "null"]}},
-            },
-        },
-    }
+    output_schema: dict[str, Any] = HEALTH_SUMMARY_SCHEMA
     annotations = ModuleAnnotations(readonly=True, idempotent=True, open_world=False)
 
     def __init__(
@@ -244,34 +221,26 @@ class HealthSummaryModule:
     ) -> None:
         self._health = health_module
         self._registry = registry
-        self._project_name = project_name
+        self._project_name = project_name or "apcore"
         self._project_version = project_version
 
     def execute(self, inputs: dict[str, Any], context: Any = None) -> dict[str, Any]:
         module_ids = sorted(self._registry.list())
         healthy_threshold = inputs.get("error_rate_threshold", _DEFAULT_HEALTHY_THRESHOLD)
         include_healthy = inputs.get("include_healthy", True)
-        counts = {"healthy": 0, "degraded": 0, "error": 0, "disabled": 0}
+        counts = {"healthy": 0, "degraded": 0, "error": 0, "unknown": 0}
         details: list[dict[str, Any]] = []
         for mid in module_ids:
             info = self._health._report(mid, healthy_threshold)
             counts[info["status"]] += 1
             if include_healthy or info["status"] != "healthy":
-                details.append(info)
-        if counts["error"] > 0:
-            overall = "error"
-        elif counts["degraded"] > 0:
-            overall = "degraded"
-        else:
-            overall = "healthy"
+                details.append({key: info[key] for key in ("module_id", "status", "error_rate")})
         return {
-            "overall_status": overall,
             "project": {"name": self._project_name, "version": self._project_version},
-            "project_name": self._project_name,
-            "total_modules": len(module_ids),
-            **counts,
+            "summary": {"total_modules": len(module_ids), **counts},
             "modules": details,
         }
+
 
 
 class ManifestModule:

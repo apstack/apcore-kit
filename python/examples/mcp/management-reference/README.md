@@ -2,7 +2,7 @@
 
 This stand-alone stdio example validates part of
 [#113](https://github.com/apstack/apcore-kit/issues/113) using the official MCP Python SDK
-2.3.0 and the paired Core 0.35 and Kit 0.3 SDKs. See the
+2.3.0 and the paired Core 0.35 and Kit 0.4 SDKs. See the
 [extension contract](../../../docs/mcp/features/system-management-extension.md).
 
 ## Run the checks

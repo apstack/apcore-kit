@@ -2,6 +2,7 @@
  * Display overlay helpers — shared resolution logic for CLI surfaces.
  */
 
+import { embeddedScope } from "./embedded-scope.js";
 import type { ModuleDescriptor } from "./cli.js";
 import { lookupBindingDisplay } from "./binding-display.js";
 
@@ -23,6 +24,7 @@ export function getDisplay(descriptor: ModuleDescriptor): Record<string, unknown
   if (display && typeof display === "object" && !Array.isArray(display)) {
     return display as Record<string, unknown>;
   }
+  if (embeddedScope.getStore()) return {};
   const overlay = lookupBindingDisplay(descriptor.moduleId);
   return overlay ?? {};
 }

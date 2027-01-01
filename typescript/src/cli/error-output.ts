@@ -1,3 +1,4 @@
+import { writeError, embeddedScope } from "./embedded-scope.js";
 /**
  * Failure-envelope rendering.
  *
@@ -25,8 +26,8 @@ export type ErrorWriter = { write(chunk: string): unknown };
  * the default remains stderr so ordinary CLI pipelines are unaffected.
  */
 export function resolveErrorStream(spec: ErrorStream | undefined): ErrorWriter {
-  if (spec === "stdout") return process.stdout;
-  if (spec === undefined || spec === "stderr") return process.stderr;
+  if (spec === "stdout") return embeddedScope.getStore()?.stdout ?? process.stdout;
+  if (spec === undefined || spec === "stderr") return embeddedScope.getStore()?.stderr ?? process.stderr;
   return spec;
 }
 
@@ -59,19 +60,14 @@ export async function reportModuleError(
   await options.onError?.(failure);
   const output = resolveErrorStream(options.errorStream);
   if (audit) {
-    const code = failure.code ?? "MODULE_EXECUTE_ERROR";
-    const message = audit.auditStatus === "recorded" && failure.error instanceof StreamOutputError
-      ? failure.error.message
-      : auditMessage(audit);
+    const document = failureDocument(failure, audit);
+    const {code, message} = document;
     if (format === "json" || !process.stderr.isTTY) {
-      output.write(JSON.stringify({
-        error: true, code, message, exit_code: failure.exitCode, retryable: audit.retryable,
-        recovery: { ...auditRecoveryToDetails(audit), error_code: code },
-      }) + "\n");
+      output.write(JSON.stringify(document) + "\n");
     } else {
       output.write(`Error [${code}]: ${message}\n  Audit ID: ${audit.auditId}\n  Attempt ID: ${audit.attemptId}\n  Exit code: ${failure.exitCode}\n`);
     }
-    if (output !== process.stderr) process.stderr.write(`${message} Audit ID: ${audit.auditId}\n`);
+    if (output !== process.stderr) writeError(`${message} Audit ID: ${audit.auditId}\n`);
     (options.exit ?? exitWith)(failure.exitCode);
     return;
   }
@@ -91,7 +87,7 @@ function auditMessage(audit: AuditRecoveryPayload): string {
 
 export function emitAuditDiagnostic(audit: AuditRecoveryPayload | null): void {
   if (audit?.auditStatus === "dropped_fail_open") {
-    process.stderr.write(JSON.stringify({ audit_diagnostic: auditRecoveryToDetails(audit) }) + "\n");
+    writeError(JSON.stringify({ audit_diagnostic: auditRecoveryToDetails(audit) }) + "\n");
   }
 }
 
@@ -109,6 +105,22 @@ export function policyErrorDiagnostic(error: unknown): { message: string; retrya
 
 /** Emit the single-line JSON error document (F3). */
 export function emitErrorJson(e: unknown, exitCode: number, out: ErrorWriter = process.stderr): void {
+  out.write(JSON.stringify(errorDocument(e, exitCode)) + "\n");
+}
+
+export function failureDocument(failure: ModuleErrorContext, audit?: AuditRecoveryPayload | null) {
+  if (!audit) return errorDocument(failure.error, failure.exitCode);
+  const code = failure.code ?? "MODULE_EXECUTE_ERROR";
+  const message = audit.auditStatus === "recorded" && failure.error instanceof StreamOutputError
+    ? failure.error.message
+    : auditMessage(audit);
+  return {
+    error: true, code, message, exit_code: failure.exitCode, retryable: audit.retryable,
+    recovery: { ...auditRecoveryToDetails(audit), error_code: code },
+  };
+}
+
+function errorDocument(e: unknown, exitCode: number): Record<string, unknown> {
   const err = e instanceof Error ? e : new Error(String(e));
   const errRecord = err as unknown as Record<string, unknown>;
   const code = errRecord.code ?? "UNKNOWN";
@@ -129,7 +141,7 @@ export function emitErrorJson(e: unknown, exitCode: number, out: ErrorWriter = p
       }
     }
   }
-  out.write(JSON.stringify(payload) + "\n");
+  return payload;
 }
 
 /** Emit the human-readable error with guidance fields (F3). */

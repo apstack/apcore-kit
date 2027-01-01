@@ -3,7 +3,7 @@ resolver = "2"
 
 [package]
 name = "apcore-kit"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.88"
 description = "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI"
@@ -31,6 +31,7 @@ ops = ["dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "uuid/v4"]
 toolkit = [
     "config", "dep:schemars", "dep:serde_yaml_ng", "dep:syn", "dep:walkdir", "dep:ureq",
     "dep:indexmap", "dep:percent-encoding", "dep:regex", "dep:tokio",
+    "dep:jsonschema", "dep:referencing", "serde_json/float_roundtrip",
     "tokio/rt", "tokio/sync", "tokio/time",
 ]
 http-proxy = ["toolkit", "dep:reqwest", "dep:tokio"]
@@ -112,8 +113,8 @@ http-body-util = { version = "0.1", optional = true }
 hyper = { version = "1", optional = true }
 hyper-util = { version = "0.1", optional = true }
 jsonwebtoken = { version = "10", features = ["rust_crypto"], optional = true }
-# Only cli-host enables jsonschema's default retrieval support. MCP supplies
-# its own local retriever and continues to reject external resources.
+# Only cli-host enables jsonschema's default retrieval support. MCP and Toolkit supply
+# a local retriever and reject external resources.
 jsonschema = { version = "0.28", default-features = false, optional = true }
 keyring = { version = "2", optional = true }
 libc = { version = "0.2", optional = true }

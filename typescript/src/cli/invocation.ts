@@ -1,4 +1,5 @@
 import { CancelToken, Context, Executor as CoreExecutor, type AuditRecoveryPayload } from "apcore-js";
+import { embeddedScope } from "./embedded-scope.js";
 import { buildCliContext } from "./access.js";
 import type { Executor } from "./cli.js";
 
@@ -15,7 +16,17 @@ export function beginCliInvocation(executor: Executor, listenForInterrupt = true
   const token = new CancelToken();
   const context = buildCliContext(undefined, token) ?? Context.create(null, null, token);
   const capture = context.withAuditDiagnosticCapture();
-  if (!listenForInterrupt) return { ...capture, close() {} };
+  if (!listenForInterrupt) {
+    const {signal, timeoutMs} = embeddedScope.getStore() ?? {};
+    const abort = () => token.cancel("caller_cancelled");
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, {once: true});
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => token.cancel("timeout"), timeoutMs);
+    return { ...capture, close() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    } };
+  }
   const interrupt = (): void => token.cancel();
   process.once("SIGINT", interrupt);
   return { ...capture, close: () => { process.off("SIGINT", interrupt); } };

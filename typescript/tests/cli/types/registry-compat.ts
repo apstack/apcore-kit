@@ -43,3 +43,13 @@ export const executor: CliExecutor = {
     return {};
   },
 };
+
+import { createCli, runCli, type EmbeddedCliOptions } from "../../../src/cli/embedded.js";
+
+const host = {
+  registry: apcore.registry,
+  executor: apcore.executor,
+  commands: { "app.status": { path: ["status"], aliases: ["info"] } },
+} satisfies EmbeddedCliOptions;
+export const embeddedProgram = createCli(host);
+export const embeddedRequest = runCli(host, ["status", "--json"]);

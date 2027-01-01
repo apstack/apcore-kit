@@ -432,19 +432,27 @@ pub async fn build_app_with_auth(
     // `let _ =` swallowed the fact that it had (apcore-a2a#5). The result is now
     // inspected, and a failure is reported rather than discarded.
     //
-    // `sys_modules.events` has no route in through this binding, so
-    // `sys_modules = true` alone registers the six read modules and no
-    // `system.control.*` — matching the Python and TypeScript bindings.
+    // A2A's system module flag opts into the read modules only.
     #[cfg(feature = "ops")]
     if config.sys_modules {
         match &registry {
             Some(reg) => {
-                let mut options = crate::ops::RegisterSysModulesOptions::default();
+                let collector = Arc::new(crate::ops::MetricsCollector::new());
+                let mut options = crate::ops::RegisterSysModulesOptions {
+                    include_control: Some(false),
+                    metrics_collector: Some(Arc::clone(&collector)),
+                    ..Default::default()
+                };
                 options
                     .initial_config
                     .insert("sys_modules.enabled".to_string(), serde_json::json!(true));
                 match crate::ops::register_sys_modules(reg, options) {
-                    Ok(_) => {
+                    Ok(registered) => {
+                        if registered.iter().any(|id| id.starts_with("system.health.")) {
+                            executor.add_outcome_observer(Arc::new(
+                                crate::ops::MetricsObserver::new(collector),
+                            ));
+                        }
                         let ids: Vec<String> =
                             reg.list(None, Some("system."), None).into_iter().collect();
                         tracing::info!(

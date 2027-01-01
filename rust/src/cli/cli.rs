@@ -1180,6 +1180,22 @@ fn emit_error_tty_to(
 // Boolean pair reconciliation
 // ---------------------------------------------------------------------------
 
+// Generic exec has no generated IDs. Ignore clap's synthetic flag defaults.
+fn explicit_bool(matches: &clap::ArgMatches, name: &str) -> Option<bool> {
+    let position = |id: &str| {
+        if matches.try_contains_id(id).unwrap_or(false)
+            && matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
+        {
+            matches.index_of(id)
+        } else {
+            None
+        }
+    };
+    let positive = position(name);
+    let negative = position(&format!("no-{name}"));
+    (positive.is_some() || negative.is_some()).then_some(positive > negative)
+}
+
 /// Reconcile --flag / --no-flag boolean pairs from ArgMatches into bool values.
 ///
 /// For each BoolFlagPair:
@@ -1190,22 +1206,9 @@ pub fn reconcile_bool_pairs(
     matches: &clap::ArgMatches,
     bool_pairs: &[crate::cli::schema_parser::BoolFlagPair],
 ) -> HashMap<String, Value> {
-    let supplied = |id: &str| {
-        // exec has no generated option IDs. For generated options, check
-        // presence rather than the bool stored by SetTrue or SetFalse.
-        matches.try_contains_id(id).unwrap_or(false)
-            && matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
-    };
     let mut result = HashMap::new();
     for pair in bool_pairs {
-        let neg_id = format!("no-{}", pair.prop_name);
-        let val = if supplied(&pair.prop_name) {
-            true
-        } else if supplied(&neg_id) {
-            false
-        } else {
-            pair.default_val
-        };
+        let val = explicit_bool(matches, &pair.prop_name).unwrap_or(pair.default_val);
         result.insert(pair.prop_name.clone(), Value::Bool(val));
     }
     result
@@ -1215,7 +1218,7 @@ pub fn reconcile_bool_pairs(
 struct CliInputs {
     kwargs: HashMap<String, Value>,
     structured_flags: HashMap<String, Value>,
-    structured_defaults: HashMap<String, Value>,
+    schema_defaults: HashMap<String, Value>,
 }
 
 fn decode_structured_flag(
@@ -1327,19 +1330,21 @@ fn extract_cli_kwargs(
         }
         let id = arg.get_id().as_str();
         let property = &schema["properties"][id];
+        if matches.try_contains_id(id).unwrap_or(false)
+            && matches.value_source(id) == Some(clap::parser::ValueSource::DefaultValue)
+        {
+            if let Some(default) = property.get("default") {
+                inputs
+                    .schema_defaults
+                    .insert(id.to_owned(), default.clone());
+            }
+            continue;
+        }
         if is_structured_option(property) {
             if let Ok(Some(values)) = matches.try_get_many::<String>(id) {
-                if matches.value_source(id) == Some(clap::parser::ValueSource::DefaultValue) {
-                    if let Some(default) = property.get("default") {
-                        inputs
-                            .structured_defaults
-                            .insert(id.to_owned(), default.clone());
-                    }
-                } else {
-                    let values = values.map(String::as_str).collect::<Vec<_>>();
-                    let value = decode_structured_flag(flag, property, &values, input_limit)?;
-                    inputs.structured_flags.insert(id.to_owned(), value);
-                }
+                let values = values.map(String::as_str).collect::<Vec<_>>();
+                let value = decode_structured_flag(flag, property, &values, input_limit)?;
+                inputs.structured_flags.insert(id.to_owned(), value);
             }
             continue;
         }
@@ -1377,9 +1382,16 @@ fn extract_cli_kwargs(
         inputs.kwargs.insert(positional.name.to_owned(), value);
     }
 
-    inputs
-        .kwargs
-        .extend(reconcile_bool_pairs(matches, &schema_args.bool_pairs));
+    // Clap synthesizes presence for SetTrue/SetFalse even when neither flag
+    // was supplied. Only command-line values may override the JSON document.
+    for pair in &schema_args.bool_pairs {
+        let name = &pair.prop_name;
+        if let Some(value) = explicit_bool(matches, name) {
+            inputs.kwargs.insert(name.clone(), Value::Bool(value));
+        } else if let Some(default) = schema["properties"][name].get("default") {
+            inputs.schema_defaults.insert(name.clone(), default.clone());
+        }
+    }
     inputs.kwargs = crate::cli::schema_parser::reconvert_enum_values(inputs.kwargs, &schema_args);
     Ok(inputs)
 }
@@ -1962,7 +1974,7 @@ async fn run_module_dispatch(
         }
     };
 
-    for (name, value) in cli_inputs.structured_defaults {
+    for (name, value) in cli_inputs.schema_defaults {
         merged.entry(name).or_insert(value);
     }
     merged.extend(cli_inputs.structured_flags);

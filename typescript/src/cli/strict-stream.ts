@@ -1,3 +1,4 @@
+import { embeddedScope, writeOutput, writeError } from "./embedded-scope.js";
 import { ErrorCodes } from "apcore-js";
 import type { Executor } from "./cli.js";
 import { InvalidCliInputError, ModuleExecutionError, SchemaValidationError, StreamOutputError } from "./errors.js";
@@ -72,13 +73,19 @@ export async function executeStrictStream(
   let writeOrIterationFailed = false;
   let outputFailed = false;
   const stdout = process.stdout;
+  const writer = embeddedScope.getStore()?.stdout;
   // A failed write also emits an error event. Keep it from interrupting
   // receipt handling, cleanup, and auditing after the callback rejects.
   const onOutputError = (): void => { outputFailed = true; };
-  stdout.on("error", onOutputError);
+  if (!writer) stdout.on("error", onOutputError);
   try {
     for await (const chunk of stream.chunks) {
       const line = JSON.stringify(chunk) + "\n";
+      if (writer) {
+        try { await writer.write(line); }
+        catch (error) { outputFailed = true; throw error; }
+        continue;
+      }
       // The failure path can exit the process immediately. Flush each line
       // before advancing so already-emitted JSONL survives a piped exit.
       await new Promise<void>((resolve, reject) => {
@@ -94,7 +101,7 @@ export async function executeStrictStream(
     // exception details. Close also stops the invocation if output failed.
     await stream.close();
   } finally {
-    stdout.off("error", onOutputError);
+    if (!writer) stdout.off("error", onOutputError);
   }
   const receipt = await stream.completion;
   if (outputFailed && (receipt.errorCode === null || receipt.errorCode === ErrorCodes.EXECUTION_CANCELLED)) {
@@ -103,7 +110,7 @@ export async function executeStrictStream(
   const failure = completionError(receipt);
   if (failure) throw failure;
   if (writeOrIterationFailed) throw new ModuleExecutionError("Streaming output failed");
-  getAuditLogger()?.logExecution(moduleId, input, "success", 0, Math.round(performance.now() - startTime));
+  if (!embeddedScope.getStore()) getAuditLogger()?.logExecution(moduleId, input, "success", 0, Math.round(performance.now() - startTime));
 }
 
 export async function executeStream(
@@ -121,8 +128,8 @@ export async function executeStream(
   let chunks = 0;
   for await (const chunk of iterator) {
     chunks++;
-    if (printResult) process.stdout.write(JSON.stringify(chunk) + "\n");
-    if (process.stderr.isTTY) process.stderr.write(`\rStreaming ${moduleId}... (${chunks} chunks)`);
+    if (printResult) writeOutput(JSON.stringify(chunk) + "\n");
+    if (process.stderr.isTTY) writeError(`\rStreaming ${moduleId}... (${chunks} chunks)`);
   }
-  if (process.stderr.isTTY) process.stderr.write("\n");
+  if (process.stderr.isTTY) writeError("\n");
 }

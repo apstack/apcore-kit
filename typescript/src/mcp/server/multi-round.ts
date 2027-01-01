@@ -4,7 +4,7 @@ import { inputRequired, type InputRequiredResult, type JSONObject } from "@model
 import { CreateMessageResultSchema, ElicitResultSchema, ErrorCode, ListRootsResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { AnyObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import type { Identity } from "../auth/types.js";
-import { canonicalJsonValue } from "../canonical-json.js";
+import { canonicalJsonValue } from "../../internal/canonical-json.js";
 import { validateMcpObject } from "./structured-output.js";
 
 type Method = "tools/call" | "resources/read";

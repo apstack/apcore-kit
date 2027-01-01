@@ -2,7 +2,7 @@
 
 APCore Kit provides the modular host layers (`config`, `runtime`, `ops`, `toolkit`, `packs`), an explicit top-level `app` composition entry point, and the callable surfaces (`mcp`, `a2a`, `cli`) for the [APCore runtime](https://apcore.apstack.org/). One package per language — Python, TypeScript, and Rust — with a shared conformance corpus and independent releases.
 
-The Rust 0.3 release defers the Packs feature. The Python and TypeScript Pack managers support reference lifecycle validation. Production Pack content and index operations require a host implementation that meets the [Packs contracts](docs/packs/srs.md).
+Rust defers the Packs feature. The Python and TypeScript Pack managers support reference lifecycle validation. Production Pack content and index operations require a host implementation that meets the [Packs contracts](docs/packs/srs.md).
 
 
 The Kit re-exports Core, so one install is enough for an application. Core stays a separate package for code that only needs the runtime; the two share types and process-wide state.
@@ -20,6 +20,7 @@ The Kit re-exports Core, so one install is enough for an application. Core stays
 | Runtime (`runtime`) | Async task management, resilience primitives (`CircuitBreakerGuard`, `OuterRetryDriver`), in-memory events, and managed reload | [Packages and imports](docs/reference/packages.md) | — |
 | Ops (`ops`) | In-memory system modules, metrics and Prometheus rendering, structured logging, and usage export | [Packages and imports](docs/reference/packages.md) | — |
 | App (`app`) | `create_app` host composition over opted-in `config`, `runtime`, `ops`, and `toolkit` | [Packages and imports](docs/reference/packages.md) | — |
+| Schema compiler (TypeScript) | Builds standalone ESM checks for browsers and workers | [Schema compiler](docs/layers/schema-compiler.md) | TypeScript only |
 | Toolkit | Scans capabilities into `ScannedModule` values, then writes, registers, or formats them | [Toolkit](https://apcore-kit.apstack.org/toolkit/) | [Fixtures](conformance/toolkit/) |
 | MCP | Serves modules as Model Context Protocol tools and OpenAI functions | [MCP](https://apcore-kit.apstack.org/mcp/) | [Fixtures](conformance/mcp/) |
 | A2A | Serves modules as an A2A 1.0 agent with skills, tasks, and streaming | [A2A](https://apcore-kit.apstack.org/a2a/) | [Fixtures](conformance/a2a/) |
@@ -31,26 +32,26 @@ New to the project? Read [how APCore Kit works](docs/concepts.md) for the mental
 
 ```bash
 # Python
-pip install 'apcore-kit[mcp,a2a,cli]'
+pip install 'apcore-kit[mcp,a2a,cli]>=0.4,<0.5'
 apcore-cli --help
 
 # TypeScript
-npm install apcore-kit
+npm install apcore-kit@^0.4.0 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
 npm exec -- apcore-cli --help
 
 # Rust
-cargo install apcore-kit --locked --features mcp-host,a2a-host,cli-host,openapi --bins
+cargo install apcore-kit --version 0.4.0 --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 apcore-cli --help
 ```
 
-All three packages target the paired **APCore 0.35 / APCore Kit 0.3** generation. Stable releases accept `apcore>=0.35.0,<0.36`. Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
+APCore Kit **0.4.0** supports Core `>=0.35.0,<0.36` across all three SDKs. Before upgrading, review the [Health response migration](docs/reference/packages.md#health-response-migration) and [CLI input precedence](docs/cli/reference.md#module-execution-options). Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
 | `python/` | Python SDK: `pyproject.toml`, `src/apcore_kit/{core,config,runtime,ops,toolkit,packs,app,mcp,a2a,cli}`, tests, examples |
-| `typescript/` | TypeScript SDK: `package.json`, `src/{core,config,runtime,ops,toolkit,packs,app,mcp,a2a,cli}`, tests, examples |
+| `typescript/` | TypeScript SDK: `package.json`, `src/{core,config,runtime,ops,toolkit,schema,packs,app,mcp,a2a,cli}`, tests, examples |
 | `rust/` | Rust SDK: `Cargo.toml`, `src/{config,runtime,ops,toolkit,app,mcp,a2a,cli}`, binaries, tests, examples (Core is a re-export) |
 | `conformance/` | Shared fixtures per surface, run by all three test suites |
 | `docs/` | Documentation source (MkDocs Material) |

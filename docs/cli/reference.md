@@ -61,7 +61,25 @@ unprefixed (`apcore-cli math add`). The only root-level extras are the meta flag
 The group name and visibility are configurable for embedded hosts; see
 [Built-in Command Group](reference.md).
 
+### Health output and thresholds
+
+Kit 0.4.0 accepts `apcli health --threshold RATE` for a summary
+with a finite decimal rate from 0 to 1 inclusive. The default is 0.01. The CLI
+hides healthy rows unless `--all` is present. Direct calls to
+`system.health.summary` include them by default. Both paths count every module.
+See the [Health response migration](../reference/packages.md#health-response-migration)
+before updating scripts that consume JSON.
+
 ## Module execution options
+
+Generated commands apply declared schema defaults first, then JSON input,
+then explicit flags. The last occurrence of `--enabled` or `--no-enabled` wins.
+An omitted optional boolean without a default stays absent. If a handler
+requires a value even on omission, declare `{"type": "boolean", "default": false}`.
+A required boolean without a value or default fails validation before execution.
+For nullable booleans, a declared `null` default stays `null` until JSON input or a
+flag overrides it. A default next to `$ref` takes precedence over the referenced
+schema's default for that property.
 
 These options are available on every module command.
 

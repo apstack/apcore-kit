@@ -3606,6 +3606,25 @@ async fn sys_modules_true_actually_registers_the_system_modules() {
         "sys_modules = true must register apcore's system.* modules"
     );
     assert!(system.iter().any(|id| id.starts_with("system.health.")));
+    assert!(!system.iter().any(|id| id.starts_with("system.control.")));
+    let response = send_to(app.clone(), "test.echo").await;
+    assert_eq!(
+        response["result"]["status"]["state"],
+        "TASK_STATE_COMPLETED"
+    );
+    let executor = crate::trusted_executor(registry, apcore::ExecutorSettings::default());
+    let detail = executor
+        .call(
+            "system.health.module",
+            json!({"module_id": "test.echo"}),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail["total_calls"], 1);
+    assert_eq!(detail["error_count"], 0);
+    assert_eq!(detail["status"], "healthy");
 
     // And none of them reaches the public card (srs FR-AGC-003 criterion 12).
     let public = public_skills(app).await;

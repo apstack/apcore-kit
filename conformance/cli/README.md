@@ -35,7 +35,7 @@ Each entry in `test_cases` is an object with the following fields:
 
 ---
 
-[Structured flags](fixtures/structured_flags.json) runs against the generated command and a real Executor. It checks typed input, exit 45 on malformed JSON or a schema mismatch, and the number of module calls.
+[Structured flags](fixtures/structured_flags.json) runs against the generated command and a real Executor. It checks typed input, schema defaults, JSON input precedence, repeated boolean options (last wins), exit 45 on malformed JSON or a schema mismatch, and the number of module calls.
 
 ## Algorithm C01
 

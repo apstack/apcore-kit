@@ -1,3 +1,4 @@
+import { embeddedScope } from "./embedded-scope.js";
 /** Caller assertions and access checks shared by CLI dispatch paths. */
 
 import { ACLDeniedError, Context, createIdentity, type CancelToken } from "apcore-js";
@@ -82,21 +83,25 @@ let _cliIdentity: CliIdentitySpec | null = null;
  * once-per-rule "no context" warning (FE-14 §4.3).
  */
 export function setCliIdentity(spec: CliIdentitySpec | null): void {
+  const scope = embeddedScope.getStore();
   if (
     spec == null ||
     (spec.id === undefined &&
       spec.type === undefined &&
       (spec.roles === undefined || spec.roles.length === 0))
   ) {
-    _cliIdentity = null;
+    if (scope) scope.identity = null;
+    else _cliIdentity = null;
     return;
   }
-  _cliIdentity = spec;
+  if (scope) scope.identity = spec;
+  else _cliIdentity = spec;
 }
 
 /** The identity spec currently asserted by the global flags, if any. */
 export function getCliIdentity(): CliIdentitySpec | null {
-  return _cliIdentity;
+  const scope = embeddedScope.getStore();
+  return scope ? scope.identity : _cliIdentity;
 }
 
 /**
@@ -109,7 +114,7 @@ export function getCliIdentity(): CliIdentitySpec | null {
  * module's identity (FE-14 §7.2).
  */
 export function buildCliContext(
-  spec: CliIdentitySpec | null = _cliIdentity,
+  spec: CliIdentitySpec | null = getCliIdentity(),
   cancelToken: CancelToken | null = null,
 ): Context | undefined {
   if (spec == null) return cancelToken ? Context.create(null, null, cancelToken) : undefined;

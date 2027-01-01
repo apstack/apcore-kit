@@ -4,13 +4,14 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { InitializeRequestSchema, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import Ajv, { type ValidateFunction, type Options } from "ajv";
+import Ajv from "ajv";
+import { compileOutputSchema, hasFiniteJsonNumbers, outputSchemaDialect } from "../../internal/output-schema.js";
 import Ajv2020 from "ajv/dist/2020.js";
 import Ajv2019 from "ajv/dist/2019.js";
+import { cachedSchemaCompiler } from "../schema-cache.js";
 
 const protocolVersions = new WeakMap<Server, string>();
 const sessionProtocolServers = new WeakSet<Server>();
-const schemaValidators = new WeakMap<object, { schemaText: string; validate: ValidateFunction }>();
 
 const observedServers = new WeakSet<Server>();
 const observedTransports = new WeakMap<Server, Transport>();
@@ -74,105 +75,20 @@ function invalidStructuredOutput(): CallToolResult {
   };
 }
 
-const SCHEMA_MAP_KEYS = ["$defs", "definitions", "properties", "patternProperties", "dependentSchemas", "dependencies"];
-const SCHEMA_ARRAY_KEYS = ["anyOf", "oneOf", "allOf", "prefixItems", "items"];
-const SCHEMA_SINGLE_KEYS = ["items", "additionalItems", "additionalProperties", "contains", "not", "if", "then", "else", "propertyNames", "unevaluatedProperties", "unevaluatedItems"];
+const validators = { draft7: Ajv, draft2019: Ajv2019, draft2020: Ajv2020 };
+const prepareValidator = cachedSchemaCompiler(schema =>
+  compileOutputSchema(schema, validators[outputSchemaDialect(schema.$schema)]),
+);
 
-function isSchemaObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-type OutputSchemaDialect = "draft7" | "draft2019" | "draft2020";
-
-function outputSchemaDialect(declaration: unknown): OutputSchemaDialect {
-  if (declaration === undefined) return "draft2020";
-  const identifier = typeof declaration === "string" ? declaration.replace(/#$/, "") : declaration;
-  if (identifier === "http://json-schema.org/draft-07/schema") return "draft7";
-  if (identifier === "https://json-schema.org/draft/2019-09/schema") return "draft2019";
-  if (identifier === "https://json-schema.org/draft/2020-12/schema") return "draft2020";
-  throw new Error("Unsupported output schema dialect.");
-}
-
-/** Visit actual schema positions, never opaque defaults, constants or examples. */
-function schemaReferencePaths(root: Record<string, unknown>): string[] {
-  const paths: string[] = [];
-  const dialect = outputSchemaDialect(root.$schema);
-  const pending = [{ schema: root, path: "" }];
-  const token = (value: string): string => encodeURIComponent(value.replace(/~/g, "~0").replace(/\//g, "~1"));
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (!current) continue;
-    const { schema, path } = current;
-    if (schema.$schema !== undefined && outputSchemaDialect(schema.$schema) !== dialect) {
-      throw new Error("Mixed output schema dialects are unsupported.");
-    }
-    const draft7 = dialect === "draft7";
-    const draft2019 = dialect === "draft2019";
-    const referenceKeys = draft7 ? ["$ref"] : ["$ref", draft2019 ? "$recursiveRef" : "$dynamicRef"];
-    const mapKeys = draft7 ? ["definitions", "properties", "patternProperties", "dependencies"] : SCHEMA_MAP_KEYS.filter(key => key !== "definitions" && key !== "dependencies");
-    const arrayKeys = draft7 || draft2019 ? SCHEMA_ARRAY_KEYS.filter(key => key !== "prefixItems") : SCHEMA_ARRAY_KEYS.filter(key => key !== "items");
-    const singleKeys = SCHEMA_SINGLE_KEYS.filter(key => (draft7 || draft2019 || key !== "additionalItems") && (!draft7 || !key.startsWith("unevaluated")));
-    if (referenceKeys.some(key => typeof schema[key] === "string")) paths.push(path);
-    for (const key of singleKeys) {
-      if (isSchemaObject(schema[key])) pending.push({ schema: schema[key], path: `${path}/${key}` });
-    }
-    for (const key of mapKeys) {
-      const map = schema[key];
-      if (isSchemaObject(map)) {
-        for (const [name, child] of Object.entries(map)) {
-          if (isSchemaObject(child)) pending.push({ schema: child, path: `${path}/${token(key)}/${token(name)}` });
-        }
-      }
-    }
-    for (const key of arrayKeys) {
-      const array = schema[key];
-      if (Array.isArray(array)) {
-        for (const [index, child] of array.entries()) {
-          if (isSchemaObject(child)) pending.push({ schema: child, path: `${path}/${key}/${index}` });
-        }
-      }
-    }
-  }
-  return paths;
-}
-
-/** Validate an object against an MCP JSON Schema without applying defaults or coercions. */
+/** Validate an MCP object without applying defaults or coercions. */
 export function validateMcpObject(schema: Record<string, unknown>, value: object): boolean {
-  const schemaText = JSON.stringify(schema);
-  let cached = schemaValidators.get(schema);
-  if (cached?.schemaText !== schemaText) {
-    const options: Options = { logger: false, strict: false, strictNumbers: true, validateFormats: false,
-      coerceTypes: false, removeAdditional: false, useDefaults: false };
-    const referencePaths = schemaReferencePaths(schema);
-    const dialect = outputSchemaDialect(schema.$schema);
-    // Draft-07 ignores assertion siblings of $ref; 2020-12 applies them.
-    const validator = dialect === "draft7" ? new Ajv({ ...options, ignoreKeywordsWithRef: true })
-      : dialect === "draft2019" ? new Ajv2019(options) : new Ajv2020(options);
-    const rootId = typeof schema.$id === "string" ? schema.$id : "urn:apcore-mcp:output-schema";
-    const indexedSchema = schema.$id === undefined ? { ...schema, $id: rootId } : schema;
-    const validate = validator.compile(indexedSchema);
-    // Force compilation of unused reference-bearing schemas as well as active branches.
-    for (const path of referencePaths) {
-      validator.compile({ $ref: `${rootId.split("#")[0]}#${path}` });
-    }
-    cached = { schemaText, validate };
-    schemaValidators.set(schema, cached);
+  const validate = prepareValidator(schema);
+  try {
+    return validate(value) === true;
+  } finally {
+    // Ajv attaches the last call's diagnostics to the reusable function.
+    validate.errors = null;
   }
-  return cached.validate(value) as boolean;
-}
-
-function hasFiniteJsonNumbers(value: unknown): boolean {
-  const pending: unknown[] = [value];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (typeof current === "number" && !Number.isFinite(current)) return false;
-    if (Array.isArray(current)) {
-      for (const item of current) pending.push(item);
-    } else if (current !== null && typeof current === "object") {
-      for (const item of Object.values(current)) pending.push(item);
-    }
-  }
-  return true;
 }
 
 function normalizeJsonNumber(token: string): string {

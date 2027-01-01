@@ -27,7 +27,7 @@ problem usually appears.
     Adapters are behind Cargo features. Add the feature for each module you use:
 
     ```toml
-    apcore-kit = { version = "0.3", features = ["mcp"] }
+    apcore-kit = { version = "0.4", features = ["mcp"] }
     ```
 
     `features = ["all"]` enables everything. If `HTTPProxyRegistryWriter`,
@@ -47,13 +47,13 @@ problem usually appears.
 
 ??? question "Two versions of Core are installed"
 
-    `apcore-kit` `0.3.x` accepts Core `>=0.35.0,<0.36`. If your project also declares Core, align
+    `apcore-kit` `0.4.x` accepts Core `>=0.35.0,<0.36`. If your project also declares Core, align
     the ranges. pip rejects incompatible requirements; npm or Cargo may resolve two
     copies, causing types or runtime state to diverge.
 
     ```bash
-    pip install 'apcore>=0.35.0,<0.36' 'apcore-kit[mcp]>=0.3,<0.4'
-    npm install 'apcore-js@^0.35.0' 'apcore-kit@^0.3.0'
+    pip install 'apcore>=0.35.0,<0.36' 'apcore-kit[mcp]>=0.4,<0.5'
+    npm install 'apcore-js@^0.35.0' 'apcore-kit@^0.4.0'
     cargo add 'apcore@0.35.0'
     cargo add 'apcore-kit@0.2' --features mcp
     ```
@@ -80,7 +80,7 @@ problem usually appears.
     3. Is it filtered out of the command tree? See
        [Exposure Filtering](cli/reference.md); hidden modules remain
        callable through `apcore-cli apcli exec <module_id>`.
-    4. Is it disabled at runtime? `apcore-cli apcli health <module_id>`.
+    4. Is it disabled at runtime? Check the host registry or Toggle state. Health reports recorded calls and errors independently of enablement.
 
 ??? question "The module runs from code but no surface finds it"
 

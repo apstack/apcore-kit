@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ResourceLink } from "@modelcontextprotocol/sdk/types.js";
 import * as apcore from "apcore-js";
+import { cachedSchemaCompiler } from "./schema-cache.js";
 import { jsonSchemaToTypeBox, SchemaValidator, type ArtifactContent, type ArtifactRef, type ArtifactStore, type Identity } from "apcore-js";
 
 export const ARTIFACT_URI_PREFIX = "apcore-artifact://";
@@ -12,6 +13,9 @@ const SCHEMA_APPLICATORS = [
   "dependentSchemas", "dependencies", "patternProperties",
 ];
 const schemaValidator = new SchemaValidator(false);
+const prepareArtifactSchema = cachedSchemaCompiler(field =>
+  jsonSchemaToTypeBox({ type: "object", properties: { artifact: field }, required: ["artifact"] }),
+);
 
 /** @internal A declaration captured from Core before the selected invocation runs. */
 export interface ArtifactOutputDeclaration {
@@ -157,7 +161,7 @@ export function projectArtifactLinks(
           continue;
         }
         try {
-          const validationSchema = jsonSchemaToTypeBox({ type: "object", properties: { artifact: field }, required: ["artifact"] });
+          const validationSchema = prepareArtifactSchema(field);
           if (!schemaValidator.validate({ artifact: value }, validationSchema).valid) continue;
           reference = apcore.parseArtifactRef(value);
         } catch {

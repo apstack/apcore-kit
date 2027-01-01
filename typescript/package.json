@@ -1,6 +1,6 @@
 {
   "name": "apcore-kit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI",
   "type": "module",
   "packageManager": "pnpm@10.30.1",
@@ -87,6 +87,12 @@
       "types": "./dist/cli/embedded.d.ts",
       "node": "./dist/cli/embedded.node.js",
       "import": "./dist/cli/embedded.js"
+    },
+    "./schema": {
+      "node": {
+        "types": "./dist/schema/index.d.ts",
+        "import": "./dist/schema/index.node.js"
+      }
     }
   },
   "bin": {
@@ -115,6 +121,10 @@
     "build": "tsc && node scripts/copy-explorer.mjs && node scripts/build-node-entries.mjs",
     "dev": "tsc --watch",
     "test": "vitest run",
+    "test:schema-aot": "tsc -p experiments/schema-aot && tsx --test experiments/schema-aot/compiler.test.ts",
+    "verify:schema-aot": "tsx experiments/schema-aot/verify.ts",
+    "bench:schema-aot": "tsx experiments/schema-aot/benchmark.ts",
+    "bench:schema-incremental": "tsx experiments/schema-aot/incremental.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:packaging": "APCORE_PACKAGING_TEST=1 vitest run tests/toolkit/packaging.test.ts",
@@ -139,7 +149,8 @@
     "string-width": "^7.2.0",
     "wrap-ansi": "^9.0.2",
     "keytar": "^7.9.0",
-    "@sinclair/typebox": "^0.34.48"
+    "@sinclair/typebox": "^0.34.48",
+    "esbuild": "0.28.2"
   },
   "peerDependenciesMeta": {
     "apcore-js": {
@@ -189,6 +200,9 @@
     },
     "@sinclair/typebox": {
       "optional": true
+    },
+    "esbuild": {
+      "optional": true
     }
   },
   "devDependencies": {
@@ -201,6 +215,7 @@
     "@types/supertest": "^7.2.0",
     "@vitest/coverage-v8": "^5.1.0",
     "apdev-js": "^0.2.7",
+    "esbuild": "0.28.2",
     "eslint": "^9.0.0",
     "js-yaml": "^4.3.2",
     "keytar": "^7.9.0",

@@ -122,6 +122,7 @@ class TestBooleanAndEnum:
         options = schema_to_click_options(schema)
         opt = options[0]
         assert opt.is_flag is True
+        assert opt.default is None
         all_opts = opt.opts + getattr(opt, "secondary_opts", [])
         assert "--enable-debug" in all_opts
         assert "--no-enable-debug" in all_opts
@@ -256,6 +257,12 @@ class TestReservedPropertyNames:
         schema = {"properties": {"input": {"type": "string"}}}
         with pytest.raises(SystemExit) as exc_info:
             schema_to_click_options(schema)
+        assert exc_info.value.code == 48
+
+    @pytest.mark.parametrize("name", ["strict_stream", "strict-stream", "dry-run", "approval-token"])
+    def test_builtin_boolean_and_hyphenated_names_are_reserved(self, name):
+        with pytest.raises(SystemExit) as exc_info:
+            schema_to_click_options({"properties": {name: {"type": "boolean"}}})
         assert exc_info.value.code == 48
 
     def test_reserved_names_constant_exists(self):

@@ -65,13 +65,11 @@ export class MetricsCollector {
 
   getCallCounts(moduleId: string): { total: number; errors: number } {
     let total = 0;
-    let errors = 0;
     for (const [key, count] of this._calls.entries()) {
       if (key.startsWith(`${moduleId}\u0000`)) total += count;
     }
-    for (const [key, count] of this._errors.entries()) {
-      if (key.startsWith(`${moduleId}\u0000`)) errors += count;
-    }
+    // A call can have zero or many independently reported error events.
+    const errors = this._calls.get(`${moduleId}\u0000error`) ?? 0;
     return { total, errors };
   }
 

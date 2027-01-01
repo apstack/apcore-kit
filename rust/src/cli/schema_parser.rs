@@ -330,7 +330,7 @@ pub fn schema_to_clap_args_with_limit(
 
     for (prop_name, prop_schema) in properties {
         // Reserved-name guard: reject schema properties that shadow built-in flags.
-        if RESERVED_PROPERTY_NAMES.contains(&prop_name.as_str()) {
+        if RESERVED_PROPERTY_NAMES.contains(&prop_name.replace('-', "_").as_str()) {
             return Err(SchemaParserError::ReservedPropertyName {
                 name: prop_name.clone(),
             });
@@ -354,7 +354,12 @@ pub fn schema_to_clap_args_with_limit(
         let default_val = prop_schema.get("default");
 
         // Boolean → --flag / --no-flag pair. Must be checked before enum.
-        if schema_type == Some("boolean") {
+        if schema_type == Some("boolean")
+            || prop_schema["type"].as_array().is_some_and(|types| {
+                types.iter().any(|kind| kind == "boolean")
+                    && types.iter().all(|kind| kind == "boolean" || kind == "null")
+            })
+        {
             let bool_default = prop_schema
                 .get("default")
                 .and_then(|v| v.as_bool())
@@ -362,9 +367,12 @@ pub fn schema_to_clap_args_with_limit(
 
             let mut pos_arg = Arg::new(prop_name.clone())
                 .long(flag_long.clone())
+                .overrides_with(prop_name.clone())
+                .overrides_with(format!("no-{prop_name}"))
                 .action(clap::ArgAction::SetTrue);
             let mut neg_arg = Arg::new(format!("no-{}", prop_name))
                 .long(format!("no-{}", flag_long))
+                .overrides_with(format!("no-{prop_name}"))
                 .action(clap::ArgAction::SetFalse);
 
             if let Some(ref help) = help_text {

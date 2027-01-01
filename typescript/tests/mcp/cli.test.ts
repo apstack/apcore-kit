@@ -159,6 +159,14 @@ describe("CLI (cli.ts)", () => {
 
   // ── Help ────────────────────────────────────────────────────────────────
 
+  it("reports the package version without starting a server", async () => {
+    const { VERSION } = await import("../../src/version.js");
+    const { exitCode, mockServe } = await runMain(["--version"]);
+    expect(exitCode).toBe(0);
+    expect(logMessages).toEqual([`apcore-mcp ${VERSION}`]);
+    expect(mockServe).not.toHaveBeenCalled();
+  });
+
   it("prints help and exits 0 with --help", async () => {
     const { exitCode } = await runMain(["--help"]);
 

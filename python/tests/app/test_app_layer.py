@@ -184,7 +184,8 @@ def test_app_reports_configured_project_metadata_in_health_summary(version) -> N
     try:
         health = app.call("system.health.summary", {})
         assert health["project"] == project
-        assert health["project_name"] == "fixture"
+        assert set(health) == {"project", "summary", "modules"}
+        assert health["project"]["name"] == app.call("system.manifest.full", {})["project_name"]
     finally:
         app.close()
 

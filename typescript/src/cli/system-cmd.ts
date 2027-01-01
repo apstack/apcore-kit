@@ -6,7 +6,8 @@
  * dispatched by `createCli()`'s FE-13 apcli group integration.
  */
 
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
+import { embeddedScope, writeError, writeOutput } from "./embedded-scope.js";
 import { checkApproval } from "./approval.js";
 import type { Executor, ModuleDescriptor } from "./cli.js";
 import { policyErrorDiagnostic } from "./error-output.js";
@@ -44,8 +45,8 @@ function emitResult(
   fmt: string,
   ttyRender: () => void,
 ): void {
-  if (fmt === "json" || !process.stdout.isTTY) {
-    process.stdout.write(JSON.stringify(jsonPayload, null, 2) + "\n");
+  if (fmt === "json" || (!embeddedScope.getStore()?.stdout && !process.stdout.isTTY)) {
+    writeOutput(JSON.stringify(jsonPayload, null, 2) + "\n");
   } else {
     ttyRender();
   }
@@ -56,7 +57,7 @@ function emitResult(
 // from generic MODULE_EXECUTE_ERROR (1).
 function emitErrorAndExit(e: unknown): never {
   const message = policyErrorDiagnostic(e)?.message ?? (e instanceof Error ? e.message : e);
-  process.stderr.write(`Error: ${message}\n`);
+  writeError(`Error: ${message}\n`);
   exitWith(exitCodeForError(e));
 }
 
@@ -95,62 +96,57 @@ async function requireApprovalForSystemCommand(
 
 /** Render health summary as TTY text. */
 function formatHealthSummaryTty(result: Record<string, unknown>): void {
-  const summary = (result.summary ?? {}) as Record<string, unknown>;
+  const summary = (result.summary ?? result) as Record<string, unknown>;
   const modules = (result.modules ?? []) as Record<string, unknown>[];
 
-  if (modules.length === 0) {
-    process.stdout.write("No modules found.\n");
+  if (modules.length === 0 && !summary.total_modules) {
+    writeOutput("No modules found.\n");
     return;
   }
 
   const total = summary.total_modules ?? modules.length;
-  process.stdout.write(`Health Overview (${total} modules)\n\n`);
-  process.stdout.write(`  ${"Module".padEnd(28)} ${"Status".padEnd(12)} ${"Error Rate".padEnd(12)} Top Error\n`);
-  process.stdout.write(`  ${"-".repeat(28)} ${"-".repeat(12)} ${"-".repeat(12)} ${"-".repeat(20)}\n`);
+  writeOutput(`Health Overview (${total} modules)\n\n`);
+  writeOutput(`  ${"Module".padEnd(28)} ${"Status".padEnd(12)} ${"Error Rate".padEnd(12)} Top Error\n`);
+  writeOutput(`  ${"-".repeat(28)} ${"-".repeat(12)} ${"-".repeat(12)} ${"-".repeat(20)}\n`);
 
   for (const m of modules) {
     const top = m.top_error as Record<string, unknown> | undefined;
     const topStr = top ? `${top.code} (${top.count ?? "?"})` : "—";
     const rate = `${((m.error_rate as number ?? 0) * 100).toFixed(1)}%`;
-    process.stdout.write(
+    writeOutput(
       `  ${String(m.module_id).padEnd(28)} ${String(m.status).padEnd(12)} ${rate.padEnd(12)} ${topStr}\n`,
     );
   }
 
-  // The health tiers are healthy / degraded / error / unknown — four, not
-  // three. `unknown` means "no calls recorded yet", which is the state every
-  // module in a fresh project is in, so omitting it made the summary line
-  // contradict the table right above it: the rows listed modules while the
-  // total read "no data". apcore >= 0.28.0 declares the four-tier set
-  // canonically in sys-health-summary.schema.json (§6.6); the SDKs have
-  // emitted `unknown` all along.
+  // Older hosts reported disabled modules separately.
   const parts: string[] = [];
-  for (const key of ["healthy", "degraded", "error", "unknown"]) {
+  for (const key of ["healthy", "degraded", "error", "unknown", "disabled"]) {
     const count = summary[key] as number | undefined;
     if (count) parts.push(`${count} ${key}`);
   }
-  process.stdout.write(`\nSummary: ${parts.join(", ") || "no data"}\n`);
+  writeOutput(`\nSummary: ${parts.join(", ") || "no data"}\n`);
 }
 
 /** Render single-module health detail. */
 function formatHealthModuleTty(result: Record<string, unknown>): void {
-  process.stdout.write(`Module: ${result.module_id ?? "?"}\n`);
-  process.stdout.write(`Status: ${result.status ?? "unknown"}\n`);
+  writeOutput(`Module: ${result.module_id ?? "?"}\n`);
+  writeOutput(`Status: ${result.status ?? "unknown"}\n`);
   const total = result.total_calls as number ?? 0;
-  const errors = result.error_count as number ?? 0;
+  const errors = (result.error_count ?? result.error_calls ?? 0) as number;
   const rate = result.error_rate as number ?? 0;
-  const avg = result.avg_latency_ms as number ?? 0;
-  const p99 = result.p99_latency_ms as number ?? 0;
-  process.stdout.write(`Calls: ${total.toLocaleString()} total | ${errors.toLocaleString()} errors | ${(rate * 100).toFixed(1)}% error rate\n`);
-  process.stdout.write(`Latency: ${avg.toFixed(0)}ms avg | ${p99.toFixed(0)}ms p99\n`);
+  writeOutput(`Calls: ${total.toLocaleString()} total | ${errors.toLocaleString()} errors | ${(rate * 100).toFixed(1)}% error rate\n`);
+  const latency: string[] = [];
+  if (typeof result.avg_latency_ms === "number") latency.push(result.avg_latency_ms.toFixed(0) + "ms avg");
+  if (typeof result.p99_latency_ms === "number") latency.push(result.p99_latency_ms.toFixed(0) + "ms p99");
+  if (latency.length) writeOutput("Latency: " + latency.join(" | ") + "\n");
 
   const recent = (result.recent_errors ?? []) as Record<string, unknown>[];
   if (recent.length > 0) {
-    process.stdout.write(`\nRecent Errors (top ${recent.length}):\n`);
+    writeOutput(`\nRecent Errors (top ${recent.length}):\n`);
     for (const e of recent) {
       const count = e.count ?? "?";
       const last = e.last_occurred ?? "?";
-      process.stdout.write(`  ${String(e.code ?? "?").padEnd(24)} x${count}  (last: ${last})\n`);
+      writeOutput(`  ${String(e.code ?? "?").padEnd(24)} x${count}  (last: ${last})\n`);
     }
   }
 }
@@ -161,17 +157,17 @@ function formatUsageSummaryTty(result: Record<string, unknown>): void {
   const period = result.period ?? "?";
 
   if (modules.length === 0) {
-    process.stdout.write(`No usage data for period ${period}.\n`);
+    writeOutput(`No usage data for period ${period}.\n`);
     return;
   }
 
-  process.stdout.write(`Usage Summary (last ${period})\n\n`);
-  process.stdout.write(`  ${"Module".padEnd(24)} ${"Calls".padStart(8)} ${"Errors".padStart(8)} ${"Avg Latency".padStart(12)} ${"Trend".padStart(10)}\n`);
-  process.stdout.write(`  ${"-".repeat(24)} ${"-".repeat(8)} ${"-".repeat(8)} ${"-".repeat(12)} ${"-".repeat(10)}\n`);
+  writeOutput(`Usage Summary (last ${period})\n\n`);
+  writeOutput(`  ${"Module".padEnd(24)} ${"Calls".padStart(8)} ${"Errors".padStart(8)} ${"Avg Latency".padStart(12)} ${"Trend".padStart(10)}\n`);
+  writeOutput(`  ${"-".repeat(24)} ${"-".repeat(8)} ${"-".repeat(8)} ${"-".repeat(12)} ${"-".repeat(10)}\n`);
 
   for (const m of modules) {
     const avg = `${((m.avg_latency_ms as number) ?? 0).toFixed(0)}ms`;
-    process.stdout.write(
+    writeOutput(
       `  ${String(m.module_id).padEnd(24)} ${String((m.call_count as number) ?? 0).padStart(8)} ` +
       `${String((m.error_count as number) ?? 0).padStart(8)} ${avg.padStart(12)} ${String(m.trend ?? "").padStart(10)}\n`,
     );
@@ -179,7 +175,7 @@ function formatUsageSummaryTty(result: Record<string, unknown>): void {
 
   const totalCalls = (result.total_calls as number) ?? modules.reduce((s, m) => s + ((m.call_count as number) ?? 0), 0);
   const totalErrors = (result.total_errors as number) ?? modules.reduce((s, m) => s + ((m.error_count as number) ?? 0), 0);
-  process.stdout.write(`\nTotal: ${totalCalls.toLocaleString()} calls | ${totalErrors.toLocaleString()} errors\n`);
+  writeOutput(`\nTotal: ${totalCalls.toLocaleString()} calls | ${totalErrors.toLocaleString()} errors\n`);
 }
 
 // ---------------------------------------------------------------------------
@@ -193,21 +189,35 @@ export function registerHealthCommand(apcliGroup: Command, executor: Executor): 
   const healthCmd = new Command("health")
     .description("Show module health status. Optionally specify a module ID for details.")
     .argument("[module-id]", "Module ID for detailed health")
-    .option("--threshold <number>", "Error rate threshold (default: 0.01).", parseFloat, 0.01)
+    .option("--threshold <number>", "Error rate threshold (default: 0.01).", (value: string) => {
+      const rate = Number(value);
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || !(rate >= 0 && rate <= 1)) {
+        throw new InvalidArgumentError("Expected a number between 0 and 1.");
+      }
+      return rate;
+    }, 0.01)
     .option("--all", "Include healthy modules.", false)
-    .option("--errors <count>", "Max recent errors (module detail only).", parseInt, 10)
+    .option("--errors <count>", "Max recent errors (module detail only).", (raw) => {
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        throw new InvalidArgumentError("Expected a non-negative integer.");
+      }
+      return Number(raw);
+    }, 10)
     .option("--format <format>", "Output format.")
     .action(async (
       moduleId: string | undefined,
       opts: { threshold: number; all: boolean; errors: number; format?: string },
     ) => {
-      const fmt = resolveFormat(opts.format);
+      const fmt = healthCmd.optsWithGlobals().json ? "json" :
+        resolveFormat(opts.format ?? (embeddedScope.getStore()?.stdout ? "json" : undefined));
       try {
         if (moduleId) {
-          const result = await callSystemModule(executor, "system.health.module", {
-            module_id: moduleId,
-            error_limit: opts.errors,
-          }) as Record<string, unknown>;
+          const detail = await callSystemModule(
+            executor, "system.health.module", { module_id: moduleId },
+          ) as Record<string, unknown>;
+          const result = Array.isArray(detail.recent_errors)
+            ? { ...detail, recent_errors: detail.recent_errors.slice(0, opts.errors) }
+            : detail;
           emitResult(result, fmt, () => formatHealthModuleTty(result));
         } else {
           const result = await callSystemModule(executor, "system.health.summary", {
@@ -280,7 +290,7 @@ export function registerEnableCommand(apcliGroup: Command, executor: Executor): 
           reason: opts.reason,
         }) as Record<string, unknown>;
         emitResult(result, fmt, () => {
-          process.stdout.write(`Module '${moduleId}' enabled.\n  Reason: ${opts.reason}\n`);
+          writeOutput(`Module '${moduleId}' enabled.\n  Reason: ${opts.reason}\n`);
         });
       } catch (e) {
         emitErrorAndExit(e);
@@ -309,7 +319,7 @@ export function registerDisableCommand(apcliGroup: Command, executor: Executor):
           reason: opts.reason,
         }) as Record<string, unknown>;
         emitResult(result, fmt, () => {
-          process.stdout.write(`Module '${moduleId}' disabled.\n  Reason: ${opts.reason}\n`);
+          writeOutput(`Module '${moduleId}' disabled.\n  Reason: ${opts.reason}\n`);
         });
       } catch (e) {
         emitErrorAndExit(e);
@@ -340,9 +350,9 @@ export function registerReloadCommand(apcliGroup: Command, executor: Executor): 
           const prev = result.previous_version ?? "?";
           const newVer = result.new_version ?? "?";
           const dur = result.reload_duration_ms ?? "?";
-          process.stdout.write(`Module '${moduleId}' reloaded.\n`);
-          process.stdout.write(`  Version: ${prev} -> ${newVer}\n`);
-          process.stdout.write(`  Duration: ${dur}ms\n`);
+          writeOutput(`Module '${moduleId}' reloaded.\n`);
+          writeOutput(`  Version: ${prev} -> ${newVer}\n`);
+          writeOutput(`  Duration: ${dur}ms\n`);
         });
       } catch (e) {
         emitErrorAndExit(e);
@@ -378,7 +388,7 @@ export function registerConfigCommand(apcliGroup: Command, executor: Executor): 
         const { Config } = await import("../config/index.js");
         const value = new Config().get(key);
         emitResult({ key, value }, fmt, () => {
-          process.stdout.write(`${key} = ${JSON.stringify(value)}\n`);
+          writeOutput(`${key} = ${JSON.stringify(value)}\n`);
         });
       } catch (e) {
         emitErrorAndExit(e);
@@ -413,9 +423,9 @@ export function registerConfigCommand(apcliGroup: Command, executor: Executor): 
         emitResult(result, fmt, () => {
           const old = result.old_value ?? "?";
           const newVal = result.new_value ?? "?";
-          process.stdout.write(`Config updated: ${key}\n`);
-          process.stdout.write(`  ${JSON.stringify(old)} -> ${JSON.stringify(newVal)}\n`);
-          process.stdout.write(`  Reason: ${opts.reason}\n`);
+          writeOutput(`Config updated: ${key}\n`);
+          writeOutput(`  ${JSON.stringify(old)} -> ${JSON.stringify(newVal)}\n`);
+          writeOutput(`  Reason: ${opts.reason}\n`);
         });
       } catch (e) {
         emitErrorAndExit(e);
