@@ -53,3 +53,13 @@ const host = {
 } satisfies EmbeddedCliOptions;
 export const embeddedProgram = createCli(host);
 export const embeddedRequest = runCli(host, ["status", "--json"]);
+
+export const brandedRequest = runCli({
+  ...host,
+  flagNaming: "kebab-case",
+  adaptStatus({ result }) {
+    const failed = result != null && typeof result === "object" && "failed" in result && result.failed === true;
+    return { ok: !failed, exitCode: failed ? 7 : 0 };
+  },
+  adapt: o => ({ ...o, result: { payload: o.result } }),
+}, ["status", "--fields", "data"]);

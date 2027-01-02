@@ -1,5 +1,10 @@
 # Rust SDK changelog
 
+## [0.4.1] - 2027-01-02
+
+- Retain sensitivity across composed properties, even if later branches override the flag definition.
+- Validate sensitive enum flags and positional arguments without echoing raw values or choices. Preserve sensitivity and positional metadata at CLI `$ref` sites.
+
 ## [0.4.0] - 2027-01-01
 
 - Report the package version for `apcore-mcp --version` and retain `--version <value>` for the server version.

@@ -17,10 +17,10 @@ export interface EmbeddedScope {
 
 export const embeddedScope = new AsyncLocalStorage<EmbeddedScope>();
 
-export function writeError(text: string): void {
+export function writeError(text: string): unknown {
   const scope = embeddedScope.getStore();
   if (scope) scope.diagnostic = text.trim();
-  (scope?.stderr ?? process.stderr).write(text);
+  return (scope?.stderr ?? process.stderr).write(text);
 }
 
 export function writeOutput(text: string): void {

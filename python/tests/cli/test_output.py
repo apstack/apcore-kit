@@ -278,3 +278,8 @@ class TestFormatExecResult:
         out = capsys.readouterr().out
         data = json.loads(out)
         assert "ts" in data
+
+    def test_format_exec_fields_skips_trailing_empty_segments(self, capsys):
+        format_exec_result({"a": 1, "b": 2}, "json", fields="a, ,")
+        out = capsys.readouterr().out
+        assert json.loads(out) == {"a": 1}

@@ -356,10 +356,12 @@ def format_exec_result(result: Any, format: str | None = None, fields: str | Non
         return
 
     # Apply field selection if specified
-    if fields and isinstance(result, dict):
+    if fields is not None and isinstance(result, dict):
         selected = {}
         for f in fields.split(","):
             f = f.strip()
+            if not f:
+                continue
             val = result
             for part in f.split("."):
                 if isinstance(val, dict):

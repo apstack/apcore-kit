@@ -9,7 +9,7 @@ import { writeError, writeOutput } from "./embedded-scope.js";
  */
 
 import * as path from "node:path";
-import { Executor as CoreExecutor, Registry as CoreRegistry, type Authorizer } from "apcore-js";
+import { Executor as CoreExecutor, Registry as CoreRegistry, type Authorizer, type AuditRecoveryPayload } from "apcore-js";
 import { Argument, Command, Option } from "commander";
 import { VERSION } from "../version.js";
 import { EXIT_CODES, MaxDepthExceededError, CircularRefError, UnresolvableRefError, SchemaValidationError, ModuleExecutionError, InvalidCliInputError } from "./errors.js";
@@ -21,7 +21,7 @@ import { decodeStructuredFlag, getPositionalOptions, schemaToCliOptions } from "
 import { parseMaxInputBytes, readInputText, resolveInputLimit } from "./input-limits.js";
 import { checkApproval, GovernedCliApprovalHandler, withCliApproval } from "./approval.js";
 import { getAnnotation } from "./annotations.js";
-import { selectFields, formatExecResult, formatPreflightResult, preflightExitCode as preflightExitCodeFor, resolveFormat } from "./output.js";
+import { formatExecResult, formatPreflightResult, preflightExitCode as preflightExitCodeFor, resolveFormat } from "./output.js";
 import { setLogLevel, warn as logWarn } from "./logger.js";
 import { registerInitCommand } from "./init-cmd.js";
 import { getCliDescriptions, getCliDisplay } from "./display-helpers.js";
@@ -233,6 +233,10 @@ function validateInputSchema(
     for (const [field, propSchema] of Object.entries(properties)) {
       const val = input[field];
       if (val === undefined) continue;
+      if (typeof val !== "object" && propSchema["x-sensitive"] === true &&
+          Array.isArray(propSchema.enum) && !propSchema.enum.includes(val)) {
+        return `Invalid choice for '${field}'`;
+      }
       const expectedType = propSchema.type;
       if (val === null) {
         // A required field may be present with a nullable value. Leave
@@ -255,6 +259,15 @@ function validateInputSchema(
     }
   }
   return null;
+}
+
+// Validation details can include nested enum literals and whole object
+// instances. Inspect the original schema so projection cannot hide markers.
+function hasSensitiveAnnotation(schema: unknown, seen = new Set<object>()): boolean {
+  if (!schema || typeof schema !== "object" || seen.has(schema)) return false;
+  seen.add(schema);
+  if ("x-sensitive" in schema && schema["x-sensitive"] === true) return true;
+  return Object.values(schema).some(child => hasSensitiveAnnotation(child, seen));
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +343,7 @@ export interface ModuleDispatchOptions extends ModuleResultOptions {
   /** Read standalone defaults and allow CLI-owned subprocess dispatch. */
   hostConfig?: boolean;
   flagNames?: Readonly<Record<string, string>>;
+  captureResult?: (result: unknown, moduleId: string, fields: string | undefined, audit: AuditRecoveryPayload | null) => void;
   captureFailure?: (failure: ModuleErrorContext, document: Record<string, unknown>) => void;
   defaults?: (moduleId: string) => Record<string, unknown>;
 }
@@ -936,6 +950,24 @@ function _registerApcliSubcommands(
 // buildModuleCommand
 // ---------------------------------------------------------------------------
 
+/** Resolve the CLI projection once so host mapping and argument parsing see the same properties. */
+export function resolveCommandSchema({ inputSchema, moduleId }: ModuleDescriptor): Record<string, unknown> {
+  if (!inputSchema) return {};
+  try {
+    return resolveRefs(inputSchema, 32, moduleId);
+  } catch (err) {
+    if (err instanceof MaxDepthExceededError || err instanceof CircularRefError) {
+      writeError(`Error: ${err.message}\n`);
+      exitWith(EXIT_CODES.SCHEMA_CIRCULAR_REF);
+    }
+    if (err instanceof UnresolvableRefError) {
+      writeError(`Error: ${err.message}\n`);
+      exitWith(EXIT_CODES.SCHEMA_VALIDATION_ERROR);
+    }
+    throw err;
+  }
+}
+
 /**
  * Build a Commander Command for a single apcore module.
  *
@@ -950,36 +982,29 @@ export function buildModuleCommand(
   verbose = verboseHelp,
   resultOptions: ModuleDispatchOptions = {},
 ): Command {
+  return buildProjectedCommand(moduleDef, resolveCommandSchema(moduleDef), executor,
+    helpTextMaxLength, cmdName, verbose, resultOptions);
+}
+
+export function buildProjectedCommand(
+  moduleDef: ModuleDescriptor,
+  resolvedSchema: Record<string, unknown>,
+  executor: Executor,
+  helpTextMaxLength: number,
+  cmdName: string | undefined,
+  verbose: boolean,
+  resultOptions: ModuleDispatchOptions,
+): Command {
   const { printResult = true, onResult, hostConfig = true } = resultOptions;
   const exit = resultOptions.exit ?? exitWith;
   const moduleId = moduleDef.moduleId;
-  let resolvedSchema: Record<string, unknown> = {};
-  let schemaOptions: OptionConfig[] = [];
+  const schemaOptions = schemaToCliOptions(resolvedSchema, helpTextMaxLength, resultOptions.flagNames);
 
   // Resolve display overlay fields
   const cliDisplay = getCliDisplay(moduleDef);
   const alias = typeof cliDisplay.alias === "string" ? cliDisplay.alias : undefined;
   const effectiveCmdName = cmdName ?? alias ?? moduleId;
   const { description, summary } = getCliDescriptions(moduleDef);
-
-  // Resolve schema
-  const inputSchema = moduleDef.inputSchema;
-  if (inputSchema && typeof inputSchema === "object" && inputSchema.properties) {
-    try {
-      resolvedSchema = resolveRefs(inputSchema, 32, moduleId);
-    } catch (err) {
-      if (err instanceof MaxDepthExceededError || err instanceof CircularRefError) {
-        writeError(`Error: ${(err as Error).message}\n`);
-        exitWith(EXIT_CODES.SCHEMA_CIRCULAR_REF);
-      }
-      if (err instanceof UnresolvableRefError) {
-        writeError(`Error: ${(err as Error).message}\n`);
-        exitWith(EXIT_CODES.SCHEMA_VALIDATION_ERROR);
-      }
-      resolvedSchema = inputSchema; // unexpected error: fall through to raw schema
-    }
-    schemaOptions = schemaToCliOptions(resolvedSchema, helpTextMaxLength, resultOptions.flagNames);
-  }
 
   const cmd = new Command(effectiveCmdName)
     .exitOverride()
@@ -1088,7 +1113,9 @@ export function buildModuleCommand(
       option.negate = false;
       option.attributeName = () => `no${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}`;
     }
-    if (opt.parseArg) option.argParser(opt.parseArg);
+    // Commander handles positional choices. Enum flags retain their
+    // module-level validation error and exit mapping.
+    if (opt.parseArg && !opt.choices) option.argParser(opt.parseArg);
     const key = option.attributeName();
     const collides = cmd.options.some(existing => existing.attributeName() === key);
     const schemaCollision = schemaFlags.some(([, existing]) => existing === key);
@@ -1120,7 +1147,9 @@ export function buildModuleCommand(
   for (const [positional] of positionals) {
     const name = positional.name.replace(/_/g, "-");
     const argument = new Argument(`[${name}]`, positional.description);
-    if (positional.choices) argument.choices(positional.choices);
+    if (positional.choices && properties[positional.name]?.["x-sensitive"] !== true) {
+      argument.choices(positional.choices);
+    }
     if (positional.parseArg) argument.argParser(positional.parseArg);
     cmd.addArgument(argument);
   }
@@ -1390,11 +1419,7 @@ export function buildModuleCommand(
 
       // 6. Format and print result first (canonical order: format → audit)
       if (printResult) formatExecResult(result, outputFormat, outputFields);
-      if (onResult) {
-        const selected = resultOptions.captureFailure && outputFields && result && typeof result === "object" && !Array.isArray(result)
-          ? selectFields(result as Record<string, unknown>, outputFields) : result;
-        await onResult(selected, moduleId);
-      }
+      if (!resultOptions.captureResult && onResult) await onResult(result, moduleId);
 
       // 7. Audit log (success) — called AFTER format so formatter exceptions
       //    suppress the success entry (matches Python canonical ordering).
@@ -1402,10 +1427,25 @@ export function buildModuleCommand(
       if (auditLogger) {
         auditLogger.logExecution(moduleId, merged, "success", 0, durationMs);
       }
-      emitAuditDiagnostic(diagnostic());
+      // The embedded host owns diagnostic delivery after dispatch. A
+      // broken writer cannot turn a completed invocation into a module error.
+      if (resultOptions.captureResult) {
+        resultOptions.captureResult(result, moduleId, outputFields, diagnostic());
+      } else {
+        await emitAuditDiagnostic(diagnostic());
+      }
     } catch (err: unknown) {
       const audit = invocation?.diagnostic();
       const failure = resolveModuleError(err, moduleId, resultOptions.exitCodes, strictStreamFlag, audit);
+      // Core validates the original schema, including every union branch.
+      // Its messages and details can contain enum literals or instance data.
+      if (failure.code?.startsWith("SCHEMA_") && hasSensitiveAnnotation(moduleDef.inputSchema)) {
+        const retryable = (err as { retryable?: unknown }).retryable;
+        failure.error = Object.assign(new Error("Schema validation failed."), {
+          code: failure.code,
+          ...(typeof retryable === "boolean" ? { retryable } : {}),
+        });
+      }
       const durationMs = Math.round(performance.now() - startTime);
 
       // Audit log (error) with real elapsed duration_ms

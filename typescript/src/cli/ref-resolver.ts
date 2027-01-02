@@ -52,7 +52,38 @@ export function resolveRefs(
   // Remove definition keys
   delete result.$defs;
   delete result.definitions;
+  preserveSensitivity(schema, result, (schema.$defs ?? schema.definitions ?? {}) as Record<string, unknown>);
   return result;
+}
+
+// Flag shape follows the CLI projection. A sensitivity marker on any
+// constraint for that flag survives even when another branch wins its type.
+// Walk only the root and its flag schemas, never unrelated definitions.
+function preserveSensitivity(
+  source: unknown, target: Record<string, unknown>, defs: Record<string, unknown>,
+  seen = new Set<object>(), root = true,
+): void {
+  if (!source || typeof source !== "object" || seen.has(source)) return;
+  seen.add(source);
+  const node = source as Record<string, unknown>;
+  if (node["x-sensitive"] === true) target["x-sensitive"] = true;
+  if (typeof node.$ref === "string") {
+    const key = node.$ref.split("/").at(-1)!;
+    if (Object.hasOwn(defs, key)) preserveSensitivity(defs[key], target, defs, seen, root);
+  }
+  for (const keyword of ["allOf", "anyOf", "oneOf"]) {
+    const branches = node[keyword];
+    if (Array.isArray(branches)) {
+      for (const branch of branches) preserveSensitivity(branch, target, defs, seen, root);
+    }
+  }
+  if (!root || !target.properties) return;
+  const properties = target.properties as Record<string, Record<string, unknown>>;
+  for (const [name, prop] of Object.entries(node.properties ?? {})) {
+    if (Object.hasOwn(properties, name) && properties[name] && typeof properties[name] === "object") {
+      preserveSensitivity(prop, properties[name], defs, new Set(), false);
+    }
+  }
 }
 
 function resolveNode(
@@ -98,134 +129,58 @@ function resolveNode(
     const newVisited = new Set(visited);
     newVisited.add(refPath);
     const resolved = resolveNode(defs[key], defs, newVisited, depth + 1, maxDepth, moduleId);
-    if (Object.hasOwn(obj, "default")) {
-      return { ...(resolved as Record<string, unknown>), default: obj.default };
+    if (!resolved || typeof resolved !== "object") return resolved;
+    // Do not mutate the shared target or let a reference clear its sensitivity.
+    const property = { ...(resolved as Record<string, unknown>) };
+    for (const key of ["default", "x-cli-positional"]) {
+      if (Object.hasOwn(obj, key)) property[key] = obj[key];
     }
-    return resolved;
+    if (obj["x-sensitive"] === true) property["x-sensitive"] = true;
+    return property;
   }
 
-  // Handle allOf
-  if ("allOf" in obj && Array.isArray(obj.allOf)) {
-    const merged: Record<string, unknown> = {
-      properties: {},
-      required: [] as string[],
-    };
-    // Seed parent node's own properties/required BEFORE merging branches,
-    // so sibling fields are not silently dropped when a parent mixes
-    // top-level `properties` with `allOf` branches.
-    if (typeof obj.properties === "object" && obj.properties !== null) {
-      Object.assign(merged.properties as Record<string, unknown>, obj.properties);
+  // Project the first composition as before. Sensitivity is cumulative
+  // across all keywords, including sibling constraints on a reference.
+  for (const keyword of ["allOf", "anyOf", "oneOf"]) {
+    const entries = obj[keyword];
+    if (!Array.isArray(entries)) continue;
+    const branches = entries
+      .filter(entry => entry && typeof entry === "object")
+      .map(entry => resolveNode(entry, defs, visited, depth + 1, maxDepth, moduleId) as Record<string, unknown>);
+    const merged = { ...obj };
+    delete merged[keyword];
+    const properties: Record<string, unknown> = Object.create(null);
+    for (const [name, prop] of Object.entries(obj.properties ?? {})) {
+      properties[name] = resolveNode(prop, defs, visited, depth, maxDepth, moduleId);
     }
-    if (Array.isArray(obj.required)) {
-      (merged.required as string[]).push(...(obj.required as string[]));
-    }
-    for (const subSchema of obj.allOf as unknown[]) {
-      const resolved = resolveNode(
-        subSchema,
-        defs,
-        visited,
-        depth + 1,
-        maxDepth,
-        moduleId,
-      ) as Record<string, unknown>;
-      if (resolved.properties) {
-        Object.assign(
-          merged.properties as Record<string, unknown>,
-          resolved.properties,
-        );
-      }
-      if (Array.isArray(resolved.required)) {
-        (merged.required as string[]).push(...resolved.required);
+    // A union's last enum is not its complete set of flag choices. Keep
+    // alternatives for local parsing. Core still validates the original.
+    const alternatives = new Map<string, Set<unknown>>();
+    for (const branch of branches) {
+      for (const [name, field] of Object.entries(branch.properties ?? {})) {
+        properties[name] = field;
+        if (keyword === "allOf" || !field || typeof field !== "object" ||
+            !("enum" in field) || !Array.isArray(field.enum)) continue;
+        const choices = alternatives.get(name) ?? new Set<unknown>();
+        for (const choice of field.enum) choices.add(choice);
+        alternatives.set(name, choices);
+        properties[name] = { ...field, enum: [...choices] };
       }
     }
-    // Deduplicate required
-    merged.required = [...new Set(merged.required as string[])];
-    // Copy non-composition keys
-    for (const [k, v] of Object.entries(obj)) {
-      if (k !== "allOf" && !(k in merged)) {
-        merged[k] = v;
+    merged.properties = properties;
+    const required = new Set(Array.isArray(obj.required) ? obj.required : []);
+    const sets = branches.flatMap(branch => Array.isArray(branch.required) ? [new Set(branch.required)] : []);
+    if (keyword === "allOf") {
+      for (const set of sets) for (const name of set) required.add(name);
+    } else {
+      for (const name of sets[0] ?? []) if (sets.every(set => set.has(name))) required.add(name);
+      const types = branches.flatMap(({ type }) => Array.isArray(type) && type.length ? type : [type]);
+      if (merged.type === undefined && (structuredOptionTypes(types) || isNullableBoolean(types))) {
+        merged.type = [...new Set(types)];
       }
     }
+    merged.required = [...required];
     return merged;
-  }
-
-  // Handle anyOf / oneOf
-  for (const keyword of ["anyOf", "oneOf"]) {
-    if (keyword in obj && Array.isArray(obj[keyword])) {
-      const merged: Record<string, unknown> = {
-        properties: {},
-        required: [] as string[],
-      };
-      // Seed parent node's own properties first so sibling fields under a
-      // parent that mixes top-level `properties` with `anyOf`/`oneOf` are
-      // preserved (parity with allOf below). Audit D11-NEW-001 (2026-05-08).
-      if (typeof obj.properties === "object" && obj.properties !== null) {
-        Object.assign(merged.properties as Record<string, unknown>, obj.properties);
-      }
-      // Capture parent's sibling `required` BEFORE the branch loop. Per
-      // JSON Schema semantics, a parent's required applies in addition to
-      // the anyOf/oneOf branch intersection. Cross-SDK parity with Python
-      // ref_resolver.py:102. Audit D11-NEW-001 (2026-05-08).
-      const siblingRequired: string[] = Array.isArray(obj.required)
-        ? (obj.required as string[]).slice()
-        : [];
-      const allRequiredSets: Set<string>[] = [];
-      const branchTypes: unknown[] = [];
-      for (const subSchema of obj[keyword] as unknown[]) {
-        const resolved = resolveNode(
-          subSchema,
-          defs,
-          visited,
-          depth + 1,
-          maxDepth,
-          moduleId,
-        ) as Record<string, unknown>;
-        const type = resolved.type;
-        branchTypes.push(...(Array.isArray(type) && type.length > 0 ? type : [type]));
-        if (resolved.properties) {
-          Object.assign(
-            merged.properties as Record<string, unknown>,
-            resolved.properties,
-          );
-        }
-        if (Array.isArray(resolved.required)) {
-          allRequiredSets.push(new Set(resolved.required as string[]));
-        }
-      }
-      // Required = parent's sibling required ∪ intersection of all branches
-      // (deduplicated, preserving sibling-first order). Audit D11-NEW-001.
-      let branchRequired: string[] = [];
-      if (allRequiredSets.length > 0) {
-        let intersection = allRequiredSets[0];
-        for (let i = 1; i < allRequiredSets.length; i++) {
-          intersection = new Set(
-            [...intersection].filter((x) => allRequiredSets[i].has(x)),
-          );
-        }
-        branchRequired = [...intersection];
-      }
-      const seen = new Set<string>();
-      const combinedRequired: string[] = [];
-      for (const r of [...siblingRequired, ...branchRequired]) {
-        if (!seen.has(r)) {
-          seen.add(r);
-          combinedRequired.push(r);
-        }
-      }
-      merged.required = combinedRequired;
-      // Copy non-composition keys
-      for (const [k, v] of Object.entries(obj)) {
-        if (k !== keyword && !(k in merged)) {
-          merged[k] = v;
-        }
-      }
-      // Retain the JSON shape for CLI decoding. Core validates the original schema.
-      const types = structuredOptionTypes(branchTypes);
-      if (merged.type === undefined && (types || isNullableBoolean(branchTypes))) {
-        merged.type = [...new Set(branchTypes)];
-      }
-      return merged;
-    }
   }
 
   // Recursively process all keyword sub-schemas.

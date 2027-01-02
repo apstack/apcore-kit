@@ -21,6 +21,10 @@ import { isNullableBoolean, structuredOptionTypes } from "./ref-resolver.js";
 /** Sentinel type marker for boolean flags. */
 const BOOLEAN_FLAG = Symbol("BOOLEAN_FLAG");
 
+// Commander interpolates the raw argument when it catches InvalidArgumentError.
+// Translate this marker to a Commander diagnostic only after parsing unwinds.
+export class SensitiveArgumentError extends InvalidCliInputError {}
+
 type TypeResult = "string" | "int" | "float" | typeof BOOLEAN_FLAG | "file";
 
 /**
@@ -115,12 +119,18 @@ export function getPositionalOptions(schema: Record<string, unknown>, flags: Sch
     if (typeof property.type !== "string" || !POSITIONAL_TYPES.has(property.type)) {
       throw new SchemaValidationError(`x-cli-positional is only supported on scalar property '${option.name}'.`);
     }
-    if (option.parseArg && (property.type === "integer" || property.type === "number")) {
+    if (option.parseArg && !option.choices && (property.type === "integer" || property.type === "number")) {
       const integer = property.type === "integer";
+      const sensitive = property["x-sensitive"] === true;
       const pattern = integer ? INTEGER_ARGUMENT : NUMBER_ARGUMENT;
       const parseArg = (value: string): number => {
         const number = Number(value);
         if (!pattern.test(value) || !(integer ? Number.isSafeInteger(number) : Number.isFinite(number))) {
+          if (sensitive) {
+            throw new SensitiveArgumentError(
+              integer ? `Expected an integer for '${option.name}'.` : `Expected a finite number for '${option.name}'.`,
+            );
+          }
           throw new InvalidArgumentError(integer ? "Expected an integer." : "Expected a finite number.");
         }
         return number;
@@ -319,6 +329,10 @@ export function schemaToCliOptions(
             defaultValue !== undefined ? String(defaultValue) : undefined,
           required: isRequired,
           choices: stringValues,
+          parseArg: propSchema["x-sensitive"] === true ? (value: string) => {
+            if (!stringValues.includes(value)) throw new SensitiveArgumentError(`Invalid choice for '${flagName}'.`);
+            return value;
+          } : undefined,
           enumOriginalTypes:
             Object.keys(enumOriginalTypes).length > 0
               ? enumOriginalTypes
@@ -328,16 +342,23 @@ export function schemaToCliOptions(
     } else {
       // Standard option
       let parseArg: ((value: string) => unknown) | undefined;
+      const sensitive = propSchema["x-sensitive"] === true;
       if (typeResult === "int") {
         parseArg = (v: string) => {
           const n = Number(v);
-          if (!INTEGER_ARGUMENT.test(v) || !Number.isSafeInteger(n)) throw new InvalidArgumentError(`Invalid integer: ${v}`);
+          if (!INTEGER_ARGUMENT.test(v) || !Number.isSafeInteger(n)) {
+            if (sensitive) throw new SensitiveArgumentError(`Invalid integer for '${flagName}'.`);
+            throw new InvalidArgumentError(`Invalid integer: ${v}`);
+          }
           return n;
         };
       } else if (typeResult === "float") {
         parseArg = (v: string) => {
           const n = Number(v);
-          if (!NUMBER_ARGUMENT.test(v) || !Number.isFinite(n)) throw new InvalidArgumentError(`Invalid number: ${v}`);
+          if (!NUMBER_ARGUMENT.test(v) || !Number.isFinite(n)) {
+            if (sensitive) throw new SensitiveArgumentError(`Invalid number for '${flagName}'.`);
+            throw new InvalidArgumentError(`Invalid number: ${v}`);
+          }
           return n;
         };
       }

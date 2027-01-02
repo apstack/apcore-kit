@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+_COMPOSITION_KEYS = ("allOf", "anyOf", "oneOf")
+
 
 class RefResolverError(Exception):
     """Base class for $ref resolution errors."""
@@ -35,6 +37,16 @@ def resolve_refs(schema: dict, max_depth: int = 32, module_id: str = "") -> dict
     result.pop("$defs", None)
     result.pop("definitions", None)
     return result
+
+
+def _carry_sensitivity(target: dict, source: dict) -> None:
+    """Keep CLI projection precedence while honoring sensitivity on siblings."""
+    if source.get("x-sensitive") is True:
+        target["x-sensitive"] = True
+    props = target.get("properties", {})
+    for name, prop in source.get("properties", {}).items():
+        if isinstance(prop, dict) and prop.get("x-sensitive") is True and isinstance(props.get(name), dict):
+            props[name] = {**props[name], "x-sensitive": True}
 
 
 def _resolve_node(
@@ -74,90 +86,72 @@ def _resolve_node(
         visited.add(ref_path)
         try:
             resolved = _resolve_node(copy.deepcopy(defs[key]), defs, visited, depth + 1, max_depth, module_id)
-            if "default" in node:
-                resolved["default"] = node["default"]
-            return resolved
         finally:
             visited.discard(ref_path)
+        if isinstance(resolved, dict):
+            for key in ("default", "x-cli-positional"):
+                if key in node:
+                    resolved[key] = node[key]
+            for key in ("properties", "x-sensitive", *_COMPOSITION_KEYS):
+                if key in node:
+                    sibling = _resolve_node({key: node[key]}, defs, visited, depth, max_depth, module_id)
+                    _carry_sensitivity(resolved, sibling)
+        return resolved
 
-    # Handle allOf
-    if "allOf" in node:
-        merged: dict[str, Any] = {"properties": {}, "required": []}
-        # Merge sibling properties/required from the composing node itself first
-        # so the composition branches can extend (not overwrite) them.
-        if isinstance(node.get("properties"), dict):
-            merged["properties"].update(node["properties"])
-        if isinstance(node.get("required"), list):
-            merged["required"].extend(node["required"])
-        for sub_schema in node["allOf"]:
-            resolved = _resolve_node(sub_schema, defs, visited, depth + 1, max_depth, module_id)
-            if "properties" in resolved:
-                merged["properties"].update(resolved["properties"])
-            if "required" in resolved:
-                merged["required"].extend(resolved["required"])
-        # Dedup `required` while preserving first-seen order. Cross-SDK parity
-        # with TS ref-resolver.ts (`new Set`) and Rust merge_allof (post-merge
-        # dedup). Audit D9-NEW-002 (2026-05-08).
-        seen_req: set[str] = set()
-        deduped_req: list[str] = []
-        for r in merged["required"]:
-            if r not in seen_req:
-                seen_req.add(r)
-                deduped_req.append(r)
-        merged["required"] = deduped_req
-        # Copy remaining non-composition keys (skip already-handled ones)
-        for k, v in node.items():
-            if k not in ("allOf", "properties", "required") and k not in merged:
-                merged[k] = v
+    for keyword in _COMPOSITION_KEYS:
+        if keyword not in node:
+            continue
+        # Resolve sibling properties just like branch properties. A $ref at
+        # either site may hide the only sensitivity marker.
+        properties = {
+            name: _resolve_node(prop, defs, visited, depth, max_depth, module_id)
+            for name, prop in node.get("properties", {}).items()
+        }
+        branches = [
+            _resolve_node(branch, defs, visited, depth + 1, max_depth, module_id)
+            for branch in node[keyword]
+            if isinstance(branch, dict)
+        ]
+        # Later definitions win. Apply annotations only after choosing the
+        # final definitions, so an intervening branch cannot clear a marker.
+        merged = {k: v for k, v in node.items() if k != keyword}
+        merged["properties"] = properties.copy()
+        for branch in branches:
+            merged["properties"].update(branch.get("properties", {}))
+        _carry_sensitivity(merged, {"properties": properties})
+        for branch in branches:
+            _carry_sensitivity(merged, branch)
+        for key in _COMPOSITION_KEYS:
+            if key != keyword and key in node:
+                sibling = _resolve_node({key: node[key]}, defs, visited, depth, max_depth, module_id)
+                _carry_sensitivity(merged, sibling)
+        required = list(node["required"]) if isinstance(node.get("required"), list) else []
+        if keyword == "allOf":
+            for branch in branches:
+                required.extend(branch.get("required", []))
+        else:
+            required_sets = [set(b["required"]) for b in branches if "required" in b]
+            if required_sets:
+                required.extend(set.intersection(*required_sets))
+        merged["required"] = list(dict.fromkeys(required))
+
+        if keyword != "allOf" and "type" not in merged:
+            branch_types: list[Any] = []
+            for branch in branches:
+                branch_type = branch.get("type")
+                branch_types.extend(branch_type if isinstance(branch_type, list) and branch_type else [branch_type])
+            non_null = next((t for t in branch_types if isinstance(t, str) and t != "null"), None)
+            if non_null is not None:
+                if all(t in ("object", "array", "null") for t in branch_types) or (
+                    "null" in branch_types and all(t in (non_null, "null") for t in branch_types)
+                ):
+                    # Preserve null for local validation. Click maps the non-null type to the flag.
+                    types = list(dict.fromkeys(branch_types))
+                    merged["type"] = types if len(types) > 1 else types[0]
+                else:
+                    # Preserve the existing flag type for scalar compositions.
+                    merged["type"] = non_null
         return merged
-
-    # Handle anyOf / oneOf
-    for keyword in ("anyOf", "oneOf"):
-        if keyword in node:
-            merged = {"properties": {}, "required": []}
-            # Merge sibling properties from the composing node first.
-            if isinstance(node.get("properties"), dict):
-                merged["properties"].update(node["properties"])
-            sibling_required: list[str] = list(node["required"]) if isinstance(node.get("required"), list) else []
-            all_required_sets: list[set[str]] = []
-            resolved_branches: list[dict] = []
-            for sub_schema in node[keyword]:
-                resolved = _resolve_node(sub_schema, defs, visited, depth + 1, max_depth, module_id)
-                resolved_branches.append(resolved)
-                if "properties" in resolved:
-                    merged["properties"].update(resolved["properties"])
-                if "required" in resolved:
-                    all_required_sets.append(set(resolved["required"]))
-            # Required = sibling required ∪ intersection of all branches
-            branch_required = list(set.intersection(*all_required_sets)) if all_required_sets else []
-            seen: set[str] = set()
-            combined_required: list[str] = []
-            for r in sibling_required + branch_required:
-                if r not in seen:
-                    seen.add(r)
-                    combined_required.append(r)
-            merged["required"] = combined_required
-            # Copy remaining non-composition keys
-            for k, v in node.items():
-                if k not in (keyword, "properties", "required") and k not in merged:
-                    merged[k] = v
-            if "type" not in merged:
-                branch_types: list[Any] = []
-                for branch in resolved_branches:
-                    branch_type = branch.get("type")
-                    branch_types.extend(branch_type if isinstance(branch_type, list) and branch_type else [branch_type])
-                non_null = next((t for t in branch_types if isinstance(t, str) and t != "null"), None)
-                if non_null is not None:
-                    if all(t in ("object", "array", "null") for t in branch_types) or (
-                        "null" in branch_types and all(t in (non_null, "null") for t in branch_types)
-                    ):
-                        # Preserve null for local validation. Click maps the non-null type to the flag.
-                        types = list(dict.fromkeys(branch_types))
-                        merged["type"] = types if len(types) > 1 else types[0]
-                    else:
-                        # Preserve the existing flag type for scalar compositions.
-                        merged["type"] = non_null
-            return merged
 
     # Recursively process every dict-valued child of this node.
     # Audit D11-001 (2026-05-12): previously only `properties` was walked, leaving

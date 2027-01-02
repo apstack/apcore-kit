@@ -328,7 +328,7 @@ program.
 
 ## Version compatibility
 
-APCore Kit `0.4.0` accepts Core `>=0.35.0,<0.36` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
+APCore Kit `0.4.1` accepts Core `>=0.35.0,<0.36` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
 ships inside that package. See [Packages and imports](../reference/packages.md) and
 [Upgrade to the unified SDK](../migration/unified-sdk.md).
 

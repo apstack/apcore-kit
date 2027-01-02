@@ -938,3 +938,93 @@ fn test_reserved_property_name_large_input_rejected() {
         "expected ReservedPropertyName error for 'large_input', got {result:?}"
     );
 }
+
+#[test]
+fn test_sensitive_enum_omits_clap_possible_values_and_keeps_reconversion() {
+    let schema = json!({
+        "properties": {
+            "tier": {
+                "type": "string",
+                "enum": ["gold", "silver"],
+                "x-sensitive": true,
+                "x-cli-positional": 1
+            },
+            "level": {
+                "type": "integer",
+                "enum": [1, 2],
+                "x-sensitive": true
+            }
+        }
+    });
+    let parsed = schema_to_clap_args(&schema, None).unwrap();
+    let positionals = generate_positional_args(&schema, &parsed.args).unwrap();
+    let mut cmd = clap::Command::new("test");
+    for arg in &parsed.args {
+        cmd = cmd.arg(arg.clone());
+    }
+    for pos in &positionals {
+        cmd = cmd.arg(pos.clone());
+    }
+    for argv in [
+        vec!["test", "--tier", "PRIVATE_TIER"],
+        vec!["test", "PRIVATE_POS"],
+    ] {
+        let error = cmd.clone().try_get_matches_from(argv).unwrap_err();
+        assert!(!error.to_string().contains("PRIVATE_"));
+        assert!(!error.to_string().contains("gold"));
+    }
+    cmd.try_get_matches_from(["test", "gold", "--level", "2"])
+        .unwrap();
+    // Valid numeric sensitive enum values still reconvert to integer.
+    let mut kwargs = HashMap::new();
+    kwargs.insert("level".to_string(), Value::String("2".to_string()));
+    let reconverted = reconvert_enum_values(kwargs, &parsed);
+    assert_eq!(reconverted.get("level"), Some(&json!(2)));
+}
+
+fn projection_fixture() -> Value {
+    let path = std::path::Path::new(env!("APCORE_KIT_FIXTURE_ROOT"))
+        .join("conformance/cli/fixtures/projection_and_redaction.json");
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+// P1-02: exercise clap's diagnostic, not only the resolved metadata.
+#[test]
+fn composed_sensitive_choices_never_echo_rejected_values() {
+    for case in projection_fixture()["composed"].as_array().unwrap() {
+        let schema =
+            crate::cli::ref_resolver::resolve_refs(&case["schema"], 32, "alpha.run").unwrap();
+        let parsed = schema_to_clap_args(&schema, None).unwrap();
+        let argv: Vec<String> = serde_json::from_value(case["args"].clone()).unwrap();
+        let error = clap::Command::new("alpha.run")
+            .args(parsed.args)
+            .try_get_matches_from(
+                std::iter::once("alpha.run").chain(argv.iter().map(String::as_str)),
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+        assert!(!error.to_string().contains("PRIVATE_"), "{error}");
+        assert_eq!(schema["properties"]["tier"]["x-sensitive"], true);
+    }
+}
+
+#[test]
+fn projection_and_sensitive_reference_parity() {
+    let fixture = projection_fixture();
+    let schema =
+        crate::cli::ref_resolver::resolve_refs(&fixture["schema"], 32, "alpha.run").unwrap();
+    for key in ["tier", "pin", "amount"] {
+        assert_eq!(schema["properties"][key]["x-sensitive"], true);
+    }
+    for case in fixture["projection"].as_array().unwrap() {
+        let text = crate::cli::output::format_exec_result(
+            &json!({"data": 42, "other": "unselected"}),
+            "json",
+            case["fields"].as_str(),
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            case["expected"]
+        );
+    }
+}

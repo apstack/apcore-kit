@@ -212,3 +212,130 @@ def test_omitted_boolean_has_no_implicit_default_in_help() -> None:
     assert result.exit_code == 0
     assert "--no-enabled" in result.output
     assert "default: no-enabled" not in result.output
+
+
+_REDACTION = json.loads((shared_fixtures("cli") / "projection_and_redaction.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("args", _REDACTION["invalid_args"])
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_sensitive_arguments_reject_before_dispatch(args, sandbox):
+    command, module = _command(_REDACTION["schema"])
+    result = CliRunner().invoke(command, (["--sandbox"] if sandbox else []) + args)
+    assert "PRIVATE_" not in result.output
+    assert result.exit_code == 2
+    assert module.calls == []
+
+
+@pytest.mark.parametrize("case", _REDACTION["composed"])
+def test_composed_sensitive_choice_rejects_before_dispatch(case: dict[str, Any]) -> None:
+    """P1-02. A later branch cannot clear the sensitivity of an enum flag."""
+    command, module = _command(case["schema"])
+    result = CliRunner().invoke(command, case["args"])
+    assert result.exit_code == 2
+    assert "Invalid choice." in result.stderr
+    assert "PRIVATE_" not in result.output
+    assert module.calls == []
+
+
+@pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf"])
+def test_sensitive_numeric_reference_in_composition(keyword: str) -> None:
+    """P1-02. Preserve sensitivity from a reference target through composition."""
+    schema = {
+        "type": "object",
+        "$defs": {"pin": {"type": "integer", "x-sensitive": True}},
+        "properties": {"pin": {"$ref": "#/$defs/pin"}},
+        keyword: [{"properties": {"pin": {"type": "integer", "minimum": 1, "x-sensitive": False}}}],
+    }
+    command, module = _command(schema)
+    runner = CliRunner()
+    rejected = runner.invoke(command, ["--pin", "PRIVATE_PIN"])
+    assert rejected.exit_code == 2
+    assert "PRIVATE_PIN" not in rejected.output
+    assert "Invalid integer value." in rejected.stderr
+    assert module.calls == []
+    accepted = runner.invoke(command, ["--pin", "2"])
+    assert accepted.exit_code == 0, accepted.output
+    assert module.calls == [{"pin": 2}]
+
+
+@pytest.mark.parametrize("site", ["reference", "composition"])
+def test_sensitive_composition_sibling_keeps_shared_reference_private(site: str) -> None:
+    """P1-02. Secondary composition keywords can also mark a shared type sensitive."""
+    common = {"$ref": "#/$defs/count"}
+    secret = {**common} if site == "reference" else {"type": "integer", "allOf": [common]}
+    secret["anyOf"] = [{"type": "integer", "x-sensitive": True}]
+    schema = {
+        "type": "object",
+        "$defs": {"count": {"type": "integer"}},
+        "properties": {"pin": secret, "total": common},
+    }
+    command, module = _command(schema)
+    runner = CliRunner()
+    rejected = runner.invoke(command, ["--pin", "PRIVATE_PIN"])
+    assert rejected.exit_code == 2
+    assert "PRIVATE_PIN" not in rejected.output
+    ordinary = runner.invoke(command, ["--total", "PUBLIC_COUNT"])
+    assert ordinary.exit_code == 2
+    assert "PUBLIC_COUNT" in ordinary.stderr
+    assert module.calls == []
+
+
+@pytest.mark.parametrize(
+    "composition",
+    [
+        {"allOf": [{}], "anyOf": [{}], "oneOf": [{"properties": {"pin": {"x-sensitive": True}}}]},
+        {
+            "allOf": [
+                {"properties": {"pin": {"x-sensitive": True}}},
+                {"properties": {"pin": True}},
+                {"properties": {"pin": {"type": "integer"}}},
+            ]
+        },
+    ],
+)
+def test_sensitive_marker_survives_intermediate_branches(composition: dict[str, Any]) -> None:
+    """P1-02. The marker is cumulative even when an intermediate branch omits a type."""
+    command, module = _command({"type": "object", "properties": {"pin": {"type": "integer"}}, **composition})
+    result = CliRunner().invoke(command, ["--pin", "PRIVATE_PIN"])
+    assert result.exit_code == 2
+    assert "PRIVATE_PIN" not in result.output
+    assert module.calls == []
+
+
+@pytest.mark.parametrize("key", ["token_file", "credential"])
+@pytest.mark.parametrize("positional", [False, True])
+def test_sensitive_file_parameter_keeps_path_validation(tmp_path: Path, key: str, positional: bool) -> None:
+    """P1-05. Both file conventions validate paths without disclosing rejected values."""
+    prop = {"type": "string", "x-sensitive": True, "x-cli-positional": 1}
+    if key == "credential":
+        prop["x-cli-file"] = True
+    command, module = _command({"type": "object", "properties": {key: prop}})
+    path = tmp_path / "PRIVATE_PATH"
+    args = [str(path)] if positional else ["--" + key.replace("_", "-"), str(path)]
+    runner = CliRunner()
+    rejected = runner.invoke(command, args)
+    assert rejected.exit_code == 2
+    assert "Invalid value" in rejected.stderr
+    assert "PRIVATE_PATH" not in rejected.output
+    assert module.calls == []
+    path.touch()
+    accepted = runner.invoke(command, args)
+    assert accepted.exit_code == 0, accepted.output
+    assert module.calls == [{key: str(path)}]
+
+
+@pytest.mark.parametrize("case", _REDACTION["projection"])
+def test_explicit_fields_projection(case, capsys):
+    from apcore_kit.cli.output import format_exec_result
+
+    format_exec_result({"data": 42, "other": "unselected"}, "json", fields=case["fields"])
+    assert json.loads(capsys.readouterr().out) == case["expected"]
+
+
+def test_sensitive_stdin_validation_omits_instance_in_sandbox():
+    command, module = _command(_REDACTION["schema"])
+    result = CliRunner().invoke(command, ["--sandbox", "--input", "-"], input='{"tier":"PRIVATE_TIER"}')
+    assert result.exit_code == EXIT_SCHEMA_VALIDATION_ERROR
+    assert "PRIVATE_TIER" not in result.output
+    assert module.calls == []

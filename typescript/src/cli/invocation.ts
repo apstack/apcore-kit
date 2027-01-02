@@ -19,8 +19,11 @@ export function beginCliInvocation(executor: Executor, listenForInterrupt = true
   if (!listenForInterrupt) {
     const {signal, timeoutMs} = embeddedScope.getStore() ?? {};
     const abort = () => token.cancel("caller_cancelled");
-    if (signal?.aborted) abort();
-    else signal?.addEventListener("abort", abort, {once: true});
+    if (signal?.aborted) {
+      abort();
+      return { ...capture, close() {} };
+    }
+    signal?.addEventListener("abort", abort, {once: true});
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => token.cancel("timeout"), timeoutMs);
     return { ...capture, close() {
       clearTimeout(timer);

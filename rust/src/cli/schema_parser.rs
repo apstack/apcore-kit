@@ -12,6 +12,30 @@ use thiserror::Error;
 // Error type
 // ---------------------------------------------------------------------------
 
+// Returning a string error from a closure makes clap quote the raw argument.
+// Construct the diagnostic directly, without the rejected value or the choices.
+#[derive(Clone)]
+struct SensitiveChoice(Vec<String>);
+
+impl clap::builder::TypedValueParser for SensitiveChoice {
+    type Value = String;
+
+    fn parse_ref(
+        &self,
+        _cmd: &clap::Command,
+        _arg: Option<&Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<String, clap::Error> {
+        self.0
+            .iter()
+            .find(|choice| value == std::ffi::OsStr::new(choice))
+            .cloned()
+            .ok_or_else(|| {
+                clap::Error::raw(clap::error::ErrorKind::InvalidValue, "Invalid choice.")
+            })
+    }
+}
+
 /// Built-in CLI flags that must not be shadowed by module schema properties.
 /// Matches the TypeScript RESERVED_NAMES set (schema-parser.ts) for parity.
 pub const RESERVED_PROPERTY_NAMES: &[&str] = &[
@@ -445,10 +469,16 @@ pub fn schema_to_clap_args_with_limit(
                 // Store original typed values for post-parse reconversion.
                 enum_maps.insert(prop_name.clone(), enum_values.to_vec());
 
-                let mut arg = Arg::new(prop_name.clone())
-                    .long(flag_long)
-                    .value_parser(clap::builder::PossibleValuesParser::new(string_values))
-                    .required(false); // required enforced post-parse for STDIN compatibility
+                let is_sensitive = prop_schema
+                    .get("x-sensitive")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let mut arg = Arg::new(prop_name.clone()).long(flag_long).required(false); // required enforced post-parse for STDIN compatibility
+                if is_sensitive {
+                    arg = arg.value_parser(SensitiveChoice(string_values));
+                } else {
+                    arg = arg.value_parser(clap::builder::PossibleValuesParser::new(string_values));
+                }
 
                 // Attach help text with optional [required] annotation.
                 if let Some(help) = help_text {

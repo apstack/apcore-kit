@@ -371,3 +371,51 @@ class TestMapTypeOptional:
             result = _map_type("field", {"anyOf": [{"type": "null"}]})
         assert result is click.STRING
         assert "No type specified" in caplog.text
+
+
+class TestSensitiveParseRedaction:
+    """x-sensitive: true options and positionals must not echo raw values on parse errors."""
+
+    def test_sensitive_int_float_and_enum_do_not_leak_raw_values(self):
+        from click.testing import CliRunner
+
+        from apcore_kit.cli.schema_parser import build_positionals, reconvert_enum_values
+
+        schema = {
+            "properties": {
+                "pin": {"type": "integer", "x-sensitive": True},
+                "ratio": {"type": "number", "x-sensitive": True},
+                "tier": {"type": "string", "enum": ["gold", "silver"], "x-sensitive": True, "x-cli-positional": 1},
+                "level": {"type": "integer", "enum": [1, 2], "x-sensitive": True},
+            }
+        }
+        options = schema_to_click_options(schema)
+        positionals = build_positionals(schema, options)
+        received: dict = {}
+
+        def callback(**kwargs):
+            received.update(kwargs)
+
+        cmd = click.Command("sec", params=[*options, *(arg for arg, _ in positionals)], callback=callback)
+        runner = CliRunner()
+
+        bad_int = runner.invoke(cmd, ["--pin", "SUPER_SECRET_PIN"])
+        assert bad_int.exit_code != 0
+        assert "SUPER_SECRET_PIN" not in bad_int.output
+
+        bad_float = runner.invoke(cmd, ["--ratio", "SUPER_SECRET_RATIO"])
+        assert bad_float.exit_code != 0
+        assert "SUPER_SECRET_RATIO" not in bad_float.output
+
+        # Reject without echoing the supplied value or permitted choices
+        pos_enum = runner.invoke(cmd, ["SUPER_SECRET_TIER"])
+        assert pos_enum.exit_code == 2
+        assert "gold" not in pos_enum.output
+        assert "SUPER_SECRET_TIER" not in pos_enum.output
+
+        # Valid values still parse and reconvert cleanly
+        ok = runner.invoke(cmd, ["--pin", "1234", "--ratio", "1.5", "--level", "2"])
+        assert ok.exit_code == 0
+        assert received["pin"] == 1234
+        assert received["ratio"] == 1.5
+        assert reconvert_enum_values(received, options)["level"] == 2

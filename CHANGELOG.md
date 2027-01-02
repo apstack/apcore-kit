@@ -6,6 +6,28 @@
 - [Rust](rust/CHANGELOG.md)
 - [TypeScript](typescript/CHANGELOG.md)
 
+## [0.4.1] - 2027-01-02
+
+APCore Kit 0.4.1 supports Core 0.35.x across Python, TypeScript and Rust.
+
+- Keep sensitive fields private in CLI argument diagnostics across references
+  and composed schemas. Redact invalid file paths in Python.
+- Skip empty segments in `--fields`. An empty selection on an object returns
+  `{}`. For compatibility, TypeScript `runCli` passes the full result to a
+  legacy `adapt` callback for `--fields=""` when `adaptStatus` is absent.
+- **TypeScript host migration.** Move business status checks to `adaptStatus`
+  to classify the full result before projection. Keep output formatting in
+  `adapt`. Preserve prototype serializers and non-enumerable fields.
+- Preserve audit recovery if output adaptation fails. A successful `fail_open`
+  call retains its output and status even when stderr fails. The host can read
+  the undelivered warning from `auditDiagnostic`.
+- Await asynchronous parser output, preserve validation error codes and
+  honor `exitCodes.CLI_OUTPUT_INVALID`. Restrict field selection to own properties.
+- Add optional `flagNaming: "kebab-case"` with explicit flag overrides and
+  collision checks. Scope group help and resolve nested help commands.
+- Document CI verification of generated validators and stale files with
+  `verifyArtifacts` in the TypeScript Schema Compiler example.
+
 ## [0.4.0] - 2027-01-01
 
 APCore Kit 0.4.0 targets Core 0.35.x across Python, TypeScript and Rust.

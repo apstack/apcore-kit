@@ -25,6 +25,55 @@ _JSON_CONTAINER_TYPES = {"object", "array"}
 _POSITIONAL_TYPES = {"string", "integer", "number"}
 _SCALAR_ITEM_TYPES = _POSITIONAL_TYPES | {"boolean"}
 
+
+class _SensitivePath(click.Path):
+    """Keep Click's path checks without exposing filenames in diagnostics."""
+
+    def fail(
+        self, message: str, param: click.Parameter | None = None, ctx: click.Context | None = None
+    ) -> NoReturn:
+        raise click.BadParameter("Invalid path.", ctx=ctx, param=param) from None
+
+
+class _SensitiveChoice(click.ParamType):
+    name = "choice"
+
+    def __init__(self, values: list[str]) -> None:
+        self._values = frozenset(values)
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> str:
+        if value not in self._values:
+            self.fail("Invalid choice.", param, ctx)
+        return str(value)
+
+
+class _SensitiveIntParamType(click.ParamType):
+    name = "integer"
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            self.fail("Invalid integer value.", param, ctx)
+
+
+class _SensitiveFloatParamType(click.ParamType):
+    name = "float"
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            self.fail("Invalid number value.", param, ctx)
+
+
+_SENSITIVE_INT = _SensitiveIntParamType()
+_SENSITIVE_FLOAT = _SensitiveFloatParamType()
+
 # Property names that collide with built-in CLI options — schema_to_click_options
 # rejects these early so the error surfaces at schema-parse time, not at invocation.
 RESERVED_PROPERTY_NAMES: frozenset[str] = frozenset(
@@ -90,7 +139,8 @@ def _map_type(prop_name: str, prop_schema: dict) -> Any:
 
     # Check file convention
     if schema_type == "string" and (prop_name.endswith("_file") or prop_schema.get("x-cli-file") is True):
-        return click.Path(exists=True)
+        path_type = _SensitivePath if prop_schema.get("x-sensitive") is True else click.Path
+        return path_type(exists=True)
 
     type_map = {
         "string": click.STRING,
@@ -207,6 +257,7 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
                 exit_with(48)
             flag_names[no_flag] = prop_name
         is_required = prop_name in required_list
+        is_sensitive = prop_schema.get("x-sensitive") is True
         _help_base = _extract_help(prop_schema, max_length=max_help_length)
         # Append [required] to help text for user clarity; do NOT set required=True
         # at the Click level because that would block --input - (STDIN) from working.
@@ -258,9 +309,10 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
                 )
             else:
                 string_values = [str(v) for v in enum_values]
+                enum_type: click.ParamType = _SensitiveChoice(string_values) if is_sensitive else click.Choice(string_values)
                 option = click.Option(
                     [flag_name],
-                    type=click.Choice(string_values),
+                    type=enum_type,
                     required=False,
                     default=str(default) if default is not None else None,
                     help=help_text,
@@ -268,9 +320,14 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
                 # Store original types for post-parse reconversion
                 option._enum_original_types = {str(v): type(v) for v in enum_values}
         else:
+            effective_type = click_type
+            if is_sensitive and click_type is click.INT:
+                effective_type = _SENSITIVE_INT
+            elif is_sensitive and click_type is click.FLOAT:
+                effective_type = _SENSITIVE_FLOAT
             option = click.Option(
                 [flag_name],
-                type=click_type,
+                type=effective_type,
                 required=False,
                 default=default,
                 help=help_text,

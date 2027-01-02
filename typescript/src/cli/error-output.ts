@@ -85,9 +85,9 @@ function auditMessage(audit: AuditRecoveryPayload): string {
   return "Invocation audit failed. Reconcile the execution outcome without retrying this attempt.";
 }
 
-export function emitAuditDiagnostic(audit: AuditRecoveryPayload | null): void {
+export function emitAuditDiagnostic(audit: AuditRecoveryPayload | null): unknown {
   if (audit?.auditStatus === "dropped_fail_open") {
-    writeError(JSON.stringify({ audit_diagnostic: auditRecoveryToDetails(audit) }) + "\n");
+    return writeError(JSON.stringify({ audit_diagnostic: auditRecoveryToDetails(audit) }) + "\n");
   }
 }
 
@@ -105,7 +105,19 @@ export function policyErrorDiagnostic(error: unknown): { message: string; retrya
 
 /** Emit the single-line JSON error document (F3). */
 export function emitErrorJson(e: unknown, exitCode: number, out: ErrorWriter = process.stderr): void {
-  out.write(JSON.stringify(errorDocument(e, exitCode)) + "\n");
+  const doc = errorDocument(e, exitCode);
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(doc);
+  } catch {
+    serialized = JSON.stringify({
+      error: true,
+      code: String(doc.code ?? "UNKNOWN"),
+      message: String(doc.message ?? ""),
+      exit_code: exitCode,
+    });
+  }
+  out.write(serialized + "\n");
 }
 
 export function failureDocument(failure: ModuleErrorContext, audit?: AuditRecoveryPayload | null) {

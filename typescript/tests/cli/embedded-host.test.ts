@@ -200,6 +200,286 @@ describe("embedded JSON boundary", () => {
     );
     expect(response).toMatchObject({ ok: false, exitCode: 7, result });
   });
+  it("preserves host-adapted failure status when --fields omits status keys", async () => {
+    const payload = {
+      ok: false,
+      exitCode: 1,
+      data: null,
+      diagnostics: [{ message: "Resource missing" }],
+    };
+    const call = vi.fn(async () => payload);
+    const adapt = vi.fn((outcome: { ok: boolean; exitCode: number; moduleId?: string; result: unknown }) => {
+      const value = outcome.result;
+      if (outcome.ok && value && typeof value === "object" && "ok" in value && (value as { ok?: unknown }).ok === false) {
+        const exitCode = "exitCode" in value && typeof (value as { exitCode?: unknown }).exitCode === "number"
+          ? (value as { exitCode: number }).exitCode
+          : 1;
+        return { ...outcome, ok: false, exitCode };
+      }
+      return outcome;
+    });
+    const cases: Array<{ args: string[]; expectedResult: unknown; envelope?: boolean }> = [
+      { args: ["local", "echo"], expectedResult: payload },
+      { args: ["local", "echo", "--fields", "ok,exitCode"], expectedResult: { ok: false, exitCode: 1 } },
+      { args: ["local", "echo", "--fields", "data"], expectedResult: { data: null } },
+      { args: ["local", "echo", "--fields", "diagnostics"], expectedResult: { diagnostics: [{ message: "Resource missing" }] } },
+      { args: ["local", "echo", "--fields", "data"], expectedResult: { data: null }, envelope: true },
+    ];
+    for (const { args, expectedResult, envelope } of cases) {
+      call.mockClear();
+      adapt.mockClear();
+      const write = vi.fn();
+      const response = await runCli(
+        { registry, executor: { call }, adaptStatus: adapt, envelope, stdout: { write } },
+        args,
+      );
+      expect(response.ok).toBe(false);
+      expect(response.exitCode).toBe(1);
+      expect(response.result).toEqual(expectedResult);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(adapt).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(write.mock.calls[0][0])).toEqual(envelope ? response : expectedResult);
+    }
+  });
+  it("handles --fields across missing fields, empty objects, non-objects, custom exit codes and serialization faults", async () => {
+    const adaptStatus = (outcome: { ok: boolean; exitCode: number; moduleId?: string; result: unknown }) => {
+      const value = outcome.result;
+      if (outcome.ok && value && typeof value === "object" && "ok" in value && (value as { ok?: unknown }).ok === false) {
+        return { ...outcome, ok: false, exitCode: 7 };
+      }
+      return outcome;
+    };
+
+    // Missing nested field on business failure still preserves exitCode 7
+    const missing = await runCli(
+      { registry, executor: { call: async () => ({ ok: false, data: {} }) }, adaptStatus },
+      ["local", "echo", "--fields", "data.missing,nonexistent"],
+    );
+    expect(missing).toMatchObject({ ok: false, exitCode: 7, result: { "data.missing": null, nonexistent: null } });
+
+    // Empty object result with --fields
+    const empty = await runCli(
+      { registry, executor: { call: async () => ({}) } },
+      ["local", "echo", "--fields", "a"],
+    );
+    expect(empty).toMatchObject({ ok: true, exitCode: 0, result: { a: null } });
+
+    // Null result passes through untouched even with --fields
+    const nullResult = await runCli(
+      { registry, executor: { call: async () => null } },
+      ["local", "echo", "--fields", "a"],
+    );
+    expect(nullResult).toMatchObject({ ok: true, exitCode: 0, result: null });
+
+    // Circular reference fails cleanly with CLI_OUTPUT_INVALID; selecting an acyclic field succeeds while preserving status
+    const cyclic: Record<string, unknown> = { ok: false, safe: "ok" };
+    cyclic.self = cyclic;
+    const cyclicFull = await runCli(
+      { registry, executor: { call: async () => cyclic }, adaptStatus, exitCodes: { CLI_OUTPUT_INVALID: 3 } },
+      ["local", "echo"],
+    );
+    expect(cyclicFull).toMatchObject({ ok: false, exitCode: 3, result: { error: true, code: "CLI_OUTPUT_INVALID", exit_code: 3 } });
+
+    const cyclicSelected = await runCli(
+      { registry, executor: { call: async () => cyclic }, adaptStatus },
+      ["local", "echo", "--fields", "safe"],
+    );
+    expect(cyclicSelected).toMatchObject({ ok: false, exitCode: 7, result: { safe: "ok" } });
+
+    // Prototype keys in --fields produce explicit null instead of leaking functions or failing serialization
+    const proto = await runCli(
+      { registry, executor: { call: async () => ({ ok: false, data: 1 }) }, adaptStatus },
+      ["local", "echo", "--fields", "constructor,toString,data"],
+    );
+    expect(proto).toMatchObject({ ok: false, exitCode: 7, result: { constructor: null, toString: null, data: 1 } });
+
+    // Throwing or invalid adapt falls back to CLI_OUTPUT_INVALID
+    const badAdapt = await runCli(
+      { registry, executor: { call: async () => ({ ok: true }) }, adapt: () => { throw new Error("boom"); } },
+      ["local", "echo"],
+    );
+    expect(badAdapt).toMatchObject({ ok: false, exitCode: 1, result: { error: true, code: "CLI_OUTPUT_INVALID" } });
+
+    // Protocol error does not get stripped by --fields
+    const protoErr = await runCli(
+      { registry, executor: { call: async () => { throw Object.assign(new Error("denied"), { code: "ACL_DENIED" }); } } },
+      ["local", "echo", "--fields", "data"],
+    );
+    expect(protoErr).toMatchObject({ ok: false, exitCode: 77, result: { error: true, code: "ACL_DENIED" } });
+
+    // emitErrorJson survives non-serializable details / ai_guidance without crashing
+    const { emitErrorJson } = await import("../../src/cli/error-output.js");
+    const errChunks: string[] = [];
+    const badErr = Object.assign(new Error("boom"), { code: "MODULE_EXECUTE_ERROR", details: { n: 1n }, ai_guidance: { n: 2n } });
+    emitErrorJson(badErr, 1, { write: (s) => errChunks.push(s) });
+    expect(JSON.parse(errChunks.join(""))).toEqual({
+      error: true,
+      code: "MODULE_EXECUTE_ERROR",
+      message: "boom",
+      exit_code: 1,
+    });
+  });
+  it("propagates stdout writer failures as host I/O errors without re-invoking the handler", async () => {
+    const call = vi.fn(async () => ({ ok: true }));
+    await expect(
+      runCli({ registry, executor: { call }, stdout: { write() { throw new Error("EPIPE"); } } }, ["local", "echo"]),
+    ).rejects.toThrow("EPIPE");
+    expect(call).toHaveBeenCalledTimes(1);
+
+    await expect(
+      runCli({ registry, executor: { call }, stdout: { write: async () => { throw new Error("ASYNC_IO"); } } }, ["local", "echo"]),
+    ).rejects.toThrow("ASYNC_IO");
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+  it("keeps business failure audit outcomes distinct from protocol errors and preserves audit recovery", async () => {
+    const { AllowAllAuthorizer, Executor, InMemoryAuditSink, Registry } = await import("apcore-js");
+    const reg = new Registry();
+    await reg.register("biz.check", {
+      description: "Check project",
+      inputSchema: { type: "object", properties: { failProtocol: { type: "boolean" } } },
+      outputSchema: { type: "object" },
+      execute: ({ failProtocol }) => {
+        if (failProtocol) throw Object.assign(new Error("boom"), { code: "MODULE_EXECUTE_ERROR" });
+        return { ok: false, exitCode: 1, data: null, diagnostics: [{ message: "Resource missing" }] };
+      },
+    });
+    const sink = new InMemoryAuditSink();
+    const executor = new Executor({ registry: reg, authorizer: new AllowAllAuthorizer(), auditSink: sink });
+    const adapt = (o: { ok: boolean; exitCode: number; moduleId?: string; result: unknown }) => {
+      const r = o.result;
+      if (o.ok && r && typeof r === "object" && "ok" in r && (r as { ok?: unknown }).ok === false) {
+        return { ...o, ok: false, exitCode: 1 };
+      }
+      return o;
+    };
+
+    const biz = await runCli({ registry: reg, executor, adaptStatus: adapt }, ["biz", "check", "--fields", "diagnostics"]);
+    expect(biz).toMatchObject({ ok: false, exitCode: 1, result: { diagnostics: [{ message: "Resource missing" }] } });
+    // Core audited a completed execution; host mapped the business payload to exit code 1.
+    const outcomes = sink.records.filter((r) => r.phase === "outcome");
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ outcome: "ok", executionState: "executed" });
+
+    // Protocol exception audits as error and keeps full error document.
+    const err = await runCli({ registry: reg, executor, adaptStatus: adapt }, ["biz", "check", "--failProtocol", "--fields", "diagnostics"]);
+    expect(err).toMatchObject({ ok: false, exitCode: 1, result: { error: true, code: "MODULE_EXECUTE_ERROR" } });
+    const outcomesAfter = sink.records.filter((r) => r.phase === "outcome");
+    expect(outcomesAfter[1]).toMatchObject({ outcome: "error", errorCode: "MODULE_EXECUTE_ERROR" });
+
+    // fail_closed audit post-commit failure propagates structured recovery without --fields stripping it.
+    const failingExecutor = new Executor({
+      registry: reg,
+      authorizer: new AllowAllAuthorizer(),
+      auditFailurePolicy: "fail_closed",
+      auditSink: { record: (entry) => ({ acknowledged: entry.phase === "intent" }) },
+    });
+    const auditFail = await runCli({ registry: reg, executor: failingExecutor, adaptStatus: adapt }, ["biz", "check", "--fields", "data"]);
+    expect(auditFail.ok).toBe(false);
+    expect(auditFail.result).toMatchObject({
+      error: true,
+      recovery: { audit_status: "post_commit_failed", executed: true },
+    });
+
+    // fail_open preserves adapted business failure + --fields while emitting audit_diagnostic to stderr.
+    const stderrLines: string[] = [];
+    const failOpenExecutor = new Executor({
+      registry: reg,
+      authorizer: new AllowAllAuthorizer(),
+      auditFailurePolicy: "fail_open",
+      auditSink: { record: (entry) => ({ acknowledged: entry.phase === "intent" }) },
+    });
+    const failOpenRes = await runCli(
+      { registry: reg, executor: failOpenExecutor, adaptStatus: adapt, stderr: { write: (s) => stderrLines.push(s) } },
+      ["biz", "check", "--fields", "data"],
+    );
+    expect(failOpenRes).toMatchObject({ ok: false, exitCode: 1, result: { data: null } });
+    const diagLine = stderrLines.join("").split(/\r?\n/).find((l) => l.startsWith('{"audit_diagnostic"'));
+    expect(diagLine).toBeDefined();
+    expect(JSON.parse(diagLine ?? "{}").audit_diagnostic).toMatchObject({ audit_status: "dropped_fail_open", executed: true });
+  });
+  it("prevents state leakage between sequential requests and redacts sensitive option parse diagnostics", async () => {
+    const { getCliIdentity } = await import("../../src/cli/access.js");
+    const app = new APCore();
+    await app.register("sec.check", {
+      description: "Sensitive check",
+      inputSchema: {
+        type: "object",
+        properties: {
+          pin: { type: "integer", "x-sensitive": true },
+          token: { type: "string", minLength: 8, "x-sensitive": true },
+          tier: { type: "string", enum: ["gold", "silver"], "x-sensitive": true, "x-cli-positional": 1 },
+        },
+      },
+      outputSchema: { type: "object" },
+      execute: (_, ctx) => ({ id: ctx.identity?.id ?? null, ok: true, extra: 42 }),
+    });
+    const host = { registry: app.registry, executor: app.executor };
+
+    // Sensitive integer parse failure must not leak raw input on stdout or stderr
+    const stderr: string[] = [];
+    const badPin = await runCli(
+      { ...host, stderr: { write: (s) => stderr.push(s) } },
+      ["sec", "check", "--pin", "SUPER_SECRET_PIN"],
+    );
+    expect(badPin.ok).toBe(false);
+    expect(badPin.exitCode).toBe(2);
+    expect(JSON.stringify(badPin)).not.toContain("SUPER_SECRET_PIN");
+    expect(stderr.join("")).not.toContain("SUPER_SECRET_PIN");
+
+    // Sensitive positional enums are rejected without echoing raw input or choices
+    const badTier = await runCli(host, ["sec", "check", "SUPER_SECRET_TIER"]);
+    expect(badTier.ok).toBe(false);
+    expect(badTier.exitCode).toBe(2);
+    expect(JSON.stringify(badTier)).not.toContain("SUPER_SECRET_TIER");
+
+    // Sequential request isolation: identity and --fields from request 1 must not leak to request 2
+    const r1 = await runCli(host, ["--identity-id", "alice", "sec", "check", "--fields", "id"]);
+    expect(r1).toMatchObject({ ok: true, exitCode: 0, result: { id: "alice" } });
+    expect(getCliIdentity()).toBeNull();
+    const r2 = await runCli(host, ["sec", "check"]);
+    expect(r2).toMatchObject({ ok: true, exitCode: 0, result: { id: null, ok: true, extra: 42 } });
+  });
+  it("scopes group help and supports help subcommand in runCli", async () => {
+    const app = new APCore();
+    await app.register("alpha.run", {
+      description: "Alpha run",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+      execute: () => ({}),
+    });
+    await app.register("beta.run", {
+      description: "Beta run",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+      execute: () => ({}),
+    });
+    const host = {
+      registry: app.registry,
+      executor: app.executor,
+      progName: "multi",
+      version: "2.0.0",
+      commands: { "alpha.run": { path: ["alpha", "run"], aliases: ["alpha:run"] } },
+    };
+    const groupHelp = await runCli(host, ["alpha", "--help"]);
+    expect(groupHelp).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      result: {
+        name: "multi",
+        version: "2.0.0",
+        commands: [{ moduleId: "alpha.run", path: ["alpha", "run"] }],
+      },
+    });
+    const leafHelpSubcmd = await runCli(host, ["help", "alpha:run"]);
+    expect(leafHelpSubcmd).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      result: { moduleId: "alpha.run", path: ["alpha", "run"] },
+    });
+    const unknownSubcmd = await runCli(host, ["alpha", "nope"]);
+    expect(unknownSubcmd).toMatchObject({ ok: false, exitCode: 2, result: { error: true, code: "commander.unknownCommand" } });
+  });
   it("cleans up a cooperative deadline and respects pre-dispatch cancellation", async () => {
     const app = new APCore();
     let count = 0;
@@ -355,5 +635,155 @@ describe("embedded createCli compatibility", () => {
     } finally {
       setDocsUrl(null);
     }
+  });
+});
+
+describe("flagNaming strategy", () => {
+  it("converts camelCase, acronyms, digits and booleans to kebab-case while keeping explicit flags first", async () => {
+    const app = new APCore();
+    const execute = vi.fn((args: Record<string, unknown>) => args);
+    await app.register("demo.init", {
+      description: "Initialize workspace",
+      inputSchema: {
+        type: "object",
+        properties: {
+          zeroConfig: { type: "boolean" },
+          cacheDir: { type: "string" },
+          skillDir: { type: "string" },
+          outDir: { type: "string" },
+          APIKey: { type: "string" },
+          parseHTMLString: { type: "boolean" },
+          embedPngBase64: { type: "boolean" },
+          http2Enabled: { type: "boolean" },
+          foo_barBaz: { type: "string" },
+        },
+      },
+      outputSchema: { type: "object" },
+      execute,
+    });
+
+    // Default behavior preserves camelCase
+    const defaultHost = { registry: app.registry, executor: app.executor, stripPrefix: "demo" };
+    const defaultRes = await runCli(defaultHost, ["init", "--zeroConfig", "--cacheDir", "/tmp/c"]);
+    expect(defaultRes).toMatchObject({ ok: true, result: { zeroConfig: true, cacheDir: "/tmp/c" } });
+
+    // kebab-case mode converts all unmapped properties and honors explicit flags override
+    const kebabHost = {
+      ...defaultHost,
+      flagNaming: "kebab-case" as const,
+      commands: {
+        "demo.init": {
+          flags: { outDir: "out" },
+        },
+      },
+    };
+    const res = await runCli(kebabHost, [
+      "init",
+      "--zero-config",
+      "--cache-dir", "/tmp/cache",
+      "--skill-dir", ".agents/skills",
+      "--out", "dist",
+      "--api-key", "k1",
+      "--no-parse-html-string",
+      "--embed-png-base64",
+      "--http2-enabled",
+      "--no-http2-enabled",
+      "--foo-bar-baz", "v",
+    ]);
+    expect(res).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      result: {
+        zeroConfig: true,
+        cacheDir: "/tmp/cache",
+        skillDir: ".agents/skills",
+        outDir: "dist",
+        APIKey: "k1",
+        parseHTMLString: false,
+        embedPngBase64: true,
+        http2Enabled: false,
+        foo_barBaz: "v",
+      },
+    });
+
+    // JSON discovery and Commander --help text stay consistent
+    const jsonHelp = await runCli(kebabHost, ["init", "--help", "--json"]);
+    expect(jsonHelp.result).toMatchObject({
+      flags: {
+        outDir: "out",
+        zeroConfig: "zero-config",
+        cacheDir: "cache-dir",
+        skillDir: "skill-dir",
+        APIKey: "api-key",
+        parseHTMLString: "parse-html-string",
+        embedPngBase64: "embed-png-base64",
+        http2Enabled: "http2-enabled",
+        foo_barBaz: "foo-bar-baz",
+      },
+    });
+
+    const helpChunks: string[] = [];
+    const cli = createCli({ ...kebabHost, stdout: { write: (s) => helpChunks.push(s) } });
+    await expect(cli.parseAsync(["init", "--help"], { from: "user" })).rejects.toMatchObject({ exitCode: 0 });
+    const helpText = helpChunks.join("");
+    expect(helpText).toContain("--zero-config");
+    expect(helpText).toContain("--cache-dir");
+    expect(helpText).toContain("--out");
+    expect(helpText).toContain("--api-key");
+    expect(helpText).toContain("--embed-png-base64");
+    expect(helpText).not.toContain("--zeroConfig");
+    expect(helpText).not.toContain("--out-dir");
+
+    // Per-command flagNaming overrides host-level flagNaming
+    const overridden = await runCli(
+      { ...kebabHost, commands: { "demo.init": { flagNaming: "default" } } },
+      ["init", "--zeroConfig"],
+    );
+    expect(overridden).toMatchObject({ ok: true, result: { zeroConfig: true } });
+  });
+
+  it("detects flag collisions, boolean negation collisions, reserved flags and invalid naming early", async () => {
+    const app = new APCore();
+    await app.register("col.dup", {
+      description: "Duplicate kebab",
+      inputSchema: { type: "object", properties: { useCache: { type: "boolean" }, use_cache: { type: "boolean" } } },
+      outputSchema: { type: "object" },
+      execute: () => ({}),
+    });
+    expect(() => createCli({ registry: app.registry, executor: app.executor, flagNaming: "kebab-case" })).toThrow(/collision/i);
+    // Explicit override resolves the collision
+    expect(() => createCli({
+      registry: app.registry,
+      executor: app.executor,
+      flagNaming: "kebab-case",
+      commands: { "col.dup": { flags: { useCache: "cache" } } },
+    })).not.toThrow();
+
+    const appNeg = new APCore();
+    await appNeg.register("col.neg", {
+      description: "Negation collision",
+      inputSchema: { type: "object", properties: { zeroConfig: { type: "boolean" }, noZeroConfig: { type: "string" } } },
+      outputSchema: { type: "object" },
+      execute: () => ({}),
+    });
+    expect(() => createCli({ registry: appNeg.registry, executor: appNeg.executor, flagNaming: "kebab-case" })).toThrow(/collision/i);
+
+    for (const reservedProp of ["dryRun", "logLevel", "identityId", "allOptions"]) {
+      const appRes = new APCore();
+      await appRes.register("col.res", {
+        description: "Reserved kebab",
+        inputSchema: { type: "object", properties: { [reservedProp]: { type: "string" } } },
+        outputSchema: { type: "object" },
+        execute: () => ({}),
+      });
+      expect(() => createCli({ registry: appRes.registry, executor: appRes.executor, flagNaming: "kebab-case" })).toThrow(/conflict|reserved/i);
+    }
+
+    // Invalid flagNaming throws early
+    expect(() => createCli({
+      registry: appNeg.registry,
+      executor: appNeg.executor,
+      flagNaming: "snake_case" as never,
+    })).toThrow(/flagNaming/i);
   });
 });

@@ -2858,6 +2858,33 @@ mod tests {
     }
 
     #[test]
+    fn sensitive_reference_arguments_are_redacted_on_both_parse_paths() {
+        // P1-02: clap rejects enum values, while the dispatcher decodes numbers.
+        let path = std::path::Path::new(env!("APCORE_KIT_FIXTURE_ROOT"))
+            .join("conformance/cli/fixtures/projection_and_redaction.json");
+        let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let module = make_module_descriptor("alpha.run", "Test", Some(fixture["schema"].clone()));
+        let cmd = build_standalone_module_command(&module).unwrap();
+        for args in fixture["invalid_args"].as_array().unwrap() {
+            let argv: Vec<String> = serde_json::from_value(args.clone()).unwrap();
+            let parsed = cmd.clone().try_get_matches_from(
+                std::iter::once("alpha.run").chain(argv.iter().map(String::as_str)),
+            );
+            let message = match parsed {
+                Err(error) => {
+                    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+                    error.to_string()
+                }
+                Ok(matches) => extract_cli_kwargs(&matches, &module, None)
+                    .err()
+                    .expect("invalid numeric flag must fail before dispatch"),
+            };
+            assert!(!message.contains("PRIVATE_"), "{message}");
+            assert!(!message.contains("gold"), "{message}");
+        }
+    }
+
+    #[test]
     fn test_build_module_command_name_is_set() {
         let module = make_module_descriptor("math.add", "Add two numbers", None);
         let cmd = build_module_command(&module).unwrap();

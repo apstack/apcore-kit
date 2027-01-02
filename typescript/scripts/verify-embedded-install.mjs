@@ -14,7 +14,7 @@ execFileSync(process.execPath, ["--input-type=module", "-e", `
     assert.throws(() => import.meta.resolve(name), {code:"ERR_MODULE_NOT_FOUND"});
   }
 `], { cwd, stdio: "inherit" });
-for (const file of ["greet.mjs", "analyze.mjs"]) {
+for (const file of ["greet.mjs", "analyze.mjs", "status.mjs"]) {
   copyFileSync(new URL("../examples/cli/" + file, import.meta.url), join(cwd, file));
 }
 function request(file, args, status = 0) {
@@ -28,3 +28,6 @@ assert.equal(request("analyze.mjs", ["file", "analyze", "--help"]).moduleId, "to
 const result = request("analyze.mjs", ["file", "analyze", "package.json"]);
 assert.ok(result.lines > 0);
 assert.deepEqual(request("analyze.mjs", ["file:analyze", "package.json", "--no-lines"]), { bytes: result.bytes });
+assert.deepEqual(request("status.mjs", ["check", "12", "--fields", "count"], 7), { report: { count: 12 } });
+assert.deepEqual(request("status.mjs", ["check", "12", "--max-count", "15", "--fields", "count"]), { report: { count: 12 } });
+assert.equal(request("status.mjs", ["help", "check"]).moduleId, "tools.check");

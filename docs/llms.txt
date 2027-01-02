@@ -4,6 +4,7 @@
 
 ## Start Here
 
+- [0.4.1 changes](https://apcore-kit.apstack.org/changelog/#041-2027-01-02) covers CLI redaction, host status adaptation and audit recovery.
 - [0.4.0 changes](https://apcore-kit.apstack.org/changelog/#040-2027-01-01): Health migration, CLI defaults and schema validation.
 - [Install and first run](https://apcore-kit.apstack.org/getting-started/): Install `apcore-kit` in Python, TypeScript, or Rust and verify the commands.
 - [How APCore Kit works](https://apcore-kit.apstack.org/concepts/): Current layered model, shared layers, and why governance stays in Core.

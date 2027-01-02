@@ -1,5 +1,11 @@
 # Python SDK changelog
 
+## [0.4.1] - 2027-01-02
+
+- Retain `x-sensitive` across CLI schema composition and references, even when another branch overrides the flag definition. Preserve positional metadata at `$ref` sites.
+- Redact rejected sensitive numbers, enum values and file paths in flag and positional diagnostics. Omit instance data from local schema validation errors.
+- Ignore empty segments in `--fields`. An explicitly empty list selects `{}` on object results.
+
 ## [0.4.0] - 2027-01-01
 
 - **Migration required.** Update Health JSON readers before upgrading producers. The CLI table accepts legacy responses and omits missing latency measurements. Invalid health thresholds fail before dispatch.

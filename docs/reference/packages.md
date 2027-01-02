@@ -21,7 +21,7 @@ The normative dependency DAG and isolation rules are in the
 | TypeScript | `apcore-kit` | npm | Node.js 20.10+ | `apcore-js` |
 | Rust | `apcore-kit` | crates.io | Rust 1.88+ (edition 2021) | `apcore` |
 
-APCore Kit **0.4.0** supports Core `>=0.35.0,<0.36` in all three SDKs. Each SDK
+APCore Kit **0.4.1** supports Core `>=0.35.0,<0.36` in all three SDKs. Each SDK
 has its own release cycle. See the [changelog](../changelog.md) for changes since
 0.3 and the [migration guide](../migration/unified-sdk.md) for earlier package names.
 

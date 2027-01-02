@@ -55,7 +55,7 @@ module in five minutes if you do not have one yet.
 
 ## Install APCore Kit
 
-These examples target Kit 0.4.0 and Core 0.35.x. For upgrades, see the
+These examples target Kit 0.4.1 and Core 0.35.x. For upgrades, see the
 [Health response migration](reference/packages.md#health-response-migration) and
 [CLI input precedence](cli/reference.md#module-execution-options). Install one
 compatible copy of Core. TypeScript declares Core as a required peer.

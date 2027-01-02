@@ -1,0 +1,98 @@
+{
+  "schema": {
+    "type": "object",
+    "$defs": {
+      "tier": { "type": "string", "enum": ["gold", "silver"] },
+      "pin": { "type": "integer" },
+      "amount": { "type": "number", "x-sensitive": true }
+    },
+    "properties": {
+      "tier": { "$ref": "#/$defs/tier", "x-sensitive": true, "x-cli-positional": 1 },
+      "pin": { "$ref": "#/$defs/pin", "x-sensitive": true },
+      "amount": { "$ref": "#/$defs/amount", "x-sensitive": false }
+    }
+  },
+  "invalid_args": [
+    ["--tier", "PRIVATE_TIER"],
+    ["PRIVATE_TIER"],
+    ["--pin", "PRIVATE_PIN"],
+    ["--amount", "PRIVATE_AMOUNT"]
+  ],
+  "composed": [
+    {
+      "schema": {
+        "type": "object",
+        "allOf": [
+          {"properties": {"tier": {"x-sensitive": true}}},
+          {"properties": {"tier": true}},
+          {"properties": {"tier": {"type": "string", "enum": ["gold"]}}}
+        ]
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    },
+    {
+      "schema": {
+        "type": "object",
+        "allOf": [{"properties": {"tier": {"type": "string", "enum": ["gold"]}}}],
+        "anyOf": [{"properties": {"tier": {"x-sensitive": true}}}]
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    },
+    {
+      "schema": {
+        "type": "object",
+        "$defs": {"base": {"type": "string", "enum": ["gold"]}},
+        "properties": {
+          "tier": {"$ref": "#/$defs/base", "allOf": [{"x-sensitive": true}]}
+        }
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    },
+    {
+      "schema": {
+        "type": "object",
+        "properties": {"tier": {"type": "string", "enum": ["gold"], "x-sensitive": true}},
+        "allOf": [{"properties": {"tier": {"type": "string", "enum": ["gold"]}}}]
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    },
+    {
+      "schema": {
+        "type": "object",
+        "$defs": {"secret": {"type": "string", "enum": ["gold"], "x-sensitive": true}},
+        "anyOf": [
+          {"properties": {"tier": {"$ref": "#/$defs/secret"}}},
+          {"properties": {"tier": {"type": "string", "enum": ["gold"], "x-sensitive": false}}}
+        ]
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    },
+    {
+      "schema": {
+        "type": "object",
+        "$defs": {"secret": {"type": "string", "enum": ["gold"], "x-sensitive": true}},
+        "properties": {"tier": {"$ref": "#/$defs/secret"}},
+        "oneOf": [
+          {"properties": {"tier": {"type": "string", "enum": ["gold"]}}},
+          {"required": ["other"]}
+        ]
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    },
+    {
+      "schema": {
+        "type": "object",
+        "$defs": {"secret": {"type": "string", "enum": ["gold"], "x-sensitive": true}},
+        "properties": {
+          "tier": {"type": "string", "enum": ["gold"], "allOf": [{"$ref": "#/$defs/secret"}]}
+        }
+      },
+      "args": ["--tier", "PRIVATE_TIER"]
+    }
+  ],
+  "projection": [
+    { "fields": "", "expected": {} },
+    { "fields": ",  ,", "expected": {} },
+    { "fields": "data, ,missing,", "expected": { "data": 42, "missing": null } }
+  ]
+}

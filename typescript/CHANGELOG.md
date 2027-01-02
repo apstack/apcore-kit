@@ -1,5 +1,14 @@
 # TypeScript SDK changelog
 
+## [0.4.1] - 2027-01-02
+
+- Await asynchronous parser writers. Keep the module error code and exit mapping for invalid sensitive enum flags. Preserve sensitivity across composition branches and references.
+- Add `runCli`'s optional `adaptStatus` to classify complete business results before `--fields`. Existing `adapt` callbacks keep receiving projected results. Move status checks that depend on omitted fields to `adaptStatus`. Keep the 0.4.0 empty-selector behavior for legacy adapters and honor prototype serializers. Preserve audit recovery on serialization failure and return undelivered fail-open warnings as `auditDiagnostic` without changing stdout or the exit status.
+- Add opt-in `flagNaming: "kebab-case"` on `EmbeddedCliOptions` and `CommandMapping` (exported `FlagNaming` type) with explicit `flags` precedence, early collision/reserved-flag validation, and consistent `--help` and JSON discovery output.
+- Scope `<group> --help` JSON discovery to descendant commands and resolve `help <command>` in `runCli`.
+- Preserve parser error codes while redacting sensitive numeric and enum arguments, including `$ref` sites. Harden `selectFields` against prototype keys, treat `--fields ""` as an empty selection except with legacy `adapt` alone, honor `exitCodes.CLI_OUTPUT_INVALID` and handle non-serializable error details.
+- Add `examples/schema/verify.mjs` for CI artifact and stale-file verification.
+
 ## [0.4.0] - 2027-01-01
 
 - Report the package version for `apcore-mcp --version` and retain `--version <value>` for the server version.

@@ -408,4 +408,21 @@ describe("formatExecResult()", () => {
     const parsed = JSON.parse(output);
     expect(parsed["metadata.present"]).toBe(1);
   });
+
+  it("treats explicit empty --fields as an empty selection", () => {
+    formatExecResult({ data: 42 }, "json", "");
+    expect(JSON.parse(output)).toEqual({});
+  });
+
+  it("--fields ignores prototype keys and trailing empty segments", () => {
+    formatExecResult({ a: 1 }, "json", "a, constructor, toString, __proto__, ");
+    const parsed = JSON.parse(output);
+    expect(parsed.a).toBe(1);
+    expect(parsed.constructor).toBeNull();
+    expect(parsed.toString).toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(parsed, "")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(true);
+    expect(parsed["__proto__"]).toBeNull();
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+  });
 });

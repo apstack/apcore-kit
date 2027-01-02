@@ -90,7 +90,7 @@ These options are available on every module command.
 | `--large-input` | Allow STDIN input above the default size limit |
 | `--max-input-bytes <n>` | Override the input size limit explicitly |
 | `--format <fmt>` | `json`, `table`, `csv`, `yaml`, `jsonl`, `markdown`, `skill` (`skill` for list/describe) |
-| `--fields <paths>` | Comma-separated dot-paths to select from the result |
+| `--fields <paths>` | Comma-separated dot-paths to select from an object. Empty segments are skipped. An explicit empty list selects `{}`. See the [legacy adapter exception](embedded.md#preserve-status-when-selecting-fields). |
 | `--dry-run` | Run preflight checks without executing |
 | `--trace` | Print the execution pipeline trace with per-step timing |
 | `--stream` | Stream output as JSONL, one object per line |

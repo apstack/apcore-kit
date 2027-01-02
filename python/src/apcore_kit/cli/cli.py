@@ -696,7 +696,7 @@ def build_module_command(
     else:
         input_schema = {}
 
-    if input_schema.get("properties"):
+    if any(input_schema.get(key) for key in ("properties", "$ref", "allOf", "anyOf", "oneOf")):
         try:
             resolved_schema = resolve_refs(input_schema, max_depth=32, module_id=module_id)
         except SystemExit:
@@ -850,7 +850,9 @@ def build_module_command(
                 except jsonschema.ValidationError as ve:
                     from apcore_kit.cli.security.sandbox import SchemaValidationError
 
-                    raise SchemaValidationError(f"Validation failed for '{ve.path}': {ve.message}.") from ve
+                    # jsonschema messages may include the whole instance, even for
+                    # an error on a parent object. Keep only the failing keyword.
+                    raise SchemaValidationError(f"Input validation failed ({ve.validator}).") from None
 
             # -- Inject approval token if provided --
             if approval_token:

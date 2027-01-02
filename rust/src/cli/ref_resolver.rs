@@ -82,6 +82,47 @@ pub fn resolve_refs(
 // Composition helpers
 // ---------------------------------------------------------------------------
 
+/// Sibling schemas can add sensitivity without changing the CLI's existing
+/// choice of flag type, enum values or required fields.
+fn inherit_sensitivity(target: &mut Map<String, Value>, source: &Value) {
+    if source.get("x-sensitive") == Some(&Value::Bool(true)) {
+        target.insert("x-sensitive".into(), Value::Bool(true));
+    }
+    if let (Some(Value::Object(props)), Some(Value::Object(source_props))) =
+        (target.get_mut("properties"), source.get("properties"))
+    {
+        inherit_property_sensitivity(props, source_props);
+    }
+}
+
+fn inherit_property_sensitivity(target: &mut Map<String, Value>, source: &Map<String, Value>) {
+    for (name, field) in source {
+        if let Some(Value::Object(prop)) = target.get_mut(name) {
+            inherit_sensitivity(prop, field);
+        }
+    }
+}
+
+/// Select the last declaration first, then accumulate markers on the final
+/// properties. Intermediate boolean schemas cannot carry a sensitivity marker.
+fn merge_properties(parent: Map<String, Value>, branches: &[Value]) -> Map<String, Value> {
+    let mut properties = parent.clone();
+    for branch in branches {
+        if let Some(props) = branch.get("properties").and_then(Value::as_object) {
+            for (key, field) in props {
+                properties.insert(key.clone(), field.clone());
+            }
+        }
+    }
+    inherit_property_sensitivity(&mut properties, &parent);
+    let mut result = Map::new();
+    result.insert("properties".into(), Value::Object(properties));
+    for branch in branches {
+        inherit_sensitivity(&mut result, branch);
+    }
+    result
+}
+
 /// Merge all branches for allOf: union properties (later wins on conflict),
 /// concatenate required arrays. Dedups required first-seen-wins for cross-SDK
 /// parity with TS (`new Set`) and Python (explicit seen-set). Audit
@@ -90,8 +131,12 @@ pub fn resolve_refs(
 /// `parent_required` seeds the required list before branch iteration so that
 /// parent-required items appear first — matching Python/TS order where
 /// `merged["required"]` is seeded from the parent BEFORE the branch loop.
-fn merge_allof(parent_required: &[Value], branches: Vec<Value>) -> Value {
-    let mut merged_props = Map::new();
+fn merge_allof(
+    parent_required: &[Value],
+    parent_props: Map<String, Value>,
+    branches: &[Value],
+) -> Map<String, Value> {
+    let mut result = merge_properties(parent_props, branches);
     // Seed with parent's required first (first-seen-wins dedup — parity with py/ts).
     let mut merged_required: Vec<Value> = Vec::new();
     for item in parent_required {
@@ -101,11 +146,6 @@ fn merge_allof(parent_required: &[Value], branches: Vec<Value>) -> Value {
     }
 
     for branch in branches {
-        if let Some(props) = branch.get("properties").and_then(|v| v.as_object()) {
-            for (k, v) in props {
-                merged_props.insert(k.clone(), v.clone());
-            }
-        }
         if let Some(req) = branch.get("required").and_then(|v| v.as_array()) {
             for item in req {
                 if !merged_required.contains(item) {
@@ -115,10 +155,8 @@ fn merge_allof(parent_required: &[Value], branches: Vec<Value>) -> Value {
         }
     }
 
-    let mut result = Map::new();
-    result.insert("properties".to_string(), Value::Object(merged_props));
     result.insert("required".to_string(), Value::Array(merged_required));
-    Value::Object(result)
+    result
 }
 
 /// Compute the intersection of required field sets across branches.
@@ -135,16 +173,11 @@ fn intersect_required_sets(sets: Vec<HashSet<String>>) -> Vec<Value> {
 }
 
 /// Merge all branches for anyOf/oneOf: union properties, required = intersection.
-fn merge_anyof(branches: Vec<Value>) -> Value {
-    let mut merged_props = Map::new();
+fn merge_anyof(parent_props: Map<String, Value>, branches: &[Value]) -> Map<String, Value> {
+    let mut result = merge_properties(parent_props, branches);
     let mut all_required_sets: Vec<HashSet<String>> = Vec::new();
 
     for branch in branches {
-        if let Some(props) = branch.get("properties").and_then(|v| v.as_object()) {
-            for (k, v) in props {
-                merged_props.insert(k.clone(), v.clone());
-            }
-        }
         let set: HashSet<String> = branch
             .get("required")
             .and_then(|v| v.as_array())
@@ -159,10 +192,8 @@ fn merge_anyof(branches: Vec<Value>) -> Value {
 
     let intersection = intersect_required_sets(all_required_sets);
 
-    let mut result = Map::new();
-    result.insert("properties".to_string(), Value::Object(merged_props));
     result.insert("required".to_string(), Value::Array(intersection));
-    Value::Object(result)
+    result
 }
 
 // Keep the type information needed to decode JSON-valued options and boolean flags. The
@@ -206,13 +237,13 @@ fn resolve_node(
     visiting: &mut HashSet<String>,
     module_id: &str,
 ) -> Result<Value, RefResolverError> {
-    let obj = match node {
+    let mut obj = match node {
         Value::Object(map) => map,
         other => return Ok(other),
     };
 
     // Handle $ref substitution.
-    if let Some(ref_val) = obj.get("$ref") {
+    if let Some(ref_val) = obj.remove("$ref") {
         let ref_path = ref_val.as_str().unwrap_or("").to_string();
 
         if depth >= max_depth {
@@ -241,150 +272,116 @@ fn resolve_node(
 
         visiting.insert(ref_path.clone());
         let mut result = resolve_node(def, defs, depth + 1, max_depth, visiting, module_id)?;
-        // A default attached to the reference site configures that CLI flag.
-        if let (Some(default), Some(resolved)) = (obj.get("default"), result.as_object_mut()) {
-            resolved.insert("default".into(), default.clone());
-        }
-        // Keep ref_path in visiting for the duration of this chain to detect cycles.
-        // It remains in visiting intentionally — siblings go through a fresh chain
-        // because we only remove entries when unwinding past the insertion point.
-        // However, for sibling $refs (two different properties referencing the same def),
-        // we must remove the entry after resolving so they don't block each other.
+        // A sibling may reference the same target independently.
         visiting.remove(&ref_path);
+        if let Some(resolved) = result.as_object_mut() {
+            for key in ["default", "x-cli-positional"] {
+                if let Some(value) = obj.get(key) {
+                    resolved.insert(key.into(), value.clone());
+                }
+            }
+            obj.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "properties" | "x-sensitive" | "allOf" | "anyOf" | "oneOf"
+                )
+            });
+            if !obj.is_empty() {
+                let sibling = resolve_node(
+                    Value::Object(obj),
+                    defs,
+                    depth,
+                    max_depth,
+                    visiting,
+                    module_id,
+                )?;
+                inherit_sensitivity(resolved, &sibling);
+            }
+        }
         return Ok(result);
     }
 
-    // Handle allOf: merge properties (later wins), concatenate required.
-    if obj.contains_key("allOf") {
-        let sub_schemas = obj
-            .get("allOf")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-
-        // Resolve each branch first (handles nested $refs).
-        let mut resolved_branches = Vec::with_capacity(sub_schemas.len());
-        for sub in sub_schemas {
-            let resolved_sub = resolve_node(sub, defs, depth + 1, max_depth, visiting, module_id)?;
-            resolved_branches.push(resolved_sub);
+    const COMPOSITIONS: [&str; 3] = ["allOf", "anyOf", "oneOf"];
+    for keyword in COMPOSITIONS {
+        let Some(branches) = obj.remove(keyword) else {
+            continue;
+        };
+        let mut parent_props = Map::new();
+        if let Some(Value::Object(props)) = obj.remove("properties") {
+            for (key, field) in props {
+                let resolved = resolve_node(field, defs, depth, max_depth, visiting, module_id)?;
+                parent_props.insert(key, resolved);
+            }
         }
-
-        // Seed parent's own required BEFORE branch merging so parent-required items
-        // appear first — matching Python/TS first-seen-wins order. Audit fix 2026-05-12.
+        let mut resolved = Vec::new();
+        if let Value::Array(branches) = branches {
+            for branch in branches {
+                resolved.push(resolve_node(
+                    branch,
+                    defs,
+                    depth + 1,
+                    max_depth,
+                    visiting,
+                    module_id,
+                )?);
+            }
+        }
         let parent_required = obj
             .get("required")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-
-        let mut types = resolved_branches
-            .iter()
-            .filter_map(|branch| branch.get("type"));
-        let container_type = types
-            .next()
-            .filter(|kind| matches!(kind.as_str(), Some("object" | "array")))
-            .filter(|kind| types.all(|other| other == *kind))
-            .cloned();
-        let merged = merge_allof(&parent_required, resolved_branches);
-        let merged_map = match merged {
-            Value::Object(m) => m,
-            _ => Map::new(),
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let (mut result, option_type) = if keyword == "allOf" {
+            let mut types = resolved.iter().filter_map(|branch| branch.get("type"));
+            let container_type = types
+                .next()
+                .filter(|kind| matches!(kind.as_str(), Some("object" | "array")))
+                .filter(|kind| types.all(|other| other == *kind))
+                .cloned();
+            (
+                merge_allof(parent_required, parent_props, &resolved),
+                container_type,
+            )
+        } else {
+            let mut result = merge_anyof(parent_props, &resolved);
+            // A parent's required fields precede the intersection of the branches.
+            if !parent_required.is_empty() {
+                if let Some(Value::Array(required)) = result.get_mut("required") {
+                    let mut seen = HashSet::new();
+                    *required = parent_required
+                        .iter()
+                        .chain(required.iter())
+                        .filter_map(Value::as_str)
+                        .filter(|name| seen.insert(*name))
+                        .map(|name| Value::String(name.to_owned()))
+                        .collect();
+                }
+            }
+            (result, nullable_option_type(&resolved))
         };
-
-        // Carry over non-composition keys from the parent node.
-        let mut result_map = merged_map;
-
-        // Seed parent node's own `properties` into the merged result — parent
-        // properties that are NOT already present from any branch fill gaps
-        // (branches win on conflict).
-        if let Some(parent_props) = obj.get("properties").and_then(|v| v.as_object()) {
-            if let Some(Value::Object(merged_props)) = result_map.get_mut("properties") {
-                for (k, v) in parent_props {
-                    merged_props.entry(k.clone()).or_insert_with(|| v.clone());
+        // Preserve projection precedence when several composition keywords
+        // coexist. Other branches can still tighten the redaction policy.
+        for sibling in COMPOSITIONS {
+            if let Some(Value::Array(branches)) = obj.get(sibling) {
+                for branch in branches {
+                    let resolved = resolve_node(
+                        branch.clone(),
+                        defs,
+                        depth + 1,
+                        max_depth,
+                        visiting,
+                        module_id,
+                    )?;
+                    inherit_sensitivity(&mut result, &resolved);
                 }
             }
         }
-        // Parent's required is already seeded in merge_allof; do NOT append again.
-
-        for (k, v) in &obj {
-            if k != "allOf" && !result_map.contains_key(k) {
-                result_map.insert(k.clone(), v.clone());
-            }
+        for (key, value) in obj {
+            result.entry(key).or_insert(value);
         }
-        if let Some(container_type) = container_type {
-            result_map.entry("type").or_insert(container_type);
+        if let Some(option_type) = option_type {
+            result.entry("type").or_insert(option_type);
         }
-        return Ok(Value::Object(result_map));
-    }
-
-    // Handle anyOf / oneOf (same merge logic, intersection of required).
-    for keyword in &["anyOf", "oneOf"] {
-        if obj.contains_key(*keyword) {
-            let sub_schemas = obj
-                .get(*keyword)
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-
-            let mut resolved_branches = Vec::with_capacity(sub_schemas.len());
-            for sub in sub_schemas {
-                let resolved_sub =
-                    resolve_node(sub, defs, depth + 1, max_depth, visiting, module_id)?;
-                resolved_branches.push(resolved_sub);
-            }
-
-            let option_type = nullable_option_type(&resolved_branches);
-            let merged = merge_anyof(resolved_branches);
-            let merged_map = match merged {
-                Value::Object(m) => m,
-                _ => Map::new(),
-            };
-
-            let mut result_map = merged_map;
-
-            // Seed parent node's own properties so sibling fields under a
-            // parent that mixes top-level `properties` with `anyOf`/`oneOf`
-            // are preserved (parity with `allOf` above and Python
-            // ref_resolver.py:100-101). Audit D11-NEW-001 (2026-05-08).
-            if let Some(parent_props) = obj.get("properties").and_then(|v| v.as_object()) {
-                if let Some(Value::Object(merged_props)) = result_map.get_mut("properties") {
-                    for (k, v) in parent_props {
-                        merged_props.entry(k.clone()).or_insert_with(|| v.clone());
-                    }
-                }
-            }
-
-            // Merge parent's sibling `required` with the branch intersection,
-            // deduplicating and preserving sibling-first order. Per JSON
-            // Schema semantics, a parent's `required` applies in addition
-            // to the anyOf/oneOf branch intersection. Parity with Python
-            // ref_resolver.py:114-118. Audit D11-NEW-001 (2026-05-08).
-            if let Some(parent_req) = obj.get("required").and_then(|v| v.as_array()) {
-                if let Some(Value::Array(merged_req)) = result_map.get_mut("required") {
-                    // Build sibling-first deduplicated list.
-                    let mut combined: Vec<Value> = Vec::new();
-                    let mut seen: HashSet<String> = HashSet::new();
-                    for item in parent_req.iter().chain(merged_req.iter()) {
-                        if let Some(s) = item.as_str() {
-                            if seen.insert(s.to_string()) {
-                                combined.push(item.clone());
-                            }
-                        }
-                    }
-                    *merged_req = combined;
-                }
-            }
-
-            for (k, v) in &obj {
-                if k != *keyword && !result_map.contains_key(k) {
-                    result_map.insert(k.clone(), v.clone());
-                }
-            }
-            if let Some(option_type) = option_type {
-                result_map.entry("type").or_insert(option_type);
-            }
-            return Ok(Value::Object(result_map));
-        }
+        return Ok(Value::Object(result));
     }
 
     // Recursively resolve all values in the object map.
@@ -574,6 +571,40 @@ mod tests {
     }
 
     // --- Schema composition tests ---
+
+    #[test]
+    fn sensitivity_survives_composition_in_both_branch_orders() {
+        for keyword in ["allOf", "anyOf", "oneOf"] {
+            let mut branches = [
+                json!({"properties": {"tier": {"$ref": "#/$defs/secret"}}}),
+                json!({"properties": {"tier": true}}),
+                json!({"properties": {"tier": {"type": "string", "x-sensitive": false}}}),
+            ];
+            for _ in 0..2 {
+                let schema = json!({
+                    "$defs": {"secret": {"type": "string", "x-sensitive": true}},
+                    "properties": {"public": {"type": "string"}},
+                    (keyword): branches,
+                });
+                let result = resolve_refs(&schema, 32, "mod").unwrap();
+                assert_eq!(result["properties"]["tier"]["x-sensitive"], true);
+                assert!(result["properties"]["public"].get("x-sensitive").is_none());
+                branches.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn empty_sibling_does_not_mask_sensitivity_from_another_keyword() {
+        let schema = json!({
+            "allOf": [{"properties": {"tier": {"type": "string", "enum": ["gold"]}}}],
+            "anyOf": [{}],
+            "oneOf": [{"properties": {"tier": {"x-sensitive": true}}}]
+        });
+        let result = resolve_refs(&schema, 32, "mod").unwrap();
+        assert_eq!(result["properties"]["tier"]["x-sensitive"], true);
+        assert_eq!(result["properties"]["tier"]["enum"], json!(["gold"]));
+    }
 
     #[test]
     fn test_allof_merges_properties() {

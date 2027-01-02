@@ -379,9 +379,10 @@ export function selectFields(result: Record<string, unknown>, fields: string): R
   const selected: Record<string, unknown> = {};
   for (const f of fields.split(",")) {
     const key = f.trim();
+    if (!key) continue;
     let val: unknown = result;
     for (const part of key.split(".")) {
-      if (val && typeof val === "object" && !Array.isArray(val)) {
+      if (val && typeof val === "object" && !Array.isArray(val) && Object.hasOwn(val, part)) {
         val = (val as Record<string, unknown>)[part];
       } else {
         val = undefined;
@@ -393,7 +394,12 @@ export function selectFields(result: Record<string, unknown>, fields: string): R
     // value is `undefined`, which would drop the --fields entry from the
     // output entirely instead of the documented explicit `null`
     // (spec §4.6, cross-SDK parity with Python/Rust).
-    selected[key] = val === undefined ? null : val;
+    Object.defineProperty(selected, key, {
+      value: val === undefined ? null : val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return selected;
 }
@@ -415,7 +421,7 @@ export function formatExecResult(
 
   // Apply field selection if specified
   let effective_result = result;
-  if (fields && typeof result === "object" && !Array.isArray(result) && result !== null) {
+  if (fields !== undefined && typeof result === "object" && !Array.isArray(result) && result !== null) {
     effective_result = selectFields(result as Record<string, unknown>, fields);
   }
 
