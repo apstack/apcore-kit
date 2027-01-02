@@ -5,6 +5,7 @@
  * private `Registry` state access (0.3-layer-architecture.md §4.3).
  */
 
+import { requireExactRuntime } from "../internal/exact-numbers.js";
 import { randomUUID } from "node:crypto";
 import {
   canonicalArgsDigest,
@@ -171,6 +172,7 @@ export class ManagedReloader implements ModuleReloader {
       let candidate: unknown;
       try {
         candidate = await this._candidateLoader(handle.moduleId, handle.versionSlot);
+        requireExactRuntime(candidate);
       } catch (err) {
         abortActive();
         return Object.freeze({
@@ -317,6 +319,7 @@ export class ManagedReloader implements ModuleReloader {
         if (state !== null) await this._callHook(candidate, ["onResume", "on_resume"], state);
         phase = "committing";
         const res = activeReservation!;
+        requireExactRuntime(candidate);
         const newHandle = this._registry.commitReplace(res, candidate);
         activeReservation = null;
         await this._unload(oldModule);

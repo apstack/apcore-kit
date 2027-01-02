@@ -31,6 +31,7 @@ from google.protobuf.json_format import MessageToDict
 from google.protobuf.timestamp_pb2 import Timestamp
 
 # Imported at module level — no circular dependency (middleware.py does not import executor.py)
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.a2a.adapters.errors import GOVERNANCE_REFUSAL_CODES, carries_caller_detail, sanitize_message
 from apcore_kit.a2a.artifacts import ArtifactLinkPolicy, _artifact_declaration, _ArtifactDeclaration, _validated_output
 from apcore_kit.a2a.auth.middleware import auth_identity_var
@@ -253,6 +254,15 @@ class ApCoreAgentExecutor(AgentExecutor):
                 logger.warning("Failed to get descriptor for %s", skill_id)
 
         try:
+            backend_registry = getattr(self._executor, "registry", None)
+            if descriptor is None or backend_registry is not self._registry:
+                lookup = getattr(backend_registry, "get_definition", None)
+                if callable(lookup):
+                    actual = lookup(skill_id)
+                    require_exact_runtime(actual, self._executor)
+                    if descriptor is None:
+                        descriptor = actual
+            require_exact_runtime(descriptor, self._executor)
             inputs = self._part_converter.parts_to_input(parts, descriptor)
         except Exception as e:
             self._notify("submitted", "failed")

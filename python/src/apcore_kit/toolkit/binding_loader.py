@@ -9,6 +9,7 @@ round-trip workflows. No code is imported.
 
 from __future__ import annotations
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit._internal.paths import resolve_physical_path
 
 import copy
@@ -146,6 +147,7 @@ def _binding_models(
     document: dict[str, Any],
     file_path: str,
 ) -> tuple[type[BaseModel], type[BaseModel]]:
+    require_exact_runtime(document)
     models: list[type[BaseModel]] = []
     for field, name in (("input_schema", "InputModel"), ("output_schema", "OutputModel")):
         schema = document.get(field, {})
@@ -630,6 +632,8 @@ class BindingLoader:
                 )
             )
 
+        for module in modules:
+            require_exact_runtime(module)
         for module in modules:
             registry.register(module.module_id, module)
         return modules

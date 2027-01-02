@@ -36,7 +36,7 @@ export function resolveRefs(
   moduleId = "",
 ): Record<string, unknown> {
   const cloned = structuredClone(schema);
-  const defs = (cloned.$defs ?? cloned.definitions ?? {}) as Record<
+  const defs = (schema.$defs ?? schema.definitions ?? {}) as Record<
     string,
     unknown
   >;
@@ -47,13 +47,38 @@ export function resolveRefs(
     0,
     maxDepth,
     moduleId,
+    schema,
   ) as Record<string, unknown>;
 
   // Remove definition keys
   delete result.$defs;
   delete result.definitions;
-  preserveSensitivity(schema, result, (schema.$defs ?? schema.definitions ?? {}) as Record<string, unknown>);
+  preserveSensitivity(schema, result, (schema.$defs ?? schema.definitions ?? {}) as Record<string, unknown>, schema);
   return result;
+}
+
+function lookupRefTarget(
+  root: Record<string, unknown>,
+  defs: Record<string, unknown>,
+  refPath: string,
+): unknown {
+  if (refPath === "#") return root;
+  if (refPath.startsWith("#/")) {
+    let current: unknown = root;
+    for (const rawSegment of refPath.slice(2).split("/")) {
+      const segment = rawSegment.replace(/~1/g, "/").replace(/~0/g, "~");
+      if (current && typeof current === "object" && !Array.isArray(current) && Object.hasOwn(current, segment)) {
+        current = (current as Record<string, unknown>)[segment];
+      } else if (Array.isArray(current) && /^(?:0|[1-9][0-9]*)$/.test(segment) && Number(segment) < current.length) {
+        current = current[Number(segment)];
+      } else {
+        return undefined;
+      }
+    }
+    return current;
+  }
+  const key = refPath.replace(/~1/g, "/").replace(/~0/g, "~");
+  return Object.hasOwn(defs, key) ? defs[key] : undefined;
 }
 
 // Flag shape follows the CLI projection. A sensitivity marker on any
@@ -61,6 +86,7 @@ export function resolveRefs(
 // Walk only the root and its flag schemas, never unrelated definitions.
 function preserveSensitivity(
   source: unknown, target: Record<string, unknown>, defs: Record<string, unknown>,
+  rootDoc: Record<string, unknown>,
   seen = new Set<object>(), root = true,
 ): void {
   if (!source || typeof source !== "object" || seen.has(source)) return;
@@ -68,20 +94,20 @@ function preserveSensitivity(
   const node = source as Record<string, unknown>;
   if (node["x-sensitive"] === true) target["x-sensitive"] = true;
   if (typeof node.$ref === "string") {
-    const key = node.$ref.split("/").at(-1)!;
-    if (Object.hasOwn(defs, key)) preserveSensitivity(defs[key], target, defs, seen, root);
+    const resolvedTarget = lookupRefTarget(rootDoc, defs, node.$ref);
+    if (resolvedTarget !== undefined) preserveSensitivity(resolvedTarget, target, defs, rootDoc, seen, root);
   }
   for (const keyword of ["allOf", "anyOf", "oneOf"]) {
     const branches = node[keyword];
     if (Array.isArray(branches)) {
-      for (const branch of branches) preserveSensitivity(branch, target, defs, seen, root);
+      for (const branch of branches) preserveSensitivity(branch, target, defs, rootDoc, seen, root);
     }
   }
   if (!root || !target.properties) return;
   const properties = target.properties as Record<string, Record<string, unknown>>;
   for (const [name, prop] of Object.entries(node.properties ?? {})) {
     if (Object.hasOwn(properties, name) && properties[name] && typeof properties[name] === "object") {
-      preserveSensitivity(prop, properties[name], defs, new Set(), false);
+      preserveSensitivity(prop, properties[name], defs, rootDoc, new Set(), false);
     }
   }
 }
@@ -93,6 +119,7 @@ function resolveNode(
   depth: number,
   maxDepth: number,
   moduleId: string,
+  rootDoc: Record<string, unknown>,
 ): unknown {
   if (typeof node !== "object" || node === null || Array.isArray(node)) {
     return node;
@@ -116,11 +143,8 @@ function resolveNode(
       );
     }
 
-    // Parse ref target: extract key from "#/$defs/Address" → "Address"
-    const parts = refPath.split("/");
-    const key = parts[parts.length - 1];
-
-    if (!(key in defs)) {
+    const target = lookupRefTarget(rootDoc, defs, refPath);
+    if (target === undefined) {
       throw new UnresolvableRefError(
         `Unresolvable $ref '${refPath}' in schema for module '${moduleId}'.`,
       );
@@ -128,7 +152,7 @@ function resolveNode(
 
     const newVisited = new Set(visited);
     newVisited.add(refPath);
-    const resolved = resolveNode(defs[key], defs, newVisited, depth + 1, maxDepth, moduleId);
+    const resolved = resolveNode(structuredClone(target), defs, newVisited, depth + 1, maxDepth, moduleId, rootDoc);
     if (!resolved || typeof resolved !== "object") return resolved;
     // Do not mutate the shared target or let a reference clear its sensitivity.
     const property = { ...(resolved as Record<string, unknown>) };
@@ -146,12 +170,12 @@ function resolveNode(
     if (!Array.isArray(entries)) continue;
     const branches = entries
       .filter(entry => entry && typeof entry === "object")
-      .map(entry => resolveNode(entry, defs, visited, depth + 1, maxDepth, moduleId) as Record<string, unknown>);
+      .map(entry => resolveNode(entry, defs, visited, depth + 1, maxDepth, moduleId, rootDoc) as Record<string, unknown>);
     const merged = { ...obj };
     delete merged[keyword];
     const properties: Record<string, unknown> = Object.create(null);
     for (const [name, prop] of Object.entries(obj.properties ?? {})) {
-      properties[name] = resolveNode(prop, defs, visited, depth, maxDepth, moduleId);
+      properties[name] = resolveNode(prop, defs, visited, depth, maxDepth, moduleId, rootDoc);
     }
     // A union's last enum is not its complete set of flag choices. Keep
     // alternatives for local parsing. Core still validates the original.
@@ -195,7 +219,7 @@ function resolveNode(
       continue; // already handled above
     }
     if (typeof v === "object" && v !== null && !Array.isArray(v)) {
-      obj[k] = resolveNode(v, defs, visited, depth, maxDepth, moduleId);
+      obj[k] = resolveNode(v, defs, visited, depth, maxDepth, moduleId, rootDoc);
     }
   }
 

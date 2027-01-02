@@ -5,7 +5,7 @@ and MCP, A2A, and CLI adapters. It requires **Python 3.11 or later**.
 
 ## Install
 
-Kit 0.4.1 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/python/CHANGELOG.md) for upgrade notes.
+Kit 0.4.2 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/python/CHANGELOG.md) for upgrade notes.
 
 ```sh
 python -m pip install apcore-kit

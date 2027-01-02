@@ -29,14 +29,45 @@ def resolve_refs(schema: dict, max_depth: int = 32, module_id: str = "") -> dict
 
     Returns a fully inlined schema with $defs/definitions removed.
     """
-    schema = copy.deepcopy(schema)
     defs = schema.get("$defs", schema.get("definitions", {}))
-    result = _resolve_node(schema, defs, visited=set(), depth=0, max_depth=max_depth, module_id=module_id)
+    result = _resolve_node(
+        copy.deepcopy(schema), defs, visited=set(), depth=0, max_depth=max_depth, module_id=module_id, root=schema
+    )
 
     # Remove definition keys
     result.pop("$defs", None)
     result.pop("definitions", None)
     return result
+
+
+def _lookup_ref_target(root: dict, defs: dict, ref_path: str) -> Any:
+    """Resolve a local JSON Pointer (RFC 6901) against *root*.
+
+    For ``#/`` pointers, resolution is strictly authoritative against *root* (no
+    silent fallback to root ``$defs`` when a nested pointer target is missing).
+    """
+    if ref_path == "#":
+        return root
+    if ref_path.startswith("#/"):
+        current: Any = root
+        for raw_segment in ref_path[2:].split("/"):
+            segment = raw_segment.replace("~1", "/").replace("~0", "~")
+            if isinstance(current, dict) and segment in current:
+                current = current[segment]
+            elif (
+                isinstance(current, list)
+                and len(segment) <= len(str(len(current)))
+                and segment.isascii()
+                and segment.isdigit()
+                and (segment == "0" or not segment.startswith("0"))
+                and int(segment) < len(current)
+            ):
+                current = current[int(segment)]
+            else:
+                return None
+        return current
+    key = ref_path.replace("~1", "/").replace("~0", "~")
+    return defs.get(key)
 
 
 def _carry_sensitivity(target: dict, source: dict) -> None:
@@ -56,10 +87,13 @@ def _resolve_node(
     depth: int,
     max_depth: int,
     module_id: str = "",
+    root: dict | None = None,
 ) -> Any:
     """Recursively resolve $ref, allOf, anyOf, oneOf in a schema node."""
     if not isinstance(node, dict):
         return node
+    if root is None:
+        root = node
 
     # Handle $ref
     if "$ref" in node:
@@ -73,11 +107,8 @@ def _resolve_node(
         if ref_path in visited:
             raise CircularRefError(f"Circular $ref detected in schema for module '{module_id}' at path '{ref_path}'.")
 
-        # Parse ref target: extract key from "#/$defs/Address" → "Address"
-        parts = ref_path.split("/")
-        key = parts[-1]
-
-        if key not in defs:
+        target = _lookup_ref_target(root, defs, ref_path)
+        if target is None:
             raise UnresolvableRefError(f"Unresolvable $ref '{ref_path}' in schema for module '{module_id}'.")
 
         # D11-002: per-chain mutable visited set (matching Rust). Add on the
@@ -85,7 +116,7 @@ def _resolve_node(
         # the same $def don't see a stale "already visited" entry.
         visited.add(ref_path)
         try:
-            resolved = _resolve_node(copy.deepcopy(defs[key]), defs, visited, depth + 1, max_depth, module_id)
+            resolved = _resolve_node(copy.deepcopy(target), defs, visited, depth + 1, max_depth, module_id, root=root)
         finally:
             visited.discard(ref_path)
         if isinstance(resolved, dict):
@@ -94,7 +125,7 @@ def _resolve_node(
                     resolved[key] = node[key]
             for key in ("properties", "x-sensitive", *_COMPOSITION_KEYS):
                 if key in node:
-                    sibling = _resolve_node({key: node[key]}, defs, visited, depth, max_depth, module_id)
+                    sibling = _resolve_node({key: node[key]}, defs, visited, depth, max_depth, module_id, root=root)
                     _carry_sensitivity(resolved, sibling)
         return resolved
 
@@ -104,11 +135,11 @@ def _resolve_node(
         # Resolve sibling properties just like branch properties. A $ref at
         # either site may hide the only sensitivity marker.
         properties = {
-            name: _resolve_node(prop, defs, visited, depth, max_depth, module_id)
+            name: _resolve_node(prop, defs, visited, depth, max_depth, module_id, root=root)
             for name, prop in node.get("properties", {}).items()
         }
         branches = [
-            _resolve_node(branch, defs, visited, depth + 1, max_depth, module_id)
+            _resolve_node(branch, defs, visited, depth + 1, max_depth, module_id, root=root)
             for branch in node[keyword]
             if isinstance(branch, dict)
         ]
@@ -123,7 +154,7 @@ def _resolve_node(
             _carry_sensitivity(merged, branch)
         for key in _COMPOSITION_KEYS:
             if key != keyword and key in node:
-                sibling = _resolve_node({key: node[key]}, defs, visited, depth, max_depth, module_id)
+                sibling = _resolve_node({key: node[key]}, defs, visited, depth, max_depth, module_id, root=root)
                 _carry_sensitivity(merged, sibling)
         required = list(node["required"]) if isinstance(node.get("required"), list) else []
         if keyword == "allOf":
@@ -170,6 +201,6 @@ def _resolve_node(
         if k in ("$ref", "allOf", "anyOf", "oneOf"):
             continue
         if isinstance(v, dict):
-            node[k] = _resolve_node(v, defs, visited, depth, max_depth, module_id)
+            node[k] = _resolve_node(v, defs, visited, depth, max_depth, module_id, root=root)
 
     return node

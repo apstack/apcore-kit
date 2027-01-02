@@ -4,7 +4,7 @@
 
 ## Start Here
 
-- [0.4.1 changes](https://apcore-kit.apstack.org/changelog/#041-2027-01-02) covers CLI redaction, host status adaptation and audit recovery.
+- [0.4.2 changes](https://apcore-kit.apstack.org/changelog/#042-2027-01-02) covers exact numeric strings and CLI reference resolution.
 - [0.4.0 changes](https://apcore-kit.apstack.org/changelog/#040-2027-01-01): Health migration, CLI defaults and schema validation.
 - [Install and first run](https://apcore-kit.apstack.org/getting-started/): Install `apcore-kit` in Python, TypeScript, or Rust and verify the commands.
 - [How APCore Kit works](https://apcore-kit.apstack.org/concepts/): Current layered model, shared layers, and why governance stays in Core.
@@ -75,5 +75,5 @@
 ## Related
 
 - [APCore Runtime & Specification](https://apcore.apstack.org/): Protocol-neutral runtime, specification, and Python/TypeScript/Rust SDKs.
-- [APStack](https://www.apstack.org/): Ecosystem hub — apcore (perception), flowvane (orchestration), and adapters.
+- [APStack](https://www.apstack.org/): Ecosystem hub — apcore (capability contracts and governance), apcore-kit, governed execution hosts, workflow hosts, and adapters.
 - [GitHub Repository](https://github.com/apstack/apcore-kit): Source, shared conformance fixtures, and issue tracker.

@@ -32,19 +32,21 @@ New to the project? Read [how APCore Kit works](docs/concepts.md) for the mental
 
 ```bash
 # Python
-pip install 'apcore-kit[mcp,a2a,cli]>=0.4.1,<0.5'
+pip install 'apcore-kit[mcp,a2a,cli]>=0.4.2,<0.5'
 apcore-cli --help
 
 # TypeScript
-npm install apcore-kit@^0.4.1 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
+npm install apcore-kit@^0.4.2 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
 npm exec -- apcore-cli --help
 
 # Rust
-cargo install apcore-kit --version 0.4.1 --locked --features mcp-host,a2a-host,cli-host,openapi --bins
+cargo install apcore-kit --version 0.4.2 --locked --features mcp-host,a2a-host,cli-host,openapi --bins
 apcore-cli --help
 ```
 
-APCore Kit **0.4.1** supports Core `>=0.35.0,<0.36` across all three SDKs. Before upgrading, review the [Health response migration](docs/reference/packages.md#health-response-migration) and [CLI input precedence](docs/cli/reference.md#module-execution-options). Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
+APCore Kit **0.4.2** supports Core `>=0.35.0,<0.36` across all three SDKs. Before upgrading, review the [Health response migration](docs/reference/packages.md#health-response-migration) and [CLI input precedence](docs/cli/reference.md#module-execution-options). Import Core from `apcore_kit.core`, `apcore-kit/core`, or `apcore_kit::core`; see [packages and imports](docs/reference/packages.md) for layer extras, Cargo features, subpath exports, and install isolation.
+
+**Amounts and large IDs.** Kit 0.4.2 with Core 0.35.1 supports [exact numeric strings](docs/concepts.md#exact-numeric-values) across CLI, MCP and A2A. Declare `x-apcore-exact` and send values such as `"1.20"` and `"9007199254740993"` as JSON strings. Core 0.35.0 remains compatible with unmarked modules.
 
 ## Repository layout
 

@@ -232,6 +232,11 @@ Integrate the MCP surface directly into your application. The `APCoreMCP` class 
         .build()?;
     ```
 
+For tools with [exact numeric fields](../concepts.md#exact-numeric-values),
+send `"arguments": {"amount":"1.20"}` in `tools/call`. Preserve the string
+when reading structured results. Marked input or output schemas require
+Core 0.35.1 with Kit 0.4.2.
+
 ## 4. MCP Client Configuration
 
 To use your tools in desktop AI applications, add the `apcore-mcp` command to their configuration files.

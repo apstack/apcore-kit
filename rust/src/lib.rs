@@ -15,6 +15,8 @@
 /// for crates that only need the runtime.
 pub use apcore as core;
 
+pub mod exact_probe;
+
 // Share a tracing callsite per module and level for message-only diagnostics.
 // Events with structured fields keep their original callsites.
 #[cfg(any(feature = "toolkit", feature = "cli", feature = "mcp"))]

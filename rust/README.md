@@ -5,7 +5,7 @@ APCore Kit provides the Toolkit and the MCP, A2A, and CLI adapters for the
 
 ## Install
 
-Kit 0.4.1 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md) for upgrade notes.
+Kit 0.4.2 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md) for upgrade notes.
 
 Add the library to your Cargo project:
 

@@ -21,6 +21,7 @@ from weakref import WeakKeyDictionary
 
 from apcore import Context, Identity, REDACTED_VALUE, redact_sensitive
 from apcore.errors import ACLDeniedError
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.runtime.errors import TaskLimitExceededError
 from apcore.trace_context import TraceContext, TraceParent
 from mcp import types as mcp_types
@@ -229,6 +230,9 @@ class AsyncTaskBridge:
             or getattr(self._manager, "owns_private_task_store", False) is not True
         ):
             raise ACLDeniedError(None, module_id)
+        lookup = getattr(getattr(self._executor, "registry", None), "get_definition", None)
+        if callable(lookup):
+            require_exact_runtime(lookup(module_id), self._executor)
         tracked_owners = [
             task_id for task_id, binding in self._scoped_task_owners.items() if binding.state != "pending"
         ]
@@ -479,6 +483,7 @@ class AsyncTaskBridge:
         # Guard: reject wrapping non-async modules in async submission.
         if resolve_descriptor is not None:
             descriptor = resolve_descriptor(module_id)
+            require_exact_runtime(descriptor, self._executor)
             if descriptor is None or not self.is_async_module(descriptor):
                 return self._text_response(
                     {
@@ -679,6 +684,9 @@ class AsyncTaskBridge:
         import asyncio as _asyncio
 
         options = {"version_hint": extra["version_hint"]} if extra.get("_mcp_wire_version") is True else {}
+        lookup = getattr(getattr(executor, "registry", None), "get_definition", None)
+        if callable(lookup):
+            require_exact_runtime(lookup(module_id, **options), executor)
         result = await _asyncio.to_thread(executor.validate, module_id, raw_args, context, **options)
         return self._text_response(_preflight_to_dict(result))
 

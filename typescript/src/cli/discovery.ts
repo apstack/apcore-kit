@@ -9,6 +9,7 @@ import { writeError, writeOutput } from "./embedded-scope.js";
  */
 
 import { Command, Option } from "commander";
+import { requireExactRuntime } from "../internal/exact-numbers.js";
 import { exitAfterPreflight, exitWith } from "./exit.js";
 import { checkApproval, withCliApproval } from "./approval.js";
 import { getAnnotation } from "./annotations.js";
@@ -39,6 +40,25 @@ import { executeStream, executeStrictStream, validateStrictStreamOptions } from 
 import { beginCliInvocation, type CliInvocation } from "./invocation.js";
 
 const TAG_PATTERN = /^[a-z][a-z0-9_-]*$/;
+
+function requireExactForDispatch(
+  moduleId: string,
+  moduleDef: ModuleDescriptor,
+  registry: Registry,
+  executor: Executor,
+): void {
+  requireExactRuntime(moduleDef, executor);
+  const seen = new Set<unknown>([registry]);
+  const wrapper = executor as { registry?: Registry; executor?: { registry?: Registry } };
+  for (const backendRegistry of [wrapper.registry, wrapper.executor?.registry]) {
+    if (!backendRegistry || seen.has(backendRegistry)) continue;
+    seen.add(backendRegistry);
+    const liveDef = backendRegistry.getDefinition?.(moduleId);
+    if (liveDef) {
+      requireExactRuntime(liveDef, executor);
+    }
+  }
+}
 
 function validateTag(tag: string): void {
   if (!TAG_PATTERN.test(tag)) {
@@ -243,6 +263,14 @@ export function registerDescribeCommand(
         );
         exitWith(EXIT_CODES.MODULE_NOT_FOUND);
       }
+      try {
+        requireExactRuntime(moduleDef);
+      } catch {
+        writeError(
+          `Error: Module '${moduleId}' not found.\n`,
+        );
+        exitWith(EXIT_CODES.MODULE_NOT_FOUND);
+      }
 
       const fmt = resolveFormat(opts.format);
       void formatModuleDetail(moduleDef, fmt);
@@ -324,6 +352,7 @@ export function registerExecCommand(
 
         const moduleDef = registry.getDefinition(moduleId);
         if (!moduleDef) throw new ModuleNotFoundError(`Module '${moduleId}' not found.`);
+        requireExactForDispatch(moduleId, moduleDef, registry, executor);
 
         if (opts.input === "-") {
           merged = await readModuleInput("-", {}, opts.largeInput, opts.maxInputBytes, hostConfig);
@@ -462,18 +491,20 @@ export function registerValidateCommand(
         exitWith(EXIT_CODES.MODULE_NOT_FOUND);
       }
 
-      const merged = opts.input ? await collectInput(opts.input, {}, false, hostConfig) : {};
-
-      if (!executor.validate) {
-        writeError("Error: Executor does not support validate.\n");
-        exitWith(EXIT_CODES.MODULE_EXECUTE_ERROR);
-      }
-
-      // Mirror buildModuleCommand's dry-run path: no approval gate (preflight
-      // does not execute), but audit-log exceptions so scripted callers
-      // always produce a trail even on failed validation (main.ts:1151-1159).
+      let merged: Record<string, unknown> = {};
       let preflightExit: number;
       try {
+        requireExactForDispatch(moduleId, moduleDef, registry, executor);
+        merged = opts.input ? await collectInput(opts.input, {}, false, hostConfig) : {};
+
+        if (!executor.validate) {
+          writeError("Error: Executor does not support validate.\n");
+          exitWith(EXIT_CODES.MODULE_EXECUTE_ERROR);
+        }
+
+        // Mirror buildModuleCommand's dry-run path: no approval gate (preflight
+        // does not execute), but audit-log exceptions so scripted callers
+        // always produce a trail even on failed validation (main.ts:1151-1159).
         const preflight = await executor.validate(moduleId, merged, buildCliContext());
         formatPreflightResult(preflight, opts.format);
         preflightExit = preflightExitCode(preflight);

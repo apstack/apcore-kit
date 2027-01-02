@@ -142,7 +142,12 @@ impl HTTPProxyRegistryWriter {
                 enabled: true,
             };
 
-            match registry.register(&module.module_id, Box::new(proxy), descriptor) {
+            match crate::exact_probe::register_checked(
+                registry,
+                &module.module_id,
+                Box::new(proxy),
+                descriptor,
+            ) {
                 Ok(()) => {
                     debug!("Registered HTTP proxy: {}", module.module_id);
                     results.push(WriteResult::new(module.module_id.clone()));

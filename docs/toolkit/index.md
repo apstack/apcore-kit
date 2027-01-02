@@ -328,7 +328,7 @@ program.
 
 ## Version compatibility
 
-APCore Kit `0.4.1` accepts Core `>=0.35.0,<0.36` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
+APCore Kit `0.4.2` accepts Core `>=0.35.0,<0.36` in Python, TypeScript, and Rust. Each language package is versioned independently, and the Toolkit in each language
 ships inside that package. See [Packages and imports](../reference/packages.md) and
 [Upgrade to the unified SDK](../migration/unified-sdk.md).
 
@@ -354,7 +354,7 @@ ships inside that package. See [Packages and imports](../reference/packages.md) 
 | [MCP](../mcp/index.md) | MCP and OpenAI tools built on the Toolkit |
 | [A2A](../a2a/index.md) | A2A adapter built on the Toolkit |
 | [CLI](../cli/index.md) | CLI adapter built on the Toolkit |
-| [apcore-refinery](https://github.com/apstack/apcore-refinery) | Production metadata enhancement |
+| [apcore-skills](https://github.com/apstack/apcore-skills) | Official developer Agent Skills (onboarding inspection and metadata refinement) |
 
 ## License
 

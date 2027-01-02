@@ -13,6 +13,7 @@ from a2a.types import (
     SecurityScheme,
 )
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.a2a.adapters.skill_mapper import SkillMapper
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,11 @@ class AgentCardBuilder:
             if descriptor is None:
                 continue
 
+            try:
+                require_exact_runtime(descriptor)
+            except RuntimeError:
+                logger.warning("Skipping module %s: exact-numbers/v1 unavailable", module_id)
+                continue
             description = getattr(descriptor, "description", None)
             if not (description or "").strip():
                 logger.warning("Skipping module %s: missing description", module_id)

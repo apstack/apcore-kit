@@ -13,6 +13,7 @@ import inspect
 import logging
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.toolkit.output.types import Verifier, WriteResult
 from apcore_kit.toolkit.output.verifiers import RegistryVerifier, run_verifier_chain
 from apcore_kit.toolkit.pydantic_utils import flatten_pydantic_params, resolve_target
@@ -110,7 +111,9 @@ class RegistryWriter:
                 results.append(WriteResult(module_id=mod.module_id))
                 continue
             try:
+                require_exact_runtime(mod)
                 fm = self._to_function_module(mod, allowed_prefixes=allowed_prefixes)
+                require_exact_runtime(fm)
                 registry.register(mod.module_id, fm)
             except Exception as exc:
                 logger.warning(

@@ -154,8 +154,11 @@ impl ApCoreAgentExecutor {
                 page
             };
             visible.extend(page.items.into_iter().filter_map(|skill| {
-                (!public_card || skill.access_hint == AccessHint::Allowed)
-                    .then_some(skill.module_id)
+                if public_card && skill.access_hint != AccessHint::Allowed {
+                    return None;
+                }
+                crate::exact_probe::check_module(&self.executor, &skill.module_id, None).ok()?;
+                Some(skill.module_id)
             }));
             let Some(cursor) = page.next_cursor else {
                 return visible;
@@ -176,7 +179,9 @@ impl ApCoreAgentExecutor {
         let ctx = self.acl_context(Some(identity.clone()));
         self.executor
             .get_callable_definition(skill_id, None, Some(&ctx))
-            .is_some()
+            .is_some_and(|def| {
+                crate::exact_probe::check_schemas(&def.input_schema, &def.output_schema).is_ok()
+            })
     }
 
     /// Build an apcore `Context` carrying the authenticated identity, the
@@ -302,6 +307,8 @@ impl ApCoreAgentExecutor {
         identity: Option<Identity>,
         cancel_token: CancelToken,
     ) -> Result<Value, ModuleError> {
+        crate::exact_probe::check_module(&self.executor, module_id, None)
+            .map_err(ModuleError::invalid_input)?;
         let ctx = self.build_context(identity, cancel_token);
         let fut: std::pin::Pin<Box<dyn Future<Output = Result<Value, ModuleError>> + Send + '_>> =
             if let Some(entry) = &self.bound_entry {
@@ -322,6 +329,8 @@ impl ApCoreAgentExecutor {
         cancel_token: &CancelToken,
         task_id: &str,
     ) -> Result<Artifact, ModuleError> {
+        crate::exact_probe::check_module(&self.executor, module_id, None)
+            .map_err(ModuleError::invalid_input)?;
         let declaration = self
             .artifact_links
             .as_ref()
@@ -407,6 +416,10 @@ impl ApCoreAgentExecutor {
 
         let driver = tokio::spawn(
             async move {
+                if let Err(error) = crate::exact_probe::check_module(&executor, &module_id, None) {
+                    let _ = tx.send(Err(ModuleError::invalid_input(error))).await;
+                    return;
+                }
                 let (mut chunks, completion) = if let Some(entry) = bound_entry.as_ref() {
                     entry.stream_with_completion(&module_id, inputs, Some(&ctx), None)
                 } else {

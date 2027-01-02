@@ -1,6 +1,6 @@
 {
   "name": "apcore-kit",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI",
   "type": "module",
   "packageManager": "pnpm@10.30.1",

@@ -12,6 +12,7 @@
  * Full spec: apcore-mcp/docs/features/async-task-bridge.md (F-043).
  */
 
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import { InvalidInputError, REDACTED_VALUE, redactSensitive } from "apcore-js";
 
 const REDACTED_RESULT = REDACTED_VALUE as unknown as Record<string, unknown>;
@@ -290,6 +291,12 @@ export class AsyncTaskBridge {
     scopedTaskOwners.set(ownerKey, this._scopedTaskOwners);
   }
 
+  private checkExactRuntime(moduleId: string): void {
+    const backend = this._executor as { registry?: { getDefinition?(id: string): unknown } } | undefined;
+    const descriptor = backend?.registry?.getDefinition?.(moduleId) ?? this._descriptorLookup?.(moduleId);
+    requireExactRuntime(descriptor, this._executor ?? null);
+  }
+
   /** Whether async routing and meta-tools are enabled. */
   get enabled(): boolean {
     return this._enabled;
@@ -364,6 +371,7 @@ export class AsyncTaskBridge {
         !this._canDisclose(moduleId, context))) {
       throw new Error("Async module is unavailable to this authority");
     }
+    this.checkExactRuntime(moduleId);
     const tracked = Array.from(this._scopedTaskOwners.entries())
       .filter(([, binding]) => binding.state !== "pending").map(([taskId]) => taskId);
     if (tracked.length > 0) {
@@ -805,6 +813,7 @@ export class AsyncTaskBridge {
           rawArgs === undefined
             ? null
             : (rawArgs as Record<string, unknown> | null);
+        this.checkExactRuntime(moduleId);
         const preflight = await this._executor.validate(
           moduleId,
           inputs,

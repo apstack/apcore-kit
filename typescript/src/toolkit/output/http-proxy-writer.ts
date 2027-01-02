@@ -22,6 +22,7 @@
  * ```
  */
 
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import {
   ErrorCodes,
   ExecutionCancelledError,
@@ -315,6 +316,7 @@ export class HTTPProxyRegistryWriter {
   }
 
   private buildFunctionModule(mod: ScannedModule): FunctionModule {
+    requireExactRuntime(mod);
     const effectiveInputs = readOpenApiProxyInputs(mod);
     const { httpMethod, urlPath, openApiPath } = getHttpFields(mod, effectiveInputs !== undefined);
     // OpenAPI makes operation descriptions optional. Supply valid registry

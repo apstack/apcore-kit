@@ -44,7 +44,7 @@ For an existing Node host, see [Build a branded CLI](embedded.md) for command ma
 === "TypeScript"
 
     ```bash
-    npm install apcore-kit@^0.4.1 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
+    npm install apcore-kit@^0.4.2 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
     ```
 
     Requires Node.js 20.10+ and Core 0.35.0. Run it with `npm exec -- apcore-cli …` or

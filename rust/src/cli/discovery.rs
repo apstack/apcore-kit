@@ -548,6 +548,13 @@ impl RegistryProvider for ApCoreRegistryProvider {
                 ids.push(name.clone());
             }
         }
+        ids.retain(|id| {
+            self.registry
+                .get_definition(id)
+                .ok()
+                .flatten()
+                .is_none_or(|d| crate::exact_probe::check_descriptor(&d).is_ok())
+        });
         ids
     }
 
@@ -556,6 +563,7 @@ impl RegistryProvider for ApCoreRegistryProvider {
             .get_definition(id)
             .ok()
             .flatten()
+            .filter(|d| crate::exact_probe::check_descriptor(d).is_ok())
             .and_then(|d| serde_json::to_value(d).ok())
             .map(|mut v: Value| {
                 // Inject description from discovery metadata if available,
@@ -573,7 +581,11 @@ impl RegistryProvider for ApCoreRegistryProvider {
         &self,
         id: &str,
     ) -> Option<apcore::registry::registry::ModuleDescriptor> {
-        self.registry.get_definition(id).ok().flatten()
+        self.registry
+            .get_definition(id)
+            .ok()
+            .flatten()
+            .filter(|d| crate::exact_probe::check_descriptor(d).is_ok())
     }
 }
 

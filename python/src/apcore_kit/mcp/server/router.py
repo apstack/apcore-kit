@@ -20,6 +20,7 @@ from apcore.registry.version import matches_version_hint
 from apcore.trace_context import TraceContext, TraceParent
 from mcp.server.session import ServerSession
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.mcp.adapters.approval import _capture_pending_error
 from apcore_kit.mcp.adapters.errors import ErrorMapper
 from apcore_kit.mcp.helpers import MCP_ELICIT_KEY, MCP_PROGRESS_KEY, _bind_core_elicitation, _bind_core_progress
@@ -339,11 +340,13 @@ class ExecutionRouter:
         # already treats the missing method as skip-and-continue (see the
         # `except AttributeError` in _dispatch), so this also settles an
         # inconsistency inside Python.
-        validate = getattr(self._executor, "validate", None)
-        if not callable(validate):
-            return {"valid": True, "checks": [], "requires_approval": False}
-
         try:
+            lookup = getattr(getattr(self._executor, "registry", None), "get_definition", None)
+            if callable(lookup):
+                require_exact_runtime(lookup(tool_name), self._executor)
+            validate = getattr(self._executor, "validate", None)
+            if not callable(validate):
+                return {"valid": True, "checks": [], "requires_approval": False}
             result = validate(tool_name, arguments)
             return {
                 "valid": result.valid,
@@ -482,6 +485,7 @@ class ExecutionRouter:
                     descriptor = self._descriptor_lookup(tool_name)
                 except Exception:  # noqa: BLE001  # defensive lookup
                     descriptor = None
+                require_exact_runtime(descriptor, self._executor)
                 if descriptor is not None and self._async_bridge.is_async_module(descriptor):
                     # [D11-6] Mirror the factory-layer dispatch
                     # (factory.py:register_handlers) so direct-router consumers
@@ -647,19 +651,33 @@ class ExecutionRouter:
         # Explicit SDK hint, then MCP metadata, then descriptor default.
         version_hint = _request_version_hint(extra)
         descriptor = None
-        if version_hint is None or callable(self._open_completed_stream):
+        if self._core_backend:
+            registry = self._executor.registry
+            try:
+                descriptor = registry.get_definition(tool_name, version_hint)
+            except Exception:  # noqa: BLE001  # let Core handle invalid version hints after auth
+                descriptor = None
+            if version_hint is None:
+                version_hint = _descriptor_version_hint(descriptor)
+                if version_hint is not None:
+                    try:
+                        descriptor = registry.get_definition(tool_name, version_hint)
+                    except Exception:  # noqa: BLE001
+                        descriptor = None
+        else:
             registry = getattr(self._executor, "registry", None)
             get_def = self._descriptor_lookup or getattr(registry, "get_definition", None)
             if callable(get_def):
                 try:
                     descriptor = get_def(tool_name)
-                except Exception:  # noqa: BLE001  # defensive — registry may raise
+                except Exception:  # noqa: BLE001  # optional third-party discovery
                     descriptor = None
                 if version_hint is None:
                     version_hint = _descriptor_version_hint(descriptor)
 
-        # Pre-execution validation
-        if self._validate_inputs:
+        marked = require_exact_runtime(descriptor, self._executor)
+        # Marked requests must reach Core authorization before business validation.
+        if self._validate_inputs and not marked:
             try:
                 preflight_options: dict[str, str | None] = {}
                 if extra is not None and extra.get("_mcp_wire_version") is True:

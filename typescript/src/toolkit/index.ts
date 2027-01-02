@@ -1,5 +1,6 @@
 export type { ScannedModule } from './types.js';
 export { createScannedModule, cloneModule } from './types.js';
+export { verifyExactNumbersRuntime } from './exact-probe.js';
 
 // Tri-language parity note
 // ------------------------

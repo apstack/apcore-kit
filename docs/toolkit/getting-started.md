@@ -312,20 +312,16 @@ The toolkit includes a built-in `AIEnhancer` that calls any OpenAI-compatible lo
 
 Missing descriptions, annotations, and schemas will be inferred automatically.
 
-For production use, we recommend **[apcore-refinery](https://github.com/apstack/apcore-refinery)** which provides better prompts, model flexibility, and CI integration:
+For production use, we recommend **[apcore-skills](https://github.com/apstack/apcore-skills)** (upgraded from `apcore-refinery`), the official cross-host developer Agent Skill suite for onboarding inspection and `refine` workflows powered by `apcore-kit`'s deterministic CLI.
 
-```bash
-apcore-refinery enhance ./bindings --model <your-preferred-model>
-```
-
-See the [AI Enhancement Guide](ai-enhancement.md) for the full `Enhancer` protocol, `AIEnhancer` configuration, and apcore-refinery details.
+See the [AI Enhancement Guide](ai-enhancement.md) for the full `Enhancer` protocol, `AIEnhancer` configuration, and `apcore-skills` details.
 
 ---
 
 ## Next Steps
 
 - **[Features Overview](index.md)** — Deep dive into all toolkit capabilities.
-- **[AI Enhancement Guide](ai-enhancement.md)** — Enhancer protocol, built-in AIEnhancer, and apcore-refinery.
+- **[AI Enhancement Guide](ai-enhancement.md)** — Enhancer protocol, built-in AIEnhancer, and `apcore-skills`.
 - **[Changelog](../changelog.md)** — What changed in each release.
 - **[apcore documentation](https://apcore.apstack.org/)** — The runtime and protocol the Toolkit describes.
 - **[Cross-SDK Conformance](reference/conformance.md)** — The fixtures every SDK must satisfy.

@@ -1,5 +1,11 @@
 # TypeScript SDK changelog
 
+## [0.4.2] - 2027-01-02
+
+- Support exact integer and decimal strings across CLI, MCP and A2A with Core 0.35.1. Keep unmarked modules compatible with Core 0.35.0 and reject unsupported marked contracts before exposure or replacement.
+- Preserve exact assertions across CLI references and composition. Require canonical array indices in local JSON Pointers.
+- Require a schema parse error when probing unsupported assertion versions.
+
 ## [0.4.1] - 2027-01-02
 
 - Await asynchronous parser writers. Keep the module error code and exit mapping for invalid sensitive enum flags. Preserve sensitivity across composition branches and references.

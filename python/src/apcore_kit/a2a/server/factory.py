@@ -48,6 +48,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.a2a.adapters.agent_card import AgentCardBuilder
 from apcore_kit.a2a.adapters.card_visibility import build_extended_card, build_public_card, scoped_skill_callable
 from apcore_kit.a2a.adapters.errors import ErrorMapper
@@ -885,6 +886,7 @@ class A2AServerFactory:
         """Runtime dynamic registration."""
         registry = getattr(self, "_registry", None)
         if registry is not None:
+            require_exact_runtime(descriptor)
             registry.register(module_id, descriptor)
         # Invalidate card cache so card_modifier picks up new skills
         self._agent_card_builder.invalidate_cache()

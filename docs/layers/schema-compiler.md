@@ -13,7 +13,7 @@ The TypeScript SDK exports `./schema` starting in Kit 0.4.0. The compiler runs i
 Use Node.js 20.10 or later and one compatible copy of `apcore-js`. The build requires two optional peers. Install them in the workspace that runs the compiler. For a local build, substitute the Kit tarball path for the package specifier.
 
 ```sh
-npm install apcore-kit@^0.4.1 "apcore-js@>=0.35.0 <0.36.0"
+npm install apcore-kit@^0.4.2 "apcore-js@>=0.35.0 <0.36.0"
 npm install --save-dev "ajv@^8.17.1" esbuild@0.28.2
 ```
 

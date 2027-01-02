@@ -25,6 +25,32 @@ def decimal_validator(validator: Any) -> Any:
     return jsonschema.validators.extend(validator, {"multipleOf": _decimal_multiple})
 
 
+def schema_validator(validator: Any, schema: dict[str, Any]) -> Any:
+    """Bind exact rules to this private snapshot without retaining payloads."""
+    import apcore
+
+    from apcore_kit._internal.exact_numbers import ensure_exact_support, has_exact_assertions
+
+    base = decimal_validator(validator)
+    if not has_exact_assertions(schema):
+        return base
+    ensure_exact_support()
+    getattr(apcore, "validate_exact_declarations")(schema)
+    compile_rule = getattr(apcore, "compile_exact_rule")
+    check_value = getattr(apcore, "check_exact_value")
+    rules: dict[int, Any] = {}
+
+    def exact_keyword(_validator: Any, _ext: Any, instance: Any, node: dict[str, Any]) -> Iterator[Any]:
+        key = id(node)
+        if key not in rules:
+            rules[key] = compile_rule(node)
+        result = check_value(rules[key], instance)
+        if not result.valid:
+            yield jsonschema.ValidationError(f"Value violates x-apcore-exact ({result.reason or 'syntax'})")
+
+    return jsonschema.validators.extend(base, {"x-apcore-exact": exact_keyword})
+
+
 def _select_output_validator(schema: dict[str, Any]) -> Any:
     validator = jsonschema.validators.validator_for(
         schema, default=jsonschema.Draft202012Validator if "$schema" not in schema else None
@@ -71,4 +97,4 @@ def prepare_output_validator(schema: dict[str, Any]) -> Any:
     # subschemas, bypassing the decimal rule. Literal data remains opaque.
     for node in redeclarations:
         node.pop("$schema", None)
-    return decimal_validator(validator)(schema, registry=Registry())
+    return schema_validator(validator, schema)(schema, registry=Registry())

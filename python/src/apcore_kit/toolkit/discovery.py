@@ -24,6 +24,7 @@ from apcore.errors import ErrorCodes, InvalidInputError
 from apcore.registry.validation import validate_module_id
 from apcore.utils.pattern import match_glob
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.toolkit.schema_loader import load_metadata_file
 
 if TYPE_CHECKING:
@@ -549,6 +550,7 @@ class DefaultDiscoverer(FilesystemDiscoverer):
         for module_id, module, metadata in self._load_candidates():
             try:
                 version = metadata.get("version") if metadata else None
+                require_exact_runtime(module)
                 registry.register(module_id, module, version=version, metadata=metadata)
             except Exception as exc:  # noqa: BLE001 - preserve independent candidate registration
                 logger.warning("Failed to register discovered module '%s': %s", module_id, exc)
@@ -563,6 +565,7 @@ class DefaultDiscoverer(FilesystemDiscoverer):
         for module_id, module, metadata in candidates:
             try:
                 version = metadata.get("version") if metadata else None
+                require_exact_runtime(module)
                 await registry.register_async(module_id, module, version=version, metadata=metadata)
             except Exception as exc:  # noqa: BLE001 - preserve independent candidate registration
                 logger.warning("Failed to register discovered module '%s': %s", module_id, exc)

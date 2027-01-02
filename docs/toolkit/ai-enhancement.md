@@ -1,5 +1,5 @@
 ---
-description: "Layered Enhancer protocol filling metadata gaps static analysis misses: built-in AIEnhancer, apcore-refinery, custom implementations."
+description: "Layered Enhancer protocol filling metadata gaps static analysis misses: built-in AIEnhancer, apcore-skills, custom implementations."
 ---
 
 # AI-Driven Metadata Enhancement
@@ -27,10 +27,10 @@ The enhancement system is designed in three layers:
 │  ─ calls any OpenAI-compatible local API            │
 │  ─ good for prototyping and small projects          │
 ├─────────────────────────────────────────────────────┤
-│  apcore-refinery (recommended)                      │  ← Production-grade
-│  ─ specialized prompts per enhancement target       │
-│  ─ flexible model selection (local or cloud)        │
-│  ─ CI-friendly, cacheable, diffable                 │
+│  apcore-skills (recommended)                        │  ← Production-grade
+│  ─ cross-host developer Agent Skills suite          │
+│  ─ onboarding inspection + refine via apcore-kit    │
+│  ─ flexible model selection, cacheable, diffable    │
 ├─────────────────────────────────────────────────────┤
 │  Custom Enhancer                                    │  ← User-defined
 │  ─ implement the Enhancer protocol                  │
@@ -41,7 +41,7 @@ The enhancement system is designed in three layers:
 This layered design means:
 
 - **Quick start**: Enable `AIEnhancer` with a local model to get immediate results.
-- **Scale up**: Switch to `apcore-refinery` when you need higher quality or CI integration.
+- **Scale up**: Use `apcore-skills` when you need cross-host onboarding inspection, higher-quality metadata refinement, or CI integration.
 - **Full control**: Implement your own `Enhancer` for custom logic.
 
 ## 3. Enhancer Protocol
@@ -163,34 +163,26 @@ The toolkit exports a generic `Enhancer` protocol that any enhancement implement
 | Aspect | Detail |
 |--------|--------|
 | **Model quality** | Small local models (sub-1B) may produce unreliable descriptions or mis-classify behavioral annotations. Use a larger model (7B+) for better results. |
-| **Prompt tuning** | The built-in prompts are generic. For domain-specific codebases, consider `apcore-refinery` or a custom enhancer with tailored prompts. |
+| **Prompt tuning** | The built-in prompts are generic. For domain-specific codebases, consider `apcore-skills` or a custom enhancer with tailored prompts. |
 | **No caching** | Results are not cached between runs. Each scan re-invokes the model. |
 
 !!! tip "Upgrade path"
-    Start with `AIEnhancer` for development, then switch to `apcore-refinery` for CI/production. Both satisfy the `Enhancer` protocol, so no code changes are needed beyond swapping the implementation.
+    Start with `AIEnhancer` for development, then adopt `apcore-skills` for CI/production. Both follow the same metadata contract and `x-generated-by` tagging convention.
 
-## 5. Recommended: apcore-refinery
+## 5. Recommended: apcore-skills
 
-For production-grade enhancement, we recommend **[apcore-refinery](https://github.com/apstack/apcore-refinery)** — a dedicated tool with specialized prompts, flexible model selection, and CI integration.
-
-```bash
-# Scan with toolkit, then refine with apcore-refinery
-apcore scan --framework django --output ./bindings
-apcore-refinery enhance ./bindings --model <your-preferred-model>
-```
-
-apcore-refinery can be used as a **CLI tool** (shown above) or as a **library** implementing the `Enhancer` protocol for programmatic integration.
+For production-grade enhancement, we recommend **[apcore-skills](https://github.com/apstack/apcore-skills)** (upgraded from the former `apcore-refinery`) — the official cross-host developer Agent Skill suite for Claude Code, Codex, and Gemini. It combines onboarding inspection, `refine` workflows powered by `apcore-kit`'s deterministic CLI, and iterative verification.
 
 Benefits over the built-in `AIEnhancer`:
 
-- **Model flexibility**: Use any model (local or cloud) appropriate for your codebase size and annotation complexity.
-- **Better prompts**: Refinery maintains specialized prompt templates per enhancement target, iterated separately from toolkit releases.
-- **CI integration**: Run refinement as a separate CI step, cache results, and diff changes across runs.
-- **Confidence tuning**: Per-project threshold configuration without affecting toolkit behavior.
+- **Cross-host developer workflow**: Works across Claude Code, Codex, and Gemini for onboarding inspection, metadata refinement, and verification.
+- **Deterministic CLI foundation**: Drives `apcore-kit`'s deterministic CLI checks alongside specialized refinement prompts.
+- **Model flexibility**: Uses your agent host's configured model (local or cloud) appropriate for your codebase size and annotation complexity.
+- **Diffable and reviewable**: Produces reviewable diffs and structured metadata tags without coupling refinement logic to toolkit releases.
 
 ## 6. Enhancement Targets
 
-The following fields are considered "enhancement targets" — fields that static analysis often leaves empty or at default values. Both `AIEnhancer` and `apcore-refinery` target these fields.
+The following fields are considered "enhancement targets" — fields that static analysis often leaves empty or at default values. Both `AIEnhancer` and `apcore-skills` target these fields.
 
 ### 6.1 Description Generation
 
@@ -246,7 +238,7 @@ Scanner.scan()
 list[ScannedModule]          ← static metadata (may have gaps)
     │
     ▼
-enhancer.enhance(modules)    ← AIEnhancer, apcore-refinery, or custom
+enhancer.enhance(modules)    ← AIEnhancer, apcore-skills, or custom
     │
     ├─ For each module:
     │   1. Check which fields are missing/default
@@ -270,7 +262,7 @@ All AI-generated fields — regardless of which enhancer produced them — must 
 
 ```yaml
 metadata:
-  x-generated-by: <enhancer-name>    # e.g., "ai-enhancer", "apcore-refinery", "custom"
+  x-generated-by: <enhancer-name>    # e.g., "ai-enhancer", "apcore-skills", "custom"
   x-ai-confidence:
     description: 0.92
     annotations.destructive: 0.85

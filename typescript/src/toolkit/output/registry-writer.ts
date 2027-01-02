@@ -1,3 +1,4 @@
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import { FunctionModule, jsonSchemaToTypeBox } from 'apcore-js';
 import type { Context, ModuleExample } from 'apcore-js';
 
@@ -110,6 +111,8 @@ export class RegistryWriter {
         // unhandled rejection) and so verification below sees the module
         // after a deferred-publish onLoad has resolved. Sync registrations
         // resolve immediately, so this is a no-op for the common path.
+        requireExactRuntime(mod);
+        requireExactRuntime(fm);
         await registry.register(mod.moduleId, fm);
       } catch (err) {
         results.push(

@@ -1,3 +1,4 @@
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import type { AgentCapabilities, AgentCard, AgentSkill } from "@a2a-js/sdk";
 import { SkillMapper, type ModuleDescriptor } from "./skill-mapper.js";
 
@@ -129,6 +130,12 @@ export class AgentCardBuilder {
       const descriptor = registry.getDefinition(moduleId);
       if (!descriptor?.description?.trim()) {
         console.warn(`Skipping module ${moduleId}: missing description`);
+        continue;
+      }
+      try {
+        requireExactRuntime(descriptor);
+      } catch {
+        console.warn(`Skipping module ${moduleId}: exact-numbers/v1 unavailable`);
         continue;
       }
       const skill = this.skillMapper.toSkill(descriptor, moduleId);

@@ -70,10 +70,26 @@ from apcore.{module} import *  # noqa: F401,F403
 {FORWARD_ATTRIBUTES}'''
 
 
+# Core 0.35.0 does not export these names. Generate the same tree with either patch.
+EXACT_EXPORTS = (
+    "EXACT_NUMBERS_CAPABILITY",
+    "EXACT_NUMBERS_KEYWORD",
+    "SUPPORTED_CAPABILITIES",
+    "ExactCheckResult",
+    "ExactNumberRule",
+    "ExactViolationReason",
+    "check_exact_value",
+    "compile_exact_rule",
+    "has_capability",
+    "validate_exact_declarations",
+)
+
+
 def render_root() -> str:
-    names = [name for name in apcore.__all__ if name not in OUTGOING_ROOT_EXPORTS]
+    names = [name for name in apcore.__all__ if name not in OUTGOING_ROOT_EXPORTS and name not in EXACT_EXPORTS]
     imports = "\n".join(f"from apcore import {name} as {name}" for name in names if name not in COLLISIONS[""])
     exported = ",\n".join(f'    "{name}"' for name in [*names, "__version__"])
+    exact_names = "\n".join(f'    "{name}",' for name in EXACT_EXPORTS)
     import_line = "from importlib import import_module as _import_module\n\n" if COLLISIONS[""] else ""
     return f'''"""Public APCore API, re-exported for projects that depend only on the Kit.
 
@@ -87,12 +103,26 @@ the original Core objects.
 {bind_collisions("")}__all__ = [
 {exported},
 ]
+
+# Re-export exact-numbers/v1 symbols when provided by the installed apcore Core.
+import apcore as _apcore_mod
+
+for _exact_name in (
+{exact_names}
+):
+    if hasattr(_apcore_mod, _exact_name):
+        globals()[_exact_name] = getattr(_apcore_mod, _exact_name)
+        __all__.append(_exact_name)
+del _apcore_mod, _exact_name
 '''
 
 
 def expected_files() -> dict[Path, str]:
     root = Path(apcore.__file__).parent
-    files = {Path("__init__.py"): render_root()}
+    files = {
+        Path("__init__.py"): render_root(),
+        Path("schema/exact_numbers.py"): render_module("schema.exact_numbers"),
+    }
     for source in sorted(root.rglob("*.py")):
         path = source.relative_to(root)
         parts = path.with_suffix("").parts

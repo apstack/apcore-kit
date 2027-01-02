@@ -27,6 +27,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
 import apcore_kit.mcp.markdown as _markdown
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.mcp._schema_validators import validate_input, validator_for
 from apcore_kit.mcp.adapters.annotations import AnnotationMapper
 from apcore_kit.mcp.artifacts import ARTIFACT_URI_PREFIX, MCPArtifactStore
@@ -376,6 +377,7 @@ class MCPServerFactory:
                 meta = {}
             meta["streaming"] = True
 
+        require_exact_runtime(descriptor)
         # Resolve display overlay fields (§5.13)
         metadata = getattr(descriptor, "metadata", None) or {}
         display = metadata.get("display") or {}
@@ -516,7 +518,7 @@ class MCPServerFactory:
         mismatch = f"Requested version {selected.version} does not match the advertised tool contract."
         try:
             selected_tool = self.build_tool(selected)
-        except ValueError:
+        except (ValueError, RuntimeError):
             return mismatch
         fields = {"input_schema", "annotations", "meta"}
         if _supports_structured_output():
@@ -596,7 +598,7 @@ class MCPServerFactory:
                 return None
             try:
                 live_tool = self.build_tool(descriptor)
-            except ValueError:
+            except (ValueError, RuntimeError):
                 return None
             return live_tool if live_tool.name == tool.name else None
 
@@ -714,11 +716,17 @@ class MCPServerFactory:
                     if "_approval_token" in arguments:
                         raise MCPError(code=mcp_types.INVALID_PARAMS, message="Send the approval credential in MCP request metadata")
             if published is not None:
-                try:
-                    validate_input(published.input_schema, arguments)
-                except jsonschema.ValidationError as error:
-                    message = mcp_types.TextContent(type="text", text=f"Input validation error: {error.message}")
-                    return _build_call_result([message], True, None)
+                from apcore_kit.mcp._schema_validators import has_exact_assertions
+
+                # C2: Never run pre-authorization business preflight on schemas with
+                # x-apcore-exact; delegate to the governed Core Executor so Step 3
+                # pre_execute authorization always runs before schema disclosure.
+                if not has_exact_assertions(published.input_schema):
+                    try:
+                        validate_input(published.input_schema, arguments)
+                    except jsonschema.ValidationError as error:
+                        message = mcp_types.TextContent(type="text", text=f"Input validation error: {error.message}")
+                        return _build_call_result([message], True, None)
             if published is not None and regular_tool and isinstance(router, ExecutionRouter):
                 error = self._bind_requested_version(
                     router,

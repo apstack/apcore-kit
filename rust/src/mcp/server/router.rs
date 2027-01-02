@@ -613,6 +613,34 @@ impl Drop for CancelGuard {
 }
 
 impl ExecutionRouter {
+    fn descriptor_version_hint(&self, name: &str) -> Option<String> {
+        self.executor.as_ref()?.version_hint_default(name)
+    }
+
+    fn check_exact_runtime(&self, name: &str, version: Option<&str>) -> Result<bool, String> {
+        let executor = self.executor.as_ref().and_then(|e| e.discovery_executor());
+        let mut marked = false;
+        if self
+            .tool_schemas
+            .get(name)
+            .into_iter()
+            .chain(self.output_schemas.get(name))
+            .any(crate::exact_probe::requires_exact)
+        {
+            crate::exact_probe::verify_exact_numbers_runtime()?;
+            if executor.is_none() {
+                return Err("Exact numbers require a verifiable Core executor".into());
+            }
+            marked = true;
+        }
+        if let Some(executor) = executor {
+            if crate::exact_probe::check_module_marked(executor, name, version)? {
+                marked = true;
+            }
+        }
+        Ok(marked)
+    }
+
     pub(crate) fn core_discovery(&self) -> Option<CoreDiscovery<'_>> {
         let executor = self.executor.as_ref()?.discovery_executor()?;
         let context = AUTH_IDENTITY
@@ -1069,6 +1097,12 @@ impl ExecutionRouter {
     /// { "valid": false, "checks": [{"check": "unexpected", "message": "..."}] }
     /// ```
     pub async fn validate_tool(&self, tool_name: &str, arguments: &Value) -> Value {
+        if let Err(error) = self.check_exact_runtime(tool_name, None) {
+            return serde_json::json!({
+                "valid":false, "checks":[{"check":"schema", "message":error}],
+                "requires_approval":false
+            });
+        }
         let executor = match &self.executor {
             Some(e) => e,
             None => {
@@ -1299,14 +1333,14 @@ impl ExecutionRouter {
             };
             // Source #3: executor.version_hint_default(module_id) — proxies
             // descriptor.metadata.version_hint via the Executor trait.
-            let from_descriptor = || {
-                self.executor
-                    .as_ref()
-                    .and_then(|exec| exec.version_hint_default(tool_name))
-            };
+            let from_descriptor = || self.descriptor_version_hint(tool_name);
             from_extras.or_else(from_meta).or_else(from_descriptor)
         };
 
+        let exact_marked = match self.check_exact_runtime(tool_name, version_hint.as_deref()) {
+            Ok(marked) => marked,
+            Err(error) => return Self::stream_error(error),
+        };
         // Parse W3C traceparent from `_meta.traceparent` (if present).
         let trace_parent = Self::extract_traceparent(extra);
 
@@ -1447,8 +1481,10 @@ impl ExecutionRouter {
         // Pre-execution validation. catch_unwind guards against panics from
         // third-party executor implementations (symmetric with validate_tool's
         // panic-safety) — a buggy validator must not bring down handle_call.
+        // Marked exact requests must reach Core authorization before business
+        // validation (C2).
         // [A-D-029]
-        if self.validate_inputs {
+        if self.validate_inputs && !exact_marked {
             if let Some(ref executor) = self.executor {
                 let validate_result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1599,6 +1635,11 @@ impl ExecutionRouter {
         arguments: &Value,
         extra: Option<CallExtra>,
     ) -> (Vec<ContentItem>, bool, Option<String>) {
+        let version_hint = self.descriptor_version_hint(tool_name);
+        let exact_marked = match self.check_exact_runtime(tool_name, version_hint.as_deref()) {
+            Ok(marked) => marked,
+            Err(error) => return Self::stream_error(error),
+        };
         if Self::has_approval_input(tool_name, arguments) {
             return Self::stream_error("Approval credentials belong in request metadata".into());
         }
@@ -1626,8 +1667,10 @@ impl ExecutionRouter {
         // Pre-execution validation. catch_unwind guards against panics from
         // third-party executor implementations (symmetric with validate_tool's
         // panic-safety) — a buggy validator must not bring down handle_call.
+        // Marked exact requests must reach Core authorization before business
+        // validation (C2).
         // [A-D-029]
-        if self.validate_inputs {
+        if self.validate_inputs && !exact_marked {
             if let Some(ref executor) = self.executor {
                 let validate_result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1666,7 +1709,7 @@ impl ExecutionRouter {
                 tool_name,
                 arguments,
                 &context_value,
-                None,
+                version_hint.as_deref(),
                 &apcore_ctx,
                 extra
                     .progress_token

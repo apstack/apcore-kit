@@ -2,7 +2,7 @@
 
 The first unified Python, Rust, and TypeScript SDKs shipped as `apcore-surfaces` `0.1.0` with Core `0.34.1`. The package was renamed to `apcore-kit` in `0.2.0`; see [Rename to APCore Kit](rename-to-apcore-kit.md) for the package and import changes. Toolkit, MCP, A2A, and CLI still share one package per language, and each language package keeps its own release version.
 
-For Kit 0.4.1, review the [Health response migration](../reference/packages.md#health-response-migration) and [CLI input precedence](../cli/reference.md#module-execution-options).
+For Kit 0.4.2, review the [Health response migration](../reference/packages.md#health-response-migration) and [CLI input precedence](../cli/reference.md#module-execution-options).
 
 See [Install and use APCore Kit](../getting-started.md) for Core dependencies, imports, and command usage in each language.
 

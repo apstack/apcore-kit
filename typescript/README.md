@@ -6,10 +6,10 @@ require **Node.js 20.10 or later**.
 
 ## Install
 
-Kit 0.4.1 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md) for upgrade notes.
+Kit 0.4.2 supports Core `>=0.35.0,<0.36`. See the [changelog](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md) for upgrade notes.
 
 ```sh
-npm install apcore-kit@^0.4.1 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
+npm install apcore-kit@^0.4.2 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9
 npm exec -- apcore-cli --help
 ```
 
@@ -74,7 +74,7 @@ and CLI adapters on the server. Core's former Node-only passthroughs
 system modules, and events from their `apcore-kit/*` layers instead. See
 [Packages and imports](https://apcore-kit.apstack.org/reference/packages/) for all subpaths.
 
-In 0.4.1, use `runCli`'s optional `adaptStatus` to determine the exit status
+In 0.4.2, use `runCli`'s optional `adaptStatus` to determine the exit status
 from the complete business result before `--fields` selects output. Keep output
 formatting in `adapt`. See the [status example](https://github.com/apstack/apcore-kit/blob/main/typescript/examples/cli/status.mjs).
 

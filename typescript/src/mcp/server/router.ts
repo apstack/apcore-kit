@@ -8,6 +8,7 @@
  * provisional chunks are sent as MCP progress notifications.
  */
 
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import * as crypto from "node:crypto";
 import { ElicitResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { registerStdioExecution } from "./stdio-output.js";
@@ -652,14 +653,46 @@ export class ExecutionRouter {
         }
       }
 
-      // ── F-043: Async-hinted module → AsyncTaskManager.submit() ─────────
-      if (this._asyncTaskBridge?.enabled) {
-        let descriptor: import("../types.js").ModuleDescriptor | null = null;
-        try {
-          descriptor = this._executor.registry?.getDefinition?.(toolName) ?? null;
-        } catch {
-          // registry lookup is best-effort — leave descriptor null
+      // ── Resolve versionHint from request metadata or descriptor ──────
+      let versionHint: string | undefined = extra?.versionHint
+        ?? extra?._meta?.apcore?.version;
+      const coreExecutor = isCoreExecutor(this._executor);
+      if (coreExecutor && extra?.onAudit && typeof context.withAuditDiagnosticCapture === "function") {
+        const capture = context.withAuditDiagnosticCapture();
+        context = capture.context;
+        diagnostic = capture.diagnostic;
+      }
+      const registry = this._executor.registry;
+      let descriptor: ModuleDescriptor | null = null;
+      let selectedModule: unknown;
+      let declaredStreaming = false;
+      try {
+        descriptor = registry?.getDefinition?.(toolName) ?? null;
+        declaredStreaming = !coreExecutor && descriptor?.annotations?.streaming === true;
+        if (!versionHint) {
+          const metaHint = descriptor?.metadata?.versionHint;
+          if (typeof metaHint === "string") {
+            versionHint = metaHint;
+          }
         }
+        if (coreExecutor || (!declaredStreaming && typeof this._executor.streamWithCompletion === "function")) {
+          selectedModule = registry?.get?.(toolName, versionHint);
+          declaredStreaming = selectedModule != null && isStreamingModule(selectedModule as Module);
+        }
+      } catch (error) {
+        if (coreExecutor) throw error;
+        // Registry lookup is best-effort for structurally compatible executors.
+      }
+
+      if (coreExecutor && versionHint) {
+        const versioned = registry as { getDefinition(id: string, version: string): ModuleDescriptor | null };
+        descriptor = versioned.getDefinition(toolName, versionHint);
+      }
+      const marked = requireExactRuntime(descriptor, this._executor)
+        || requireExactRuntime(selectedModule, this._executor);
+
+      // Async tasks use the same capability check as direct calls.
+      if (this._asyncTaskBridge?.enabled) {
         if (this._asyncTaskBridge.isAsyncModule(descriptor)) {
           if (resumeToken !== undefined) throw new InvalidInputError("Approval resumption requires a direct tool call");
           try {
@@ -696,7 +729,7 @@ export class ExecutionRouter {
       }
 
       // ── Pre-execution validation ────────────────────────────────────
-      if (this._validateInputs && this._executor.validate) {
+      if (!marked && this._validateInputs && this._executor.validate) {
         try {
           const rawErrors = await this._executor.validate(toolName, args);
           let errorMessages: string[] = [];
@@ -737,36 +770,6 @@ export class ExecutionRouter {
 
       // Core separates the credential from business arguments before its pipeline.
       const executionArgs = resumeToken === undefined ? args : { ...args, _approval_token: resumeToken };
-
-      // ── Resolve versionHint from request metadata or descriptor ──────
-      let versionHint: string | undefined = extra?.versionHint
-        ?? extra?._meta?.apcore?.version;
-      const coreExecutor = isCoreExecutor(this._executor);
-      if (coreExecutor && extra?.onAudit && typeof context.withAuditDiagnosticCapture === "function") {
-        const capture = context.withAuditDiagnosticCapture();
-        context = capture.context;
-        diagnostic = capture.diagnostic;
-      }
-      const registry = this._executor.registry;
-      let descriptor: ModuleDescriptor | null = null;
-      let selectedModule: unknown;
-      let declaredStreaming = false;
-      try {
-        descriptor = registry?.getDefinition?.(toolName) ?? null;
-        declaredStreaming = !coreExecutor && descriptor?.annotations?.streaming === true;
-        if (!versionHint) {
-          const metaHint = descriptor?.metadata?.versionHint;
-          if (typeof metaHint === "string") {
-            versionHint = metaHint;
-          }
-        }
-        if (coreExecutor || (!declaredStreaming && typeof this._executor.streamWithCompletion === "function")) {
-          selectedModule = registry?.get?.(toolName, versionHint);
-          declaredStreaming = selectedModule != null && isStreamingModule(selectedModule as Module);
-        }
-      } catch {
-        // Registry lookup is best-effort for structurally compatible executors.
-      }
 
       const generation = coreExecutor ? registry.publicGeneration?.(toolName) : undefined;
       if (coreExecutor && identity !== null && extra?.onArtifactDeclaration && selectedModule != null) {
@@ -939,6 +942,7 @@ export class ExecutionRouter {
     arguments_: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     try {
+      requireExactRuntime(this._executor.registry?.getDefinition?.(toolName), this._executor);
       if (typeof this._executor.validate !== 'function') {
         return {
           valid: true,

@@ -614,6 +614,7 @@ impl APCoreMCP {
         self.reg()
             .list(tags_slice, prefix, None)
             .into_iter()
+            .filter(|id| crate::exact_probe::check_module(&self.executor, id, None).is_ok())
             .map(|s| s.to_string())
             .collect()
     }

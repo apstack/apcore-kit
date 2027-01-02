@@ -135,6 +135,56 @@ That means:
 
 See [Cross-SDK Conformance](toolkit/reference/conformance.md).
 
+### Exact numeric values
+
+For integer and decimal values that must survive transport without rounding, use
+a JSON string with the Core `x-apcore-exact` assertion. For example, the following
+field accepts `"9.99"` and rejects `9.99`, `"9.9"` and `"10.00"`.
+
+```json
+{
+  "type": "string",
+  "format": "decimal",
+  "x-apcore-exact": {
+    "version": 1,
+    "precision": 5,
+    "scale": 2,
+    "scaleMode": "fixed",
+    "maximum": "9.99"
+  }
+}
+```
+
+For a field named `amount`, the example above gives these results.
+
+| JSON input | Result |
+| --- | --- |
+| `{"amount":"1.20"}` | Accepted with the trailing zero intact |
+| `{"amount":1.20}` | Rejected because the value is a JSON number |
+| `{"amount":"1.2"}` | Rejected because fixed scale requires two fractional digits |
+| `{"amount":"10.00"}` | Rejected because the upper bound is `"9.99"` |
+
+With `scaleMode: "max"`, both `"1.2"` and `"1.20"` pass and retain their
+original spelling. For large IDs use `format: int64` with
+`"x-apcore-exact": {"version": 1}`. For larger integers use `format: bigint`
+and include `precision` from 1 to 4096. Always quote the value at its source.
+Converting a rounded number back to a string cannot recover lost digits.
+
+See the [Core schema guide](https://apcore.apstack.org/guides/schema-definition/#36-exact-numeric-strings)
+for a complete schema and capability checks in all three languages.
+
+Core 0.35.1 adds this capability. Core 0.35.0 remains supported for unmarked modules.
+CLI, MCP and A2A require a Core runtime that enforces `exact-numbers/v1` when
+either the input or output schema declares the assertion. Kit checks the runtime
+with isolated examples. An unsupported replacement leaves the previous generation
+available. A `format` alone does not opt a module into this contract.
+
+Send the original string through every surface. Each normalizer must preserve
+the entire input of a marked module because other fields can select a schema
+branch. For nullable CLI enums, supply a JSON document through `--input` to
+distinguish a JSON null from a string or a missing field. The TypeScript
+`kit-preflight-1` compiler rejects marked schemas. Use Core validation for them.
+
 ## Where to go next
 
 <div class="grid cards" markdown>

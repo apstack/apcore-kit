@@ -57,6 +57,106 @@ impl Keyword for DecimalMultiple {
     }
 }
 
+fn build_exact_node_schema(parent: &serde_json::Map<String, Value>) -> Value {
+    let mut node = serde_json::Map::new();
+    for key in [
+        "type",
+        "format",
+        "x-apcore-exact",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+    ] {
+        if let Some(value) = parent.get(key) {
+            node.insert(key.to_string(), value.clone());
+        }
+    }
+    Value::Object(node)
+}
+
+fn all_exact_declarations_valid(schema: &Value) -> bool {
+    let validator = apcore::SchemaValidator::new();
+    let mut pending = vec![schema];
+    while let Some(node) = pending.pop() {
+        let Some(obj) = node.as_object() else {
+            continue;
+        };
+        if obj.contains_key("x-apcore-exact") {
+            let node_schema = build_exact_node_schema(obj);
+            let probe = validator.validate_detailed(&Value::Null, &node_schema);
+            if probe.error_code == Some(apcore::ErrorCode::SchemaParseError) {
+                return false;
+            }
+        }
+        for (key, value) in obj {
+            match key.as_str() {
+                "properties" | "patternProperties" | "$defs" | "definitions"
+                | "dependentSchemas" | "dependencies" => {
+                    if let Some(children) = value.as_object() {
+                        pending.extend(children.values());
+                    }
+                }
+                "items" if value.is_array() => {
+                    if let Some(children) = value.as_array() {
+                        pending.extend(children);
+                    }
+                }
+                "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                    if let Some(children) = value.as_array() {
+                        pending.extend(children);
+                    }
+                }
+                "items"
+                | "additionalItems"
+                | "contains"
+                | "additionalProperties"
+                | "unevaluatedProperties"
+                | "unevaluatedItems"
+                | "propertyNames"
+                | "not"
+                | "if"
+                | "then"
+                | "else"
+                | "contentSchema" => pending.push(value),
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+/// Route `x-apcore-exact` assertions through the public Core validator while
+/// preserving local-only reference and draft-strictness checks.
+struct ExactNumber {
+    validator: apcore::SchemaValidator,
+    schema: Value,
+    path: Location,
+}
+
+impl Keyword for ExactNumber {
+    fn is_valid(&self, value: &Value) -> bool {
+        self.validator.validate(value, &self.schema).valid
+    }
+
+    fn validate<'i>(
+        &self,
+        value: &'i Value,
+        path: &LazyLocation,
+    ) -> Result<(), ValidationError<'i>> {
+        if self.is_valid(value) {
+            return Ok(());
+        }
+        Err(ValidationError::custom(
+            self.path.clone(),
+            path.into(),
+            value,
+            "Value violates x-apcore-exact",
+        ))
+    }
+}
+
 type Prepared = Arc<OnceLock<Option<Arc<jsonschema::Validator>>>>;
 
 struct Entry {
@@ -102,12 +202,38 @@ impl ValidatorCache {
         // is held while resolving references, building or validating.
         let validator = prepared.get_or_init(|| {
             try_resolve_all_refs(&snapshot)?;
+            if crate::exact_probe::requires_exact(&snapshot) {
+                if crate::exact_probe::verify_exact_numbers_runtime().is_err() {
+                    return None;
+                }
+                if !all_exact_declarations_valid(&snapshot) {
+                    return None;
+                }
+            }
             jsonschema::options()
                 .with_retriever(LocalSchemaRetriever)
                 .with_keyword("multipleOf", |_, divisor, path| {
                     Ok(Box::new(DecimalMultiple {
                         validator: apcore::SchemaValidator::new(),
                         schema: serde_json::json!({"multipleOf": divisor}),
+                        path,
+                    }))
+                })
+                .with_keyword("x-apcore-exact", |parent, value, path| {
+                    let node_schema = build_exact_node_schema(parent);
+                    let validator = apcore::SchemaValidator::new();
+                    let probe = validator.validate_detailed(&Value::Null, &node_schema);
+                    if probe.error_code == Some(apcore::ErrorCode::SchemaParseError) {
+                        return Err(ValidationError::custom(
+                            path.clone(),
+                            Location::new(),
+                            value,
+                            "Invalid x-apcore-exact declaration",
+                        ));
+                    }
+                    Ok(Box::new(ExactNumber {
+                        validator,
+                        schema: node_schema,
                         path,
                     }))
                 })

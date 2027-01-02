@@ -217,6 +217,25 @@ pub async fn build_preflight_result(
     module_def: &apcore::registry::registry::ModuleDescriptor,
     input: &Value,
 ) -> Value {
+    if let Err(err) = crate::exact_probe::check_descriptor(module_def).and_then(|()| {
+        crate::exact_probe::check_module(apcore_executor, &module_def.module_id, None)
+    }) {
+        let requires_approval = module_def
+            .annotations
+            .as_ref()
+            .map(|a| a.requires_approval)
+            .unwrap_or(false);
+        return serde_json::json!({
+            "valid": false,
+            "requires_approval": requires_approval,
+            "checks": [
+                {"check": "module_id", "passed": true},
+                {"check": "module_lookup", "passed": true},
+                {"check": "runtime_capability", "passed": false, "error": err},
+            ],
+        });
+    }
+
     // FE-14 §4.3: the preflight call carries the same identity assertion the
     // real execution would, so an `acl` check row reflects the rule set as the
     // asserted caller would meet it. `None` when no identity flag was given.

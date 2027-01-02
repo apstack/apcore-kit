@@ -11,6 +11,7 @@
  * from `apcore-toolkit/browser` instead.
  */
 
+import { requireExactRuntime } from "../internal/exact-numbers.js";
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -181,6 +182,7 @@ function buildFunctionModule(
   mod: ScannedModule, execute: BindingCallable,
   input: Record<string, unknown>, output: Record<string, unknown>, resources?: BindingResources,
 ): FunctionModule {
+  requireExactRuntime({ inputSchema: input, outputSchema: output });
   return new FunctionModule({
     moduleId: mod.moduleId,
     execute,
@@ -795,6 +797,7 @@ export class BindingLoader extends BindingParser {
       }
 
       if (isModuleObject(resolvedTarget)) {
+        requireExactRuntime(resolvedTarget);
         prepared.push([mod.moduleId, resolvedTarget]);
         continue;
       }

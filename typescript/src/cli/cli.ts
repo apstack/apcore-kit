@@ -7,6 +7,7 @@
  * Protocol spec: CLI command structure & lazy loading
  */
 
+import { requireExactRuntime } from "../internal/exact-numbers.js";
 import { Command } from "commander";
 import { canonicalFormatHelp } from "./canonical-help.js";
 import { exitWith } from "./exit.js";
@@ -58,7 +59,13 @@ export function listAllDefinitions(registry: Registry): ModuleDescriptor[] {
   const defs: ModuleDescriptor[] = [];
   for (const id of registry.list()) {
     const def = registry.getDefinition(id);
-    if (def) defs.push(def);
+    if (!def) continue;
+    try {
+      requireExactRuntime(def);
+      defs.push(def);
+    } catch {
+      console.warn(`Skipping module ${id}: exact-numbers/v1 unavailable`);
+    }
   }
   return defs;
 }

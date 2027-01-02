@@ -67,7 +67,15 @@ pub fn resolve_refs(
         .unwrap_or_default();
 
     let mut visiting: HashSet<String> = HashSet::new();
-    let resolved = resolve_node(copy, &defs, 0, max_depth, &mut visiting, module_id)?;
+    let resolved = resolve_node(
+        copy.clone(),
+        &copy,
+        &defs,
+        0,
+        max_depth,
+        &mut visiting,
+        module_id,
+    )?;
 
     // Strip definition keys from result.
     let mut result = resolved;
@@ -103,6 +111,29 @@ fn inherit_property_sensitivity(target: &mut Map<String, Value>, source: &Map<St
     }
 }
 
+/// Preserve `x-apcore-exact` metadata through `$ref` siblings and combinators
+/// (`allOf`/`anyOf`/`oneOf`) so CLI option parsing keeps negative-number support.
+fn inherit_exact(target: &mut Map<String, Value>, source: &Value) {
+    if let Some(exact) = source.get("x-apcore-exact") {
+        target
+            .entry("x-apcore-exact".to_string())
+            .or_insert_with(|| exact.clone());
+    }
+    if let (Some(Value::Object(props)), Some(Value::Object(source_props))) =
+        (target.get_mut("properties"), source.get("properties"))
+    {
+        inherit_property_exact(props, source_props);
+    }
+}
+
+fn inherit_property_exact(target: &mut Map<String, Value>, source: &Map<String, Value>) {
+    for (name, field) in source {
+        if let Some(Value::Object(prop)) = target.get_mut(name) {
+            inherit_exact(prop, field);
+        }
+    }
+}
+
 /// Select the last declaration first, then accumulate markers on the final
 /// properties. Intermediate boolean schemas cannot carry a sensitivity marker.
 fn merge_properties(parent: Map<String, Value>, branches: &[Value]) -> Map<String, Value> {
@@ -115,10 +146,12 @@ fn merge_properties(parent: Map<String, Value>, branches: &[Value]) -> Map<Strin
         }
     }
     inherit_property_sensitivity(&mut properties, &parent);
+    inherit_property_exact(&mut properties, &parent);
     let mut result = Map::new();
     result.insert("properties".into(), Value::Object(properties));
     for branch in branches {
         inherit_sensitivity(&mut result, branch);
+        inherit_exact(&mut result, branch);
     }
     result
 }
@@ -229,8 +262,34 @@ fn nullable_option_type(branches: &[Value]) -> Option<Value> {
 // resolve_node (private helper)
 // ---------------------------------------------------------------------------
 
+fn lookup_ref_target(root: &Value, defs: &Map<String, Value>, ref_path: &str) -> Option<Value> {
+    if ref_path == "#" {
+        return Some(root.clone());
+    }
+    if let Some(pointer) = ref_path.strip_prefix("#/") {
+        let mut current = root;
+        for raw_segment in pointer.split('/') {
+            let segment = raw_segment.replace("~1", "/").replace("~0", "~");
+            if let Some(obj) = current.as_object() {
+                current = obj.get(&segment)?;
+            } else if let Some(arr) = current.as_array() {
+                if segment.starts_with('+') || (segment.starts_with('0') && segment.len() > 1) {
+                    return None;
+                }
+                current = segment.parse::<usize>().ok().and_then(|idx| arr.get(idx))?;
+            } else {
+                return None;
+            }
+        }
+        return Some(current.clone());
+    }
+    let key = ref_path.replace("~1", "/").replace("~0", "~");
+    defs.get(&key).cloned()
+}
+
 fn resolve_node(
     node: Value,
+    root: &Value,
     defs: &Map<String, Value>,
     depth: usize,
     max_depth: usize,
@@ -259,23 +318,19 @@ fn resolve_node(
             });
         }
 
-        // Extract key: "#/$defs/Address" → "Address"
-        let key = ref_path.split('/').next_back().unwrap_or("").to_string();
-
-        let def = defs
-            .get(&key)
-            .cloned()
-            .ok_or_else(|| RefResolverError::Unresolvable {
+        let def = lookup_ref_target(root, defs, &ref_path).ok_or_else(|| {
+            RefResolverError::Unresolvable {
                 reference: ref_path.clone(),
                 module_id: module_id.to_string(),
-            })?;
+            }
+        })?;
 
         visiting.insert(ref_path.clone());
-        let mut result = resolve_node(def, defs, depth + 1, max_depth, visiting, module_id)?;
+        let mut result = resolve_node(def, root, defs, depth + 1, max_depth, visiting, module_id)?;
         // A sibling may reference the same target independently.
         visiting.remove(&ref_path);
         if let Some(resolved) = result.as_object_mut() {
-            for key in ["default", "x-cli-positional"] {
+            for key in ["default", "x-cli-positional", "x-apcore-exact"] {
                 if let Some(value) = obj.get(key) {
                     resolved.insert(key.into(), value.clone());
                 }
@@ -289,6 +344,7 @@ fn resolve_node(
             if !obj.is_empty() {
                 let sibling = resolve_node(
                     Value::Object(obj),
+                    root,
                     defs,
                     depth,
                     max_depth,
@@ -296,6 +352,7 @@ fn resolve_node(
                     module_id,
                 )?;
                 inherit_sensitivity(resolved, &sibling);
+                inherit_exact(resolved, &sibling);
             }
         }
         return Ok(result);
@@ -309,7 +366,8 @@ fn resolve_node(
         let mut parent_props = Map::new();
         if let Some(Value::Object(props)) = obj.remove("properties") {
             for (key, field) in props {
-                let resolved = resolve_node(field, defs, depth, max_depth, visiting, module_id)?;
+                let resolved =
+                    resolve_node(field, root, defs, depth, max_depth, visiting, module_id)?;
                 parent_props.insert(key, resolved);
             }
         }
@@ -318,6 +376,7 @@ fn resolve_node(
             for branch in branches {
                 resolved.push(resolve_node(
                     branch,
+                    root,
                     defs,
                     depth + 1,
                     max_depth,
@@ -365,6 +424,7 @@ fn resolve_node(
                 for branch in branches {
                     let resolved = resolve_node(
                         branch.clone(),
+                        root,
                         defs,
                         depth + 1,
                         max_depth,
@@ -372,6 +432,7 @@ fn resolve_node(
                         module_id,
                     )?;
                     inherit_sensitivity(&mut result, &resolved);
+                    inherit_exact(&mut result, &resolved);
                 }
             }
         }
@@ -387,7 +448,7 @@ fn resolve_node(
     // Recursively resolve all values in the object map.
     let mut resolved_map = Map::with_capacity(obj.len());
     for (k, v) in obj {
-        let resolved_v = resolve_node(v, defs, depth, max_depth, visiting, module_id)?;
+        let resolved_v = resolve_node(v, root, defs, depth, max_depth, visiting, module_id)?;
         resolved_map.insert(k, resolved_v);
     }
 

@@ -1,3 +1,4 @@
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import express from "express";
 import type { Express, NextFunction, Request, Response } from "express";
 import type { AgentCard, AgentCapabilities } from "@a2a-js/sdk";
@@ -643,6 +644,7 @@ export class A2AServerFactory {
 
   registerModule(moduleId: string, descriptor: unknown): void {
     if (this.registry?.register) {
+      requireExactRuntime(descriptor);
       this.registry.register(moduleId, descriptor);
     }
     this.agentCardBuilder.invalidateCache();

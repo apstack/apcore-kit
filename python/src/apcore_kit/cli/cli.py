@@ -17,6 +17,7 @@ import click
 import jsonschema
 from apcore import Context, ModuleError
 
+from apcore_kit._internal.exact_numbers import has_exact_assertions, require_exact_runtime
 from apcore_kit.cli.acl_loader import cli_context as _cli_acl_context
 from apcore_kit.cli.acl_loader import enforce_acl_for_unguarded_path as _enforce_acl_for_unguarded_path
 from apcore_kit.cli.acl_loader import get_cli_acl
@@ -237,6 +238,11 @@ class LazyModuleGroup(click.Group):
                 descriptor = self._registry.get_definition(module_id)
                 if descriptor is None:
                     continue
+                try:
+                    require_exact_runtime(descriptor, self._executor)
+                except RuntimeError:
+                    logger.warning("Skipping module %s: exact-numbers/v1 unavailable", module_id)
+                    continue
                 self._descriptor_cache[module_id] = descriptor
                 display = _get_display(descriptor)
                 cli_alias: str | None = (display.get("cli") or {}).get("alias")
@@ -256,7 +262,18 @@ class LazyModuleGroup(click.Group):
             self._build_alias_map()
             reverse: dict[str, str] = {v: k for k, v in self._alias_map.items()}
             module_ids = self._registry.list()
-            names = [reverse.get(mid, mid) for mid in module_ids]
+            names = []
+            for mid in module_ids:
+                if mid not in self._descriptor_cache:
+                    # New modules can appear after the initial alias scan.
+                    descriptor = self._registry.get_definition(mid)
+                    if descriptor is None:
+                        continue
+                    try:
+                        require_exact_runtime(descriptor, self._executor)
+                    except RuntimeError:
+                        continue
+                names.append(reverse.get(mid, mid))
         except Exception:
             logger.warning("Failed to list modules from registry")
             names = []
@@ -676,6 +693,7 @@ def build_module_command(
     display = _get_display(module_def)
     cli_display = display.get("cli") or {}
 
+    require_exact_runtime(module_def, executor)
     raw_schema = getattr(module_def, "input_schema", None)
     module_id = _get_module_id(module_def)
     # cmd_name is the user-facing name (alias or module_id)
@@ -790,12 +808,18 @@ def build_module_command(
             # Decode property and document inputs with the same byte limit.
             defaults = extract_scalar_defaults(kwargs, schema_options, resolved_schema)
             merge_positionals(kwargs, positionals)
+            # Reconvert ONLY explicit CLI argv enum strings before merging JSON/defaults/structured flags
+            try:
+                kwargs = reconvert_enum_values(kwargs, schema_options)
+            except click.BadParameter as exc:
+                raise InvalidCliInputError(exc.format_message()) from exc
+            # A command may outlive the registry generation used to build it.
+            lookup = getattr(getattr(executor, "registry", None), "get_definition", None)
+            if callable(lookup):
+                require_exact_runtime(lookup(module_id), executor)
             input_limit = resolve_input_limit(large_input, max_input_bytes, host_config=host_config)
             structured, structured_defaults = extract_structured_flags(kwargs, schema_options, input_limit)
             merged = {**defaults, **structured_defaults, **_merge_module_input(stdin_input, kwargs, input_limit), **structured}
-
-            # 2. Reconvert enum values to original types
-            merged = reconvert_enum_values(merged, schema_options)
 
             # 2b. Host-injected input (program-level flags, envelope fields).
             if extra_input is not None:
@@ -843,10 +867,18 @@ def build_module_command(
                 preflight_exit_code = _preflight_exit_code(preflight)
                 return
 
-            # 3. Validate against schema (if schema has properties)
-            if (sandbox_flag or not governed) and resolved_schema.get("properties"):
+            # 3. Validate against schema (if schema has properties or exact assertions)
+            if (sandbox_flag or not governed) and (
+                resolved_schema.get("properties") or has_exact_assertions(input_schema)
+            ):
                 try:
-                    jsonschema.validate(merged, resolved_schema)
+                    if has_exact_assertions(input_schema):
+                        from apcore_kit._schema_validation import schema_validator
+
+                        validator_cls = schema_validator(jsonschema.Draft202012Validator, input_schema)
+                        validator_cls(input_schema).validate(merged)
+                    else:
+                        jsonschema.validate(merged, resolved_schema)
                 except jsonschema.ValidationError as ve:
                     from apcore_kit.cli.security.sandbox import SchemaValidationError
 

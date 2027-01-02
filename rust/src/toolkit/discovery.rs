@@ -557,7 +557,12 @@ impl DefaultDiscoverer {
         let entries = self.discover(roots).await?;
         let mut count = 0usize;
         for entry in entries {
-            registry.register(&entry.name, entry.module, entry.descriptor)?;
+            crate::exact_probe::register_checked(
+                registry,
+                &entry.name,
+                entry.module,
+                entry.descriptor,
+            )?;
             count += 1;
         }
         Ok(count)

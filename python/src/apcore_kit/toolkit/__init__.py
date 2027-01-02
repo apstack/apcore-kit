@@ -51,6 +51,7 @@ from apcore_kit.toolkit.errors import (
     BindingStrictSchemaIncompatibleError,
     register_toolkit_error_codes,
 )
+from apcore_kit.toolkit.exact_probe import verify_exact_numbers_runtime
 from apcore_kit.toolkit.skill_sync import SkillSync, SkillSyncError, SyncTarget
 from apcore_kit.toolkit.remote_routing import RemoteCallError, RemoteRouteError, RemoteRouteResult, route_remote
 from apcore_kit.toolkit.openai_strict import (
@@ -271,4 +272,5 @@ __all__ = [
     "run_verifier_chain",
     "substitute_path_params",
     "to_markdown",
+    "verify_exact_numbers_runtime",
 ]

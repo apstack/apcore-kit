@@ -435,3 +435,23 @@ __all__ = [
     "to_strict_schema",
     "__version__",
 ]
+
+# Re-export exact-numbers/v1 symbols when provided by the installed apcore Core.
+import apcore as _apcore_mod
+
+for _exact_name in (
+    "EXACT_NUMBERS_CAPABILITY",
+    "EXACT_NUMBERS_KEYWORD",
+    "SUPPORTED_CAPABILITIES",
+    "ExactCheckResult",
+    "ExactNumberRule",
+    "ExactViolationReason",
+    "check_exact_value",
+    "compile_exact_rule",
+    "has_capability",
+    "validate_exact_declarations",
+):
+    if hasattr(_apcore_mod, _exact_name):
+        globals()[_exact_name] = getattr(_apcore_mod, _exact_name)
+        __all__.append(_exact_name)
+del _apcore_mod, _exact_name

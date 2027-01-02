@@ -138,6 +138,7 @@ impl AgentCardBuilder {
             .filter_map(|module_id| {
                 // apcore 0.22: get_definition returns Result<Option<…>>.
                 let def = registry.get_definition(module_id).ok().flatten()?;
+                crate::exact_probe::check_descriptor(&def).ok()?;
                 // The skill description is the descriptor's own one-line
                 // `description`, which is what `apcore-a2a-python`'s
                 // `AgentCardBuilder` reads (`agent_card.py:147`).

@@ -9,7 +9,8 @@ from typing import Any, Literal
 import jsonschema  # type: ignore[import-untyped]
 from referencing import Registry
 
-from apcore_kit._schema_validation import decimal_validator, prepare_output_validator
+from apcore_kit._internal.exact_numbers import has_exact_assertions as has_exact_assertions
+from apcore_kit._schema_validation import prepare_output_validator, schema_validator
 
 _Purpose = Literal["input", "output", "form"]
 _MAX_SCHEMA_BYTES = 64 * 1024
@@ -25,7 +26,7 @@ def _prepare(document: str, purpose: _Purpose) -> Any:
         validator.check_schema(schema)
     else:
         validator = jsonschema.Draft202012Validator
-    return decimal_validator(validator)(schema, registry=Registry())
+    return schema_validator(validator, schema)(schema, registry=Registry())
 
 
 _cached = lru_cache(maxsize=128)(_prepare)

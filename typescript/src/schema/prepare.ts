@@ -1,3 +1,4 @@
+import { containsExactKeyword } from "../internal/exact-schema.js";
 import { UnsupportedSchemaError } from "./diagnostics.js";
 import { InMemoryRefResolver } from "apcore-js";
 
@@ -41,14 +42,19 @@ export function prepare(source: Schema, bounds?: number[], link?: (uri:string) =
     if (typeof value === "boolean") return value;
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid schema at #${path}`);
     const schema = value as Schema;
+    // contentSchema is an annotation in this compiler profile. Its schema
+    // positions must still agree with the artifact verifier.
+    if (containsExactKeyword(schema.contentSchema)) {
+      throw new UnsupportedSchemaError(path + "/contentSchema", "x-apcore-exact", "Unsupported keyword x-apcore-exact");
+    }
     // Ajv can recurse without consuming input when a composition branch
     // jumps back to its enclosing schema. Keep that shape out of this profile.
     if (sameInstance && ("$ref" in schema || "$dynamicRef" in schema)) branches.add(path);
     for (const key of Object.keys(schema)) {
       if (key === "comment" && typeof schema[key] === "string") continue; // Legacy Kit annotation.
       // Core ignores unknown x- annotations, but these extensions impose
-      // artifact assertions that cannot be represented as ordinary JSON Schema.
-      if (key.startsWith("x-") && !["x-artifact-ref", "x-media-types", "x-max-bytes"].includes(key)) continue;
+      // assertions that cannot be faithfully represented as ordinary JSON Schema.
+      if (key.startsWith("x-") && !["x-artifact-ref", "x-media-types", "x-max-bytes", "x-apcore-exact"].includes(key)) continue;
       if (!assertions.has(key)) throw new UnsupportedSchemaError(path, key, `Unsupported keyword ${key}`);
     }
     if (schema.$schema !== undefined && schema.$schema !== DRAFT && schema.$schema !== DRAFT + "#") {

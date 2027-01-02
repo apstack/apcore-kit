@@ -4,14 +4,14 @@ description: "CLI quickstart: install the CLI surface and its apcore-cli command
 
 # CLI quickstart
 
-This walkthrough uses Kit 0.4.1, the Python SDK and its example modules. The same steps work with
+This walkthrough uses Kit 0.4.2, the Python SDK and its example modules. The same steps work with
 TypeScript and Rust — the command name and flags are identical; only the install and the
 example entry point differ.
 
 | Language | Install | Example modules |
 | --- | --- | --- |
 | Python | `pip install 'apcore-kit[cli,config,toolkit]'` | `python/examples/cli/extensions` |
-| TypeScript | `npm install apcore-kit@^0.4.1 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
+| TypeScript | `npm install apcore-kit@^0.4.2 apcore-js@^0.35.0 commander@12 string-width@7 wrap-ansi@9`, then `npm exec -- apcore-cli …` | `typescript/examples/cli/extensions` |
 | Rust | `cargo install apcore-kit --locked --features cli-host --bin apcore-cli` | `rust/examples/cli/extensions` |
 
 See [Packages and imports](../reference/packages.md) for every entry point.
@@ -100,6 +100,14 @@ apcore-cli math add --a 42 --b 58
 ```
 
 ### STDIN piping
+
+For a module that declares [exact numeric strings](../concepts.md#exact-numeric-values),
+keep the quotes inside the JSON. For example, if your registered `orders.quote`
+module takes an exact decimal amount, run the following command.
+
+```bash
+printf '%s\n' '{"amount":"1.20"}' | apcore-cli orders quote --input -
+```
 
 Use `--input -` to read JSON from STDIN. CLI flags override duplicate keys:
 

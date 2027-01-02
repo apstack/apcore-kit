@@ -145,6 +145,8 @@ impl TaskExecutor for BridgeTaskExecutor {
         inputs: Value,
         ctx: &Context<Value>,
     ) -> Result<Value, apcore::errors::ModuleError> {
+        crate::exact_probe::check_module(&self.executor, module_id, None)
+            .map_err(apcore::ModuleError::invalid_input)?;
         let registry = self.executor.registry();
         let producing = registry.resolve_slot_snapshot(module_id, None);
         let output = if let Some(entry) = &self.bound_entry {
@@ -374,6 +376,8 @@ impl AsyncTaskBridge {
         send_notification: Option<SendNotificationFn>,
         session_key: Option<&str>,
     ) -> Result<SubmitResult, apcore::errors::ModuleError> {
+        crate::exact_probe::check_module(&self.executor, module_id, None)
+            .map_err(apcore::ModuleError::invalid_input)?;
         if inputs.get("_approval_token").is_some() {
             return Err(apcore::errors::ModuleError::new(
                 apcore::errors::ErrorCode::GeneralInvalidInput,
@@ -1109,6 +1113,8 @@ impl AsyncTaskBridge {
         };
         let ctx_owned: Option<Context<Value>> = identity.map(Context::new);
         let ctx_ref = ctx_owned.as_ref();
+        crate::exact_probe::check_module(&self.executor, module_id, None)
+            .map_err(apcore::ModuleError::invalid_input)?;
         // executor.validate is non-throwing on input-shape errors; it
         // returns a structured PreflightResult with valid=false instead.
         let preflight = match &self.bound_entry {

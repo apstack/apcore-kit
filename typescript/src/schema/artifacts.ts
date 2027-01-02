@@ -1,3 +1,4 @@
+import { containsExactKeyword } from "../internal/exact-schema.js";
 import { createHash } from "node:crypto";
 
 export const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("hex");
@@ -70,6 +71,12 @@ export function verifyArtifacts(files: ArtifactFiles, expectedManifestDigest?: s
       && e.dependencies.every(id => typeof id === "string" && id !== e.id && Object.hasOwn(schemas,id))
       && hash(JSON.stringify(schemas[e.id])) === e.digest, "Invalid document entry");
     ids.add(e.id);
+    if (m.profile === "kit-preflight-1" && containsExactKeyword(schemas[e.id])) {
+      throw new ArtifactError(
+        "INCOMPATIBLE_ARTIFACT",
+        `Profile '${m.profile}' cannot validate schema '${e.id}' containing x-apcore-exact`,
+      );
+    }
   }
   requireValid(ids.size === Object.keys(schemas).length && (!single || m.chunks.length === 1), "Invalid catalog");
   for (const c of m.chunks) {

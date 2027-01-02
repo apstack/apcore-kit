@@ -217,7 +217,7 @@ pub(crate) fn positional_properties(schema: &Value) -> Result<Vec<PositionalProp
                 "x-cli-positional indices must be unique positive integers.".to_string()
             })?;
         if !matches!(
-            property["type"].as_str(),
+            extract_scalar_type(property),
             Some("string" | "integer" | "number")
         ) {
             return Err(format!(
@@ -245,9 +245,32 @@ pub(crate) fn positional_properties(schema: &Value) -> Result<Vec<PositionalProp
 ///
 /// Returns an error only for flag collisions (detected at schema_to_clap_args level).
 /// Boolean and enum types are handled by separate tasks.
+/// Extract the single non-null scalar schema type from a string or nullable type array.
+pub(crate) fn extract_scalar_type(prop_schema: &Value) -> Option<&str> {
+    match prop_schema.get("type") {
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(Value::Array(arr)) => {
+            let mut non_null: Option<&str> = None;
+            for item in arr {
+                let s = item.as_str()?;
+                if s == "null" {
+                    continue;
+                }
+                if non_null.is_some() {
+                    return None;
+                }
+                non_null = Some(s);
+            }
+            non_null
+        }
+        _ => None,
+    }
+}
+
 pub fn map_type(prop_name: &str, prop_schema: &Value) -> Result<Arg, SchemaParserError> {
     let flag_long = prop_name_to_flag_name(prop_name);
-    let schema_type = prop_schema.get("type").and_then(|v| v.as_str());
+    let schema_type = extract_scalar_type(prop_schema);
+    let is_exact = prop_schema.get("x-apcore-exact").is_some();
 
     let arg = Arg::new(prop_name.to_string()).long(flag_long);
     if is_structured_option(prop_schema) {
@@ -264,10 +287,11 @@ pub fn map_type(prop_name: &str, prop_schema: &Value) -> Result<Arg, SchemaParse
     // Keep argument values available to the dispatcher as strings, except
     // for file paths and boolean pairs handled by their own parsers.
     let arg = match schema_type {
-        Some("integer") | Some("number") => arg,
+        Some("integer") | Some("number") => arg.allow_negative_numbers(true),
         Some("string") if is_file_property(prop_name, prop_schema) => {
             arg.value_parser(clap::value_parser!(PathBuf))
         }
+        Some("string") if is_exact => arg.allow_negative_numbers(true),
         Some("string") => arg,
         Some(unknown) => {
             log_warn(format_args!(
@@ -276,6 +300,7 @@ pub fn map_type(prop_name: &str, prop_schema: &Value) -> Result<Arg, SchemaParse
             ));
             arg
         }
+        None if is_exact => arg.allow_negative_numbers(true),
         None => {
             log_warn(format_args!(
                 "No type specified for property '{}', defaulting to string.",
@@ -473,7 +498,13 @@ pub fn schema_to_clap_args_with_limit(
                     .get("x-sensitive")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                let mut arg = Arg::new(prop_name.clone()).long(flag_long).required(false); // required enforced post-parse for STDIN compatibility
+                let mut arg = Arg::new(prop_name.clone())
+                    .long(flag_long)
+                    .allow_negative_numbers(
+                        matches!(extract_scalar_type(prop_schema), Some("integer" | "number"))
+                            || prop_schema.get("x-apcore-exact").is_some(),
+                    )
+                    .required(false); // required enforced post-parse for STDIN compatibility
                 if is_sensitive {
                     arg = arg.value_parser(SensitiveChoice(string_values));
                 } else {
@@ -558,15 +589,11 @@ pub(crate) fn generate_positional_args(schema: &Value, flags: &[Arg]) -> Result<
                 .iter()
                 .find(|arg| arg.get_id().as_str() == positional.name)
                 .ok_or_else(|| format!("Positional property '{}' has no flag.", positional.name))?;
-            let numeric = matches!(
-                schema["properties"][positional.name]["type"].as_str(),
-                Some("integer" | "number")
-            );
             let mut arg = Arg::new(positional.id)
                 .index(index + 1)
                 .value_name(prop_name_to_flag_name(positional.name))
                 .value_parser(flag.get_value_parser().clone())
-                .allow_negative_numbers(numeric);
+                .allow_negative_numbers(flag.is_allow_negative_numbers_set());
             if let Some(help) = flag.get_help() {
                 arg = arg.help(help.clone());
             }
@@ -591,10 +618,15 @@ pub(crate) fn generate_positional_args(schema: &Value, flags: &[Arg]) -> Result<
 ///
 /// Returns a new map with enum values converted to their correct JSON types.
 /// Non-enum keys and Null values pass through unchanged.
-pub fn reconvert_enum_values(
+/// Strict source-aware enum reconversion for explicit CLI argv string values.
+///
+/// Rejects ambiguous CLI enum values where multiple original enum members share
+/// the same string spelling (e.g., `1` and `"1"`), directing the caller to use
+/// `--input` JSON. Returns the exact original `Value` when uniquely matched.
+pub fn try_reconvert_enum_values(
     kwargs: HashMap<String, Value>,
     schema_args: &SchemaArgs,
-) -> HashMap<String, Value> {
+) -> Result<HashMap<String, Value>, String> {
     let mut result = kwargs;
 
     for (key, original_variants) in &schema_args.enum_maps {
@@ -603,47 +635,50 @@ pub fn reconvert_enum_values(
             None => continue,
         };
 
-        // Skip null / non-string values (absent optional args arrive as Null).
+        // Skip null / non-string values (already typed from JSON or absent).
         let str_val = match &val {
             Value::String(s) => s.clone(),
             _ => continue,
         };
 
-        // Find the original variant whose string representation matches str_val.
-        let original = original_variants.iter().find(|v| {
-            let as_str = match v {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
-            as_str == str_val
-        });
+        let matches: Vec<&Value> = original_variants
+            .iter()
+            .filter(|v| {
+                let as_str = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                as_str == str_val
+            })
+            .collect();
 
-        if let Some(orig) = original {
-            let converted = match orig {
-                Value::Number(n) => {
-                    if n.as_i64().is_some() {
-                        str_val
-                            .parse::<i64>()
-                            .ok()
-                            .map(|i| Value::Number(i.into()))
-                            .unwrap_or(val.clone())
-                    } else {
-                        str_val
-                            .parse::<f64>()
-                            .ok()
-                            .and_then(serde_json::Number::from_f64)
-                            .map(Value::Number)
-                            .unwrap_or(val.clone())
-                    }
-                }
-                Value::Bool(_) => Value::Bool(str_val.to_lowercase() == "true"),
-                _ => val.clone(), // String: keep as-is
-            };
-            result.insert(key.clone(), converted);
+        if matches.len() > 1 {
+            return Err(format!(
+                "Ambiguous enum value for '--{}'; use --input JSON to specify the exact type.",
+                prop_name_to_flag_name(key)
+            ));
+        }
+
+        if let Some(orig) = matches.first() {
+            if orig.is_null() {
+                return Err(format!(
+                    "Use --input JSON to supply null for '--{}'.",
+                    prop_name_to_flag_name(key)
+                ));
+            }
+            result.insert(key.clone(), (*orig).clone());
         }
     }
 
-    result
+    Ok(result)
+}
+
+pub fn reconvert_enum_values(
+    kwargs: HashMap<String, Value>,
+    schema_args: &SchemaArgs,
+) -> HashMap<String, Value> {
+    let backup = kwargs.clone();
+    try_reconvert_enum_values(kwargs, schema_args).unwrap_or(backup)
 }
 
 // ---------------------------------------------------------------------------

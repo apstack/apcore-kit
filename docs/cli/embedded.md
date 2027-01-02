@@ -11,7 +11,7 @@ Install a compatible Core exactly once. With a local Kit tarball, substitute its
 for `apcore-kit` in the install command.
 
 ```sh
-npm install apcore-kit@^0.4.1 "apcore-js@>=0.35.0 <0.36.0" commander@12 string-width@7 wrap-ansi@9
+npm install apcore-kit@^0.4.2 "apcore-js@>=0.35.0 <0.36.0" commander@12 string-width@7 wrap-ansi@9
 ```
 
 The JSON path needs no YAML, keyring, server, Ajv or esbuild peer. Optional formats and

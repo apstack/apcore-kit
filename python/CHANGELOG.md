@@ -1,5 +1,11 @@
 # Python SDK changelog
 
+## [0.4.2] - 2027-01-02
+
+- Support exact integer and decimal strings across CLI, MCP and A2A with Core 0.35.1. Keep unmarked modules compatible with Core 0.35.0 and reject unsupported marked contracts before exposure or replacement.
+- Preserve exact assertions across CLI references and composition. Require canonical array indices in local JSON Pointers.
+- Report incomplete native schema exports without exposing model details.
+
 ## [0.4.1] - 2027-01-02
 
 - Retain `x-sensitive` across CLI schema composition and references, even when another branch overrides the flag definition. Preserve positional metadata at `$ref` sites.

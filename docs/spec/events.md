@@ -34,7 +34,7 @@ Event type names **MUST** use dot-namespaced format. The prefix identifies owner
 | `apcore-mcp.*` | apcore-mcp | `apcore-mcp.tool_called` |
 | `apcore-a2a.*` | apcore-a2a | `apcore-a2a.task_submitted` |
 | `apcore-cli.*` | apcore-cli | `apcore-cli.command_invoked` |
-| `apflow.*` | apflow | `apflow.step_completed` |
+| `workflow.*` | Workflow | `workflow.step_completed` |
 | Custom | Third-party | `billing.invoice_generated` |
 
 The `apcore.*` prefix is reserved. Ecosystem packages **MUST NOT** emit events with this prefix.

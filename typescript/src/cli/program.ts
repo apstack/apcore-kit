@@ -1,3 +1,6 @@
+import { requireExactRuntime } from "../internal/exact-numbers.js";
+import { containsExactKeyword } from "../internal/exact-schema.js";
+import * as apcoreCore from "apcore-js/core";
 import { writeError, writeOutput } from "./embedded-scope.js";
 /**
  * Commander program assembly and module dispatch.
@@ -195,6 +198,8 @@ export interface OptionConfig {
   isBooleanFlag?: boolean;
   /** Maps string enum value → original type name ("int", "float", "bool"). */
   enumOriginalTypes?: Record<string, string>;
+  /** Maps string enum representation → exact original enum members for source-aware matching. */
+  enumMembers?: Record<string, unknown[]>;
   /** Parser function for Commander (e.g. parseInt, parseFloat). */
   parseArg?: (value: string) => unknown;
   /** Decode an explicit structured option in the module command's error boundary. */
@@ -998,6 +1003,7 @@ export function buildProjectedCommand(
   const { printResult = true, onResult, hostConfig = true } = resultOptions;
   const exit = resultOptions.exit ?? exitWith;
   const moduleId = moduleDef.moduleId;
+  requireExactRuntime(moduleDef, executor);
   const schemaOptions = schemaToCliOptions(resolvedSchema, helpTextMaxLength, resultOptions.flagNames);
 
   // Resolve display overlay fields
@@ -1215,16 +1221,16 @@ export function buildProjectedCommand(
         }
         schemaKwargs[positional.name] = value;
       }
+      // Reconvert ONLY explicit CLI argv enum strings before merging JSON/defaults/structured flags
+      const cliKwargs = reconvertEnumValues(schemaKwargs, schemaOptions);
+      // The command may have been cached across a registry replacement.
+      requireExactRuntime(executor.registry?.getDefinition?.(moduleId), executor);
       merged = {
         ...schemaDefaults,
         ...resultOptions.defaults?.(moduleId),
-        ...await mergeModuleInput(stdinFlag, schemaKwargs, inputLimit),
+        ...await mergeModuleInput(stdinFlag, cliKwargs, inputLimit),
         ...structuredFlags,
       };
-
-      // 2. Reconvert enum values
-      const reconverted = reconvertEnumValues(merged, schemaOptions);
-      merged = reconverted;
 
       // 2b. Host-injected input (program-level flags, envelope fields). Merged
       // before validation so the values are validated like any other input.
@@ -1272,10 +1278,23 @@ export function buildProjectedCommand(
       // 3. Pre-execute schema validation (parity with Python jsonschema.validate
       // and Rust validate_against_schema). Catches missing required fields before
       // they reach executor.call() and produce an opaque TypeError.
-      if (!executor.isGoverned && resolvedSchema.properties) {
-        const validationErr = validateInputSchema(resolvedSchema, merged);
-        if (validationErr) {
-          throw new SchemaValidationError(`Validation failed: ${validationErr}`);
+      if (!executor.isGoverned && (resolvedSchema.properties || containsExactKeyword(moduleDef.inputSchema))) {
+        if (containsExactKeyword(moduleDef.inputSchema)) {
+          const core = apcoreCore as unknown as {
+            jsonSchemaToTypeBox(s: Record<string, unknown>): unknown;
+            SchemaValidator: new () => { validate(d: unknown, s: unknown): { valid: boolean; errors?: Array<{ keyword?: string }> } };
+          };
+          const tb = core.jsonSchemaToTypeBox(moduleDef.inputSchema as Record<string, unknown>);
+          const res = new core.SchemaValidator().validate(merged, tb);
+          if (!res.valid) {
+            const keyword = res.errors?.[0]?.keyword ?? "schema";
+            throw new SchemaValidationError(`Input validation failed (${keyword}).`);
+          }
+        } else {
+          const validationErr = validateInputSchema(resolvedSchema, merged);
+          if (validationErr) {
+            throw new SchemaValidationError(`Validation failed: ${validationErr}`);
+          }
         }
       }
 
@@ -1568,19 +1587,37 @@ export function reconvertEnumValues(
 ): Record<string, unknown> {
   const result = { ...kwargs };
   for (const opt of options) {
-    if (!opt.enumOriginalTypes) continue;
+    if (!opt.enumMembers && !opt.enumOriginalTypes) continue;
     const paramName = opt.name;
     if (!(paramName in result) || result[paramName] === null || result[paramName] === undefined) {
       continue;
     }
-    const strVal = String(result[paramName]);
-    const origType = opt.enumOriginalTypes[strVal];
+    const rawVal = result[paramName];
+    // Never re-parse already-typed values (JSON numbers, arrays, booleans, etc.)
+    if (typeof rawVal !== "string") {
+      continue;
+    }
+    if (opt.enumMembers) {
+      const matches = opt.enumMembers[rawVal];
+      if (!matches || matches.length === 0) continue;
+      if (matches.length > 1) {
+        throw new InvalidCliInputError(
+          `Ambiguous enum value for '--${paramName.replace(/_/g, "-")}'; use --input JSON to specify the exact type.`,
+        );
+      }
+      if (matches[0] === null) {
+        throw new InvalidCliInputError("Use --input JSON to specify null.");
+      }
+      result[paramName] = matches[0];
+      continue;
+    }
+    const origType = opt.enumOriginalTypes?.[rawVal];
     if (origType === "int") {
-      result[paramName] = parseInt(strVal, 10);
+      result[paramName] = Number(rawVal);
     } else if (origType === "float") {
-      result[paramName] = parseFloat(strVal);
+      result[paramName] = Number(rawVal);
     } else if (origType === "bool") {
-      result[paramName] = strVal.toLowerCase() === "true";
+      result[paramName] = rawVal.toLowerCase() === "true";
     }
   }
   return result;

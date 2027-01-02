@@ -6,6 +6,12 @@
 - [Rust](https://github.com/apstack/apcore-kit/blob/main/rust/CHANGELOG.md)
 - [TypeScript](https://github.com/apstack/apcore-kit/blob/main/typescript/CHANGELOG.md)
 
+## [0.4.2] - 2027-01-02
+
+- Support exact integer and decimal strings across CLI, MCP and A2A with Core 0.35.1. Keep unmarked modules compatible with Core 0.35.0 and reject unsupported marked contracts before exposure or replacement.
+- Preserve exact assertions across CLI references and composition. Require canonical array indices in local JSON Pointers.
+- Honor descriptor version hints on both Rust MCP dispatch paths. Report incomplete Python model exports and tighten TypeScript and Rust runtime probes.
+
 ## [0.4.1] - 2027-01-02
 
 APCore Kit 0.4.1 supports Core 0.35.x across Python, TypeScript and Rust.

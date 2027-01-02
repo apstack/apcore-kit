@@ -35,6 +35,7 @@ from urllib.parse import quote, urlparse
 from apcore.errors import ErrorCodes, ModuleError
 from apcore.module import DEFAULT_ANNOTATIONS
 from apcore.registry import Registry
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.toolkit.http_verb_map import (
     _effective_openapi_path,
     _openapi_path_param_names,
@@ -168,6 +169,7 @@ class HTTPProxyRegistryWriter:
         results: list[WriteResult] = []
         for mod in modules:
             try:
+                require_exact_runtime(mod)
                 module_instance = self._build_module_class(mod)()
                 registry.register(mod.module_id, module_instance)
                 results.append(WriteResult(module_id=mod.module_id, path=None, verified=True))

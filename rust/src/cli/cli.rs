@@ -36,6 +36,9 @@ pub enum CliError {
     #[error("reserved module id: '{0}' conflicts with a built-in command name")]
     ReservedModuleId(String),
 
+    #[error("{0}")]
+    UnsupportedExactRuntime(String),
+
     #[error("stdin read error: {0}")]
     StdinRead(String),
 
@@ -521,6 +524,7 @@ fn build_module_command_parts(
     help_text_max_length: usize,
 ) -> Result<GeneratedModuleCommand, CliError> {
     let module_id = &module_def.module_id;
+    crate::exact_probe::check_descriptor(module_def).map_err(CliError::UnsupportedExactRuntime)?;
 
     // Guard: reject reserved command names immediately (FE-13 §4.10).
     // Use the live reserved-set so a renamed built-in group (set via
@@ -982,6 +986,12 @@ pub(crate) fn validate_against_schema(
     let mut instance =
         serde_json::to_value(input).map_err(|e| format!("failed to serialize input: {e}"))?;
 
+    if crate::exact_probe::requires_exact(schema) {
+        crate::exact_probe::verify_exact_numbers_runtime()?;
+        return apcore::executor::validate_against_schema(&instance, schema, "Input")
+            .map_err(|_| "Invalid input for exact schema".to_string());
+    }
+
     // Coerce string values to their schema-declared numeric types.
     if let (Some(obj), Some(props)) = (
         instance.as_object_mut(),
@@ -1296,12 +1306,26 @@ fn decode_scalar_arg(raw: String, kind: Option<&str>) -> Option<Value> {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum CliInputError {
+    #[error("{0}")]
+    InvalidEnum(String),
+    #[error("{0}")]
+    Validation(String),
+}
+
+impl From<String> for CliInputError {
+    fn from(message: String) -> Self {
+        Self::Validation(message)
+    }
+}
+
 /// Read schema-derived flags and keep explicit structured values separate from defaults.
 fn extract_cli_kwargs(
     matches: &clap::ArgMatches,
     module_def: &apcore::registry::registry::ModuleDescriptor,
     input_limit: Option<u64>,
-) -> Result<CliInputs, String> {
+) -> Result<CliInputs, CliInputError> {
     use crate::cli::schema_parser::{
         is_structured_option, positional_properties, prop_name_to_flag_name, schema_to_clap_args,
     };
@@ -1317,6 +1341,18 @@ fn extract_cli_kwargs(
         return Ok(CliInputs::default());
     };
 
+    // Enum membership is resolved from the original spelling before any
+    // numeric conversion, including for typed flags and positionals.
+    let decode = |id: &str, value: String| {
+        if schema_args.enum_maps.contains_key(id) {
+            Some(Value::String(value))
+        } else {
+            decode_scalar_arg(
+                value,
+                crate::cli::schema_parser::extract_scalar_type(&schema["properties"][id]),
+            )
+        }
+    };
     let mut inputs = CliInputs::default();
     for arg in &schema_args.args {
         let Some(flag) = arg.get_long() else {
@@ -1351,8 +1387,8 @@ fn extract_cli_kwargs(
         // Use try_get_one to avoid panicking when the arg doesn't exist
         // in ArgMatches (e.g. exec subcommand doesn't have schema-derived flags).
         if let Some(value) = read_scalar_arg(matches, id) {
-            let value = decode_scalar_arg(value, property["type"].as_str())
-                .ok_or_else(|| format!("Invalid value for '--{flag}'."))?;
+            let value =
+                decode(id, value).ok_or_else(|| format!("Invalid value for '--{flag}'."))?;
             inputs.kwargs.insert(id.to_owned(), value);
         }
     }
@@ -1365,7 +1401,8 @@ fn extract_cli_kwargs(
             return Err(format!(
                 "Provide '--{}' either as a flag or a positional argument.",
                 prop_name_to_flag_name(positional.name),
-            ));
+            )
+            .into());
         }
         let raw = explicit.or_else(|| {
             inputs
@@ -1377,7 +1414,7 @@ fn extract_cli_kwargs(
         let Some(raw) = raw else {
             continue;
         };
-        let value = decode_scalar_arg(raw, schema["properties"][positional.name]["type"].as_str())
+        let value = decode(positional.name, raw)
             .ok_or_else(|| format!("Invalid value for argument '{}'.", positional.name))?;
         inputs.kwargs.insert(positional.name.to_owned(), value);
     }
@@ -1392,7 +1429,9 @@ fn extract_cli_kwargs(
             inputs.schema_defaults.insert(name.clone(), default.clone());
         }
     }
-    inputs.kwargs = crate::cli::schema_parser::reconvert_enum_values(inputs.kwargs, &schema_args);
+    inputs.kwargs =
+        crate::cli::schema_parser::try_reconvert_enum_values(inputs.kwargs, &schema_args)
+            .map_err(CliInputError::InvalidEnum)?;
     Ok(inputs)
 }
 
@@ -1901,6 +1940,10 @@ async fn run_module_dispatch(
         }
     };
 
+    crate::exact_probe::check_descriptor(&module_def)
+        .and_then(|()| crate::exact_probe::check_module(apcore_executor, module_id, None))
+        .map_err(|message| errors.invalid_input(message))?;
+
     // 3. Extract built-in flags from matches.
     let stdin_flag = matches.get_one::<String>("input").map(|s| s.as_str());
     let auto_approve = matches.get_flag("yes");
@@ -1936,13 +1979,15 @@ async fn run_module_dispatch(
     let cli_ctx = crate::cli::identity::identity_context();
 
     // 4. Decode schema-derived flags before validation and module execution.
-    let cli_inputs = extract_cli_kwargs(matches, &module_def, input_limit).map_err(|message| {
-        errors.fail(
-            EXIT_SCHEMA_VALIDATION_ERROR,
-            "SCHEMA_VALIDATION_ERROR",
-            message,
-        )
-    })?;
+    let cli_inputs =
+        extract_cli_kwargs(matches, &module_def, input_limit).map_err(|err| match err {
+            CliInputError::InvalidEnum(message) => errors.invalid_input(message),
+            CliInputError::Validation(message) => errors.fail(
+                EXIT_SCHEMA_VALIDATION_ERROR,
+                "SCHEMA_VALIDATION_ERROR",
+                message,
+            ),
+        })?;
 
     // 5. Collect and merge input (exit 2 on errors).
     let input = match stdin_flag {
@@ -2046,7 +2091,9 @@ async fn run_module_dispatch(
 
     // Governed calls validate the final argument snapshot after pre-admission.
     if let Some(schema) = module_def.input_schema.as_object().filter(|_| !governed) {
-        if schema.contains_key("properties") {
+        if schema.contains_key("properties")
+            || crate::exact_probe::requires_exact(&module_def.input_schema)
+        {
             if let Err(detail) = validate_against_schema(&merged, &module_def.input_schema) {
                 return Err(errors.fail(
                     EXIT_SCHEMA_VALIDATION_ERROR,
@@ -2877,7 +2924,8 @@ mod tests {
                 }
                 Ok(matches) => extract_cli_kwargs(&matches, &module, None)
                     .err()
-                    .expect("invalid numeric flag must fail before dispatch"),
+                    .expect("invalid numeric flag must fail before dispatch")
+                    .to_string(),
             };
             assert!(!message.contains("PRIVATE_"), "{message}");
             assert!(!message.contains("gold"), "{message}");

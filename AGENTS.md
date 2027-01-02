@@ -22,13 +22,13 @@ Before designing or modifying architecture, dependencies, packaging, error codes
 - [`apcore` 0.35 Core Contracts Specification](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-core-contracts.md) (local sibling checkout: `../apcore/docs/spec/0.35-core-contracts.md`) — Authoritative Core contracts for P0-1 two-phase authorization & final-snapshot approval binding (§2), P0-2 audit side-effect & recovery semantics (§3), Registry generation leases & conditional replacement (§4), `CancelReason` & `Clock` (§5), and provisional pure-memory `perception/` stability rules (§6).
 - [`apcore` 0.35 Migration Ledger](https://github.com/apstack/apcore/blob/main/docs/spec/0.35-migration-ledger.md) (local sibling checkout: `../apcore/docs/spec/0.35-migration-ledger.md`) — Authoritative Core symbol dispositions (§4), trusted `ErrorCodeRegistry` layer registration rules (§5), 19-schema disposition (§6), 104+1 fixture & 6 Phase 1 fixture gates (§7), protocol destination map (§8), and `1.0.0` freeze gates (§9).
 
-## Current Baseline (0.4.1) vs Previous Generation (0.2.1)
+## Current Baseline (0.4.2) vs Previous Generation (0.2.1)
 
-Maintain strict separation between **current 0.4.1 code** and previous `0.2.1` reference pages:
+Maintain strict separation between **current 0.4.2 code** and previous `0.2.1` reference pages:
 
 | Track | `apcore-kit` Version | `apcore` / `apcore-js` Requirement | Status |
 | --- | --- | --- | --- |
-| **Current Kit** | `0.4.1` | `>=0.35.0,<0.36` / `^0.35.0` / `>=0.35.0, <0.36.0` | Live code in `python/`, `typescript/`, `rust/` and current documentation |
+| **Current Kit** | `0.4.2` | `>=0.35.0,<0.36` / `^0.35.0` / `>=0.35.0, <0.36.0` | Live code in `python/`, `typescript/`, `rust/` and current documentation |
 | **Previous Baseline** | `0.2.1` | `>=0.34.1,<0.35` / `^0.34.1` | Historical `0.2.1` surface feature pages |
 | **Core 1.0 Freeze** | `0.3.x+` / follow-on | `>=1.0,<2` | Gated on at least two paired `0.35.x` / `0.3.x` release candidate cycles passing all validation host archetypes and cross-SDK conformance gates (C-1..C-5) |
 
@@ -55,7 +55,7 @@ Maintain strict separation between **current 0.4.1 code** and previous `0.2.1` r
 - Opt-in pure-memory `perception/` trio: `ErrorHistory`, `UsageCollector`, and `ThresholdAlertObserver` (zero `StorageBackend`, zero `UsageExporter`, zero Prometheus, zero `MetricsCollector`, zero `EventEmitter`). Their snapshot projection types (`ErrorEntry`, `UsageSummary`, `AlertEvent`) are **provisional** in `0.35` until Gate C-5 validation before `1.0.0` freeze.
 - Experimental / non-normative in Core 0.35: Profile L0, Core Wire Envelope / `KernelCapabilities`, `ResourceRequirements` / `SandboxEnforcer`, `concurrency: exclusive` / `stream_backpressure`, and `AuditSigner` hash-chain.
 
-### Owned by `apcore-kit` (0.4.1 Layer Ownership)
+### Owned by `apcore-kit` (0.4.2 Layer Ownership)
 
 | Layer | Responsibility |
 | --- | --- |

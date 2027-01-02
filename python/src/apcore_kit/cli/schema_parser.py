@@ -317,8 +317,12 @@ def schema_to_click_options(schema: dict, max_help_length: int = 1000) -> list[c
                     default=str(default) if default is not None else None,
                     help=help_text,
                 )
-                # Store original types for post-parse reconversion
+                # Store original enum members by CLI string key for source-aware reconversion
                 option._enum_original_types = {str(v): type(v) for v in enum_values}
+                members_by_str: dict[str, list[Any]] = {}
+                for v in enum_values:
+                    members_by_str.setdefault(str(v), []).append(v)
+                option._enum_members = members_by_str
         else:
             effective_type = click_type
             if is_sensitive and click_type is click.INT:
@@ -460,23 +464,43 @@ def _parse_scalar_item(value: str, item_type: str) -> Any:
 
 
 def reconvert_enum_values(kwargs: dict[str, Any], options: list[click.Option]) -> dict[str, Any]:
-    """Reconvert enum values from string back to their original types."""
+    """Reconvert explicit CLI string enum values back to their unique original enum members.
+
+    Only ``str`` values are reconverted; already-typed values (from JSON, defaults,
+    or structured inputs) are preserved untouched. Ambiguous members (e.g., ``1`` and
+    ``"1"``) raise ``click.BadParameter`` directing the caller to use JSON input.
+    """
     result = dict(kwargs)
     for opt in options:
+        members_by_str = getattr(opt, "_enum_members", None)
         original_types = getattr(opt, "_enum_original_types", None)
-        if original_types is None:
+        if members_by_str is None and original_types is None:
             continue
-        # Get the parameter name (Click uses the dest name)
         param_name = opt.name
         if param_name not in result or result[param_name] is None:
             continue
-        str_val = str(result[param_name])
-        if str_val in original_types:
-            orig_type = original_types[str_val]
+        raw_val = result[param_name]
+        # Never re-parse already-typed values (JSON numbers, lists, bools, etc.)
+        if not isinstance(raw_val, str):
+            continue
+        if members_by_str is not None:
+            matches = members_by_str.get(raw_val)
+            if matches is None:
+                continue
+            if len(matches) > 1:
+                raise click.BadParameter(
+                    f"Ambiguous enum value for '--{param_name.replace('_', '-')}'; use --input JSON to specify the exact type.",
+                    param=opt,
+                )
+            if matches[0] is None:
+                raise click.BadParameter("Use --input JSON to specify null.", param=opt)
+            result[param_name] = matches[0]
+        elif original_types is not None and raw_val in original_types:
+            orig_type = original_types[raw_val]
             if orig_type is int:
-                result[param_name] = int(str_val)
+                result[param_name] = int(raw_val)
             elif orig_type is float:
-                result[param_name] = float(str_val)
+                result[param_name] = float(raw_val)
             elif orig_type is bool:
-                result[param_name] = str_val.lower() == "true"
+                result[param_name] = raw_val.lower() == "true"
     return result

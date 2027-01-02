@@ -7,6 +7,7 @@
  * - Explicit module exports and optional metadata sidecars
  */
 
+import { requireExactRuntime } from "../internal/exact-numbers.js";
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -394,7 +395,10 @@ export async function createDiscoveryRegistry(
     if (isEphemeralModuleId(moduleId)) throw new ModuleError('INVALID_MODULE_ID', `Reserved extension module ID '${moduleId}'`);
     if (registry.has(moduleId)) continue;
     const module = await loader({ ...entry, moduleId });
-    if (module) await registry.register(moduleId, module, undefined, loadModuleMetadata(entry, followSymlinks));
+    if (module) {
+      requireExactRuntime(module);
+      await registry.register(moduleId, module, undefined, loadModuleMetadata(entry, followSymlinks));
+    }
   }
   return registry;
 }

@@ -74,6 +74,11 @@ def test_root_shares_class_and_function_identity() -> None:
 
 @pytest.mark.parametrize("name", _upstream_modules())
 def test_submodule_reexports_share_identity(name: str) -> None:
+    if name == "schema.exact_numbers" and not hasattr(apcore, "has_capability"):
+        with pytest.raises(ModuleNotFoundError) as exc:
+            importlib.import_module(f"apcore_kit.core.{name}")
+        assert exc.value.name == "apcore.schema.exact_numbers"
+        return
     upstream = importlib.import_module(f"apcore.{name}")
     forwarded = importlib.import_module(f"apcore_kit.core.{name}")
     assert forwarded.__file__ != upstream.__file__, "Core source was loaded under the Kit namespace"

@@ -23,6 +23,7 @@ from typing import Any
 import click
 
 import apcore_kit.cli.cli as _cli_module
+from apcore_kit._internal.exact_numbers import require_exact_runtime
 from apcore_kit.cli.acl_loader import cli_context, enforce_acl_for_unguarded_path, get_cli_acl
 from apcore_kit.cli.cli import (
     _assert_valid_module_id,
@@ -50,6 +51,30 @@ from apcore_kit.cli.validate import preflight_exit_code
 logger = logging.getLogger("apcore_kit.cli.discovery")
 
 _TAG_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*$")
+
+
+def _require_exact_for_dispatch(
+    module_id: str,
+    module_def: Any,
+    registry: Any,
+    executor: Any,
+) -> None:
+    """Verify exact-numbers/v1 support against both CLI and Executor descriptors."""
+    from apcore_kit._internal.surface_executor import resolve_core_executor
+
+    require_exact_runtime(module_def, executor)
+    seen: set[int] = {id(registry)}
+    candidates = [getattr(executor, "registry", None)]
+    core_executor = resolve_core_executor(executor)
+    if core_executor is not None:
+        candidates.append(getattr(core_executor, "registry", None))
+    for backend_registry in candidates:
+        if backend_registry is None or id(backend_registry) in seen:
+            continue
+        seen.add(id(backend_registry))
+        lookup = getattr(backend_registry, "get_definition", None)
+        if callable(lookup):
+            require_exact_runtime(lookup(module_id), executor)
 
 
 def _validate_with_context(executor: Any, module_id: str, inputs: dict[str, Any]) -> Any:
@@ -181,6 +206,11 @@ def register_list_command(
         for mid in registry.list():
             mdef = registry.get_definition(mid)
             if mdef is not None:
+                try:
+                    require_exact_runtime(mdef)
+                except RuntimeError:
+                    logger.warning("Skipping module '%s': exact-numbers/v1 unavailable", mid)
+                    continue
                 modules.append(mdef)
 
         if tag:
@@ -295,6 +325,11 @@ def register_describe_command(apcli_group: click.Group, registry: Any) -> None:
         if module_def is None:
             click.echo(f"Error: Module '{module_id}' not found.", err=True)
             exit_with(44)
+        try:
+            require_exact_runtime(module_def)
+        except RuntimeError:
+            click.echo(f"Error: Module '{module_id}' not found.", err=True)
+            exit_with(44)
 
         fmt = resolve_format(output_format)
         format_module_detail(module_def, fmt)
@@ -406,6 +441,7 @@ def register_exec_command(
             module_def = registry.get_definition(module_id)
             if module_def is None:
                 raise ModuleNotFoundError(f"Module '{module_id}' not found.")
+            _require_exact_for_dispatch(module_id, module_def, registry, executor)
 
             if stdin_input == "-":
                 merged = _read_module_input("-", {}, large_input, max_input_bytes, host_config=host_config)
@@ -545,9 +581,16 @@ def register_validate_command(
         if module_def is None:
             click.echo(f"Error: Module '{module_id}' not found.", err=True)
             exit_with(44)
-
-        merged = collect_input(stdin_input, {}, False) if stdin_input else {}
         try:
+            require_exact_runtime(module_def)
+        except RuntimeError:
+            click.echo(f"Error: Module '{module_id}' not found.", err=True)
+            exit_with(44)
+
+        merged: dict[str, Any] = {}
+        try:
+            _require_exact_for_dispatch(module_id, module_def, registry, executor)
+            merged = collect_input(stdin_input, {}, False) if stdin_input else {}
             preflight = _validate_with_context(executor, module_id, merged)
             format_preflight_result(preflight, output_format)
         except Exception as e:

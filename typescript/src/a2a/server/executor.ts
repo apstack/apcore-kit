@@ -1,3 +1,4 @@
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import { randomUUID } from "node:crypto";
 import { ApprovalPendingError, CancelToken, Context, auditRecoveryToDetails } from "apcore-js";
 import type { AuditRecoveryPayload, PipelineTrace } from "apcore-js";
@@ -251,6 +252,13 @@ export class ApCoreAgentExecutor implements AgentExecutor {
 
     let inputs: Record<string, unknown> | string;
     try {
+      const backend = this.executor as { registry?: Registry };
+      if (!descriptor || backend.registry !== this.registry) {
+        const actual = backend.registry?.getDefinition?.(skillId);
+        requireExactRuntime(actual, this.executor);
+        descriptor ??= actual ?? null;
+      }
+      requireExactRuntime(descriptor, this.executor);
       inputs = this.partConverter.partsToInput(parts, descriptor);
     } catch (e) {
       this.publishOutcome(task, eventBus, "submitted", "failed", String(e));

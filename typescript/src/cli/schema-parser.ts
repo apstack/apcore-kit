@@ -31,7 +31,17 @@ type TypeResult = "string" | "int" | "float" | typeof BOOLEAN_FLAG | "file";
  * Map JSON Schema type to a type identifier.
  */
 export function mapType(propName: string, propSchema: Record<string, unknown>): TypeResult {
-  const schemaType = isNullableBoolean(propSchema.type) ? "boolean" : propSchema.type as string | undefined;
+  let schemaType: string | undefined;
+  if (isNullableBoolean(propSchema.type)) {
+    schemaType = "boolean";
+  } else if (typeof propSchema.type === "string") {
+    schemaType = propSchema.type;
+  } else if (Array.isArray(propSchema.type)) {
+    const nonNull = propSchema.type.filter((t): t is string => typeof t === "string" && t !== "null");
+    if (nonNull.length === 1 && propSchema.type.every((t) => t === "null" || t === nonNull[0])) {
+      schemaType = nonNull[0];
+    }
+  }
 
   // Check file convention
   if (
@@ -311,14 +321,17 @@ export function schemaToCliOptions(
         });
       } else {
         const stringValues = enumValues.map(String);
-        const enumOriginalTypes: Record<string, string> = {};
+        const enumOriginalTypes: Record<string, string> = Object.create(null);
+        const enumMembers: Record<string, unknown[]> = Object.create(null);
         for (const v of enumValues) {
+          const k = String(v);
+          (enumMembers[k] ??= []).push(v);
           if (typeof v === "number" && Number.isInteger(v)) {
-            enumOriginalTypes[String(v)] = "int";
+            enumOriginalTypes[k] = "int";
           } else if (typeof v === "number") {
-            enumOriginalTypes[String(v)] = "float";
+            enumOriginalTypes[k] = "float";
           } else if (typeof v === "boolean") {
-            enumOriginalTypes[String(v)] = "bool";
+            enumOriginalTypes[k] = "bool";
           }
         }
         options.push({
@@ -337,6 +350,7 @@ export function schemaToCliOptions(
             Object.keys(enumOriginalTypes).length > 0
               ? enumOriginalTypes
               : undefined,
+          enumMembers,
         });
       }
     } else {

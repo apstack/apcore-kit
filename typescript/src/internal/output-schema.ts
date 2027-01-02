@@ -1,6 +1,8 @@
 /** Synchronous, offline JSON Schema policy shared by Node output boundaries.
  * The caller supplies Ajv so a Toolkit import never loads its optional peer.
  */
+import { exactCompiler } from "./exact-numbers.js";
+import { containsExactKeyword } from "./exact-schema.js";
 import type { default as Ajv, Options, ValidateFunction } from "ajv";
 import { preserveEvaluations } from "./ajv-evaluation.js";
 import { exactMultiple } from "./decimal.js";
@@ -146,6 +148,11 @@ export function compileOutputSchema(
     ignoreKeywordsWithRef: outputSchemaDialect(schema.$schema) === "draft7",
   };
   const validator = new AjvClass(options);
+  if (containsExactKeyword(schema)) {
+    validator.addKeyword({
+      keyword: "x-apcore-exact", schemaType: "object", errors: false, compile: exactCompiler(schema),
+    });
+  }
   preserveEvaluations(validator);
   validator.removeKeyword("multipleOf").addKeyword({
     keyword: "multipleOf", type: "number", schemaType: "number", errors: false,

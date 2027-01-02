@@ -7,6 +7,7 @@
  * - Registering tools/list and tools/call request handlers
  */
 
+import { requireExactRuntime } from "../../internal/exact-numbers.js";
 import { observeStdioWork } from "./stdio-output.js";
 import { Server as ModernMcpServer, type JSONObject } from "@modelcontextprotocol/server";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -298,6 +299,7 @@ export class MCPServerFactory {
 
     // Preserve the runtime input contract. OpenAI strict projection changes
     // optionality/nullability and must not be used for MCP discovery.
+    requireExactRuntime(descriptor);
     const sourceSchema = descriptor.inputSchema ?? {};
     if (typeof sourceSchema !== "object" || Array.isArray(sourceSchema)) {
       throw new Error("MCP input schema must be an object");

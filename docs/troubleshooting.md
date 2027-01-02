@@ -53,7 +53,7 @@ problem usually appears.
 
     ```bash
     pip install 'apcore>=0.35.0,<0.36' 'apcore-kit[mcp]>=0.4,<0.5'
-    npm install 'apcore-js@^0.35.0' 'apcore-kit@^0.4.1'
+    npm install 'apcore-js@^0.35.0' 'apcore-kit@^0.4.2'
     cargo add 'apcore@0.35.0'
     cargo add 'apcore-kit@0.2' --features mcp
     ```

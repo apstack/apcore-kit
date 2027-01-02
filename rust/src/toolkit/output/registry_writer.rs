@@ -331,7 +331,12 @@ impl RegistryWriter {
             // Note: unlike Python/TypeScript, Rust collects per-module registration errors
             // rather than aborting. This is intentional — partial registration is preferred
             // over a hard stop, giving callers the opportunity to inspect and handle each failure.
-            if let Err(e) = registry.register(&module.module_id, module_obj, descriptor) {
+            if let Err(e) = crate::exact_probe::register_checked(
+                registry,
+                &module.module_id,
+                module_obj,
+                descriptor,
+            ) {
                 warn!(
                     module_id = %module.module_id,
                     error = %e,

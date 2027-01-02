@@ -647,6 +647,7 @@ impl MCPServerFactory {
             ));
         }
 
+        crate::exact_probe::check_descriptor(descriptor)?;
         // Preserve optionality, defaults, explicit nullability, references and
         // free-form objects. Only the MCP-required object root is normalized.
         let mut input_schema = descriptor.input_schema.clone();

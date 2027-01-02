@@ -255,7 +255,7 @@ wheels = [
 
 [[package]]
 name = "apcore"
-version = "0.35.0"
+version = "0.35.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
@@ -263,14 +263,14 @@ dependencies = [
     { name = "referencing" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bf/1b/cf4181af65975d9781d7c92a91f0ff6a9ea768aab8f851368e3669860068/apcore-0.35.0.tar.gz", hash = "sha256:7e23760aaaba2caa0d828e7c2ef42d8137fc3b54e8f5f9abb306d45c560087e7", size = 456034, upload-time = "2026-12-17T04:50:18.305Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/a5/bd369fb6d3ac67ddf335ab6695e48fef33ba6dd79bc9f9181136e526d098/apcore-0.35.1.tar.gz", hash = "sha256:b4b73a03d1b88372792c3c089215c08630c4e09c620ff4886722d568f3334b60", size = 469108, upload-time = "2027-01-02T10:56:15.143Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/57/fe13f0f795b0beb04e167e5c43b9d0d51186a7216ebb97c17c78be14da1a/apcore-0.35.0-py3-none-any.whl", hash = "sha256:0f09d6b3de4025b1b71e502aa69c624895ce03a5ca4f74782ea7cfd676a7f662", size = 276566, upload-time = "2026-12-17T04:50:16.807Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/92/6182dcd8d25b4580c76618dcd1e1c65b80242168633d743f689f54687a1d/apcore-0.35.1-py3-none-any.whl", hash = "sha256:17a88ec3d8e5e67ce1abd89c7b4f1f5f5ce8ceace0c498346b5fabfa5e409e16", size = 284570, upload-time = "2027-01-02T10:56:13.615Z" },
 ]
 
 [[package]]
 name = "apcore-kit"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "apcore" },

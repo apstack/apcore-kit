@@ -1161,7 +1161,12 @@ impl BindingLoader {
                 enabled: true,
             };
 
-            registry.register(&module_id, Box::new(func_mod), descriptor)?;
+            crate::exact_probe::register_checked(
+                registry,
+                &module_id,
+                Box::new(func_mod),
+                descriptor,
+            )?;
             registered_ids.push(module_id);
         }
         Ok(registered_ids)

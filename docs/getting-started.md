@@ -55,10 +55,15 @@ module in five minutes if you do not have one yet.
 
 ## Install APCore Kit
 
-These examples target Kit 0.4.1 and Core 0.35.x. For upgrades, see the
+These examples target Kit 0.4.2 and Core 0.35.x. For upgrades, see the
 [Health response migration](reference/packages.md#health-response-migration) and
 [CLI input precedence](cli/reference.md#module-execution-options). Install one
 compatible copy of Core. TypeScript declares Core as a required peer.
+
+If your modules use [exact numeric strings](concepts.md#exact-numeric-values),
+select Core 0.35.1 within the supported 0.35.x range. Check the installed or
+linked Core version when upgrading an existing lockfile. Kit 0.4.2 alone
+does not add `x-apcore-exact` validation to Core 0.35.0.
 
 === "Python"
 

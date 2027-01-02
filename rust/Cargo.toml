@@ -3,7 +3,7 @@ resolver = "2"
 
 [package]
 name = "apcore-kit"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 rust-version = "1.88"
 description = "APCore Kit: host platform SDK for config, runtime, ops, toolkit, MCP, A2A and CLI"
@@ -55,7 +55,7 @@ a2a = [
     "dep:futures-util", "dep:hyper", "dep:jsonwebtoken",
     "dep:regex", "dep:reqwest", "dep:schemars", "dep:tokio", "dep:tokio-stream",
     "dep:tower", "dep:tower-http", "uuid/v4", "uuid/serde", "axum/ws", "hyper/full",
-    "reqwest/stream", "tokio/full", "tower-http/cors",
+    "reqwest/stream", "serde_json/float_roundtrip", "tokio/full", "tower-http/cors",
 ]
 a2a-host = ["a2a", "config", "ops", "toolkit", "dep:clap", "dep:tracing-subscriber"]
 # A2A OpenAPI is opt-in. The shared proxy also serves MCP and the CLI.
@@ -63,7 +63,7 @@ openapi = ["http-proxy"]
 cli = [
     "dep:aes-gcm", "dep:clap", "dep:clap_complete", "dep:comfy-table", "dep:dirs", "dep:indexmap",
     "dep:jsonschema", "dep:libc", "dep:nix", "dep:regex", "dep:sha2", "dep:tempfile",
-    "dep:tokio", "clap/string", "tokio/rt", "tokio/macros",
+    "dep:tokio", "clap/string", "serde_json/float_roundtrip", "tokio/rt", "tokio/macros",
     "tokio/process", "tokio/io-util", "tokio/signal",
 ]
 cli-host = [
@@ -290,3 +290,8 @@ required-features = ["app"]
 name = "bindings_dir_resolution"
 path = "tests/toolkit/bindings_dir_resolution_conformance.rs"
 required-features = ["toolkit"]
+
+[[test]]
+name = "exact_surfaces"
+path = "tests/exact_surfaces.rs"
+required-features = ["cli"]

@@ -502,7 +502,17 @@ impl ManagedReloader {
                 });
             }
         };
-        if !candidate.input_schema().is_object() || !candidate.output_schema().is_object() {
+        let input_schema = candidate.input_schema();
+        let output_schema = candidate.output_schema();
+        if let Err(message) = crate::exact_probe::check_schemas(&input_schema, &output_schema) {
+            guard.abort_now();
+            return Ok(ReloadResult {
+                previous_ready: Some(guard.reopen_on_early_abort),
+                error: Some((ErrorCode::GeneralInvalidInput, ReloadFailurePhase::Loading)),
+                ..aborted_reload(handle, 0, format!("candidate_validation_failed: {message}"))
+            });
+        }
+        if !input_schema.is_object() || !output_schema.is_object() {
             guard.abort_now();
             return Ok(ReloadResult { previous_ready: Some(guard.reopen_on_early_abort),
                 error: Some((ErrorCode::GeneralInvalidInput, ReloadFailurePhase::Loading)),

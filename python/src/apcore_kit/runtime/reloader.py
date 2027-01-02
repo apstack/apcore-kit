@@ -30,6 +30,9 @@ from apcore.lifecycle import (
 )
 from apcore.registry.registry import GenerationHandle, Registry, ReloadReservation
 
+from apcore_kit._internal.exact_numbers import require_exact_runtime
+
+
 __all__ = [
     "CandidateLoader",
     "ModuleReloader",
@@ -194,6 +197,7 @@ class ManagedReloader:
                     raise RuntimeError("The retiring slot changed before candidate loading")
                 loaded = self._candidate_loader(handle.module_id, handle.version_slot)
                 candidate = await loaded if inspect.isawaitable(loaded) else loaded
+                require_exact_runtime(candidate)
             except Exception as exc:
                 _abort_if_active(reopen_admissions=admissions_were_open)
                 return ReloadResult(
@@ -294,6 +298,7 @@ class ManagedReloader:
                     phase = "resuming"
                     await self._call_hook(candidate, "on_resume", snapshot)
                 phase = "committing"
+                require_exact_runtime(candidate)
                 new_handle = self._registry.commit_replace(reservation, candidate)
                 reservation_active = False
                 await self._invoke_hook(old_module, "on_unload", handle)

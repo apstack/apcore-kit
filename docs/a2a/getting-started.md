@@ -297,6 +297,11 @@ If you don't have existing modules, here's the fastest way to create one:
 
 ---
 
+For [exact numeric fields](../concepts.md#exact-numeric-values), keep values
+such as `{"order_id":"9007199254740993","amount":"1.20"}` as strings in
+structured task data and results. Marked contracts require Core 0.35.1
+with Kit 0.4.2.
+
 ## Step 3: Call a Remote A2A Agent
 
 With the Greeter Agent from Step 2 running, use `A2AClient` to discover the agent

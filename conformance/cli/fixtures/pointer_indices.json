@@ -1,0 +1,13 @@
+[
+  {"segment": "0", "expected": "string"},
+  {"segment": "1", "expected": "integer"},
+  {"segment": "2", "expected": null},
+  {"segment": "+0", "expected": null},
+  {"segment": "-0", "expected": null},
+  {"segment": "00", "expected": null},
+  {"segment": "01", "expected": null},
+  {"segment": "\u0660", "expected": null},
+  {"segment": "", "expected": null},
+  {"segment": "0\n", "expected": null},
+  {"segment": "18446744073709551616", "expected": null}
+]
