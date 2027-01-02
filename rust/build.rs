@@ -2,6 +2,19 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    // Tokio polls the standalone CLI's dispatch future on the main thread.
+    // Unoptimized governed calls can exceed the Windows linker default.
+    // Reserve address space only for this binary, leaving host stacks unchanged.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && env::var_os("CARGO_FEATURE_CLI_HOST").is_some()
+    {
+        match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bin=apcore-cli=/STACK:4194304"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bin=apcore-cli=-Wl,--stack,4194304"),
+            _ => {}
+        }
+    }
+
     let crate_root =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"));
     let checkout_root = crate_root.parent().unwrap_or(&crate_root);
