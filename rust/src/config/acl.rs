@@ -315,7 +315,7 @@ impl Default for ApprovalRequirement {
 /// The three neighbours in this file — [`AccessDecision`], [`AuditEntry`] and
 /// [`RuleValidationFinding`] — carry the attribute for the same reason
 /// (apcore#24). `ACLRule` was the one spec-derived type it was never applied
-/// to, which is what made v1.28.0's `approval` a hard break for `apexe` and
+/// to, which is what made v1.28.0's `approval` a hard break for `callpact` and
 /// `apcore-mcp-rust`; that is now closed rather than left as an oversight.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]

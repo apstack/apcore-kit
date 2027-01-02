@@ -11,7 +11,7 @@
 //! this module the router wrote the string `"available"` instead, which told a
 //! handler that elicitation *existed* while giving it no way to invoke it —
 //! so [`ElicitationApprovalHandler`] rejected every gated call on a
-//! CLI-launched server (apexe#29).
+//! CLI-launched server (callpact#29).
 //!
 //! apcore-python has no such problem: `Context.data` holds arbitrary Python
 //! objects, so its adapter reads the callback straight back out

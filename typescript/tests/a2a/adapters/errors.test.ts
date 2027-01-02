@@ -242,7 +242,7 @@ describe("ErrorMapper", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Message-widening policy (apexe #33)
+// Message-widening policy (callpact #33)
 // ---------------------------------------------------------------------------
 
 describe("message-widening policy", () => {

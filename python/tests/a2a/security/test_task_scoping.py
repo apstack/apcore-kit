@@ -1,4 +1,4 @@
-"""Task-addressed methods are scoped to the authenticated principal (apexe #34).
+"""Task-addressed methods are scoped to the authenticated principal (callpact #34).
 
 a2a-sdk scopes task storage by an owner resolved from the ``ServerCallContext``
 (``resolve_user_scope`` -> ``context.user.user_name``), and

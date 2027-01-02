@@ -1,5 +1,5 @@
 /**
- * Task-addressed methods are scoped to the authenticated principal (apexe #34).
+ * Task-addressed methods are scoped to the authenticated principal (callpact #34).
  *
  * a2a-js scopes task storage by an owner resolved from the ServerCallContext
  * (`resolveUserScope` -> `context.user?.userName`), and DefaultRequestHandler

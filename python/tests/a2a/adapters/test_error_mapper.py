@@ -173,7 +173,7 @@ def test_sanitize_message_truncates(mapper):
 
 
 # ---------------------------------------------------------------------------
-# Message-widening policy (apexe #33)
+# Message-widening policy (callpact #33)
 # ---------------------------------------------------------------------------
 
 

@@ -31,7 +31,7 @@ _FORBIDDEN_MODE_BITS = 0o077
 def default_credentials_path() -> Path:
     """The platform-conventional credentials location.
 
-    Documented normatively because other tools need to know about it: ``apexe``
+    Documented normatively because other tools need to know about it: ``callpact``
     maintains a list of credential-bearing paths (``~/.ssh``, ``~/.aws``, …)
     and cannot add a location that varies per SDK.
 

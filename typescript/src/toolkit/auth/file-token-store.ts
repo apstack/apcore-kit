@@ -49,7 +49,7 @@ const BROADER_THAN_OWNER = 0o077;
  * macOS deliberately uses the XDG-style path rather than
  * `~/Library/Application Support`, so a developer's dotfile conventions
  * and any cross-platform tooling see one location. The path is normative
- * rather than per-SDK because other tools need to know it: `apexe`
+ * rather than per-SDK because other tools need to know it: `callpact`
  * maintains a list of credential-bearing paths and would otherwise have a
  * blind spot for exactly this file.
  */

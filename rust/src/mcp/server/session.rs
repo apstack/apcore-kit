@@ -10,7 +10,7 @@
 //! [`elicit_registry`] already knew how to hand that callback to an
 //! `ApprovalHandler` — but no transport ever produced a `SessionHandle`, so
 //! `ExecutionRouter::extract_extra` returned `None` for it unconditionally and
-//! `apcore-mcp serve` could not prompt (apexe#29).
+//! `apcore-mcp serve` could not prompt (callpact#29).
 //!
 //! This module supplies the missing half:
 //!

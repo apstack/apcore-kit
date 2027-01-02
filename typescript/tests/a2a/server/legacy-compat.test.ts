@@ -1,6 +1,6 @@
 /**
  * The bundled Explorer and A2AClient must be able to talk to this package's
- * own server (apexe #35 / apcore-a2a-rust ca10690).
+ * own server (callpact #35 / apcore-a2a-rust ca10690).
  *
  * The Explorer and `A2AClient` speak A2A 0.3 -- `message/send`, `tasks/get`,
  * `role: "user"`, and no `A2A-Version` header. a2a-js dispatches only the A2A

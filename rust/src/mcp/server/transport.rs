@@ -546,7 +546,7 @@ impl TransportManager {
     /// stdin, which the loop is not reading because it is blocked on the call.
     /// The deadlock is total and self-inflicted, and it is why `apcore-mcp
     /// serve` (stdio by default) could not prompt even once the router knew
-    /// how (apexe#29).
+    /// how (callpact#29).
     ///
     /// Handlers therefore run in a [`FuturesUnordered`] that is polled
     /// alongside the reader, matching what the SSE transport already does. All

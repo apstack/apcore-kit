@@ -647,7 +647,7 @@ async def test_execute_streams_even_when_apcore_ctx_is_none(mock_registry, monke
 
 
 # ---------------------------------------------------------------------------
-# Failed-task error classification (apexe #33)
+# Failed-task error classification (callpact #33)
 # ---------------------------------------------------------------------------
 
 

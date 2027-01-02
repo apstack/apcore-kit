@@ -2051,7 +2051,7 @@ fn apply_auth_layer_without_authenticator_is_noop() {
 }
 
 // -----------------------------------------------------------------------
-// Server-initiated requests over stdio (apexe#29)
+// Server-initiated requests over stdio (callpact#29)
 // -----------------------------------------------------------------------
 
 /// A real [`ServerHandler`] whose one tool answers by eliciting.
